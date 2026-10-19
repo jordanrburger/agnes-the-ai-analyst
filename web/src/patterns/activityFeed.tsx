@@ -28,6 +28,9 @@ export interface ActivityFeedProps<T> {
   loading?: boolean
   loadingMessage?: string
   emptyMessage?: string
+  limit?: number
+  grouped?: boolean
+  clamp?: number
 }
 
 type Entry<T> = { kind: 'item'; item: T } | { kind: 'fold'; id: string; items: T[] }
@@ -87,6 +90,7 @@ function FeedRow<T>({
       tabIndex={tabbable ? 0 : -1}
       data-activity-id={id}
       muted={isMutedTone(status.tone) || status.tone === 'stopped'}
+      clamp={props.clamp}
       mark={
         <StatusMark
           tone={status.tone}
@@ -95,9 +99,9 @@ function FeedRow<T>({
           className="activity-feed__glyph"
         />
       }
-      title={withDay ? wordOf(status) : props.title(item)}
+      title={withDay ? momentText(props.moment(item), now, { withDay }) : props.title(item)}
       note={props.tag?.(item)}
-      meta={momentText(props.moment(item), now, { withDay })}
+      meta={withDay ? undefined : momentText(props.moment(item), now)}
       onClick={() => props.onActivate(item)}
     />
   )
@@ -108,12 +112,18 @@ export function ActivityFeed<T>(props: ActivityFeedProps<T>) {
   const now = props.now ?? new Date()
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const list = useRef<HTMLDivElement>(null)
-  const entries = useMemo(() => entriesOf(items, moment, id, foldKey), [items, moment, id, foldKey])
-  const periods = groupByPeriod(
-    entries,
-    (entry) => moment(entry.kind === 'item' ? entry.item : entry.items[0]!),
-    now,
+  const { limit, grouped = true } = props
+  const entries = useMemo(
+    () => entriesOf(items, moment, id, foldKey).slice(0, limit),
+    [items, moment, id, foldKey, limit],
   )
+  const periods = grouped
+    ? groupByPeriod(
+        entries,
+        (entry) => moment(entry.kind === 'item' ? entry.item : entry.items[0]!),
+        now,
+      )
+    : [{ label: '', items: entries }]
 
   if (props.loading) {
     return <StateView state="loading" message={props.loadingMessage ?? 'Loading…'} />
@@ -166,8 +176,12 @@ export function ActivityFeed<T>(props: ActivityFeedProps<T>) {
   return (
     <div ref={list} className="activity-feed" role="listbox" aria-label={label} onKeyDown={move}>
       {periods.map((period) => (
-        <section key={period.label} className="activity-feed__period" aria-label={period.label}>
-          <h4 className="activity-feed__period-head">{period.label}</h4>
+        <section
+          key={period.label}
+          className="activity-feed__period"
+          aria-label={period.label || undefined}
+        >
+          {period.label ? <h3 className="activity-feed__period-head">{period.label}</h3> : null}
           {period.items.map((entry) => {
             if (entry.kind === 'item') return row(entry.item)
             const expanded = isOpen(entry)
@@ -175,14 +189,14 @@ export function ActivityFeed<T>(props: ActivityFeedProps<T>) {
             const head = entry.items[0]!
             const headStatus = status(head)
             const oldest = entry.items[entry.items.length - 1]!
-            const words = `${wordOf(headStatus)} ${entry.items.length}× since ${sinceWord(moment(oldest), now)}`
+            const words = `${wordOf(headStatus)} ${entry.items.length} times in a row, since ${sinceWord(moment(oldest), now)}`
             const reason = sub?.(head)
             return (
               <div
                 key={entry.id}
                 className="activity-feed__fold"
                 role="group"
-                aria-label={`${words.replace('×', ' times')}${typeof reason === 'string' ? `. ${reason}` : ''}`}
+                aria-label={`${words}${typeof reason === 'string' ? `. ${reason}` : ''}`}
               >
                 <ListRow
                   data-feed-fold=""
@@ -199,6 +213,7 @@ export function ActivityFeed<T>(props: ActivityFeedProps<T>) {
                   }
                   title={words}
                   sub={reason}
+                  clamp={props.clamp}
                   note={tag?.(head)}
                   meta={momentText(moment(head), now)}
                   trailing={<Chevron aria-hidden size={14} />}

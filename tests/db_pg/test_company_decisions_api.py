@@ -27,6 +27,10 @@ def _enable(monkeypatch, enabled: bool = True) -> None:
 
 @pytest.fixture
 def env(monkeypatch, seeded_app_both):
+    return decision_world(monkeypatch, seeded_app_both)
+
+
+def decision_world(monkeypatch, seeded_app_both):
     client, admin_token = seeded_app_both["client"], seeded_app_both["admin_token"]
     _enable(monkeypatch)
     from app.auth.jwt import create_access_token

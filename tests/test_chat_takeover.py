@@ -129,6 +129,7 @@ def _make_manager(tmp_path: Path, repo: ChatRepository, provider: FakeProvider) 
         repo=repo,
         config=ChatConfig(
             enabled=True,
+            provider="docker",
             concurrency_per_user=5,
             on_detach="pause",
             detach_linger_seconds=0,

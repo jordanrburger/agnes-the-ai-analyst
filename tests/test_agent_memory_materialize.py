@@ -55,14 +55,14 @@ class _FakeMemoriesRepo:
         self._memories = memories or []
         self._raise = raise_on_list
 
-    def list_active(self, agent_id):
+    def list_active(self, *, reader):
         if self._raise:
             raise RuntimeError("db exploded")
         return self._memories
 
 
 def _patch_repo(monkeypatch, repo):
-    monkeypatch.setattr("src.repositories.agent_memories_repo", lambda: repo)
+    monkeypatch.setattr("src.repositories.memory_notes_repo", lambda: repo)
 
 
 def test_materialize_memories_writes_two_active_memories(tmp_path, monkeypatch):
@@ -233,7 +233,7 @@ def spawn_env(tmp_path, monkeypatch):
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     return mgr, repo
 
@@ -256,7 +256,7 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
     materialization happened at the pre-spawn seam, not after."""
     import asyncio
 
-    from src.repositories import agent_memories_repo, agents_repo, users_repo
+    from src.repositories import agents_repo, users_repo
 
     mgr, repo = spawn_env
     users_repo().create(id="u1", email="u1@x.com", name="Owner")
@@ -268,14 +268,7 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
         slug="memory-agent",
         system_prompt="You have memories.",
     )
-    agent_memories_repo().create(
-        id=str(uuid.uuid4()),
-        agent_id=agent_id,
-        owner_user_id="u1",
-        content="Analyst prefers charts over tables.",
-        source_session_id=None,
-        status="active",
-    )
+    _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("Analyst prefers charts over tables.")]))
 
     seen_at_spawn_runner = {}
     real_spawn_runner = mgr._spawn_runner

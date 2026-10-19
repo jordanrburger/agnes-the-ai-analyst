@@ -111,6 +111,7 @@ from app.chat.manager import (
     ConcurrencyCapHit,
     Delivery,
     SessionNotFound,
+    SessionRuntimeUnavailable,
     get_current_chat_manager,
 )
 from app.chat.streaming_sink import StreamingSink
@@ -139,6 +140,8 @@ router = APIRouter(
     tags=["agent-sessions"],
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
+
+HISTORY_ROW_LIMIT = 500
 
 #: Per-session in-flight-turn lease. TTL is a ceiling only — the lease is
 #: released explicitly in the streaming generator's `finally` on every exit
@@ -933,6 +936,9 @@ async def post_session_message(
         if is_agent_thread(principal.session):
             await manager.renew_conversation_segment(session_id)
         await manager.attach(session_id, sink)
+    except SessionRuntimeUnavailable as exc:
+        await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except SessionNotFound:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
@@ -943,11 +949,6 @@ async def post_session_message(
         await _release_lease()
         raise
 
-    # Prompt-steering only (see `SendSessionMessageBody.response_format`'s
-    # docstring for the scope decision): append the schema directive to the
-    # TEXT sent to the model — there is no `send_user_message(response_format
-    # =...)` param, and post-hoc validation of the streamed answer is
-    # deferred.
     effective_input = body.input
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
@@ -963,7 +964,10 @@ async def post_session_message(
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
     try:
-        await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
+        output_kwargs = {"response_format": body.response_format} if body.response_format is not None else {}
+        await manager.send_user_message(
+            session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
+        )
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -988,6 +992,8 @@ async def post_session_message(
         if reason in SENDER_LIMIT_REASONS:
             status = 422 if reason == "message_too_long" else 429
             raise HTTPException(status_code=status, detail={"code": reason}) from exc
+        if isinstance(exc, SessionRuntimeUnavailable):
+            raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
         raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
@@ -1174,6 +1180,7 @@ async def get_session(
     the page just older and is null at the start of the conversation; pass it
     back as ``cursor``. Backward paging needs a Postgres app-state backend."""
     session = principal.session
+    agent_post_seq = int(getattr(session, "thread_agent_post_seq", 0) or 0)
     body: dict[str, Any] = {
         "session_id": session.id,
         "agent_id": session.agent_id,
@@ -1194,8 +1201,13 @@ async def get_session(
         except (ValueError, LookupError):
             raise_invalid_cursor()
         body["next_cursor"] = encode_id_cursor(msgs[0].id, scope=session.id) if more and msgs else None
+        reaches_newest = before_id is None
     else:
-        msgs = chat_message_repo().list_messages(session.id)
+        rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
+        reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
+        msgs = rows[:HISTORY_ROW_LIMIT]
+    if reaches_newest:
+        body["agent_post_seq"] = agent_post_seq
     body["messages"] = [
         {
             "id": m.id,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.audit_helpers import log_safe
@@ -119,8 +120,43 @@ def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_use
     )
 
 
+_STORED_MODE = {"propose": "ask", "auto": "auto", "off": "off"}
+_WRITE_MODE = {stored: shown for shown, stored in _STORED_MODE.items()}
+
+
+def personal_mode(user_id: str) -> str:
+    from src.repositories import use_pg, user_memory_settings_repo
+
+    if not use_pg():
+        return "off"
+    return _WRITE_MODE[user_memory_settings_repo().get_mode(str(user_id))]
+
+
+def personal_modes(user_ids: list[str]) -> dict[str, str]:
+    from src.repositories import use_pg, user_memory_settings_repo
+
+    if not use_pg():
+        return dict.fromkeys(map(str, user_ids), "off")
+    return {
+        user_id: _WRITE_MODE[mode]
+        for user_id, mode in user_memory_settings_repo().modes_for([str(u) for u in user_ids]).items()
+    }
+
+
+def set_personal_mode(user_id: str, write_mode: str) -> None:
+    from src.repositories import user_memory_settings_repo
+
+    user_memory_settings_repo().set_mode(str(user_id), _STORED_MODE[write_mode])
+
+
+def write_mode_of(agent: dict[str, Any]) -> str:
+    if agent.get("is_default"):
+        return personal_mode(str(agent["owner_user_id"]))
+    return agent.get("memory_write_mode") or "propose"
+
+
 def memory_on_for(session: Any, agent: dict[str, Any]) -> bool:
-    return not getattr(session, "memory_off", False) and (agent.get("memory_write_mode") or "propose") != "off"
+    return not getattr(session, "memory_off", False) and write_mode_of(agent) != "off"
 
 
 def _audit_refusal(code: str, claims: dict[str, Any]) -> None:
@@ -245,7 +281,9 @@ def caller_may_remember(authorization: str) -> bool:
         caller, _code, _claims = _resolve_caller(authorization)
         if caller is None:
             return False
-        return caller["agent"] is None or memory_on_for(caller["session"], caller["agent"])
+        if caller["agent"] is None or organization_capture_available():
+            return True
+        return memory_on_for(caller["session"], caller["agent"])
     except Exception:
         logger.exception("chat user memory: could not decide whether to list the tool; hiding it")
         return False
@@ -315,27 +353,61 @@ def default_agent_of(user_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _notes_a_new_conversation_would_load(agent_id: str, user_id: str) -> int:
+def _notes_a_new_conversation_would_load(user_id: str) -> list[dict[str, Any]]:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
-    from src.repositories import agent_memories_repo
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-    notes = readable_agent_memories(reader_scopes([user_id]), agent_memories_repo().list_active(agent_id))
+    notes = readable_agent_memories(
+        reader_scopes([user_id]), memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(user_id))
+    )
     in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return len(in_budget)
+    return list(in_budget)
 
 
-def composer_state(user_id: str) -> dict[str, Any]:
-    off = {"on": False, "notes": 0}
+AUTO_NOTED_LIMIT = 10
+
+
+def _chatted_since(user_email: str, since: datetime) -> list[datetime]:
+    from src.repositories import chat_session_repo
+
+    repo = chat_session_repo()
+    active = repo.recently_active_session_ids(user_email, since)
+    sessions = [session_id for session_id, _agent, co_session in active if not co_session]
+    return list(repo.last_message_at_for(sessions).values())
+
+
+def _auto_noted(loaded: list[dict[str, Any]], user_email: str | None) -> list[dict[str, Any]]:
+    from app.services.memory_capture_notify import REMEMBERED_WINDOW_DAYS, recently_applied
+
+    since = datetime.now(UTC) - timedelta(days=REMEMBERED_WINDOW_DAYS)
+    notes = [note for note in loaded if recently_applied(note, since)]
+    if not notes:
+        return []
+    chats = _chatted_since(user_email, min(note["auto_applied_at"] for note in notes)) if user_email else []
+    unseen = [note for note in notes if not any(moment > note["auto_applied_at"] for moment in chats)]
+    unseen.sort(key=lambda note: note["auto_applied_at"], reverse=True)
+    return [{"id": note["id"], "content": note["content"]} for note in unseen[:AUTO_NOTED_LIMIT]]
+
+
+def composer_state(user_id: str, user_email: str | None = None) -> dict[str, Any]:
+    off: dict[str, Any] = {"on": False, "notes": 0, "agent_id": None, "auto_noted": []}
     if not chat_user_memory_available():
         return off
     try:
         agent = default_agent_of(user_id)
         if agent is None:
-            return {"on": True, "notes": 0}
-        if (agent.get("memory_write_mode") or "propose") == "off":
+            return {**off, "on": True}
+        if personal_mode(user_id) == "off":
             return off
-        return {"on": True, "notes": _notes_a_new_conversation_would_load(agent["id"], user_id)}
+        loaded = _notes_a_new_conversation_would_load(user_id)
+        return {
+            "on": True,
+            "notes": len(loaded),
+            "agent_id": agent["id"],
+            "auto_noted": _auto_noted(loaded, user_email),
+        }
     except Exception:
         logger.exception("chat user memory: composer state could not be resolved")
         return off

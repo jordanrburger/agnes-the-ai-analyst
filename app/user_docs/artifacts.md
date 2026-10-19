@@ -141,7 +141,9 @@ Then choose **who can open the link**:
 - **Everyone signed in** to {{ brand }}
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
-  **password**. Your admins may have turned public links off for the whole
+  **password**: tick **Require a password to open the link** under this
+  choice, type the password and save. Untick it to remove the password.
+  Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
   with until public links are turned back on. Pick another option to change
@@ -779,6 +781,31 @@ back, and Escape closes the menu. Pointing at a filter with the mouse opens it
 too. Tab moves through the rows, and Enter opens the artifact of the row you are
 on.
 
+### In the macOS app
+
+The Agnes app for macOS has its own Artifacts page with the same four views —
+**All I can see**, **My work**, **Sent to me** and **Watching** — a search, a
+Draft/Final filter and a sort by last update, creation or title. Each artifact
+is a card with its title, summary, owner, who can open it, status, last update,
+open comments and tags; **Load more** brings the next cards.
+
+Click a card to see the artifact's details:
+
+- its versions, with the current one marked;
+- its comments and their replies, where you can add a comment or reply when
+  you are allowed to comment;
+- **Watch**, which sends you its new versions and comments the same way a
+  watch from the web list does. If you have not chosen where watched changes
+  go yet, the app sends you to [My watches](/me/artifact-watches) to set it up
+  once;
+- **Read as text**, a plain-text view of the document for a quick read. Charts,
+  layout and live data appear only in the real document;
+- **Open**, which opens the artifact in your browser at its usual link.
+
+Creating, editing, sharing and settings stay on the web: **New artifact** in
+the app opens [Artifacts](/artifacts) in your browser. The app needs a current
+Agnes CLI; with an older one, its Artifacts entry opens the web page instead.
+
 ## Finding artifacts and linking them
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
@@ -1019,6 +1046,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
 agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader

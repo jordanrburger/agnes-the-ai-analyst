@@ -201,6 +201,11 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def list_runtime_migration_sessions(self) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT * FROM chat_sessions ORDER BY id")).mappings().all()
+        return [_row_to_session(row) for row in rows]
+
     def list_sessions(
         self,
         user_email: str,
@@ -267,6 +272,21 @@ class ChatSessionPgRepository:
                 {"user_email": user_email, "since": since},
             ).all()
         return [(r[0], r[1], bool(r[2])) for r in rows]
+
+    def list_agent_sessions(self, user_email: str, agent_id: str) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND agent_id = :agent_id "
+                        "ORDER BY started_at DESC, id DESC"
+                    ),
+                    {"user_email": user_email, "agent_id": agent_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(r) for r in rows]
 
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         with self._engine.connect() as conn:
@@ -438,8 +458,7 @@ class ChatSessionPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL "
-                    "WHERE id = :id AND agent_thread IS NULL"
+                    "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = :id AND agent_thread IS NULL"
                 ),
                 {"id": chat_id},
             )

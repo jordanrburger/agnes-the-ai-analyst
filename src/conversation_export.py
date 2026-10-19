@@ -6,7 +6,7 @@ capped, aimed at "what did this cost and where does it burn". This export
 is the opposite shape: one COMPLETE record per conversation, assembled
 on-instance from what the instance already keeps (``chat_sessions``,
 ``chat_messages``, ``llm_calls``, ``chat_message_feedback``,
-``agent_memories``), for "why are the answers bad, at scale".
+``memory_items``), for "why are the answers bad, at scale".
 
 Four functions, kept pure of any repository/HTTP concern so they are
 testable without a database:
@@ -64,6 +64,7 @@ from dataclasses import dataclass, field, is_dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.corporate_memory.scope import MemoryReader
 from src.llm_pricing import cost_usd
 
 #: What ``content_mode`` may be on a built record — "off" never reaches this
@@ -108,7 +109,7 @@ class ConversationExportRepoBundle:
     ``sessions``/``messages``/``calls``/``feedback``/``memories`` are the
     PG repositories this feature reads (``chat_session_repo()``,
     ``chat_message_repo()``, ``llm_calls_repo()``,
-    ``chat_message_feedback_repo()``, ``agent_memories_repo()``); ``users``
+    ``chat_message_feedback_repo()``, ``memory_notes_repo()``); ``users``
     resolves an owner's ``user_id`` from their ``user_email`` (only
     ``get_by_email`` is called). Kept as a plain bundle rather than five
     separate keyword arguments so a test can hand in five small fakes and
@@ -501,14 +502,11 @@ def _feedback_entry(row: Mapping[str, Any], scrub: Callable[[Any], Any]) -> dict
 
 
 def _memory_entry(row: Mapping[str, Any]) -> dict[str, Any]:
-    # No scrub needed: only `content_length` (an int) leaves here, never the
-    # memory's own text.
-    content = row.get("content") or ""
     return {
         "memory_id": row.get("id"),
         "turn_id": row.get("source_turn_id"),
         "status": row.get("status"),
-        "content_length": len(content),
+        "content_length": int(row.get("content_length") or 0),
     }
 
 
@@ -548,7 +546,7 @@ def build_conversation_record(
     for the ``cost_status='transcript'`` fallback). ``calls`` is the
     session's merged ``llm_calls`` totals+statuses, or ``None`` when no
     ledger row exists for it. ``feedback``/``memories`` are the raw
-    ``chat_message_feedback``/``agent_memories`` rows for this session.
+    ``chat_message_feedback``/``memory_items`` rows for this session.
     """
     if content_mode not in CONTENT_MODES:
         raise ValueError(f"content_mode must be one of {CONTENT_MODES}, got {content_mode!r}")
@@ -739,7 +737,9 @@ def iter_conversations(
     totals_by_session = repo_bundle.calls.totals_for_sessions(session_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(session_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(session_ids)
-    memories_by_session = repo_bundle.memories.list_for_sessions(session_ids)
+    memories_by_session = repo_bundle.memories.list_for_sessions(
+        session_ids, reader=MemoryReader.export_metadata(session_ids)
+    )
 
     records: list[dict[str, Any]] = []
     authors = functools.partial(_resolve_user_id, repo_bundle)
@@ -816,7 +816,9 @@ def records_for_session_ids(
     totals_by_session = repo_bundle.calls.totals_for_sessions(resolved_ids)
     statuses_by_session = repo_bundle.calls.statuses_for_sessions(resolved_ids)
     feedback_by_session = repo_bundle.feedback.list_for_sessions(resolved_ids)
-    memories_by_session = repo_bundle.memories.list_for_sessions(resolved_ids)
+    memories_by_session = repo_bundle.memories.list_for_sessions(
+        resolved_ids, reader=MemoryReader.export_metadata(resolved_ids)
+    )
 
     records: list[dict[str, Any]] = []
     authors = functools.partial(_resolve_user_id, repo_bundle)

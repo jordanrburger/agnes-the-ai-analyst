@@ -14,7 +14,7 @@ from scripts.bench_extraction.ontology import load_model, render_for_gliner
 from scripts.bench_extraction.score import slug
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 
 
 def test_expand_to_sentence_returns_the_enclosing_sentence():

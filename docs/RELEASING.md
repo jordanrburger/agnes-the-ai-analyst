@@ -765,20 +765,22 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
-- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only, built from the commit the tag
-  names. `tag-release.yml` dispatches it when it creates or publishes the tag,
+- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only (in GHCR and, when it is
+  configured, in the Artifact Registry mirror, one push so both carry the same
+  digest), built from the commit the tag names. `tag-release.yml` dispatches it when it creates or publishes the tag,
   never for a release that was already published, and only when the tag's own
   `release.yml` has this path (an older tag would run its old workflow and
   publish a dev image, so it gets a warning and no build). The run refuses a
-  tag whose `:vX.Y.Z` already exists, so the image is never replaced;
+  tag whose `:vX.Y.Z` already exists in either registry, so the image is
+  never replaced (a run that landed the GHCR tag but not the mirror's is
+  therefore not re-runnable: cut the next version);
   `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
   only for a tag whose own `release.yml` has this path. Runs
   on a version tag queue instead of cancelling each other. The image carries
   `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
   `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
   whose `pyproject.toml` version differs. It claims no CalVer tag, moves no
-  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, skips the Artifact Registry
-  mirror, and runs `smoke-test` but never `rollback-on-smoke-fail` or
+  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, and runs `smoke-test` but never `rollback-on-smoke-fail` or
   `e2e-bind-mount`. This is the image the fleet cuts a release from: it reads
   those three values and requires the run's own `smoke-test` job to have
   passed.
@@ -853,14 +855,21 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
-  (never `:daily`, and never the Artifact Registry mirror) and the failed
-  image gains a `:deprecated-*` audit alias.
+  preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
+  GHCR, and in the Artifact Registry mirror when it is configured; never
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
   cancellation policy) so a rollback is never killed mid-flight.
+- To keep a build out of every fleet cut without rolling anything back, mark
+  it by hand: `gh workflow run rollback.yml -f failed_image_tag=vX.Y.Z -f
+  mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
+  `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
+  the mirror, re-points nothing and opens no issue. Use the workflow rather
+  than a local `docker` push: only these workflows can write to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -886,9 +895,23 @@ them carry the build's own digest, and the workflow verifies every one before
 reporting success. Keep it for instances already pinned to it; pin `daily` for
 anything new.
 
-`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
-Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
-older name `standard`) or a CalVer tag, never `rapid`.
+### Artifact Registry mirror
+
+`release.yml`, `promote-daily.yml` and `rollback.yml` also
+publish to a private Artifact Registry repository when all five repository
+variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
+(the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
+service account holding `roles/artifactregistry.writer` on that repository).
+With any of them unset, every workflow skips the mirror. The workflows
+authenticate through GitHub OIDC and Workload Identity Federation
+(`id-token: write`); no service-account key is stored in GitHub. The mirror
+carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
+`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`vX.Y.Z` version-tag images built while it was enabled, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>` and `dev-<prefix>-latest`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -997,6 +1020,48 @@ protection rule, missing scope) or a GHCR API error turns the cron run
 red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
+
+### `ci-cost-report.yml` — weekly Actions cost and quality report
+
+Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
+`/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
+(skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
+$0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
+reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+the split by workflow, event and job (matrix legs grouped), runs per merged PR
+and the change against the previous window. Quality comes from the same API
+data: merge-queue pass rate, median and p90 queue wall time, nightly green
+nights and runs that needed a rerun. Test-level numbers from the Keboola
+test-results tables are skipped with a notice while those tables are not
+configured.
+
+The estimate is the default figure. If the token can read the billing usage API
+(`/organizations/<org>/settings/billing/usage`, which `GITHUB_TOKEN` usually
+cannot) that figure is shown as the source of truth beside it. `GITHUB_TOKEN`
+is limited to about 1,000 API requests an hour, and the repository runs
+thousands of workflow runs a week, so the script spends a request budget
+(`--max-requests`): when fetching every run would exceed it, runs are sampled
+per (workflow, event, conclusion), extrapolated by stratum, and the report says
+so. Job results are cached per run id (`actions/cache`), so the previous
+window is free after the first week.
+
+The `report` job (`actions: read`) writes the step summary and uploads the
+report; the `publish` job (`issues: write` only) comments it on the issue
+`[ci] weekly cost and quality` (created if missing, assigned to the owner) and
+keeps the alarm issue `[ci] Actions spend above budget`: opened or updated with
+the top cost drivers while the run-rate exceeds the budget, closed by the first
+later week under it.
+
+Settings are repository variables, not `instance.yaml` keys, because they
+configure a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000) and
+`CI_OWNER` (default `jhvlk-keb`). Change them under Settings, Secrets and
+variables, Actions, Variables; the next run reads them. Run it now with
+`gh workflow run ci-cost-report.yml`; run the script locally with
+`python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning
 

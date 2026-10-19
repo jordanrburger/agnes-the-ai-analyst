@@ -99,6 +99,8 @@ def test_history_pages_back_to_the_oldest_message(world):
     assert [m["content"] for m in second["messages"]] == ["m1", "m2"]
     assert [m["content"] for m in last["messages"]] == ["m0"] and last["next_cursor"] is None
     assert [m["content"] for m in everything["messages"]] == ["m0", "m1", "m2", "m3", "m4"]
+    assert first["agent_post_seq"] == 0 and everything["agent_post_seq"] == 0
+    assert "agent_post_seq" not in second and "agent_post_seq" not in last
 
 
 def test_agent_post_with_the_same_key_is_stored_once(world):
@@ -119,6 +121,8 @@ def test_agent_post_with_the_same_key_is_stored_once(world):
     assert again.message.id == first.message.id
     refreshed = repo.get_main(GRANTEE, world.agent_id)
     assert refreshed.thread_agent_post_seq == 1 and refreshed.message_count == 1
+    history = world.client.get(f"/api/v1/sessions/{session.id}", headers=_auth(world.grantee_token)).json()
+    assert history["agent_post_seq"] == 1
     assert repo.mark_read(session.id, 5) == 1
 
 
@@ -430,6 +434,29 @@ def test_topic_routes_refuse_while_the_switch_is_off(world, monkeypatch):
     assert response.status_code == 409 and response.json()["detail"]["code"] == "agent_topics_disabled"
 
 
+def test_me_reports_agent_destinations_through_their_dependency_chain(world, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    flags = {"agent_conversations": True, "agent_topics": True, "chat_channels": True}
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
+
+    def destinations() -> tuple[bool, bool, bool, bool]:
+        features = world.client.get("/api/me", headers=_auth(world.grantee_token)).json()["features"]
+        return (
+            features["can_agent_conversations"],
+            features["can_agent_topics"],
+            features["can_chat_channels"],
+            features["can_notifications"],
+        )
+
+    assert destinations() == (True, True, True, True)
+    flags["agent_topics"] = False
+    assert destinations() == (True, False, True, True)
+    flags["agent_conversations"] = False
+    assert destinations() == (False, False, False, True)
+
+
 def test_delegated_child_posts_into_the_callers_conversation_with_the_delegate(world, topics_on):
     from app.chat.agent_posting import PostTarget, post_to_agent_thread
     from src.repositories import agent_conversation_repo, agents_repo
@@ -622,3 +649,300 @@ def test_generic_listing_never_returns_topics(world, topics_on):
 
     assert topic.id not in {s.id for s in listed} and closed.id not in {s.id for s in listed}
     assert {topic.id, closed.id} <= {s.id for s in everything}
+
+
+@pytest.fixture
+def autonomous_on(monkeypatch, topics_on):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in ("agent_conversations", "agent_topics", "autonomous_agent") else real(name),
+    )
+
+
+@pytest.fixture
+def slack_sends(monkeypatch):
+    from services.slack_bot import sender
+    from src.artifacts import watches
+
+    monkeypatch.setattr(watches, "slack_token", lambda: "configured")
+    monkeypatch.setattr(watches, "slack_user_id", lambda user_id: "U123")
+    script: list = []
+    calls: list = []
+
+    async def fake_send(slack_user_id, text):
+        calls.append((slack_user_id, text))
+        return script.pop(0) if script else sender.SlackSendResult(sender.SENT, ref="D1:1.1")
+
+    monkeypatch.setattr(sender, "send_dm_checked", fake_send)
+    return SimpleNamespace(script=script, calls=calls)
+
+
+def _unattended_post(session, text="the customer renewed", key=None, sources=None):
+    from app.chat.agent_posting import PostTarget, post_to_agent_thread
+
+    return post_to_agent_thread(
+        session_id=session.id,
+        caller_email=GRANTEE,
+        caller_user_id="grantee1",
+        target=PostTarget(),
+        text=text,
+        key=key,
+        conn=None,
+        sources=sources,
+    )
+
+
+def _outbox_rows():
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return [dict(r) for r in conn.execute(sa.text("SELECT * FROM agent_notify_outbox ORDER BY key")).mappings()]
+
+
+def _thread_texts(session_id):
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return [
+            r[0]
+            for r in conn.execute(
+                sa.text("SELECT content FROM chat_messages WHERE session_id = :s ORDER BY created_at, id"),
+                {"s": session_id},
+            )
+        ]
+
+
+def test_unattended_post_shows_sources_and_queues_one_slack_link_per_run_and_thread(world, autonomous_on):
+    from src.repositories import agent_runs_repo
+
+    session = _producer_session(world.agent_id)
+    run_id = agent_runs_repo().open_run_id_for_session(session.id)
+    sources = ["CRM account 42", "https://example.com/report"]
+
+    first = _unattended_post(session, key="k1", sources=sources)
+    again = _unattended_post(session, key="k1", sources=sources)
+    other = _unattended_post(session, key="k2", text="a second finding")
+
+    assert again.replayed and not first.replayed
+    posted = _thread_texts(first.session_id)[0]
+    assert "CRM account 42" in posted
+    assert "example.com/report" in posted
+    rows = _outbox_rows()
+    assert other.session_id == first.session_id
+    assert [r["key"] for r in rows] == [f"post:{run_id}:{first.session_id}"]
+    assert rows[0]["state"] == "pending" and rows[0]["user_id"] == "grantee1"
+    assert "renewed" not in " ".join(str(v) for v in rows[0].values())
+
+
+def test_too_many_sources_are_refused_even_when_most_are_blank(world, autonomous_on):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as refused:
+        _unattended_post(_producer_session(world.agent_id), sources=["a", *[" "] * 25])
+    assert refused.value.detail["code"] == "post_sources_invalid"
+
+
+def test_a_post_and_its_slack_notification_commit_or_fail_together(world, autonomous_on):
+    from src.db_pg import get_engine
+    from src.repositories import agent_conversation_repo
+
+    session = _producer_session(world.agent_id)
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION agent_notify_outbox_refuse() RETURNS trigger AS "
+                "$$ BEGIN RAISE EXCEPTION 'outbox refused'; END $$ LANGUAGE plpgsql"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER agent_notify_outbox_refuse BEFORE INSERT ON agent_notify_outbox "
+                "FOR EACH ROW EXECUTE FUNCTION agent_notify_outbox_refuse()"
+            )
+        )
+    try:
+        with pytest.raises(sa.exc.DBAPIError):
+            _unattended_post(session, key="k1")
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text("DROP TRIGGER agent_notify_outbox_refuse ON agent_notify_outbox"))
+            conn.execute(sa.text("DROP FUNCTION agent_notify_outbox_refuse()"))
+
+    main = agent_conversation_repo().get_main(GRANTEE, world.agent_id)
+    assert main is None or _thread_texts(main.id) == []
+    assert _outbox_rows() == []
+
+
+def test_a_source_cannot_turn_into_a_link_or_markup(world, autonomous_on):
+    from markdown_it import MarkdownIt
+
+    hostile = [
+        "[click](https://evil.example/x) <b>hi</b>",
+        "- **injected** `code`",
+        "https://evil.example/bare",
+        "www.evil.example/bare",
+        "someone@evil.example",
+    ]
+    posted = _unattended_post(_producer_session(world.agent_id), sources=hostile)
+
+    body = _thread_texts(posted.session_id)[0]
+    listing = body.split("**Sources**\n", 1)[1]
+    rendered = MarkdownIt("commonmark", {"html": True, "linkify": True}).enable("linkify").render(listing)
+    assert "<a " not in rendered and "<b>" not in rendered and "<strong>" not in rendered and "<code>" not in rendered
+    assert rendered.count("<li>") == len(hostile)
+    for needle in ("click", "evil.example/bare", "injected", "someone@evil.example"):
+        assert needle in rendered
+
+
+def test_no_slack_notification_while_the_switch_is_off(world, topics_on):
+    _unattended_post(_producer_session(world.agent_id), key="off")
+    assert _outbox_rows() == []
+
+
+def test_an_interactive_turn_does_not_queue_a_slack_notification(world, autonomous_on):
+    from app.chat.session_status import publish_executing_turn
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    interactive = chat_session_repo().create_session(user_email=GRANTEE, surface=Surface.API, agent_id=world.agent_id)
+    publish_executing_turn(interactive.id, "turn-live")
+    _unattended_post(interactive, key="typing")
+    assert _outbox_rows() == []
+
+
+def test_a_rejected_slack_send_is_retried_once_then_sent(world, autonomous_on, slack_sends):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.agent_notify import sweep
+    from services.slack_bot import sender
+
+    posted = _unattended_post(_producer_session(world.agent_id), key="k", text="private body text")
+    assert _outbox_rows()[0]["state"] == "pending"
+    slack_sends.script.append(sender.SlackSendResult(sender.REJECTED, error="ratelimited"))
+    now = datetime.now(UTC)
+
+    assert sweep(now) == {"retry": 1}
+    assert sweep(now) == {}
+    assert sweep(now + timedelta(minutes=3)) == {"sent": 1}
+
+    row = _outbox_rows()[0]
+    assert row["state"] == "sent" and row["attempts"] == 2 and row["remote_ref"] == "D1:1.1"
+    assert len(slack_sends.calls) == 2
+    assert all("private body text" not in text for _, text in slack_sends.calls)
+    assert len(_thread_texts(posted.session_id)) == 1
+
+
+def test_two_rejections_leave_one_note_in_the_conversation_and_keep_the_message(world, autonomous_on, slack_sends):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.agent_notify import sweep
+    from services.slack_bot import sender
+
+    posted = _unattended_post(_producer_session(world.agent_id), key="k")
+    slack_sends.script.extend(sender.SlackSendResult(sender.REJECTED, error="channel_not_found") for _ in range(2))
+    now = datetime.now(UTC)
+
+    sweep(now)
+    assert sweep(now + timedelta(minutes=3)) == {"failed": 1}
+    assert sweep(now + timedelta(hours=1)) == {}
+
+    texts = _thread_texts(posted.session_id)
+    assert len(texts) == 2 and "could not be delivered" in texts[1]
+    assert _outbox_rows()[0]["state"] == "failed" and len(slack_sends.calls) == 2
+
+
+def test_an_ambiguous_slack_answer_is_never_retried(world, autonomous_on, slack_sends):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.agent_notify import sweep
+    from services.slack_bot import sender
+
+    posted = _unattended_post(_producer_session(world.agent_id), key="k")
+    slack_sends.script.append(sender.SlackSendResult(sender.AMBIGUOUS, error="readtimeout"))
+    now = datetime.now(UTC)
+
+    assert sweep(now) == {"unknown": 1}
+    assert sweep(now + timedelta(hours=1)) == {}
+
+    assert len(slack_sends.calls) == 1
+    assert "may not have been delivered" in _thread_texts(posted.session_id)[1]
+
+
+def test_without_slack_the_person_is_told_once_per_conversation(world, autonomous_on, slack_sends, monkeypatch):
+    from app.chat.agent_notify import sweep
+    from src.artifacts import watches
+
+    monkeypatch.setattr(watches, "slack_user_id", lambda user_id: None)
+    first = _unattended_post(_producer_session(world.agent_id), key="a")
+    _unattended_post(_producer_session(world.agent_id), key="b", text="the next day")
+
+    assert sweep() == {"skipped": 2}
+
+    assert {r["state"] for r in _outbox_rows()} == {"skipped"}
+    notes = [t for t in _thread_texts(first.session_id) if t.startswith("Notice from Agnes")]
+    assert len(notes) == 1 and "not linked" in notes[0]
+    assert slack_sends.calls == []
+
+    monkeypatch.setattr(watches, "slack_token", lambda: "")
+    third = _unattended_post(_producer_session(world.agent_id), key="c", text="and again")
+    assert sweep() == {"skipped": 1}
+    assert len([t for t in _thread_texts(third.session_id) if "not set up" in t]) == 1
+
+
+def test_a_crashed_sender_is_never_resent_and_a_stale_claim_cannot_overwrite(world, autonomous_on, slack_sends):
+    from datetime import UTC, datetime, timedelta
+
+    from app.chat.agent_notify import LEASE, sweep
+    from src.db_pg import get_engine
+    from src.repositories import agent_notify_outbox_repo
+
+    posted = _unattended_post(_producer_session(world.agent_id), key="k")
+    repo = agent_notify_outbox_repo()
+    now = datetime.now(UTC)
+    claimed = [repo.claim_next(lease=LEASE, now=now)]
+    assert claimed[0] is not None and repo.claim_next(lease=LEASE, now=now) is None
+
+    assert sweep(now + timedelta(minutes=10)) == {"unknown": 1}
+    with get_engine().begin() as conn:
+        late = repo.settle_on(conn, claimed[0]["key"], claimed[0]["claim_token"], state="sent", remote_ref="D9:9")
+
+    assert late is False
+    row = _outbox_rows()[0]
+    assert row["state"] == "unknown" and row["remote_ref"] is None
+    assert slack_sends.calls == []
+    assert len(_thread_texts(posted.session_id)) == 2
+
+
+def test_concurrent_claims_never_hand_one_notification_to_two_senders(world, autonomous_on):
+    from datetime import UTC, datetime
+
+    from app.chat.agent_notify import LEASE
+    from src.db_pg import get_engine
+    from src.repositories import agent_notify_outbox_repo
+
+    repo = agent_notify_outbox_repo()
+    with get_engine().begin() as conn:
+        for index in range(12):
+            repo.enqueue_on(
+                conn, key=f"post:r{index}:s", user_id="grantee1", title="t", url=None, thread_session_id="s"
+            )
+    now = datetime.now(UTC)
+
+    def drain(_):
+        rows = []
+        while (row := repo.claim_next(lease=LEASE, now=now)) is not None:
+            rows.append(row)
+        return rows
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        batches = list(pool.map(drain, range(6)))
+    batches.append(drain(0))
+
+    keys = [row["key"] for batch in batches for row in batch]
+    assert len(keys) == 12 and len(set(keys)) == 12
+    assert len({row["claim_token"] for batch in batches for row in batch}) == 12

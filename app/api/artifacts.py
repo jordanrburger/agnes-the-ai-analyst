@@ -377,6 +377,10 @@ class WebhookCreate(BaseModel):
 
 class VisibilityUpdate(BaseModel):
     visibility: Literal["instance", "public"]
+    password: str | None = Field(
+        default=None,
+        description="Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+    )
 
 
 class PasswordUpdate(BaseModel):
@@ -878,14 +882,16 @@ def update_artifact_settings(
 def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.set_visibility(actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility)
+        updated = svc.set_visibility(
+            actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
         action="artifact.visibility.update",
         resource=pub["id"],
-        params={"visibility": body.visibility},
+        params={"visibility": body.visibility, "password_set": body.password is not None},
     )
     return updated
 

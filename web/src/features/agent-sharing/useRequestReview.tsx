@@ -83,6 +83,7 @@ export function useRequestReview({
 
   const panel = (
     <RequestReview
+      client={client}
       item={open}
       others={others}
       preview={preview}

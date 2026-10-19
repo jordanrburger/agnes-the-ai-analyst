@@ -10,6 +10,9 @@ const domTestsInTs = [
   'src/artifact-review-helper.test.ts',
   'src/features/notifications/railBadges.test.ts',
   'src/features/wallet/overview/spend.test.ts',
+  'src/islands/agent-avatar/main.test.ts',
+  'src/features/library/library.test.ts',
+  'src/patterns/savedViews.test.ts',
 ]
 
 export default defineConfig({
@@ -32,10 +35,14 @@ export default defineConfig({
         main: 'src/main.tsx',
         // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
         'deck-preview': 'src/islands/deck-preview/main.tsx',
+        'agent-conversation': 'src/islands/agent-conversation/main.tsx',
         'share-request-review': 'src/islands/share-request-review/main.tsx',
         'share-dialog': 'src/islands/share-dialog/main.tsx',
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
+        'agent-avatar': 'src/islands/agent-avatar/main.ts',
+        'run-cards': 'src/islands/run-cards/main.tsx',
+        'agent-panel': 'src/islands/agent-panel/main.tsx',
       },
     },
   },

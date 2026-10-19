@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 import pydantic_core
@@ -984,6 +984,9 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
     "post_to_conversation": "Report To A Person's Conversation",
+    "task_continue": "Open Or Continue A Task For A Subject",
+    "agent_task_list": "List My Agent's Tasks",
+    "ask_contact": "Ask A Contact A Question About My Task",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
@@ -1025,6 +1028,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
     "data_app_git_credential": "Get Data App Git Credential",
@@ -1159,6 +1163,31 @@ def progressive_tool(
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+def _payload_is_error(payload: Mapping) -> bool:
+    return bool(payload.get("error") or payload.get("is_error") or payload.get("isError"))
+
+
+def tool_result_is_error(result: Any) -> bool:
+    if isinstance(result, Mapping):
+        return _payload_is_error(result)
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
+        return True
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, Mapping):
+        return _payload_is_error(structured)
+    content = getattr(result, "content", None)
+    if not isinstance(content, list) or len(content) != 1:
+        return False
+    text = getattr(content[0], "text", None)
+    if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(payload, Mapping) and _payload_is_error(payload)
 
 
 _EVERYONE_SENTINEL = "everyone"

@@ -5,7 +5,7 @@ import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Group, RegistryTable } from './api'
 import { GroupPicker } from './GroupPicker'
 import { MAX_QUESTIONS, STATUSES, questionList, withName, type PackageDraft } from './draft'
-import { TablePicker, tableMeta } from './TablePicker'
+import { TablePicker, tableLabel, tableMeta } from './TablePicker'
 
 export interface PackageFormProps {
   draft: PackageDraft
@@ -152,13 +152,13 @@ export function PackageForm({
             return (
               <BuilderItem
                 key={id}
-                title={table?.name ?? id}
+                title={table ? tableLabel(table) : id}
                 actions={
                   <Button
                     variant="invisible"
                     size="small"
                     disabled={disabled}
-                    aria-label={`Remove ${table?.name ?? id}`}
+                    aria-label={`Remove ${table ? tableLabel(table) : id}`}
                     onClick={() =>
                       onChange({ ...draft, tables: draft.tables.filter((item) => item !== id) })
                     }

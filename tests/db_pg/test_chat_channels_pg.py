@@ -432,7 +432,7 @@ def test_a_turn_whose_lease_ran_out_is_fenced_and_frees_the_thread(world):
     assert messages[-1]["body"] == "turn_failed:lease_expired"
 
 
-def _running_seat(world, monkeypatch, who: str = "alice"):
+def _running_seat(world, monkeypatch, who: str = "alice", *, session_id: str | None = None):
     from app.auth.access import mint_channel_session_jwt
     from src.repositories import chat_channel_repo
 
@@ -447,7 +447,7 @@ def _running_seat(world, monkeypatch, who: str = "alice"):
         turn_id=turn["id"],
         channel_id=channel["id"],
         agent_id=world.agent_id,
-        new_session_id=f"chat_{uuid.uuid4().hex[:12]}",
+        new_session_id=session_id or f"chat_{uuid.uuid4().hex[:12]}",
         renew=False,
         epoch=repo.get_channel(channel["id"])["context_epoch"],
     )
@@ -842,6 +842,7 @@ def test_a_seat_on_the_real_manager_streams_nothing_to_members_and_runs_as_the_a
     from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
     import sqlalchemy as sa
 
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
     channel = _make_channel(world)
     _add_member(world, channel["id"], "bob")
     thread = _thread(world, channel["id"])
@@ -1038,7 +1039,7 @@ def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkey
 
     monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 40)
     monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
-    seat = _running_seat(world, monkeypatch)
+    seat = _running_seat(world, monkeypatch, session_id=str(uuid.uuid4()))
     mcp_ticket = ticket_repo().mint(seat.seat_id, "kai_mcp")
     credential = ticket_repo().mint(seat.seat_id, "kai_session", ttl_seconds=3600)
 
@@ -1132,7 +1133,9 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
     assert len(rail["data"]) == 1
     group = rail["data"][0]
     assert group["agent_id"] == world.agent_id and group["agent_name"] == "Analyst"
-    assert group["channels"] == [{"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False}]
+    assert group["channels"] == [
+        {"id": channel_id, "name": "Pricing", "unread": 3, "blocked": False, "sealed": False, "mentioned": False}
+    ]
     assert _rail_channel(world, channel_id, "alice")["unread"] == 0
 
     marked = _read(world, thread["id"], "bob", 2)
@@ -1397,3 +1400,40 @@ def test_a_refused_thread_state_is_not_remembered_once_access_is_back(world):
 
     _grant_scope(world, "bob")
     assert _call(world, "GET", path, "bob").status_code == 200
+
+
+def test_a_person_mention_notifies_a_current_member_once_and_marks_the_rail_until_read(world):
+    from src.repositories import notifications_inbox_repo
+
+    channel = _make_channel(world)
+    channel_id = channel["id"]
+    _add_member(world, channel_id, "bob")
+    thread = _thread(world, channel_id)
+
+    posted = _call(
+        world,
+        "POST",
+        f"/api/v1/chat-channel-threads/{thread['id']}/messages",
+        "alice",
+        json={"text": "@bob please look, @bob again. @carol and @alice too"},
+    )
+    assert posted.status_code == 201, posted.text
+    assert posted.json()["turn"] is None
+
+    def mentions(user_id: str) -> list[dict]:
+        rows = notifications_inbox_repo().list_for_user(user_id, limit=50)
+        return [r for r in rows if r["kind"] == "channel_mention"]
+
+    bob_rows = mentions(world.people["bob"].id)
+    assert len(bob_rows) == 1
+    assert thread["id"] in bob_rows[0]["url"]
+    notice = json.dumps({k: bob_rows[0].get(k) for k in ("title", "body")})
+    assert "please look" not in notice and channel["name"] not in notice and thread["title"] not in notice
+    assert mentions(world.people["carol"].id) == []
+    assert mentions(world.people["alice"].id) == []
+
+    assert _rail_channel(world, channel_id, "bob")["mentioned"] is True
+    assert _rail_channel(world, channel_id, "alice")["mentioned"] is False
+
+    _read(world, thread["id"], "bob", posted.json()["message"]["seq"])
+    assert _rail_channel(world, channel_id, "bob")["mentioned"] is False

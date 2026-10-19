@@ -197,7 +197,6 @@ __all__ = [
     "agent_webhooks_repo",
     "agent_artifacts_repo",
     # Agent memories (v102, agent-api V1c)
-    "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -226,11 +225,15 @@ __all__ = [
     "memory_signals_repo",
     "semantic_annotations_repo",
     "memory_items_repo",
+    "memory_notes_repo",
+    "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
+    "decision_requests_repo",
+    "rolling_notification_counts_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
@@ -276,6 +279,7 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "product_events_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -295,6 +299,7 @@ __all__ = [
     "personal_agent_rules_repo",
     "standing_instructions_repo",
     "personal_agent_digests_repo",
+    "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
@@ -312,6 +317,9 @@ __all__ = [
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
+    "agent_pauses_repo",
+    "agent_questions_repo",
+    "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
@@ -794,10 +802,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.agent_artifacts_pg", "AgentArtifactsPgRepository"),
     },
     # Agent memories (v102, agent-api V1c)
-    "agent_memories": {
-        DUCKDB: ("src.repositories.agent_memories", "AgentMemoriesRepository"),
-        PG: ("src.repositories.agent_memories_pg", "AgentMemoriesPgRepository"),
-    },
     # Agent schedules (v119, agent schedules)
     "agent_schedules": {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
@@ -926,6 +930,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
     },
+    "memory_notes": {
+        PG: ("src.repositories.memory_notes_pg", "MemoryNotesPgRepository"),
+    },
+    "user_memory_settings": {
+        PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
+    },
     "memory_item_usage": {
         PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
     },
@@ -940,6 +950,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "company_decision_usage": {
         PG: ("src.repositories.company_decision_usage_pg", "CompanyDecisionUsagePgRepository"),
+    },
+    "decision_requests": {
+        PG: ("src.repositories.decision_requests_pg", "DecisionRequestsPgRepository"),
+    },
+    "rolling_notification_counts": {
+        PG: ("src.repositories.rolling_notification_counts_pg", "RollingNotificationCountsPgRepository"),
     },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
@@ -1065,6 +1081,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
     },
+    "product_events": {
+        PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
+    },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
     },
@@ -1137,6 +1156,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "standing_instructions": {
         PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
+    },
+    "agent_notify_outbox": {
+        PG: ("src.repositories.agent_notify_outbox_pg", "AgentNotifyOutboxPgRepository"),
     },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
@@ -1232,6 +1254,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "agent_pauses": {
+        PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_tasks": {
+        PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
+    },
+    "agent_questions": {
+        PG: ("src.repositories.agent_questions_pg", "AgentQuestionsPgRepository"),
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
@@ -1710,9 +1741,6 @@ def agent_artifacts_repo() -> Any:
 
 
 # Agent memories (v102, agent-api V1c)
-def agent_memories_repo() -> Any:
-    return _build("agent_memories")
-
 
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:
@@ -1791,6 +1819,14 @@ def memory_items_repo() -> Any:
     return _build("memory_items")
 
 
+def memory_notes_repo() -> Any:
+    return _build("memory_notes")
+
+
+def user_memory_settings_repo() -> Any:
+    return _build("user_memory_settings")
+
+
 def memory_item_usage_repo() -> Any:
     return _build("memory_item_usage")
 
@@ -1809,6 +1845,14 @@ def company_decisions_repo() -> Any:
 
 def company_decision_usage_repo() -> Any:
     return _build("company_decision_usage")
+
+
+def decision_requests_repo() -> Any:
+    return _build("decision_requests")
+
+
+def rolling_notification_counts_repo() -> Any:
+    return _build("rolling_notification_counts")
 
 
 def sp_content_dependencies_repo() -> Any:
@@ -1987,6 +2031,10 @@ def artifacts_repo() -> Any:
     return _build("artifacts")
 
 
+def product_events_repo() -> Any:
+    return _build("product_events")
+
+
 def artifact_access_requests_repo() -> Any:
     """Artifact access requests (PG-only)."""
     return _build("artifact_access_requests")
@@ -2083,6 +2131,10 @@ def personal_agent_rules_repo() -> Any:
 
 def standing_instructions_repo() -> Any:
     return _build("standing_instructions")
+
+
+def agent_notify_outbox_repo() -> Any:
+    return _build("agent_notify_outbox")
 
 
 def personal_agent_digests_repo() -> Any:
@@ -2211,6 +2263,18 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def agent_pauses_repo() -> Any:
+    return _build("agent_pauses")
+
+
+def agent_tasks_repo() -> Any:
+    return _build("agent_tasks")
+
+
+def agent_questions_repo() -> Any:
+    return _build("agent_questions")
 
 
 def agent_voice_settings_repo() -> Any:

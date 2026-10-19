@@ -2367,8 +2367,15 @@ docker pull "$AGNES_DATA_APPS_RUNTIME_IMAGE" || echo "WARN: could not pre-pull d
 # something restarted the app. Best-effort by the same rule as the pre-pull
 # above — a build failure must not strand the boot before cron and the
 # watchdog are installed; the app's gate then says why chat is off.
-"$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}" \
-    || echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+if "$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}"; then
+    :
+else
+    SANDBOX_IMAGE_STATUS=$?
+    if [ "$SANDBOX_IMAGE_STATUS" -eq 78 ]; then
+        exit 78
+    fi
+    echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+fi
 %{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
 # (fresh image, DuckDB->PG data migration, keboola table attach), which makes

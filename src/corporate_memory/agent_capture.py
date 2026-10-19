@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +14,7 @@ from src.corporate_memory.personal_capture import (
     content_hash,
 )
 from src.corporate_memory.retrieval import lexical_score
-from src.repositories import agent_memories_repo, agents_repo, chat_session_repo, memory_signals_repo, users_repo
+from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo, users_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import ConversationRecord
 
@@ -65,13 +67,8 @@ def capturing_agent(record: ConversationRecord, *, arrived_at: datetime | None) 
 def _known(statement: str, agent: dict) -> bool:
     from src.corporate_memory.delivery import audience_for, select_items
 
-    repo = agent_memories_repo()
-    notes = (
-        repo.list_active(agent["id"])
-        + repo.list_for_agent(agent["id"], status="pending")
-        + repo.list_for_agent(agent["id"], status="archived")
-    )
-    texts = [str(note.get("content") or "") for note in notes]
+    notes = memory_notes_repo().list(reader=MemoryReader.notebook_of_agent(str(agent["id"])))
+    texts = [str(note.get("content") or "") for note in notes if note.get("status") in ("active", "pending", "archived")]
     owner = users_repo().get_by_id(str(agent["owner_user_id"]))
     if owner:
         texts += [str(item.get("statement") or "") for item in select_items(audience_for(owner))]
@@ -93,7 +90,9 @@ def route_agent(agent_id: str) -> dict[str, int]:
     with signals.agent_routing_lock(agent_id):
         cfg = current_memory_config()
         while True:
-            pending = signals.unconsumed_agent_signals(agent_id=agent_id, since=_lookback_start())
+            pending = signals.unconsumed_agent_signals(
+                agent_id=agent_id, since=_lookback_start(), reader=MemoryReader.agent_router(agent_id)
+            )
             if not pending:
                 return counts
             if _route_batch(signals, pending, agent, cfg, counts):
@@ -109,7 +108,7 @@ def route_pending_agents() -> dict[str, int]:
     if not agent_capture_on():
         return totals
     try:
-        agent_ids = memory_signals_repo().agents_with_unconsumed_signals(since=_lookback_start())
+        agent_ids = memory_signals_repo().agents_with_unconsumed_signals(since=_lookback_start(), reader=MemoryReader.organisation())
     except Exception:
         logger.exception("agent-capture: listing agents with pending lessons failed")
         return totals
@@ -126,14 +125,15 @@ def route_pending_agents() -> dict[str, int]:
 
 def erase_agent_lessons_from(user_id: str) -> int:
     signals = memory_signals_repo()
-    notes = agent_memories_repo()
+    notes = memory_notes_repo()
     erased = 0
     for agent_id in signals.agents_with_signals_from_user(user_id):
+        reader = MemoryReader.notebook_of_agent(agent_id)
         with signals.agent_routing_lock(agent_id):
             for note_id in signals.agent_notes_from_user(user_id, agent_id=agent_id):
-                note = notes.get(note_id)
+                note = notes.get(note_id, reader=reader)
                 if note is not None and note.get("status") == "pending":
-                    notes.delete(note_id)
+                    notes.erase(note_id, reader=reader)
                     erased += 1
             erased += signals.delete_agent_signals_from_user(user_id, agent_id=agent_id)
     return erased
@@ -172,7 +172,9 @@ def _route_batch(signals, pending, agent, cfg, counts) -> bool:
             counts["duplicate"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)
             continue
-        if signals.agent_declined(agent_id=agent["id"], content_hash=content_hash(statement)):
+        if signals.agent_declined(
+            agent_id=agent["id"], content_hash=content_hash(statement), reader=MemoryReader.agent_router(agent["id"])
+        ):
             counts["declined"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)
             continue
@@ -203,7 +205,7 @@ def _route_batch(signals, pending, agent, cfg, counts) -> bool:
             counts["refused"] += 1
             signals.mark_agent_routed(row["id"], note_id=None)
             continue
-        agent_memories_repo().set_shared(note["id"], True)
+        memory_notes_repo().set_shared(note["id"], True, reader=MemoryReader.notebook_of_agent(str(agent["id"])))
         counts["written"] += 1
         signals.mark_agent_routed(row["id"], note_id=note["id"])
         _audit(

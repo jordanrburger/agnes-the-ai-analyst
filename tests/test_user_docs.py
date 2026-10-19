@@ -239,7 +239,12 @@ def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch)
 
 
 def test_gated_paths_are_live_routes_with_known_gates():
-    live = _user_facing_page_routes() | _spa_only_pages()
+    flipped = {
+        r["path"]
+        for r in routes_document()["routes"]
+        if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]
+    }
+    live = _user_facing_page_routes() | _spa_only_pages() | flipped
     for key, gate in documentation.GATED_PATHS.items():
         assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
         assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"

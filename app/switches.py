@@ -277,7 +277,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
             "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
-            "messages); each note waits for the person on their notes page until they save or dismiss it. "
+            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
+            "note, and every note under Ask before saving, waits on their notes page. "
             "Requires corporate memory, session "
             "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
             "proposed; notes already saved stay."
@@ -1585,6 +1587,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="autonomous_agent",
+        config_keys=("features", "autonomous_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner "
+            "can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and "
+            "resume it; a paused agent starts no schedule, run or chat turn, its queued runs never start and "
+            "its running runs are stopped. A message an unattended run (schedule or trigger) posts with "
+            "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
+            "that carries only the conversation title and a link, when Slack is set up and the person linked "
+            "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
+            "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
+            "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
+            "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
         name="standing_instructions",
         config_keys=("features", "standing_instructions_enabled"),
         env_var="",
@@ -1626,6 +1653,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_panel",
+        config_keys=("features", "agent_panel_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent panel: the side panel that shows one agent (its role, what it can reach, who owns it, "
+            "its schedules and your standing instructions), opened from the agent's name in a conversation "
+            "and from the menu of an agent's card on the agents page, plus `GET /api/v1/agents/{agent_id}/panel`. "
+            "Needs `agent_profiles`. Off by default. Off: no panel opener is shown anywhere, the panel is "
+            "not loaded and the route answers `404 agent_panel_disabled`. Read on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         config_keys=("personal_agent", "group_precedence"),
         env_var="",
@@ -1660,6 +1704,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="desktop_app_download",
+        config_keys=("features", "desktop_app_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "macOS app download: signed-in people can download the prebuilt Agnes app for macOS "
+            "baked into this image, from How it works, `agnes desktop download` and "
+            "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
+            "the download answer 404. An image built without the app reports it unavailable. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
@@ -1672,6 +1733,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
             "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
             "the fast path skips the console UTF-8 setup the full CLI performs."
+        ),
+    ),
+    Switch(
+        name="product_events",
+        config_keys=("product_events", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
+            "or file name) in a table on the instance and sends it in batches to the receiver set under "
+            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
+            "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
+            "app-state backend the switch has no effect."
         ),
     ),
 )

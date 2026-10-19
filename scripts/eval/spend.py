@@ -7,11 +7,11 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 
 from scripts.bench_memory import agnes
-from scripts.eval.judge import SpendGuard
 from scripts.eval.records import RunRecord, TokenCounts
 from src.llm_pricing import cost_usd
 
@@ -21,6 +21,12 @@ RUN_KINDS = ("relay", "answer")
 JUDGE_KINDS = ("judge",)
 SPEND_FILE = "spend.jsonl"
 ROUND_LOCK_FILE = ".run_eval.lock"
+
+
+class SpendGuard(Protocol):
+    def reserve(self, kind: str) -> float: ...
+
+    def settle(self, kind: str, estimate: float, instance_cost_usd: float | None = None) -> None: ...
 
 
 @dataclass(frozen=True)
