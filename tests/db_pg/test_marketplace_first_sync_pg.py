@@ -157,3 +157,66 @@ def test_concurrent_same_version_sync_records_one_update(history_repos, duplicat
     for _ in range(2):
         plugins.replace_for_marketplace("history", manifest)
     assert [(f["name"], f["kind"], f["occurred_at"]) for f in history.list_since(first)] == [("a", "updates", clock[0])]
+
+
+def test_registry_deletion_ends_history_identity_but_plugin_removal_does_not(history_repos, pg_engine_with_schema):
+    registry, plugins, history, clock = history_repos
+    first = clock[0]
+    plugins.replace_for_marketplace("history", [{"name": "imported", "version": "1"}])
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [{"name": "added", "version": "1"}])
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [{"name": "added", "version": "2"}])
+    plugins.clear_for_marketplace("history")
+    assert sorted(f["kind"] for f in history.list_since(first)) == ["new", "updates"]
+    registry.unregister("history")
+    with pg_engine_with_schema.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM marketplace_plugin_history")).scalar_one() == 0
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM marketplace_plugin_version_events")).scalar_one() == 0
+    registry.register(id="history", name="Replacement", url="https://example.invalid/replacement.git")
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [])
+    clock[0] += timedelta(days=7)
+    plugins.replace_for_marketplace("history", [{"name": "added", "version": "3"}])
+    assert [(f["kind"], f["occurred_at"], f["marketplace_name"]) for f in history.list_since(first)] == [
+        ("new", clock[0], "Replacement")
+    ]
+
+
+def test_history_owner_migration_preserves_dates_and_prunes_only_orphans(pg_engine_at_head):
+    from alembic import command
+    from tests.db_pg.test_alembic_roundtrip import _alembic_config
+
+    engine = pg_engine_at_head
+    cfg = _alembic_config(str(engine.url))
+    command.downgrade(cfg, "0356_marketplace_history")
+    observed = datetime(2026, 10, 1, tzinfo=UTC)
+    with engine.begin() as conn:
+        for mid in ("kept", "deleted"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO marketplace_registry (id, name, url) VALUES (:mid, :mid, 'https://example.invalid/repo.git')"
+                ),
+                {"mid": mid},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO marketplace_plugin_history (marketplace_id, name, first_seen_at, version) VALUES (:mid, 'a', :observed, '1')"
+                ),
+                {"mid": mid, "observed": observed},
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO marketplace_plugin_version_events (id, marketplace_id, name, occurred_at, version) VALUES (:mid, :mid, 'a', :observed, '2')"
+                ),
+                {"mid": mid, "observed": observed},
+            )
+        conn.execute(sa.text("DELETE FROM marketplace_registry WHERE id = 'deleted'"))
+    command.upgrade(cfg, "head")
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT marketplace_id, first_seen_at FROM marketplace_plugin_history")).all() == [
+            ("kept", observed)
+        ]
+        assert conn.execute(
+            sa.text("SELECT marketplace_id, occurred_at FROM marketplace_plugin_version_events")
+        ).all() == [("kept", observed)]

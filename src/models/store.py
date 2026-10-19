@@ -18,6 +18,8 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     PrimaryKeyConstraint,
@@ -358,7 +360,11 @@ class StoreLintEntityState(Base):
 class MarketplacePluginHistory(Base):
     __tablename__ = "marketplace_plugin_history"
 
-    marketplace_id: Mapped[str] = mapped_column(String, primary_key=True)
+    marketplace_id: Mapped[str] = mapped_column(
+        String,
+        ForeignKey("marketplace_registry.id", name="fk_marketplace_history_registry", ondelete="CASCADE"),
+        primary_key=True,
+    )
     name: Mapped[str] = mapped_column(String, primary_key=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     version: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -374,4 +380,12 @@ class MarketplacePluginVersionEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     version: Mapped[str] = mapped_column(String, nullable=False)
 
-    __table_args__ = (Index("idx_marketplace_plugin_version_events_occurred_at", "occurred_at"),)
+    __table_args__ = (
+        Index("idx_marketplace_plugin_version_events_occurred_at", "occurred_at"),
+        ForeignKeyConstraint(
+            ["marketplace_id", "name"],
+            ["marketplace_plugin_history.marketplace_id", "marketplace_plugin_history.name"],
+            name="fk_marketplace_version_history",
+            ondelete="CASCADE",
+        ),
+    )
