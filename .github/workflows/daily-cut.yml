@@ -96,8 +96,9 @@ jobs:
           done
 
           # Whatever is still open after the sweep is fresh and keeps the lock.
-          REMAINING=$(printf '%s' "$OPEN" | jq --argjson retired "$(printf '%s\n' "$STALE" | jq -s .)" \
-                      '[ .[] | select(.number as $n | $retired | index($n) | not) ] | length')
+          REMAINING=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number \
+                      | jq --argjson retired "$(printf '%s\n' "$STALE" | jq -s .)" \
+                          '[ .[] | select(.number as $n | $retired | index($n) | not) ] | length')
           echo "count=$REMAINING" >> "$GITHUB_OUTPUT"
 
       - name: Compute the cut
