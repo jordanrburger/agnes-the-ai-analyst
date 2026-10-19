@@ -61229,6 +61229,11 @@ export interface components {
         /** VisibilityUpdate */
         VisibilityUpdate: {
             /**
+             * Password
+             * @description Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.
+             */
+            password?: string | null;
+            /**
              * Visibility
              * @enum {string}
              */

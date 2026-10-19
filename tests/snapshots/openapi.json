@@ -85049,6 +85049,18 @@
       },
       "VisibilityUpdate": {
         "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+            "title": "Password"
+          },
           "visibility": {
             "enum": [
               "instance",
