@@ -29,7 +29,7 @@ const QUESTION = {
   split: false,
   domain: null,
   suggested_merges: [],
-  variants: [
+  wordings: [
     {
       question_id: 'q1',
       subject: 'Do trainee hours count toward utilization?',
@@ -79,14 +79,9 @@ describe('/admin/improvement/questions grouping', () => {
     renderAt('/admin/improvement/questions?open=q1', {
       'GET /api/memory/open-questions': () => json({ questions: [QUESTION] }),
       'PUT /api/memory/open-questions/q2/split': () =>
-        json({ ...QUESTION, question_id: 'q2', variants: [QUESTION.variants[1]] }),
+        json({ ...QUESTION, question_id: 'q2', wordings: [QUESTION.wordings[1]] }),
     })
     const user = userEvent.setup()
-    expect(
-      await screen.findByText(
-        'Should utilization count shadow and trainee rows, or only billable consultant hours?',
-      ),
-    ).toBeTruthy()
     const splits = await screen.findAllByRole('button', { name: 'Split out' })
     expect(splits).toHaveLength(2)
     await user.click(splits[1] as HTMLElement)

@@ -76,7 +76,7 @@ function NewDecisionRequestRoute() {
         openQuestionId ? memory.openQuestions(true) : Promise.resolve([]),
       ])
       const question =
-        questions.find((q) => q.variants.some((v) => v.question_id === openQuestionId)) ?? null
+        questions.find((q) => q.wordings.some((v) => v.question_id === openQuestionId)) ?? null
       return { domains: domains.map((d) => ({ id: d.id, name: d.name })), question }
     },
     retry: false,

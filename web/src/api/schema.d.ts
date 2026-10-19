@@ -22666,9 +22666,9 @@ export interface paths {
          *     One row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`
          *     memory signals whose wording matches once case and spacing are ignored; questions join one group when their
          *     conversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and
-         *     leave it when an admin splits one out. `variants` lists every question in the group with its own counts; the
+         *     leave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the
          *     group's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`
-         *     are the most-asked variant's. Answering, dismissing or deciding a group closes every question in it, and a
+         *     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
          *     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
          *     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
          *     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
@@ -22723,7 +22723,7 @@ export interface paths {
          * @description One open knowledge question's group with its history: the most recent conversations of every question in the
          *     group across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)
          *     with the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.
-         *     Any variant's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
+         *     Any wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
          *     `404 question_not_found` for an unknown id.
          */
         get: operations["get_memory_open_question_api_memory_open_questions__question_id__get"];
@@ -52236,12 +52236,12 @@ export interface components {
             suggested_merges: components["schemas"]["OpenQuestionSuggestionOut"][];
             /** Topics */
             topics: components["schemas"]["OpenQuestionTopicOut"][];
-            /** Variants */
-            variants: components["schemas"]["OpenQuestionVariantOut"][];
             /** Versions */
             versions: {
                 [key: string]: number;
             };
+            /** Wordings */
+            wordings: components["schemas"]["OpenQuestionWordingOut"][];
         };
         /** OpenQuestionOwnerOut */
         OpenQuestionOwnerOut: {
@@ -52275,8 +52275,8 @@ export interface components {
             /** Topic Name */
             topic_name: string | null;
         };
-        /** OpenQuestionVariantOut */
-        OpenQuestionVariantOut: {
+        /** OpenQuestionWordingOut */
+        OpenQuestionWordingOut: {
             /** Conversations */
             conversations: number;
             /** Distinct Users */

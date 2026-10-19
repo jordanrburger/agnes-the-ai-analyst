@@ -241,7 +241,7 @@ def test_paraphrases_merge_through_a_shared_conversation_topic(open_world):
     questions = {q.subject: q for q in list_open_questions(include_decided=False, limit=50)}
     assert set(questions) == {"Do trainee hours count toward utilization?", "Do trainee hours count for bonuses?"}
     main = questions["Do trainee hours count toward utilization?"]
-    assert [v.subject for v in main.variants] == [
+    assert [v.subject for v in main.wordings] == [
         "Do trainee hours count toward utilization?",
         "Should utilization count trainee hours?",
     ]
@@ -249,7 +249,7 @@ def test_paraphrases_merge_through_a_shared_conversation_topic(open_world):
     assert [t["conversations"] for t in main.topics] == [3]
     assert questions["Do trainee hours count for bonuses?"].paraphrases == []
 
-    detail = get_open_question(main.variants[1].question_id)
+    detail = get_open_question(main.wordings[1].question_id)
     assert detail.question.question_id == main.question_id
     assert {c["thread_id"] for c in detail.conversations} == {"a1", "a2", "a3"}
     with pytest.raises(OpenQuestionError) as missing:
@@ -270,11 +270,11 @@ def test_answering_a_group_closes_every_wording_and_a_later_paraphrase_joins_it(
     _signal(open_world, "Does utilization count trainee hours at all?", "u3", "a3", 60)
     assert list_open_questions(include_decided=False, limit=50) == []
     (closed,) = list_open_questions(include_decided=True, limit=50)
-    assert (closed.status, len(closed.variants), closed.distinct_users) == ("answered", 3, 3)
+    assert (closed.status, len(closed.wordings), closed.distinct_users) == ("answered", 3, 3)
 
     _signal(open_world, "Does utilization count trainee hours at all?", "u4", "a4", 0)
     (reopened,) = list_open_questions(include_decided=False, limit=50)
-    assert (reopened.question_id, reopened.reopened, len(reopened.variants)) == (group.question_id, True, 3)
+    assert (reopened.question_id, reopened.reopened, len(reopened.wordings)) == (group.question_id, True, 3)
 
 
 def test_a_wrongly_grouped_question_is_split_out_and_stays_out(open_world):
@@ -289,18 +289,21 @@ def test_a_wrongly_grouped_question_is_split_out_and_stays_out(open_world):
     _signal(open_world, "Do trainee hours count toward utilization?", "u1", "a1", 30)
     _signal(open_world, "Do trainee hours count toward billing?", "u2", "a2", 20)
     (group,) = list_open_questions(include_decided=False, limit=50)
-    stray = next(v for v in group.variants if "billing" in v.subject)
+    stray = next(v for v in group.wordings if "billing" in v.subject)
     dismiss_open_question(group.question_id, actor_id="admin1", note=None)
 
+    assert group.question_id == stray.question_id
     alone = split_open_question(stray.question_id, actor_id="admin1")
-    assert (alone.question_id, alone.status, alone.split, len(alone.variants)) == (stray.question_id, "open", True, 1)
+    assert (alone.question_id, alone.status, alone.split, len(alone.wordings)) == (stray.question_id, "open", True, 1)
+    (rest,) = [q for q in list_open_questions(include_decided=True, limit=50) if q.question_id != stray.question_id]
+    assert rest.group_id == rest.question_id
     assert [q.question_id for q in list_open_questions(include_decided=False, limit=50)] == [stray.question_id]
     assert {q.status for q in list_open_questions(include_decided=True, limit=50)} == {"dismissed", "open"}
 
     _signal(open_world, "Do trainee hours count toward billing?", "u3", "a3", 0)
     assert len(list_open_questions(include_decided=True, limit=50)) == 2
     regrouped = unsplit_open_question(stray.question_id, actor_id="admin1")
-    assert len(regrouped.variants) == 2
+    assert len(regrouped.wordings) == 2
 
 
 def test_an_admin_merges_questions_no_topic_groups_and_one_dismissal_closes_both(open_world):
@@ -319,13 +322,20 @@ def test_an_admin_merges_questions_no_topic_groups_and_one_dismissal_closes_both
         merge_open_questions([first.question_id, first.question_id], actor_id="admin1")
     assert alone.value.code == "nothing_to_merge"
 
+    from src.corporate_memory.open_questions import set_open_question_domain
+    from src.repositories import memory_domains_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    memory_domains_repo().ensure_seed(domain_id="md_sales", slug="sales", name="Sales")
+    set_open_question_domain(first.question_id, domain_id="md_finance", actor_id="admin1")
+    set_open_question_domain(second.question_id, domain_id="md_sales", actor_id="admin1")
     merged = merge_open_questions([second.question_id, first.question_id], actor_id="admin1")
-    assert merged.question_id == first.question_id
+    assert (merged.question_id, merged.domain_id) == (first.question_id, "md_finance")
     assert (merged.distinct_users, merged.conversations, merged.group_id) == (2, 3, first.question_id)
     dismiss_open_question(second.question_id, actor_id="admin1", note="Owner decides")
     assert list_open_questions(include_decided=False, limit=50) == []
     (closed,) = list_open_questions(include_decided=True, limit=50)
-    assert {v.status for v in closed.variants} == {"dismissed"}
+    assert {v.status for v in closed.wordings} == {"dismissed"}
 
 
 def test_a_group_carries_its_owning_domain(open_world):
@@ -357,3 +367,24 @@ def test_without_topics_similar_questions_are_suggested_never_merged_and_topics_
 
     _topic_world({1: ["c1", "c3"], 2: ["c2"]})
     assert all(q.suggested == [] for q in list_open_questions(include_decided=False, limit=50))
+
+
+def test_merging_closed_groups_follows_the_latest_decision_not_an_older_reopening(open_world):
+    from src.corporate_memory.open_questions import dismiss_open_question, list_open_questions, merge_open_questions
+
+    _signal(open_world, "Which revenue measure is official?", "u1", "c1", 60)
+    (older,) = list_open_questions(include_decided=False, limit=50)
+    dismiss_open_question(older.question_id, actor_id="admin1", note=None)
+    _signal(open_world, "Which revenue measure is official?", "u2", "c2", 0)
+    _signal(open_world, "Is booked revenue the headline figure?", "u3", "c3", 0)
+    newer = next(
+        q for q in list_open_questions(include_decided=False, limit=50) if q.question_id != older.question_id
+    )
+    dismiss_open_question(newer.question_id, actor_id="admin1", note=None)
+    assert [q.question_id for q in list_open_questions(include_decided=False, limit=50)] == [older.question_id]
+
+    with open_world.begin() as conn:
+        conn.execute(sa.text("UPDATE memory_open_questions SET decided_at = now() + interval '1 minute' "
+                             "WHERE question_id = :q"), {"q": newer.question_id})
+    merge_open_questions([older.question_id, newer.question_id], actor_id="admin1")
+    assert list_open_questions(include_decided=False, limit=50) == []

@@ -16,7 +16,7 @@ export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
 ]
 
 export function questionSearchText(row: OpenQuestion): string[] {
-  return [...row.variants.map((variant) => variant.subject), row.domain?.name ?? '']
+  return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
 export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
@@ -26,9 +26,9 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
     cell: (row) => (
       <>
         {row.subject}{' '}
-        {row.variants.length > 1 && (
+        {row.wordings.length > 1 && (
           <Badge variant="pill" color="gray-inverse">
-            {row.variants.length} wordings
+            {row.wordings.length} wordings
           </Badge>
         )}{' '}
         {row.suggested_merges.length > 0 && (

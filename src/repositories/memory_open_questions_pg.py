@@ -169,8 +169,15 @@ class MemoryOpenQuestionsPgRepository:
     ) -> None:
         self._place([question_key], {"group_id": None, "split": split}, updated_by, conn)
 
-    def set_domain(self, question_keys: Sequence[str], domain_id: str | None, *, updated_by: str | None) -> None:
-        self._place(question_keys, {"domain_id": domain_id}, updated_by, None)
+    def set_domain(
+        self,
+        question_keys: Sequence[str],
+        domain_id: str | None,
+        *,
+        updated_by: str | None,
+        conn: Connection | None = None,
+    ) -> None:
+        self._place(question_keys, {"domain_id": domain_id}, updated_by, conn)
 
     def _place(
         self, question_keys: Sequence[str], values: dict[str, Any], updated_by: str | None, conn: Connection | None

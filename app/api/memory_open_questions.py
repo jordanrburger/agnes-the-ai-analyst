@@ -39,7 +39,7 @@ class OpenQuestionTopicOut(BaseModel):
     conversations: int
 
 
-class OpenQuestionVariantOut(BaseModel):
+class OpenQuestionWordingOut(BaseModel):
     question_id: str
     subject: str
     status: Literal["open", "answered", "dismissed", "decided"]
@@ -86,7 +86,7 @@ class OpenQuestionOut(BaseModel):
     note: str | None
     decision_id: str | None
     decision_title: str | None
-    variants: list[OpenQuestionVariantOut]
+    wordings: list[OpenQuestionWordingOut]
     group_id: str | None
     split: bool
     domain: OpenQuestionDomainOut | None
@@ -188,8 +188,8 @@ def _out(
         note=question.note,
         decision_id=question.decision_id,
         decision_title=titles.get(question.decision_id) if question.decision_id else None,
-        variants=[
-            OpenQuestionVariantOut(
+        wordings=[
+            OpenQuestionWordingOut(
                 question_id=v.question_id,
                 subject=v.subject,
                 status=v.status,
@@ -199,7 +199,7 @@ def _out(
                 last_seen_at=_iso(v.last_seen_at),
                 split=v.split,
             )
-            for v in question.variants
+            for v in question.wordings
         ],
         group_id=question.group_id,
         split=question.split,
@@ -237,9 +237,9 @@ def list_memory_open_questions(
     One row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`
     memory signals whose wording matches once case and spacing are ignored; questions join one group when their
     conversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and
-    leave it when an admin splits one out. `variants` lists every question in the group with its own counts; the
+    leave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the
     group's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`
-    are the most-asked variant's. Answering, dismissing or deciding a group closes every question in it, and a
+    are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
@@ -347,7 +347,7 @@ def get_memory_open_question(
     """One open knowledge question's group with its history: the most recent conversations of every question in the
     group across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)
     with the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.
-    Any variant's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
+    Any wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;
     `404 question_not_found` for an unknown id.
     """
     try:

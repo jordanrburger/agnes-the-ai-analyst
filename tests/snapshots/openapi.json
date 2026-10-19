@@ -56482,19 +56482,19 @@
             "title": "Topics",
             "type": "array"
           },
-          "variants": {
-            "items": {
-              "$ref": "#/components/schemas/OpenQuestionVariantOut"
-            },
-            "title": "Variants",
-            "type": "array"
-          },
           "versions": {
             "additionalProperties": {
               "type": "integer"
             },
             "title": "Versions",
             "type": "object"
+          },
+          "wordings": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionWordingOut"
+            },
+            "title": "Wordings",
+            "type": "array"
           }
         },
         "required": [
@@ -56517,7 +56517,7 @@
           "note",
           "decision_id",
           "decision_title",
-          "variants",
+          "wordings",
           "group_id",
           "split",
           "domain",
@@ -56622,7 +56622,7 @@
         "title": "OpenQuestionTopicOut",
         "type": "object"
       },
-      "OpenQuestionVariantOut": {
+      "OpenQuestionWordingOut": {
         "properties": {
           "conversations": {
             "title": "Conversations",
@@ -56680,7 +56680,7 @@
           "last_seen_at",
           "split"
         ],
-        "title": "OpenQuestionVariantOut",
+        "title": "OpenQuestionWordingOut",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -155408,7 +155408,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `variants` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked variant's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group none of whose conversations has a Conversation\nTopic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words\nand 60% of the shorter wording's), for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nOne row per group of paraphrased questions, most people first. A question gathers the `knowledge_missing`\nmemory signals whose wording matches once case and spacing are ignored; questions join one group when their\nconversations share a dominant Conversation Topic and their wording overlaps, or when an admin merged them, and\nleave it when an admin splits one out. `wordings` lists every question in the group with its own counts; the\ngroup's `signals`, `distinct_users` and `conversations` count them together, and `question_id` and `subject`\nare the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a\nlater paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no\ndecision considered asks one of its questions after the decision. `domain` is the group's owning domain with\nthe people who hold decision rights on it. On an open group none of whose conversations has a Conversation\nTopic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words\nand 60% of the shorter wording's), for an admin to merge; nothing is merged until they do. Pass\n`include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).\nAdmin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -155552,7 +155552,7 @@
     },
     "/api/memory/open-questions/{question_id}": {
       "get": {
-        "description": "One open knowledge question's group with its history: the most recent conversations of every question in the\ngroup across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)\nwith the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.\nAny variant's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;\n`404 question_not_found` for an unknown id.",
+        "description": "One open knowledge question's group with its history: the most recent conversations of every question in the\ngroup across signals prompt versions (newest first, at most 200; `question.conversations` is the full count)\nwith the prompt version that read each and its Conversation Topic, and the Conversation Topics it recurs in.\nAny wording's id finds its group. `paraphrase_group` repeats the group's ids and counts. Admin only;\n`404 question_not_found` for an unknown id.",
         "operationId": "get_memory_open_question_api_memory_open_questions__question_id__get",
         "parameters": [
           {

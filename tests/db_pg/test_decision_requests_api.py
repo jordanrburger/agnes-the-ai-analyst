@@ -71,7 +71,7 @@ def test_an_open_question_becomes_a_request_its_owner_decides(env):
         headers=_h(tokens["admin"]),
     )
     assert merged.status_code == 200, merged.text
-    assert len(merged.json()["variants"]) == 2
+    assert len(merged.json()["wordings"]) == 2
     question_id = merged.json()["question_id"]
     before = _open_count()
 
@@ -107,7 +107,7 @@ def test_an_open_question_becomes_a_request_its_owner_decides(env):
     assert [(q["status"], q["decision_id"], q["decision_title"]) for q in listed] == [
         ("decided", body["decision_id"], "Travel class")
     ]
-    assert [v["status"] for v in listed[0]["variants"]] == ["decided", "decided"]
+    assert [v["status"] for v in listed[0]["wordings"]] == ["decided", "decided"]
     assert _open_count() == before - 1
     assert "decision_request_resolved" in _inbox_kinds("reader1")
 

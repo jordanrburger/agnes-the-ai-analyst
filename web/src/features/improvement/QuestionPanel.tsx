@@ -11,7 +11,7 @@ import {
 } from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
-import type { Domain, OpenQuestion, OpenQuestionVariant } from './types'
+import type { Domain, OpenQuestion, OpenQuestionWording } from './types'
 
 const NO_DOMAIN = ''
 
@@ -21,8 +21,8 @@ export interface QuestionPanelHandlers {
   answer: (question: OpenQuestion) => void
   dismiss: (question: OpenQuestion) => void
   reopen: (question: OpenQuestion) => void
-  split: (variant: OpenQuestionVariant) => void
-  unsplit: (variant: OpenQuestionVariant) => void
+  split: (wording: OpenQuestionWording) => void
+  unsplit: (wording: OpenQuestionWording) => void
   setDomain: (question: OpenQuestion, domainId: string | null) => void
   merge: (questionIds: string[]) => void
   close: () => void
@@ -95,25 +95,25 @@ function facts(
   return rows
 }
 
-function VariantRow({
-  variant,
+function WordingRow({
+  wording,
   grouped,
   handlers,
 }: {
-  variant: OpenQuestionVariant
+  wording: OpenQuestionWording
   grouped: boolean
   handlers: QuestionPanelHandlers
 }) {
   const action = grouped ? (
-    <Button type="button" variant="secondary" size="small" onClick={() => handlers.split(variant)}>
+    <Button type="button" variant="secondary" size="small" onClick={() => handlers.split(wording)}>
       Split out
     </Button>
-  ) : variant.split ? (
+  ) : wording.split ? (
     <Button
       type="button"
       variant="secondary"
       size="small"
-      onClick={() => handlers.unsplit(variant)}
+      onClick={() => handlers.unsplit(wording)}
     >
       Group again
     </Button>
@@ -122,9 +122,9 @@ function VariantRow({
     <ListRow
       interactive={false}
       clamp={20}
-      title={variant.subject}
-      sub={counts(variant.distinct_users, variant.conversations)}
-      note={variant.split ? 'Split out: never grouped with other wordings' : undefined}
+      title={wording.subject}
+      sub={counts(wording.distinct_users, wording.conversations)}
+      note={wording.split ? 'Split out: never grouped with other wordings' : undefined}
       action={action}
     />
   )
@@ -223,14 +223,14 @@ export function questionAside(
   decisionsOn: boolean,
   handlers: QuestionPanelHandlers,
 ): IndexAside {
-  const grouped = (question?.variants.length ?? 0) > 1
+  const grouped = (question?.wordings.length ?? 0) > 1
   return {
     open: question !== undefined,
     label: 'Question details',
     onClose: handlers.close,
     title: question ? 'Question' : '',
     subtitle:
-      question && grouped ? `${question.variants.length} wordings of one question` : undefined,
+      question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,
     bar: question ? bar(question, decisionsOn, handlers) : undefined,
     content: question ? (
@@ -245,10 +245,10 @@ export function questionAside(
               : 'People asked it this way.'
           }
         >
-          {question.variants.map((variant) => (
-            <VariantRow
-              key={variant.question_id}
-              variant={variant}
+          {question.wordings.map((wording) => (
+            <WordingRow
+              key={wording.question_id}
+              wording={wording}
               grouped={grouped}
               handlers={handlers}
             />

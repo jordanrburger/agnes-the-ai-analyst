@@ -23,7 +23,7 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../features/improvement/listState'
-import type { OpenQuestion, OpenQuestionVariant } from '../../../features/improvement/types'
+import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -116,14 +116,14 @@ function QuestionsRoute() {
     mutationFn: (ids: string[]) => client.mergeQuestions(ids),
     onSuccess: (merged) => {
       setSelected(new Set())
-      toast(`Merged into one question with ${merged.variants.length} wordings.`, 'success')
+      toast(`Merged into one question with ${merged.wordings.length} wordings.`, 'success')
       openQuestion(merged.question_id)
       return refresh()
     },
     onError: (e: Error) => toast('Could not merge them: ' + e.message, 'error'),
   })
   const split = useMutation({
-    mutationFn: (variant: OpenQuestionVariant) => client.splitQuestion(variant.question_id),
+    mutationFn: (wording: OpenQuestionWording) => client.splitQuestion(wording.question_id),
     onSuccess: () => {
       toast('Split out. It is now a question of its own.', 'success')
       return refresh()
@@ -131,7 +131,7 @@ function QuestionsRoute() {
     onError: (e: Error) => toast('Could not split it out: ' + e.message, 'error'),
   })
   const unsplit = useMutation({
-    mutationFn: (variant: OpenQuestionVariant) => client.unsplitQuestion(variant.question_id),
+    mutationFn: (wording: OpenQuestionWording) => client.unsplitQuestion(wording.question_id),
     onSuccess: () => {
       toast('It can be grouped with its other wordings again.', 'success')
       return refresh()
@@ -158,7 +158,7 @@ function QuestionsRoute() {
 
   const all = questions.data
   const rows = all?.filter((row) => row.status === view)
-  const opened = all?.find((row) => row.variants.some((v) => v.question_id === search.open))
+  const opened = all?.find((row) => row.wordings.some((v) => v.question_id === search.open))
   const chosen = (rows ?? []).filter((row) => selected.has(row.question_id))
 
   return (
@@ -241,8 +241,8 @@ function QuestionsRoute() {
             setDismissing(q)
           },
           reopen: (q) => reopen.mutate(q.question_id),
-          split: (variant) => split.mutate(variant),
-          unsplit: (variant) => unsplit.mutate(variant),
+          split: (wording) => split.mutate(wording),
+          unsplit: (wording) => unsplit.mutate(wording),
           setDomain: (q, domainId) => setDomain.mutate({ id: q.question_id, domainId }),
           merge: (ids) => merge.mutate(ids),
           close: () => openQuestion(undefined),

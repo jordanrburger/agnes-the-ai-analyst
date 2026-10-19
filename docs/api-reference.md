@@ -8326,16 +8326,16 @@ spacing are ignored; questions join one group when their conversations share
 a dominant Conversation Topic and their wording overlaps, when an admin merged
 them, or because a closed group keeps the questions it closed. The response is
 `{questions: [{question_id, subject, status, reopened, signals,
-distinct_users, conversations, versions, topics, paraphrases, variants,
+distinct_users, conversations, versions, topics, paraphrases, wordings,
 group_id, split, domain, first_seen_at, last_seen_at, samples, decided_by,
 decided_at, answer_signal_id, note, decision_id, decision_title,
 suggested_merges}]}`.
-`question_id` and `subject` are the most-asked variant's; `signals`,
+`question_id` and `subject` are the most-asked wording's; `signals`,
 `distinct_users` and `conversations` count the whole group, each person and
-conversation once. `variants` lists every question in the group as
+conversation once. `wordings` lists every question in the group as
 `{question_id, subject, status, signals, distinct_users, conversations,
 last_seen_at, split}`, most-asked first, and `paraphrases` the other
-variants' ids. `group_id` is the stored group id once the group was closed or
+wordings' ids. `group_id` is the stored group id once the group was closed or
 merged (`null` while it is only grouped by Topic and wording); `split` is
 `true` on a question an admin split out. `domain` is the group's owning domain
 as `{domain_id, name, owners: [{user_id, name}]}` (`owners` are the people
@@ -8360,7 +8360,7 @@ asked before the decision joins the closed group, and older history joining
 on a prompt bump reopens nothing). `samples` holds up to three `{source,
 thread_id, conversation_end}`.
 `GET /api/memory/open-questions/{question_id}` returns the group of any of its
-variants as `{question, conversations, paraphrase_group}`: `question` as in
+wordings as `{question, conversations, paraphrase_group}`: `question` as in
 the list, `conversations` holds the group's most recent conversations, newest
 first and at most 200 (compare with `question.conversations` to tell a cut
 list), as `{source, thread_id, conversation_end, prompt_version, topic_id,

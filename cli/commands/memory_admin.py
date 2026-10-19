@@ -428,8 +428,8 @@ def checks_run(proposal: str = typer.Option(..., "--proposal", help="Proposal id
 
 def _echo_question(row: dict) -> None:
     reopened = " (reopened)" if row.get("reopened") else ""
-    variants = row.get("variants") or []
-    grouped = f"  variants={len(variants)}" if len(variants) > 1 else ""
+    wordings = row.get("wordings") or []
+    grouped = f"  wordings={len(wordings)}" if len(wordings) > 1 else ""
     domain = row.get("domain")
     owned = f"  domain={_plain_excerpt(domain['name'])}" if domain else ""
     typer.echo(
@@ -479,10 +479,10 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
             f"  topic {_plain_excerpt(topic['topic_id'])}  conversations={topic['conversations']}  "
             f"{_plain_excerpt(topic['topic_name'])}"
         )
-    for variant in question["variants"][1:]:
+    for wording in question["wordings"][1:]:
         typer.echo(
-            f"  variant {variant['question_id']}  people={variant['distinct_users']}  "
-            f"conversations={variant['conversations']}  {_plain_excerpt(variant['subject'])}"
+            f"  wording {wording['question_id']}  people={wording['distinct_users']}  "
+            f"conversations={wording['conversations']}  {_plain_excerpt(wording['subject'])}"
         )
     owners = ", ".join(o["name"] for o in question["domain"]["owners"]) if question["domain"] else ""
     if question["domain"]:

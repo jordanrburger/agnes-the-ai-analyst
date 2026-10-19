@@ -89,7 +89,7 @@ class OpenQuestionError(Exception):
 
 
 @dataclass
-class QuestionVariant:
+class QuestionWording:
     question_id: str
     question_key: str
     subject: str
@@ -122,7 +122,7 @@ class OpenQuestion:
     versions: dict[str, int] = field(default_factory=dict)
     topics: list[dict[str, Any]] = field(default_factory=list)
     paraphrases: list[str] = field(default_factory=list)
-    variants: list[QuestionVariant] = field(default_factory=list)
+    wordings: list[QuestionWording] = field(default_factory=list)
     group_id: str | None = None
     split: bool = False
     domain_id: str | None = None
@@ -132,7 +132,7 @@ class OpenQuestion:
 
     @property
     def member_keys(self) -> list[str]:
-        return [variant.question_key for variant in self.variants]
+        return [wording.question_key for wording in self.wordings]
 
 
 @dataclass
@@ -207,7 +207,10 @@ def suggestion_words(text: str) -> frozenset[str]:
 
 
 def suggestion_score(a: str, b: str) -> float:
-    left, right = suggestion_words(a), suggestion_words(b)
+    return _overlap(suggestion_words(a), suggestion_words(b))
+
+
+def _overlap(left: frozenset[str], right: frozenset[str]) -> float:
     shared = len(left & right)
     if shared < SUGGESTION_SHARED_WORDS:
         return 0.0
@@ -224,9 +227,10 @@ def suggest_merges(groups: dict[str, list[str]]) -> dict[str, list[str]]:
             group_id = parent[group_id]
         return group_id
 
+    words = {group_id: [suggestion_words(text) for text in groups[group_id]] for group_id in ids}
     for i, left in enumerate(ids):
         for right in ids[i + 1 :]:
-            if any(suggestion_score(a, b) >= SUGGESTION_SCORE for a in groups[left] for b in groups[right]):
+            if any(_overlap(a, b) >= SUGGESTION_SCORE for a in words[left] for b in words[right]):
                 parent[max(find(left), find(right))] = min(find(left), find(right))
     clusters: dict[str, list[str]] = {}
     for group_id in ids:
@@ -248,21 +252,16 @@ def group_closure(
     considered: set[str] = set()
     for member in decided:
         considered.update(member["considered_threads"] or [])
-    undecided = {m["k"] for m in members if not m["decided_status"]}
-    fresh = any(
-        s["k"] in undecided and s["created_at"] > latest["decided_at"] and s["thread"] not in considered
-        for s in signals
-    )
-    return latest, fresh or any(bool(m["reopened"]) for m in decided)
+    return latest, any(s["created_at"] > latest["decided_at"] and s["thread"] not in considered for s in signals)
 
 
 def _subject(value: Any) -> str:
     return " ".join(str(value).split())
 
 
-def _variant(row: dict[str, Any], split: bool) -> QuestionVariant:
+def _wording_of(row: dict[str, Any], split: bool) -> QuestionWording:
     reopened = bool(row["reopened"])
-    return QuestionVariant(
+    return QuestionWording(
         question_id=row["question_id"],
         question_key=row["k"],
         subject=_subject(row["subject"]),
@@ -310,8 +309,10 @@ def _group(
     )
     placed = [placements[k] for k in keys if k in placements]
     group_ids = {p["group_id"] for p in placed if p["group_id"]}
-    domains = sorted((p for p in placed if p["domain_id"]), key=lambda p: p["updated_at"], reverse=True)
-    variants = [_variant(row, bool(placements.get(row["k"], {}).get("split"))) for row in rows]
+    domains = sorted(
+        (p for p in placed if p["domain_id"]), key=lambda p: (p["updated_at"], p["question_key"]), reverse=True
+    )
+    wordings = [_wording_of(row, bool(placements.get(row["k"], {}).get("split"))) for row in rows]
     return OpenQuestion(
         question_id=head["question_id"],
         question_key=head["k"],
@@ -334,16 +335,16 @@ def _group(
             {"topic_id": topic_id, "topic_name": name, "conversations": len(seen)}
             for (topic_id, name), seen in sorted(topic_threads.items(), key=lambda t: (-len(t[1]), t[0][0]))
         ],
-        paraphrases=sorted(v.question_id for v in variants[1:]),
-        variants=variants,
+        paraphrases=sorted(v.question_id for v in wordings[1:]),
+        wordings=wordings,
         group_id=min(group_ids) if group_ids else None,
-        split=variants[0].split if len(variants) == 1 else False,
+        split=wordings[0].split if len(wordings) == 1 else False,
         domain_id=domains[0]["domain_id"] if domains else None,
         threads=threads,
     )
 
 
-def _all_groups() -> list[OpenQuestion]:
+def _all_groups(*, suggestions: bool = False) -> list[OpenQuestion]:
     repo = memory_open_questions_repo()
     reader = MemoryReader.organisation()
     rows = repo.questions(prompt_version=SIGNALS_PROMPT_VERSION, reader=reader)
@@ -385,7 +386,8 @@ def _all_groups() -> list[OpenQuestion]:
     )
     for group in groups:
         group.has_topic = any(key in dominant for key in group.member_keys)
-    _attach_suggestions(groups)
+    if suggestions:
+        _attach_suggestions(groups)
     return groups
 
 
@@ -393,15 +395,15 @@ def _attach_suggestions(groups: list[OpenQuestion]) -> None:
     eligible = {
         g.question_id: g
         for g in groups
-        if g.status == QUESTION_OPEN and not g.has_topic and not any(v.split for v in g.variants)
+        if g.status == QUESTION_OPEN and not g.has_topic and not any(v.split for v in g.wordings)
     }
-    suggested = suggest_merges({qid: [v.subject for v in g.variants] for qid, g in eligible.items()})
+    suggested = suggest_merges({qid: [v.subject for v in g.wordings] for qid, g in eligible.items()})
     for question_id, others in suggested.items():
         eligible[question_id].suggested = [(other, eligible[other].subject) for other in others]
 
 
 def list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]:
-    groups = [g for g in _all_groups() if include_decided or g.status == QUESTION_OPEN]
+    groups = [g for g in _all_groups(suggestions=True) if include_decided or g.status == QUESTION_OPEN]
     return groups[:limit]
 
 
@@ -409,9 +411,9 @@ def count_open_questions() -> int:
     return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN)
 
 
-def _find(question_id: str) -> OpenQuestion:
-    for group in _all_groups():
-        if any(v.question_id == question_id for v in group.variants):
+def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
+    for group in _all_groups(suggestions=suggestions):
+        if any(v.question_id == question_id for v in group.wordings):
             return group
     raise OpenQuestionError("question_not_found", 404)
 
@@ -428,7 +430,7 @@ def group_for_key(question_key: str) -> OpenQuestion | None:
 
 
 def get_open_question(question_id: str) -> OpenQuestionDetail:
-    question = _find(question_id)
+    question = _find(question_id, suggestions=True)
     rows = memory_open_questions_repo().conversations(
         question.member_keys, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
     )
@@ -466,10 +468,10 @@ def close_group(
     conn: Any = None,
 ) -> None:
     repo = memory_open_questions_repo()
-    for variant in question.variants:
+    for wording in question.wordings:
         repo.decide(
-            question_key=variant.question_key,
-            question_id=variant.question_id,
+            question_key=wording.question_key,
+            question_id=wording.question_id,
             status=status,
             decided_by=actor_id,
             note=note,
@@ -478,7 +480,7 @@ def close_group(
             decision_id=decision_id,
             conn=conn,
         )
-    if len(question.variants) > 1:
+    if len(question.wordings) > 1:
         repo.pin(question.member_keys, _pin_id(question), updated_by=actor_id, conn=conn)
 
 
@@ -532,19 +534,22 @@ def reopen_open_question(question_id: str) -> None:
 
 def split_open_question(question_id: str, *, actor_id: str) -> OpenQuestion:
     question = _find(question_id)
-    variant = next(v for v in question.variants if v.question_id == question_id)
+    wording = next(v for v in question.wordings if v.question_id == question_id)
     repo = memory_open_questions_repo()
+    rest = [v for v in question.wordings if v.question_id != question_id]
     with repo.transaction() as conn:
-        repo.set_split(variant.question_key, True, updated_by=actor_id, conn=conn)
-        if len(question.variants) > 1:
-            repo.delete([variant.question_key], conn=conn)
+        repo.set_split(wording.question_key, True, updated_by=actor_id, conn=conn)
+        if rest:
+            repo.delete([wording.question_key], conn=conn)
+        if rest and question.group_id == question_id:
+            repo.pin([v.question_key for v in rest], rest[0].question_id, updated_by=actor_id, conn=conn)
     return _find(question_id)
 
 
 def unsplit_open_question(question_id: str, *, actor_id: str) -> OpenQuestion:
     question = _find(question_id)
-    variant = next(v for v in question.variants if v.question_id == question_id)
-    memory_open_questions_repo().set_split(variant.question_key, False, updated_by=actor_id)
+    wording = next(v for v in question.wordings if v.question_id == question_id)
+    memory_open_questions_repo().set_split(wording.question_key, False, updated_by=actor_id)
     return _find(question_id)
 
 
@@ -558,7 +563,12 @@ def merge_open_questions(question_ids: list[str], *, actor_id: str) -> OpenQuest
     ordered = sorted(groups.values(), key=lambda g: (-g.distinct_users, g.question_id))
     target = next((g for g in ordered if g.group_id), ordered[0])
     keys = [key for group in ordered for key in group.member_keys]
-    memory_open_questions_repo().pin(keys, _pin_id(target), updated_by=actor_id)
+    domain_id = target.domain_id or next((g.domain_id for g in ordered if g.domain_id), None)
+    repo = memory_open_questions_repo()
+    with repo.transaction() as conn:
+        repo.pin(keys, _pin_id(target), updated_by=actor_id, conn=conn)
+        if domain_id:
+            repo.set_domain(keys, domain_id, updated_by=actor_id, conn=conn)
     return _find(target.question_id)
 
 
