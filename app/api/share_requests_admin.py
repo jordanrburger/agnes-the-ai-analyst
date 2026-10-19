@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import require_admin
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.agent_share_notify import notify_decision, notify_shared_with_you
-from app.services.library_sharing import agent_template, release_store_review
+from app.services.library_sharing import agent_template, close_requests_covered_by_everyone, release_store_review
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
@@ -290,6 +290,7 @@ def _decide(
             scope=EVERYONE if row["requested_group_id"] == carrier_group_id() else None,
         )
         release_store_review(row["resource_type"], row["resource_id"], background_tasks)
+        close_requests_covered_by_everyone(row["resource_type"], row["resource_id"], actor_id=user["id"])
 
     _audit(
         user["id"],
