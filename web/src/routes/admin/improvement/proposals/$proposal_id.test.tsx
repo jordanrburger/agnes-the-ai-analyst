@@ -131,6 +131,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     await screen.findByText('Next step: Reject, or edit and re-check')
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(screen.getByText(/You cannot decide this proposal/)).toBeInTheDocument()
   })
 
   it('shows no actions once decided', async () => {
@@ -139,6 +140,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Next step/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/You cannot decide/)).not.toBeInTheDocument()
   })
 
   it('explains a decision someone else made first', async () => {

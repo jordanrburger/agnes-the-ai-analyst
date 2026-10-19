@@ -118,6 +118,12 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
           {step.detail}
         </Note>
       )}
+      {isOpen(proposal) && !proposal.can_decide && (
+        <Note tone="neutral">
+          You cannot decide this proposal. Only an admin, or a curator of every domain it names,
+          can.
+        </Note>
+      )}
       {proposal.target_kind === 'source_gap' &&
         (proposal.gap_kind === 'fix' ? (
           <Note tone="neutral">
