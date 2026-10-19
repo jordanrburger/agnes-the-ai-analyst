@@ -36,7 +36,7 @@ export function questionLink(origin: string, questionId: string): string {
 
 export const EMBEDDINGS_ACTIONS: NoteAction[] = [
   {
-    label: 'How to turn it on',
+    label: 'How to fix it',
     href: '/documentation/admin-guide#memory-search-without-embeddings',
   },
   {

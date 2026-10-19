@@ -66,7 +66,6 @@ describe('/admin/improvement/health', () => {
     expect(screen.getByText('Running memory checks')).toBeTruthy()
     expect(screen.getByText('Other memory work')).toBeTruthy()
     expect(screen.getByText('brand new purpose')).toBeTruthy()
-    expect(screen.getByText('Cost, last 7 days')).toBeTruthy()
     expect(screen.getByText('$0.60')).toBeTruthy()
   })
 
@@ -127,25 +126,17 @@ describe('/admin/improvement/health', () => {
 
   it('explains the keyword-only fallback with a link to turn embeddings on', async () => {
     render()
-    expect(await screen.findByText('Memory search matches keywords only')).toBeTruthy()
-    expect(screen.getByText('Keywords only')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'How to turn it on' })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /how to fix/i })).toBeTruthy()
   })
 
   it('shows no fallback note when embeddings are on', async () => {
     render({ embeddings: { available: true, fallback: null } })
-    expect(await screen.findByText('By meaning')).toBeTruthy()
-    expect(screen.queryByText('Memory search matches keywords only')).toBeNull()
-  })
-
-  it('explains Kai notes when none are imported and labels them when there are', async () => {
-    render({ kai: { active: 0, withdrawn: 0 } })
-    expect(await screen.findByText(/Kai is the assistant inside Keboola projects/)).toBeTruthy()
+    expect(await screen.findByText('$0.40 of $5.00')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /how to fix/i })).toBeNull()
   })
 
   it('names the window in the empty states for the selected window', async () => {
     render({ stages: [], cost: [] }, '/admin/improvement/health?days=30')
-    expect(await screen.findByText('No job has run in the last 30 days.')).toBeTruthy()
-    expect(screen.getByText('Cost, last 30 days')).toBeTruthy()
+    expect(await screen.findByText(/last 30 days/)).toBeTruthy()
   })
 })

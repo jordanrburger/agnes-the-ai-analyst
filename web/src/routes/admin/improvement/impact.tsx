@@ -36,7 +36,7 @@ function basisNote(impact: Impact): string {
   const lead =
     comparison.basis === 'same_topics'
       ? 'Compared with chat conversations in the same topics that used no item'
-      : 'Topic grouping is off, so this compares with all chat conversations that used no item'
+      : 'No topic grouping is available, so this compares with all chat conversations that used no item'
   const outcome = comparison.unattributed_conversations
     ? `${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded`
     : 'no conversations'

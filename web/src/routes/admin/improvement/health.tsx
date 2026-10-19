@@ -65,16 +65,15 @@ function HealthRoute() {
           }
         />
       }
-      notice={data ? <CheckBudgetNote pipeline={data} /> : null}
       intro={
         data ? (
           <FactStrip
             label="Loop health"
             facts={[
               {
-                label: `Signals found, last ${days} days`,
+                label: `Signals stored, last ${days} days`,
                 value: signalsTotal ?? 0,
-                hint: 'Things people taught, corrected or missed in conversations, stored as memory signals.',
+                hint: `Memory signals stored in the last ${days} days from every source, including notes imported from Keboola Kai.`,
               },
               {
                 label: `Stored from conversations, last ${days} days`,
@@ -100,13 +99,20 @@ function HealthRoute() {
                 value: data.embeddings.available ? 'By meaning' : 'Keywords only',
                 hint: data.embeddings.available
                   ? 'The embeddings add-on is installed, so memory search matches meaning, not just words.'
-                  : 'The embeddings add-on is not installed, so memory search matches words only.',
+                  : 'Embeddings are unavailable (the add-on is missing or its model failed to load), so memory search matches words only.',
               },
             ]}
           />
         ) : null
       }
-      notice={data && !data.embeddings.available ? <EmbeddingsNote /> : null}
+      notice={
+        data ? (
+          <>
+            <CheckBudgetNote pipeline={data} />
+            {data.embeddings.available ? null : <EmbeddingsNote />}
+          </>
+        ) : null
+      }
       sections={
         <>
           <IndexSection

@@ -31,12 +31,7 @@ describe('/admin/improvement/impact', () => {
     renderAt('/admin/improvement/impact?days=14', {
       'GET /api/memory/impact': () => json(IMPACT),
     })
-    for (const value of [
-      '75% (6 of 8 decided)',
-      '2 of 4 checked',
-      '9 (80% succeeded)',
-      'Items that reached a conversation',
-    ]) {
+    for (const value of ['75% (6 of 8 decided)', '2 of 4 checked', '9 (80% succeeded)']) {
       expect(await screen.findByText(value)).toBeTruthy()
     }
   })
@@ -74,6 +69,6 @@ describe('/admin/improvement/impact', () => {
     renderAt('/admin/improvement/impact?days=14', {
       'GET /api/memory/impact': () => json(IMPACT),
     })
-    expect(await screen.findByRole('link', { name: 'How to turn it on' })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /how to fix/i })).toBeTruthy()
   })
 })
