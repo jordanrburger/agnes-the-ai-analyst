@@ -66,7 +66,9 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
         : []),
     ],
     primaryAction: !open ? undefined : gap ? (
-      <Button onClick={handlers.promote}>Promote</Button>
+      proposal.gap_kind === 'fix' ? undefined : (
+        <Button onClick={handlers.promote}>Promote</Button>
+      )
     ) : (
       <Button onClick={handlers.approve}>Approve</Button>
     ),

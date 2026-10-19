@@ -139,7 +139,7 @@ This kind of reporting isn't available on every instance. If it's missing on you
 
 ### If you own a metric
 
-When an admin has turned on metric governance, what concerns a metric with an owner goes to that owner instead of the admins: proposed changes to its definition that apply to the whole organization, and reports that it gave a wrong answer. You get one notification per metric in your [Inbox](/documentation/notifications), and it opens the metric.
+When an admin has turned on metric governance, what concerns a metric with an owner goes to that owner instead of the admins: proposed changes to its definition that apply to the whole organization, reports that it gave a wrong answer, and source gaps that describe a fix someone must make to the data or documents behind it. You get one notification per metric in your [Inbox](/documentation/notifications), and it opens the metric.
 
 - **See what waits on you** with `agnes metrics waiting <metric_id>`.
 - **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.

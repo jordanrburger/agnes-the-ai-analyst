@@ -4,6 +4,7 @@ from src.corporate_memory.scope import MemoryReader
 
 import logging
 import time
+from dataclasses import replace
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
@@ -19,7 +20,14 @@ from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
-from src.corporate_memory.source_gaps import SOURCE_GAP, belongs_to_semantic_layer, load_semantic_coverage
+from src.corporate_memory.source_gaps import (
+    GAP_FIX,
+    GAP_KNOWLEDGE,
+    SOURCE_GAP,
+    belongs_to_semantic_layer,
+    gap_kind,
+    load_semantic_coverage,
+)
 from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
@@ -38,6 +46,7 @@ from src.repositories.improvement_proposals_pg import (
     normalise_statement,
 )
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -103,6 +112,17 @@ def _offered_domains() -> list[dict[str, Any]]:
 
 def _target_kind(signal: dict) -> str:
     return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
+
+
+def _fix_gap(decision: Decision, signal: dict) -> Decision:
+    filed = fallback_decision(signal, decision.reason)
+    return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
+
+
+def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
+    if decision.statement_kind != STATEMENT_FINDING:
+        return {"gap_kind": GAP_KNOWLEDGE}
+    return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
 
 def _connection_domain_ids(connection_id: str) -> list[str]:
@@ -193,6 +213,8 @@ class _Run:
             "statement_kind": decision.statement_kind,
             CONFLICT_AWARE_KEY: True,
         }
+        if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            payload.update(_gap_route(decision, payload["entities"]))
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
         if reopen is not None:
@@ -233,10 +255,21 @@ class _Run:
         )
 
     def _write_unless_finding(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> None:
-        if decision.statement_kind == STATEMENT_FINDING:
-            self.stats["held_findings"] += 1
-        else:
+        if decision.statement_kind != STATEMENT_FINDING:
             self._write(decision, signal, reopen)
+        elif _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            self._write(_fix_gap(decision, signal), signal, reopen)
+        else:
+            self.stats["held_findings"] += 1
+
+    def _is_fix_gap(self, proposal_id: str) -> bool:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        return (
+            proposal.get("target_kind") == TARGET_KIND_SOURCE_GAP
+            and gap_kind(payload) == GAP_FIX
+            and bool(str(payload.get("statement") or "").strip())
+        )
 
     def _rejected_match(
         self, kind: str, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
@@ -275,7 +308,11 @@ class _Run:
             self.stats["held_source_gaps"] += 1
             return None
         existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
-        if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
+        if (
+            existing is not None
+            and signal.get("signal_kind") == SOURCE_GAP
+            and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
+        ):
             existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(key)
@@ -323,7 +360,7 @@ class _Run:
             raise _Stop from exc
         self.stats["signals"] += 1
         if decision.statement_kind == STATEMENT_FINDING:
-            self.stats["held_findings"] += 1
+            self._write_unless_finding(decision, signal, reopen)
         elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
