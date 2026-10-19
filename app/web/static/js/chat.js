@@ -1171,9 +1171,11 @@ function handleExpiredSession(err) {
     setStatus(
       err.code === "view_as_read_only"
         ? SAY.viewAsReadOnly
-        : err.code === "agent_owner_deactivated"
-          ? "This agent is paused: its owner's account is deactivated."
-          : "You do not have access to chat — ask an administrator to grant it.",
+        : err.code === "agent_paused"
+          ? "This agent is paused."
+          : err.code === "agent_owner_deactivated"
+            ? "This agent is paused: its owner's account is deactivated."
+            : "You do not have access to chat — ask an administrator to grant it.",
       "error",
     );
     return true;

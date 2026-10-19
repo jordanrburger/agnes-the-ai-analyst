@@ -566,6 +566,10 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
+    from app.auth.run_identity import AGENT_PAUSED, session_agent_is_paused
+
+    if session_agent_is_paused(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=AGENT_PAUSED)
     return row
 
 

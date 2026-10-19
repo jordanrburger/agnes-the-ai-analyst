@@ -933,6 +933,12 @@ _AGENT_CONVERSATION_REASON = (
     "person-to-agent surface whose turns are an open SSE stream, not a "
     "request/response tool call an MCP client can await"
 )
+_AGENT_PAUSE_REASON = (
+    "pausing and resuming an agent — an owner or admin control. The CLI reaches it through "
+    "`agnes agent pause|resume <agent>`. No MCP analogue by design: a pause is the owner's brake on the agent, "
+    "so an agent tool that could set or lift it would defeat it, and the routes refuse every sandbox and agent "
+    "credential"
+)
 _AGENT_TOPIC_REASON = (
     "agent topics — a person's own topics with an agent (list/create/rename/"
     "close/reopen/mark-read). The CLI reaches them through `agnes chat topics` "
@@ -2685,6 +2691,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{agent_id}/conversation": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/conversation/read": _AGENT_CONVERSATION_REASON,
     "/api/v1/agents/{agent_id}/threads": _AGENT_TOPIC_REASON,
+    "/api/v1/agents/{agent_id}/pause": _AGENT_PAUSE_REASON,
+    "/api/v1/agents/{agent_id}/resume": _AGENT_PAUSE_REASON,
     "/api/v1/agents/{agent_id}/topics": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}": _AGENT_TOPIC_REASON,
     "/api/v1/agent-threads/{session_id}/read": _AGENT_TOPIC_REASON,

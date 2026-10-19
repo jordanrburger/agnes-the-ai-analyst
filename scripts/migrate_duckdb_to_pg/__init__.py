@@ -102,6 +102,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "agent_pauses": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],

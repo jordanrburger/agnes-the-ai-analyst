@@ -606,6 +606,11 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     if (agent.get("status") or "") == "draft":
         return False
 
+    from app.auth.run_identity import agent_is_paused
+
+    if agent_is_paused(agent["id"]):
+        return False
+
     last_run_at = row.get("last_run_at")
     last_run_iso = last_run_at.isoformat() if last_run_at else None
     if not is_table_due(row["schedule"], last_run_iso, now=now):

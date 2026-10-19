@@ -308,6 +308,13 @@ def sweep(payload: dict | None = None) -> dict[str, Any]:
             logger.warning("agent-job-sweep: reconciling %s failed", row.get("job_id"), exc_info=True)
             counts["errors"] += 1
     try:
+        from src.repositories import agent_pauses_repo
+
+        counts["paused_flagged"] = int(agent_pauses_repo().flag_runs_of_paused_agents())
+    except Exception:
+        logger.warning("agent-job-sweep: flagging runs of paused agents failed", exc_info=True)
+        counts["errors"] += 1
+    try:
         from app.chat.agent_run_cancel import retry_unconfirmed
 
         cancels = retry_unconfirmed()

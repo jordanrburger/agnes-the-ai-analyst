@@ -58,6 +58,7 @@ from src.repositories import (
     agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
+    agent_pauses_repo,
     agent_runs_repo,
     agent_schedules_repo,
     agent_triggers_repo,
@@ -2135,6 +2136,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     # Postgres-only and never held anything on a DuckDB instance.
     try:
         agent_execution_profiles_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    try:
+        agent_pauses_repo().delete_for_agent(agent_id)
     except RequiresPostgresBackend:
         pass
 
