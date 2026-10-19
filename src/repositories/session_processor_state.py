@@ -42,6 +42,10 @@ def _compose_versioned_hash(file_hash: str, version: int | None) -> str:
     return file_hash if version is None else f"v{version}:{file_hash}"
 
 
+def _settled_processed_at(mtime: datetime) -> datetime:
+    return mtime + _MTIME_SKEW_WINDOW + timedelta(microseconds=1)
+
+
 def _split_versioned_hash(stored: str | None) -> tuple[int | None, str | None]:
     """``(version, content_hash)`` parsed from a stored file_hash value.
     Legacy rows (bare md5) and NULLs come back as ``(None, stored)``."""
@@ -255,6 +259,7 @@ class SessionProcessorStateRepository:
         ).fetchall()
         for sf, pa, fh in rows:
             known[sf] = (pa, fh)
+        settled: list[tuple[datetime, str, str, str]] = []
 
         for user_dir in session_dir.iterdir():
             if not user_dir.is_dir():
@@ -311,7 +316,16 @@ class SessionProcessorStateRepository:
                     try:
                         if _md5_file(jsonl_file) != stored_content_hash:
                             results.append((username, jsonl_file))
+                        else:
+                            settled_at = _settled_processed_at(mtime)
+                            settled.append((settled_at, processor_name, key, stored_hash))
                     except OSError:
                         results.append((username, jsonl_file))
                 # else: stable session, skip without hashing.
+        if settled:
+            self.conn.executemany(
+                """UPDATE session_processor_state SET processed_at = ?
+                   WHERE processor_name = ? AND session_file = ? AND file_hash = ? AND processed_at < ?""",
+                [(*row, row[0]) for row in settled],
+            )
         return results

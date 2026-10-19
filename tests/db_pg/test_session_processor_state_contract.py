@@ -337,7 +337,7 @@ class TestScanUnprocessedFor:
         found = repos["repo"].scan_unprocessed_for("verification", sess)
         assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
-    def test_within_skew_window_with_matching_hash_is_skipped(self, repos, tmp_path):
+    def test_within_skew_window_with_matching_hash_is_skipped(self, repos, tmp_path, monkeypatch):
         """The window must not turn every near-mtime file into churn: when the
         stored hash still matches the content there is nothing to reprocess."""
         sess = tmp_path / "sessions"
@@ -352,6 +352,20 @@ class TestScanUnprocessedFor:
         pa = _processed_at_utc(repos, "verification", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+
+        settled = _processed_at_utc(repos, "verification", "alice/a.jsonl")
+        assert settled - datetime.fromtimestamp(p.stat().st_mtime, tz=UTC) > timedelta(milliseconds=50)
+        import src.repositories.session_processor_state as duck_mod
+        import src.repositories.session_processor_state_pg as pg_mod
+
+        for mod in (duck_mod, pg_mod):
+            monkeypatch.setattr(mod, "_md5_file", lambda _p: pytest.fail("a settled file was hashed again"))
+        assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+
+        p.write_text('{"x":1}\n{"x":2}\n')
+        _set_mtime(p, settled + timedelta(seconds=1))
+        found = repos["repo"].scan_unprocessed_for("verification", sess)
+        assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
     def test_outside_skew_window_is_skipped_even_when_content_changed(self, repos, tmp_path):
         """Pins the RESIDUAL gap the 50 ms window does NOT close: a final append
