@@ -106,3 +106,14 @@ class MCPUserOAuthTokenPgRepository:
                 {"source_id": source_id, "user_id": user_id},
             ).fetchone()
         return row is not None
+
+    def list_for_source(self, source_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT user_id, expires_at, refresh_token_enc IS NOT NULL
+                       FROM mcp_user_oauth_tokens WHERE source_id = :source_id ORDER BY user_id"""
+                ),
+                {"source_id": source_id},
+            ).fetchall()
+        return [{"user_id": r[0], "expires_at": r[1], "has_refresh_token": bool(r[2])} for r in rows]
