@@ -12,6 +12,7 @@ import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
+import { nextStepNoteAction } from './next-step-action'
 import {
   label,
   nextStep,
@@ -41,14 +42,34 @@ export function isOpen(proposal: Proposal): boolean {
   return WAITING_STATUSES.includes(proposal.status)
 }
 
-export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
+function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
+  const gap = proposal.target_kind === 'source_gap'
+  return (
+    <Button variant="secondary" onClick={handlers.reject}>
+      {gap ? 'Dismiss' : 'Reject'}
+    </Button>
+  )
+}
+
+function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
+  if (proposal.target_kind !== 'source_gap')
+    return proposal.can_decide ? <Button onClick={handlers.approve}>Approve</Button> : undefined
+  return proposal.gap_kind === 'fix' ? undefined : (
+    <Button onClick={handlers.promote}>Promote</Button>
+  )
+}
+
+export function proposalHeader(
+  proposal: Proposal,
+  handlers: ProposalHandlers,
+  domains: Domain[],
+): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
+  const requeueIsRecommended = !gap && nextStep(proposal, domains)?.action?.kind === 'requeue'
   const menu: OverflowMenuItem[] = []
-  if (open)
-    menu.push({ label: gap ? 'Dismiss' : 'Reject', danger: true, onSelect: handlers.reject })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status))
+  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
@@ -69,30 +90,32 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: !open ? undefined : gap ? (
-      proposal.gap_kind === 'fix' ? undefined : (
-        <Button onClick={handlers.promote}>Promote</Button>
-      )
-    ) : (
-      <Button onClick={handlers.approve}>Approve</Button>
-    ),
+    primaryAction: open ? primaryButton(proposal, handlers) : undefined,
+    secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
 }
 
-export function proposalNotes(proposal: Proposal, domains: Domain[]) {
+export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
   const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
+  const action = step
+    ? nextStepNoteAction(step, {
+        isAdmin: handlers.isAdmin,
+        canDecide: proposal.can_decide,
+        approve: handlers.approve,
+        reject: handlers.reject,
+        requeue: handlers.requeue,
+      })
+    : undefined
   return (
     <>
       {step && (
-        <Note tone={step.href ? 'warn' : 'neutral'} heading={`Next step: ${step.label}`}>
+        <Note
+          tone={step.href ? 'warn' : 'neutral'}
+          heading={`Next step: ${step.label}`}
+          actions={action ? [action] : undefined}
+        >
           {step.detail}
-          {step.href && (
-            <>
-              {' '}
-              <AppLink href={step.href}>Open Access</AppLink>
-            </>
-          )}
         </Note>
       )}
       {proposal.target_kind === 'source_gap' &&
