@@ -26,6 +26,7 @@
 		health_uri /readyz
 		health_interval 5s
 		fail_duration 10s
+		flush_interval -1
 	}
 
 	# `/metrics` is an internal-scrape-only surface (Prometheus scrapes each

@@ -56,6 +56,11 @@ _GATEWAY_SURFACES = {
     "/api/broker/anthropic",
     "/api/broker/anthropic/*",
     "/api/kai/*",
+    "/api/v1/agents/*/conversation",
+    "/api/artifacts/*/action-runs/*/approval",
+    "/api/admin/semantic-auto-draft-sweep",
+    "/admin/chat",
+    "/admin/chat/*",
 }
 
 
@@ -90,6 +95,8 @@ def test_every_shipped_caddy_site_follows_the_api_upstream():
 def test_gateway_and_api_reverse_proxy_rules_untouched():
     text = _text()
     assert "reverse_proxy @gateway gateway:8000" in text
+    gateway_block = text[text.index("reverse_proxy @gateway gateway:8000") :]
+    assert "flush_interval -1" in gateway_block[: gateway_block.index("\n\t}")]
     assert "reverse_proxy api1:8000 api2:8000" in text
     assert "lb_policy round_robin" in text
 
