@@ -39,6 +39,21 @@ function source(id: string, extra: Partial<ConnectionSource> = {}): ConnectionSo
   return {
     id,
     name: id.toUpperCase(),
+    display_name: id.toUpperCase(),
+    summary: '',
+    category: 'Other',
+    catalog_slug: null,
+    has_icon: false,
+    can_do: [],
+    cannot_do: '',
+    example_question: '',
+    access_level: 'view',
+    attention: null,
+    family: null,
+    family_label: null,
+    user_count: null,
+    popular: false,
+    offered: true,
     auth_kind: 'secret',
     can_act: true,
     has_secret: false,
@@ -49,7 +64,7 @@ function source(id: string, extra: Partial<ConnectionSource> = {}): ConnectionSo
     expires_at: null,
     updated_at: null,
     ...extra,
-  } as ConnectionSource
+  }
 }
 
 beforeEach(() => {
@@ -82,6 +97,11 @@ function credential(extra: Partial<SourceCredential> = {}): SourceCredential {
     required: false,
     display_key: null,
     updated_at: null,
+    display_name: 'Google (BigQuery)',
+    summary: 'Query BigQuery data with your own Google account.',
+    category: 'Data',
+    user_count: null,
+    popular: false,
     ...extra,
   }
 }
@@ -129,42 +149,126 @@ async function card(id: string) {
   return within(document.getElementById(`source-${id}`) as HTMLElement)
 }
 
+async function tile(name: string) {
+  const link = await screen.findByRole('link', { name })
+  return within(link.closest('article') as HTMLElement)
+}
+
 describe('/me/connections', () => {
-  it('shows the empty state when no per-user source is granted', async () => {
+  it('shows the empty state when no tool is offered', async () => {
     mount()
-    expect(await screen.findByText(/You have no per-user MCP sources to connect/)).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'My connections' })).toBeTruthy()
+    expect(await screen.findByText(/No tools are offered to you yet/)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Connect your tools' })).toBeTruthy()
   })
 
-  it('labels each card by connection state and auth kind', async () => {
+  it('renders one card per tool and one card for a family of regional sources', async () => {
+    mount({
+      sources: [
+        source('gmail', { display_name: 'Gmail', category: 'Productivity', auth_kind: 'oauth' }),
+        source('kbc_eu', {
+          display_name: 'Keboola (EU / AWS)',
+          family: 'keboola',
+          family_label: 'EU / AWS',
+          has_secret: true,
+          stored: true,
+        }),
+        source('kbc_us', {
+          display_name: 'Keboola (US / AWS)',
+          family: 'keboola',
+          family_label: 'US / AWS',
+          has_secret: true,
+          stored: true,
+        }),
+      ],
+    })
+    const gmail = await tile('Gmail')
+    expect(gmail.getByText('Not connected')).toBeTruthy()
+    expect(screen.getAllByRole('link', { name: 'Keboola projects' })).toHaveLength(1)
+    const keboola = await tile('Keboola projects')
+    expect(keboola.getByText('2 projects connected')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Keboola (EU / AWS)' })).toBeNull()
+  })
+
+  it('labels each card by state and offers its one action', async () => {
     mount({
       sources: [
         source('jira', { has_secret: true, stored: true }),
-        source('gh', { auth_kind: 'oauth', stored: true, has_secret: false }),
+        source('gh', { auth_kind: 'oauth', stored: true, attention: 'sign_in_again' }),
         source('wiki', { auth_kind: 'oauth' }),
+        source('notes'),
       ],
     })
-    const jira = await card('jira')
+    const jira = await tile('JIRA')
     expect(jira.getByText('Connected')).toBeTruthy()
-    expect(jira.getByText(/Uses your personal token — Agnes calls this source as you/)).toBeTruthy()
-    expect(jira.getByRole('button', { name: 'Replace token' })).toBeTruthy()
-    expect(jira.getByRole('button', { name: 'Remove' })).toBeTruthy()
+    expect(jira.getByRole('button', { name: 'Manage JIRA' })).toBeTruthy()
 
-    const gh = await card('gh')
-    expect(gh.getByText('Sign-in expired')).toBeTruthy()
-    expect(gh.getByRole('link', { name: 'Reconnect' }).getAttribute('href')).toBe(
+    const gh = await tile('GH')
+    expect(gh.getByText('Needs you')).toBeTruthy()
+    expect(gh.getByText('Sign in again')).toBeTruthy()
+    expect(gh.getByRole('link', { name: 'Reconnect GH' }).getAttribute('href')).toBe(
       '/api/mcp/sources/gh/oauth/authorize',
     )
-    expect(gh.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
 
-    const wiki = await card('wiki')
-    expect(wiki.getByText('Sign in needed')).toBeTruthy()
-    expect(wiki.getByRole('link', { name: 'Connect with WIKI' })).toBeTruthy()
-    expect(wiki.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+    const wiki = await tile('WIKI')
+    expect(wiki.getByRole('link', { name: 'Connect WIKI' }).getAttribute('href')).toBe(
+      '/api/mcp/sources/wiki/oauth/authorize',
+    )
+
+    const notes = await tile('NOTES')
+    expect(notes.getByText('API key')).toBeTruthy()
+    await userEvent.click(notes.getByRole('button', { name: 'Set up NOTES' }))
+    expect(await screen.findByPlaceholderText('Paste your token')).toBeTruthy()
+  })
+
+  it('shows popularity only from three colleagues up', async () => {
+    mount({
+      sources: [
+        source('jira', { user_count: 3, popular: true, access_level: 'change' }),
+        source('wiki', { user_count: null }),
+      ],
+    })
+    const jira = await tile('JIRA')
+    expect(jira.getByText('Used by 3 colleagues')).toBeTruthy()
+    expect(jira.getByText('Popular')).toBeTruthy()
+    expect(jira.getByText('Can make changes')).toBeTruthy()
+    const wiki = await tile('WIKI')
+    expect(wiki.getByText('New')).toBeTruthy()
+    expect(wiki.getByText('Be one of the first to try it')).toBeTruthy()
+    expect(wiki.queryByText(/Used by/)).toBeNull()
+    expect(wiki.getByText('View only')).toBeTruthy()
+  })
+
+  it('counts the tools that need attention on their tab', async () => {
+    mount({
+      sources: [
+        source('jira', { stored: true, attention: 'sign_in_again' }),
+        source('gh', { has_secret: true, stored: true, attention: 'setup_incomplete' }),
+        source('wiki', { has_secret: true, stored: true }),
+      ],
+    })
+    const tab = await screen.findByRole('link', { name: /Needs attention/ })
+    expect(within(tab).getByText('2')).toBeTruthy()
+    await userEvent.click(tab)
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'WIKI' })).toBeNull())
+    expect(screen.getByRole('link', { name: 'JIRA' })).toBeTruthy()
+  })
+
+  it('lists sources offered to nobody only for admins, below the grid', async () => {
+    mount({
+      isAdmin: true,
+      sources: [source('jira'), source('draft', { offered: false })],
+    })
+    await tile('JIRA')
+    expect(screen.queryByRole('link', { name: 'DRAFT' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Not offered to anyone yet/ }))
+    expect((await screen.findByRole('link', { name: /DRAFT/ })).getAttribute('href')).toBe(
+      '/admin/mcp-sources/draft',
+    )
   })
 
   it('asks for a token before saving, then saves and refreshes', async () => {
     const state = mount({
+      entry: `${PAGE}?source=jira`,
       sources: [source('jira')],
       overrides: {
         'PUT /api/mcp/sources/jira/my-secret': () => {
@@ -179,13 +283,14 @@ describe('/me/connections', () => {
 
     await userEvent.type(jira.getByPlaceholderText('Paste your token'), 'tok-1')
     await userEvent.click(jira.getByRole('button', { name: 'Connect' }))
-    await waitFor(() => expect(jira.getByText('Connected')).toBeTruthy())
+    await waitFor(() => expect(jira.getByRole('button', { name: 'Replace token' })).toBeTruthy())
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.body).toEqual({ value: 'tok-1' })
   })
 
   it('reports a failed save with its status', async () => {
     mount({
+      entry: `${PAGE}?source=jira`,
       sources: [source('jira')],
       overrides: {
         'PUT /api/mcp/sources/jira/my-secret': () => json({ detail: 'nope' }, 400),
@@ -199,6 +304,7 @@ describe('/me/connections', () => {
 
   it('tests a stored token and shows the outcome', async () => {
     mount({
+      entry: `${PAGE}?source=jira`,
       sources: [source('jira', { has_secret: true, stored: true })],
       overrides: {
         'POST /api/mcp/sources/jira/my-secret/test': () =>
@@ -212,6 +318,7 @@ describe('/me/connections', () => {
 
   it('shows the server detail when a test fails', async () => {
     mount({
+      entry: `${PAGE}?source=jira`,
       sources: [source('jira', { has_secret: true, stored: true })],
       overrides: {
         'POST /api/mcp/sources/jira/my-secret/test': () =>
@@ -225,6 +332,7 @@ describe('/me/connections', () => {
 
   it('removes a token only after confirmation', async () => {
     const state = mount({
+      entry: `${PAGE}?source=jira`,
       sources: [source('jira', { has_secret: true, stored: true })],
       overrides: {
         'DELETE /api/mcp/sources/jira/my-secret': () => {
@@ -235,15 +343,16 @@ describe('/me/connections', () => {
     })
     const jira = await card('jira')
     await userEvent.click(jira.getByRole('button', { name: 'Remove' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('Remove your token for this source?')).toBeTruthy()
+    const dialog = await screen.findByRole('dialog', { name: 'Remove your token for this source?' })
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(jira.getByText('Sign in needed')).toBeTruthy())
+    await waitFor(() => expect(jira.queryByRole('button', { name: 'Remove' })).toBeNull())
+    expect(jira.getByRole('button', { name: 'Connect' })).toBeTruthy()
   })
 
   it('disconnects an OAuth connection after confirmation', async () => {
     mount({
+      entry: `${PAGE}?source=gh`,
       sources: [source('gh', { auth_kind: 'oauth', has_secret: true, stored: true })],
       overrides: {
         'DELETE /api/mcp/sources/gh/oauth/connection': () => json({ detail: 'gone' }, 404),
@@ -251,26 +360,43 @@ describe('/me/connections', () => {
     })
     const gh = await card('gh')
     await userEvent.click(gh.getByRole('button', { name: 'Disconnect' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Disconnect your OAuth connection for this source?',
+    })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(await gh.findByText('Disconnect failed (404).')).toBeTruthy()
   })
 
-  it('explains missing tools and links admins to the source', async () => {
+  it('explains a source with no enabled actions and links admins to it', async () => {
     mount({
       isAdmin: true,
-      sources: [
-        source('jira', { source_has_tools: false }),
-        source('gh', { has_tools: false, has_secret: true, stored: true }),
-      ],
+      entry: `${PAGE}?source=jira`,
+      sources: [source('jira', { source_has_tools: false, access_level: null })],
     })
     const jira = await card('jira')
-    expect(jira.getByText(/No tools are enabled for this source yet/)).toBeTruthy()
-    expect(jira.getByRole('link', { name: 'open the admin page' }).getAttribute('href')).toBe(
+    expect(jira.getByText(/Your administrator has not enabled any actions yet/)).toBeTruthy()
+    expect(jira.getByRole('link', { name: 'Open the admin page' }).getAttribute('href')).toBe(
       '/admin/mcp-sources/jira',
     )
+  })
+
+  it('tells a member who lost the grant that the tool is gone', async () => {
+    mount({
+      entry: `${PAGE}?source=gh`,
+      sources: [
+        source('gh', {
+          has_tools: false,
+          has_secret: true,
+          stored: true,
+          can_act: false,
+          attention: 'no_longer_available',
+        }),
+      ],
+    })
     const gh = await card('gh')
-    expect(gh.getByText(/You no longer have access to this source's tools/)).toBeTruthy()
+    expect(gh.getByText(/This tool is no longer available to you/)).toBeTruthy()
+    expect(gh.getByRole('button', { name: 'Remove' })).toBeTruthy()
+    expect(gh.queryByPlaceholderText('Paste your token')).toBeNull()
   })
 
   it('renders the connect banners and forwards the callback params', async () => {
@@ -311,20 +437,22 @@ describe('/me/connections', () => {
   })
 
   it('asks for the BigQuery connection when passthrough requires it', async () => {
-    mount({ credentials: [credential({ required: true })] })
+    mount({
+      entry: `${PAGE}?tool=${encodeURIComponent('credential:bigquery')}`,
+      credentials: [credential({ required: true })],
+    })
     const bq = await card('cred-bigquery')
-    expect(bq.getByText('Google (BigQuery)')).toBeTruthy()
-    expect(bq.getByText('Sign in needed')).toBeTruthy()
     expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
     expect(bq.getByRole('link', { name: 'Connect Google account' }).getAttribute('href')).toBe(
       '/api/source-credentials/bigquery/connect',
     )
     expect(bq.queryByRole('button', { name: 'Disconnect' })).toBeNull()
-    expect(screen.queryByText(/You have no per-user MCP sources to connect/)).toBeNull()
+    expect(screen.queryByText(/No tools are offered to you yet/)).toBeNull()
   })
 
   it('shows a connected BigQuery account and disconnects it after confirmation', async () => {
     const state = mount({
+      entry: `${PAGE}?tool=${encodeURIComponent('credential:bigquery')}`,
       credentials: [
         credential({
           status: 'active',
@@ -343,33 +471,33 @@ describe('/me/connections', () => {
       },
     })
     const bq = await card('cred-bigquery')
-    expect(bq.getByText('Connected')).toBeTruthy()
     expect(bq.getByText('Account: ada@example.com')).toBeTruthy()
     expect(bq.queryByText(/BigQuery queries are refused/)).toBeNull()
     expect(bq.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
     await userEvent.click(bq.getByRole('button', { name: 'Disconnect' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('Disconnect your account?')).toBeTruthy()
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect your account?' })
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
-    await waitFor(() => expect(bq.getByText('Sign in needed')).toBeTruthy())
+    await waitFor(() =>
+      expect(bq.getByRole('link', { name: 'Connect Google account' })).toBeTruthy(),
+    )
     const del = calls.find((c) => c.method === 'DELETE')
     expect(del?.path).toBe('/api/source-credentials/bigquery')
   })
 
   it('reports an expired BigQuery account and a failed disconnect', async () => {
     mount({
+      entry: `${PAGE}?tool=${encodeURIComponent('credential:bigquery')}`,
       credentials: [credential({ status: 'expired', stored: true, required: true })],
       overrides: {
         'DELETE /api/source-credentials/bigquery': () => json({ detail: 'nope' }, 500),
       },
     })
     const bq = await card('cred-bigquery')
-    expect(bq.getByText('Sign-in expired')).toBeTruthy()
     expect(bq.getByText(/BigQuery queries are refused until you connect/)).toBeTruthy()
     expect(bq.getByRole('link', { name: 'Reconnect' })).toBeTruthy()
     await userEvent.click(bq.getByRole('button', { name: 'Disconnect' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect your account?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }))
     expect(await bq.findByText('Disconnect failed (500).')).toBeTruthy()
   })
