@@ -5147,6 +5147,11 @@
       },
       "AgentPostBody": {
         "properties": {
+          "final": {
+            "default": false,
+            "title": "Final",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {
@@ -24395,6 +24400,93 @@
           "payload"
         ],
         "title": "ContentSystemUpdateBody",
+        "type": "object"
+      },
+      "ContinueTaskBody": {
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Label",
+            "type": "string"
+          },
+          "subject_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject_id"
+        ],
+        "title": "ContinueTaskBody",
+        "type": "object"
+      },
+      "ContinueTaskOut": {
+        "properties": {
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "bound": {
+            "title": "Bound",
+            "type": "boolean"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/TaskHistoryItem"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "yielded": {
+            "title": "Yielded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "bound",
+          "yielded",
+          "subject_id",
+          "label",
+          "topic_id",
+          "attempt",
+          "failures",
+          "history",
+          "message"
+        ],
+        "title": "ContinueTaskOut",
         "type": "object"
       },
       "ContributedSkillResponse": {
@@ -63211,6 +63303,16 @@
               }
             ],
             "title": "Superseded By Run Id"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunCardTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -63349,6 +63451,56 @@
           "live"
         ],
         "title": "RunCardListResponse",
+        "type": "object"
+      },
+      "RunCardTask": {
+        "properties": {
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_label": {
+            "title": "Subject Label",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          },
+          "topic_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Title"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "subject_label",
+          "topic_id"
+        ],
+        "title": "RunCardTask",
         "type": "object"
       },
       "RunConversationResponse": {
@@ -77111,6 +77263,172 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TaskHistoryItem": {
+        "properties": {
+          "end_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "state"
+        ],
+        "title": "TaskHistoryItem",
+        "type": "object"
+      },
+      "TaskListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TaskOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "TaskListOut",
+        "type": "object"
+      },
+      "TaskOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Code"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "result_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Message Id"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "subject_id",
+          "label",
+          "state",
+          "topic_id",
+          "failures",
+          "attempt",
+          "next_attempt_at",
+          "created_at"
+        ],
+        "title": "TaskOut",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -163078,7 +163396,7 @@
     },
     "/api/v1/agent-posts": {
       "post": {
-        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering.",
+        "description": "Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering. A run that holds a task (`task_continue`) posts only its result, with `final: true`: it goes to the task's topic, needs at least one source, ends the task, and a repeat from the same run returns the same message with `replayed: true` (`409 task_run_posts_result_only` for anything else, `409 post_final_requires_task` for `final` from a run without a task, `422 post_final_requires_sources`).",
         "operationId": "create_agent_post_api_v1_agent_posts_post",
         "parameters": [
           {
@@ -163411,6 +163729,289 @@
         "summary": "List Owner Schedules",
         "tags": [
           "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks": {
+      "get": {
+        "description": "The tasks of the agent the calling session belongs to, newest first, for the agent itself to see what is open. Only a live unattended run of the agent's owner may read them (`403 task_run_owner_mismatch`, `403 task_requires_unattended_run`, `409 task_requires_run`).",
+        "operationId": "list_session_agent_tasks_api_v1_agent_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Session Agent Tasks",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/continue": {
+      "post": {
+        "description": "Open or continue the task for one subject, from inside a running unattended agent session. `subject_id` is the stable identifier of the subject in the data, `label` is only its display name. The run that gets the task (`bound: true`) works on it and delivers its result with `post_to_conversation(final=true)`; a run that gets `bound: false` leaves it alone (another run holds it, or it is queued for its own run). A run is bound to at most one task; another subject is queued unbound (`409 run_holds_task` only after the run delivered). `409 autonomous_agent_disabled`, `403 agent_paused`, `409 topic_limit_reached`. The person and agent come from the session.",
+        "operationId": "continue_agent_task_api_v1_agent_tasks_continue_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContinueTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContinueTaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Agent Task",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/{task_id}/cancel": {
+      "post": {
+        "description": "Cancel a task that is not finished. In one transaction the task is marked cancelled and the run working on it is flagged for cancellation; the run is then signalled and stopped, and the task is never retried. Cancelling a finished task is harmless and returns it. The agent's owner or an admin only; anyone else gets `404 task_not_found`.",
+        "operationId": "cancel_agent_task_api_v1_agent_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Agent Task",
+        "tags": [
+          "agent-tasks"
+        ]
+      }
+    },
+    "/api/v1/agent-tasks/{task_id}/retry": {
+      "post": {
+        "description": "Queue a failed task again with its failures reset; the task sweep starts it in a new run. `409 task_not_failed` for any other state, `409 subject_has_open_task` when a newer task for the subject is open, `409 autonomous_agent_disabled` while the switch is off. The agent's owner only (an admin only for the system agents an admin may manage); anyone else gets `404 task_not_found`.",
+        "operationId": "retry_agent_task_api_v1_agent_tasks__task_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Agent Task",
+        "tags": [
+          "agent-tasks"
         ]
       }
     },
@@ -166496,6 +167097,113 @@
         "summary": "Share Standing Instruction",
         "tags": [
           "standing-instructions"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/tasks": {
+      "get": {
+        "description": "The tasks of one agent, newest first: `{data, has_more}`. Filter with `state` (repeatable: queued, running, waiting_for_answer, done, failed, cancelled); page with `limit` and `offset`. The agent's owner or an admin only; anyone else gets `404 agent_not_found`.",
+        "operationId": "list_agent_tasks_api_v1_agents__agent_id__tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agent Tasks",
+        "tags": [
+          "agent-tasks"
         ]
       }
     },

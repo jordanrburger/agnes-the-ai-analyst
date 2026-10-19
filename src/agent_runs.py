@@ -55,6 +55,7 @@ TRIGGER_KINDS = frozenset(
         "delegation",  # another agent delegated one sub-request to this one
         "api",  # a PAT-authenticated `POST /responses` from outside
         "event",
+        "task",
     }
 )
 
@@ -67,7 +68,7 @@ TRIGGER_KINDS = frozenset(
 #: activity to find a run that has no schedule row to be found under.
 #: `app.chat.agent_display` labels conversations from these same kinds
 #: "Automated"; one definition, two uses.
-UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation", "event"})
+UNATTENDED_TRIGGER_KINDS = frozenset({"schedule", "webhook", "delegation", "event", "task"})
 
 #: The kinds the rail's attention badge counts: the unattended kinds that
 #: have a SURFACE — a row on /agents/schedules a reader can open, pause, edit

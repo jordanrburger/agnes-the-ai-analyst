@@ -725,6 +725,15 @@ class RunCardError(BaseModel):
     fix: RunCardFix | None = None
 
 
+class RunCardTask(BaseModel):
+    task_id: str
+    state: str
+    subject_label: str
+    topic_id: str
+    topic_title: str | None = None
+    outcome: str | None = None
+
+
 class RunCard(BaseModel):
     run_id: str
     schedule_id: str | None = None
@@ -744,6 +753,7 @@ class RunCard(BaseModel):
     files: list[RunCardFile]
     session_id: str | None = None
     can_cancel: bool = False
+    task: RunCardTask | None = None
 
 
 class RunCardListResponse(BaseModel):
@@ -806,6 +816,18 @@ def _owned_schedule_run(agent: dict, run_id: str, user: dict) -> dict:
     return run
 
 
+def _run_task_links(run_ids: list[str]) -> dict[str, dict]:
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return {}
+    try:
+        return agent_tasks_repo().links_for_runs(run_ids)
+    except Exception:
+        logger.exception("run cards: reading task links failed")
+        return {}
+
+
 def _agent_run_cards(
     agent: dict, rows: list[dict], user: dict, *, detail_limit: int = RUN_CARD_DETAIL_LIMIT
 ) -> list[dict]:
@@ -845,6 +867,7 @@ def _agent_run_cards(
     from app.switches import switch_value
 
     cancel_enabled = bool(switch_value(AGENT_RUN_CANCEL_SWITCH))
+    task_links = _run_task_links([row["id"] for row in rows])
     items: list[dict] = []
     for row in rows:
         ref = row.get("trigger_ref")
@@ -868,6 +891,7 @@ def _agent_run_cards(
                 superseded_by=superseded,
                 body=body,
                 connection_issue=connection_issue,
+                task=task_links.get(row["id"]),
             )
         )
         items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None

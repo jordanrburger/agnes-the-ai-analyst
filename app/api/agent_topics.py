@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Literal
 
@@ -28,6 +29,8 @@ from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotF
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
 
 THREADS_MAX_PAGE_SIZE = 200
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -95,6 +98,7 @@ class AgentPostBody(BaseModel):
     new_topic_title: str | None = None
     key: str | None = None
     sources: list[str] = Field(default_factory=list)
+    final: bool = False
 
 
 class AgentPostOut(BaseModel):
@@ -207,19 +211,33 @@ def create_agent_topic(
     return thread_view(topic)
 
 
+def signal_cancelled_task_runs(topic_session_id: str) -> None:
+    from src.agent_tasks.commands import signal_topic_cancels
+
+    try:
+        signal_topic_cancels(topic_session_id)
+    except Exception:
+        logger.warning(
+            "agent topic %s: signalling cancelled task runs failed; the sweep retries", topic_session_id, exc_info=True
+        )
+
+
 def update_topic_for(request: Request, session_id: str, *, title: str | None, closed: bool | None):
     from app.api.chat import turn_status
 
     repo = chat_message_repo()
     manager = getattr(request.app.state, "chat_manager", None)
     try:
-        return agent_conversation_repo().update_topic(
+        updated = agent_conversation_repo().update_topic(
             session_id,
             title=title,
             closed=closed,
             turn_in_flight=lambda: turn_status(manager, repo, session_id).in_flight,
             limit=max_open_topics(),
         )
+        if closed:
+            signal_cancelled_task_runs(session_id)
+        return updated
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
     except TurnRunning as exc:
@@ -234,9 +252,11 @@ def close_topic_for(request: Request, session_id: str):
     repo = chat_message_repo()
     manager = getattr(request.app.state, "chat_manager", None)
     try:
-        return agent_conversation_repo().close_topic(
+        closed = agent_conversation_repo().close_topic(
             session_id, turn_in_flight=lambda: turn_status(manager, repo, session_id).in_flight
         )
+        signal_cancelled_task_runs(session_id)
+        return closed
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
     except TurnRunning as exc:
@@ -309,7 +329,7 @@ def create_agent_post(
     principal: tuple[str, str, str] = Depends(require_posting_session),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering."""
+    """Post a message from the running agent into the conversation of the person it runs for: their main conversation, a topic by id or a new topic. The person and agent come from the session, never from the body. `sources` are rendered as a Sources list under the text. `key` makes a retry safe; `409 topic_closed` for a closed topic and `409 post_own_thread` for the thread the turn is answering. A run that holds a task (`task_continue`) posts only its result, with `final: true`: it goes to the task's topic, needs at least one source, ends the task, and a repeat from the same run returns the same message with `replayed: true` (`409 task_run_posts_result_only` for anything else, `409 post_final_requires_task` for `final` from a run without a task, `422 post_final_requires_sources`)."""
     session_id, caller_user_id, caller_email = principal
     result = post_to_agent_thread(
         session_id=session_id,
@@ -320,6 +340,7 @@ def create_agent_post(
         key=body.key,
         conn=conn,
         sources=body.sources,
+        final=body.final,
     )
     return {
         "session_id": result.session_id,

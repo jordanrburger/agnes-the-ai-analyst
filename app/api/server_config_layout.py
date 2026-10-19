@@ -3390,6 +3390,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most tables and collections one channel scope may hold.",
     },
+    "features.autonomous_agent_enabled": {
+        "label": "Let agents work on their own",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, and an agent can keep a task per subject across runs. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",
@@ -3397,12 +3404,19 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
     },
-    "features.autonomous_agent_enabled": {
-        "label": "Let agents work on their own: owners pause them and are notified",
+    "autonomous_agent.task_max_attempts": {
+        "label": "Attempts per agent task",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "An agent's owner can pause the agent (it then starts no schedule, run or chat turn), and a message an unattended agent run posts also sends its owner one Slack direct message with the conversation title and a link. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+        "help": "How many times an agent task may fail with a confirmed outcome before it is marked failed. A run with an unknown outcome is never retried.",
+    },
+    "autonomous_agent.task_retry_after_minutes": {
+        "label": "Minutes before an agent task is retried",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
