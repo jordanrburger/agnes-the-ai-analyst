@@ -234,28 +234,46 @@ final class ConversationModel {
     return nil
   }
 
+  enum HistoryNotice: String {
+    case stored
+    case stopped
+    case interrupted
+    case interruptedBeforeWriting
+    case paused
+
+    var text: String? {
+      switch self {
+      case .stored: nil
+      case .stopped: PhoneText.stopped
+      case .interrupted: PhoneText.interrupted
+      case .interruptedBeforeWriting: PhoneText.interruptedBeforeWriting
+      case .paused: PhoneText.turnPaused
+      }
+    }
+
+    static func of(_ item: TranscriptItem) -> HistoryNotice? {
+      item.raw?["history_notice"]?.stringValue.flatMap(HistoryNotice.init(rawValue:))
+    }
+  }
+
   static func notice(for message: ChatHistoryMessage, interruption: Interruption, streamed: String)
     -> TranscriptItem
   {
-    if interruption == .paused {
-      return TranscriptItem(
-        id: "\(message.id)-interrupted", kind: .activity, role: "system", text: PhoneText.turnPaused,
-        isPersisted: true, createdAt: message.createdAt)
-    }
     let stored = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
     let written = streamed.trimmingCharacters(in: .whitespacesAndNewlines)
-    let text: String
-    if !stored.isEmpty, stored.filter({ !$0.isWhitespace }) != written.filter({ !$0.isWhitespace }) {
-      text = stored
+    let kind: HistoryNotice
+    if interruption == .paused {
+      kind = .paused
+    } else if !stored.isEmpty, stored.filter({ !$0.isWhitespace }) != written.filter({ !$0.isWhitespace }) {
+      kind = .stored
+    } else if interruption == .cancelled {
+      kind = .stopped
     } else {
-      switch interruption {
-      case .cancelled: text = PhoneText.stopped
-      case .interrupted: text = written.isEmpty ? PhoneText.interruptedBeforeWriting : PhoneText.interrupted
-      }
+      kind = written.isEmpty ? .interruptedBeforeWriting : .interrupted
     }
     return TranscriptItem(
-      id: "\(message.id)-interrupted", kind: .activity, role: "system", text: text, isPersisted: true,
-      createdAt: message.createdAt)
+      id: "\(message.id)-interrupted", kind: .activity, role: "system", text: kind.text ?? stored,
+      isPersisted: true, raw: .object(["history_notice": .string(kind.rawValue)]), createdAt: message.createdAt)
   }
 
   static func turnItems(_ message: ChatHistoryMessage, parts: [JSONValue], contentIsAnswer: Bool)

@@ -191,6 +191,23 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(steps.first?.result, .string("1 row"))
   }
 
+  private enum Shown: Equatable {
+    case answer(String)
+    case step
+    case notice(ConversationModel.HistoryNotice)
+  }
+
+  private func shown(_ items: [TranscriptItem], message id: String) -> [Shown] {
+    items.filter { $0.id == id || $0.id.hasPrefix(id + "-") }.compactMap { item in
+      if let notice = ConversationModel.HistoryNotice.of(item) { return .notice(notice) }
+      switch item.kind {
+      case .agent: return .answer(item.text)
+      case .activity: return .step
+      default: return nil
+      }
+    }
+  }
+
   func testAnInterruptedTurnKeepsItsNoticeAfterReopening() {
     func row(_ id: String, content: String, reason: String) -> ChatHistoryMessage {
       ChatHistoryMessage(
@@ -198,31 +215,28 @@ final class ConversationModelTests: XCTestCase {
         toolCalls: .array([.object(["interrupted": .bool(true), "reason": .string(reason)])]),
         createdAt: nil, contentTruncated: false)
     }
-    let streamedText: JSONValue = .object(["type": .string("text"), "text": .string("Half an answer")])
+    let partialText = "Half an answer"
+    let streamedText: JSONValue = .object(["type": .string("text"), "text": .string(partialText)])
     let tool: JSONValue = .object(["type": .string("tool"), "tool": .string("Bash"), "args": .object([:])])
     let timedOut = row("t1", content: "Nobody answered in time.", reason: "human_input_timeout")
-    let partial = row("t2", content: "Half an answer", reason: "ws_disconnect")
+    let partial = row("t2", content: partialText, reason: "ws_disconnect")
     let early = row("t3", content: "", reason: "idle_ttl")
     let cancelled = ChatHistoryMessage(
       id: "t4", role: "assistant", content: "", toolCalls: .array([.object(["cancelled": .bool(true)])]),
       createdAt: nil, contentTruncated: false)
-    let paused = row("t5", content: "Half an answer", reason: "turn_paused")
+    let paused = row("t5", content: partialText, reason: "turn_paused")
     let pausedWithoutParts = row("t6", content: "Earlier half", reason: "turn_paused")
     var history = HistoryPage(
       messages: [timedOut, partial, early, cancelled, paused, pausedWithoutParts], nextCursor: nil, agentPostSeq: nil)
     history.parts = ["t1": [streamedText], "t2": [streamedText], "t3": [tool], "t5": [streamedText]]
     let items = ConversationModel.items(from: history)
-    XCTAssertEqual(
-      items.map(\.text),
-      [
-        "Half an answer", "Nobody answered in time.",
-        "Half an answer", PhoneText.interrupted,
-        "Bash", PhoneText.interruptedBeforeWriting,
-        PhoneText.stopped,
-        "Half an answer", PhoneText.turnPaused,
-        "Earlier half", PhoneText.turnPaused,
-      ])
-    XCTAssertEqual(
-      items.filter { $0.id.hasSuffix("-interrupted") }.map(\.kind), Array(repeating: .activity, count: 6))
+
+    XCTAssertEqual(shown(items, message: "t1"), [.answer(partialText), .notice(.stored)])
+    XCTAssertEqual(items.filter { $0.text == timedOut.content }.map(\.kind), [.activity])
+    XCTAssertEqual(shown(items, message: "t2"), [.answer(partialText), .notice(.interrupted)])
+    XCTAssertEqual(shown(items, message: "t3"), [.step, .notice(.interruptedBeforeWriting)])
+    XCTAssertEqual(shown(items, message: "t4"), [.notice(.stopped)])
+    XCTAssertEqual(shown(items, message: "t5"), [.answer(partialText), .notice(.paused)])
+    XCTAssertEqual(shown(items, message: "t6"), [.answer(pausedWithoutParts.content), .notice(.paused)])
   }
 }
