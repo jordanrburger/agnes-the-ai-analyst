@@ -8955,7 +8955,15 @@ async function _syncAgentConversation(chatId) {
   if (prev && prev.agentId !== _currentAgentId) {
     _publishAgentConversation(null);
   } else if (prev && !prev.sessionId) {
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId, topic: null });
+    const cached = _sessionsCache.find(s => s.id === chatId);
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: topic ? prev.liveSessionId || null : chatId,
+      topic,
+    });
   } else if (prev && prev.sessionId !== chatId) {
     const cached = _sessionsCache.find(s => s.id === chatId);
     const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;

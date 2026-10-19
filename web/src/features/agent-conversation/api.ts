@@ -39,7 +39,24 @@ export interface SessionFiles {
   truncated: boolean
 }
 
+export const DONE_TOPICS_KEY = 'agent-topics-done'
+
 const base = (ref: string) => `/api/chat/agents/${encodeURIComponent(ref)}`
+
+async function topicPages(agentId: string, filter: string): Promise<TopicItem[]> {
+  const items: TopicItem[] = []
+  let cursor: string | null = null
+  do {
+    const after: string = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
+    const page: { data: TopicItem[]; has_more?: boolean; next_cursor?: string | null } = await call(
+      'GET',
+      `/api/v1/agents/${encodeURIComponent(agentId)}/threads?limit=200${filter}${after}`,
+    )
+    items.push(...page.data.filter((t) => t.kind === 'topic'))
+    cursor = page.has_more ? (page.next_cursor ?? null) : null
+  } while (cursor)
+  return items
+}
 
 export const conversationApi = {
   list: (ref: string): Promise<ConversationList> => call('GET', `${base(ref)}/conversations`),
@@ -49,20 +66,8 @@ export const conversationApi = {
     call('GET', `/api/chat/sessions/${encodeURIComponent(sessionId)}/files`),
   conversationRuns: (ref: string, sessionId: string): Promise<{ items: RunCardItem[] }> =>
     call('GET', `${base(ref)}/runs?session_id=${encodeURIComponent(sessionId)}`),
-  topics: async (agentId: string): Promise<TopicItem[]> => {
-    const page = await call<{ data: TopicItem[] }>(
-      'GET',
-      `/api/v1/agents/${encodeURIComponent(agentId)}/threads?limit=50`,
-    )
-    return page.data.filter((t) => t.kind === 'topic')
-  },
-  doneTopics: async (agentId: string): Promise<TopicItem[]> => {
-    const page = await call<{ data: TopicItem[] }>(
-      'GET',
-      `/api/v1/agents/${encodeURIComponent(agentId)}/threads?closed_only=true&limit=50`,
-    )
-    return page.data.filter((t) => t.kind === 'topic')
-  },
+  topics: (agentId: string): Promise<TopicItem[]> => topicPages(agentId, ''),
+  doneTopics: (agentId: string): Promise<TopicItem[]> => topicPages(agentId, '&closed_only=true'),
   updateTopic: (
     sessionId: string,
     body: { closed?: boolean; title?: string },

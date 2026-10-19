@@ -1511,6 +1511,17 @@
   font-size: 12px;
 }
 
+.agents-topics__search {
+  margin: 4px 0 6px -6px;
+}
+
+.agents-topics__empty {
+  margin: 0;
+  padding: 4px 0;
+  color: var(--ds-text-muted);
+  font-size: 13px;
+}
+
 .agents-topics__done {
   display: flex;
   flex-direction: column;

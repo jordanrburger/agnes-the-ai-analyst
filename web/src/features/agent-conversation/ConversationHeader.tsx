@@ -1,5 +1,6 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { CheckIcon, ChevronDownIcon, PanelRightIcon } from '@keboola/design/icons'
+import { useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { OverflowMenu, useNarrow, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -14,7 +15,7 @@ import {
   type AgentIndexRow,
 } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
-import { conversationApi } from './api'
+import { conversationApi, DONE_TOPICS_KEY } from './api'
 import {
   historyLabel,
   openLive,
@@ -200,6 +201,14 @@ function pickConversation(detail: ConversationDetail, item: ConversationListItem
   else openSession(item.id, detail.agentId, item.archived)
 }
 
+function pageDocument(): Document | null {
+  try {
+    return window.parent !== window ? window.parent.document : null
+  } catch {
+    return null
+  }
+}
+
 export function ConversationHeader({
   agent,
   brand,
@@ -250,7 +259,7 @@ export function ConversationHeader({
   })
   const doneQuery = useQuery({
     queryKey: [
-      'agent-topics-done-menu',
+      DONE_TOPICS_KEY,
       detail.agentId,
       detail.sessionId,
       detail.topic?.closed ?? null,
@@ -259,6 +268,18 @@ export function ConversationHeader({
     enabled: withTopics,
     retry: false,
   })
+  useEffect(() => {
+    if (!withTopics) return
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })
+      void queryClient.invalidateQueries({ queryKey: [DONE_TOPICS_KEY, detail.agentId] })
+    }
+    const docs = [document, pageDocument()].filter((d): d is Document => !!d)
+    for (const d of docs) d.addEventListener('agnes:agent-conversations-updated', refresh)
+    return () => {
+      for (const d of docs) d.removeEventListener('agnes:agent-conversations-updated', refresh)
+    }
+  }, [withTopics, queryClient, detail.agentId])
   const topics = !withTopics
     ? null
     : topicsQuery.isSuccess

@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TopicItem } from '../agent-conversation/model'
+import { conversationApi } from '../agent-conversation/api'
 import { TopicTree } from './TopicTree'
 
 const topic = (id: string, title: string, unread = false): TopicItem => ({
@@ -65,5 +66,49 @@ describe('TopicTree', () => {
     await userEvent.click(screen.getByRole('button', { name: 'More actions for Vendor invoices' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark done' }))
     expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ session_id: 't2' }))
+  })
+
+  it('filters a long topic list, done topics included', async () => {
+    const closed = { ...topic('d1', 'Old invoice audit'), closed_at: '2026-10-01T00:00:00Z' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ data: [closed] }), { status: 200 })),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TopicTree
+          agentId="a1"
+          agentName="Cost watch"
+          topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Vendor invoices'].map((t, i) =>
+            topic(`t${i}`, t),
+          )}
+          sessionId={null}
+          onOpen={vi.fn()}
+          onNew={vi.fn()}
+          actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Show 1 done topics' }))
+    const search = screen.getByRole('searchbox', { name: 'Search topics' })
+    await userEvent.type(search, 'invoice')
+    expect(screen.getByRole('link', { name: 'Vendor invoices' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Old invoice audit' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Payroll' })).not.toBeInTheDocument()
+  })
+
+  it('reads every page of done topics', async () => {
+    const pages = [
+      { data: [{ ...topic('d1', 'One'), closed_at: 'x' }], has_more: true, next_cursor: 'c1' },
+      { data: [{ ...topic('d2', 'Two'), closed_at: 'x' }], has_more: false, next_cursor: null },
+    ]
+    const fetchMock = vi.fn(
+      async (_url: string) => new Response(JSON.stringify(pages.shift()), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const done = await conversationApi.doneTopics('a1')
+    expect(done.map((t) => t.session_id)).toEqual(['d1', 'd2'])
+    expect(fetchMock.mock.calls[1]?.[0]).toContain('cursor=c1')
   })
 })

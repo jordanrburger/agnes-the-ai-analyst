@@ -2,8 +2,8 @@ import { Button, ButtonInline } from '@keboola/design'
 import { PlusIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { ListRow, OverflowMenu, StatusMark } from '../../patterns'
-import { conversationApi } from '../agent-conversation/api'
+import { ListRow, ListSearch, OverflowMenu, StatusMark } from '../../patterns'
+import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
 
 export const topicHref = (agentId: string, sessionId: string) =>
@@ -14,6 +14,8 @@ export interface TopicActions {
   onDone: (topic: TopicItem) => void
   onReopen: (topic: TopicItem) => void
 }
+
+const SEARCH_FROM = 6
 
 const plainClick = (e: MouseEvent) =>
   !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
@@ -86,18 +88,39 @@ export function TopicTree({
 }) {
   const [showDone, setShowDone] = useState(false)
   const done = useQuery({
-    queryKey: ['agent-topics-done', agentId],
+    queryKey: [DONE_TOPICS_KEY, agentId],
     queryFn: () => conversationApi.doneTopics(agentId),
     retry: false,
   })
-  const open = topics.filter((t) => !t.closed_at)
-  const doneTopics = done.data ?? []
-  const viewingDone = !!sessionId && doneTopics.some((t) => t.session_id === sessionId)
+  const [term, setTerm] = useState('')
+  const allOpen = topics.filter((t) => !t.closed_at)
+  const allDone = done.data ?? []
+  const needle = term.trim().toLowerCase()
+  const hit = (t: TopicItem) => !needle || (t.title || 'Untitled topic').toLowerCase().includes(needle)
+  const open = allOpen.filter(hit)
+  const doneTopics = allDone.filter(hit)
+  const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
+  const searchable =
+    !!needle || allOpen.length + (showDone ? allDone.length : 0) > SEARCH_FROM
+  const expanded = showDone || (!!needle && doneTopics.length > 0)
   useEffect(() => {
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
   return (
     <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
+      {searchable ? (
+        <div className="agents-topics__search">
+          <ListSearch
+            count={allOpen.length + (showDone || needle ? allDone.length : 0)}
+            noun={{ one: 'topic', other: 'topics' }}
+            value={term}
+            onChange={setTerm}
+          />
+        </div>
+      ) : null}
+      {needle && open.length === 0 && doneTopics.length === 0 ? (
+        <p className="agents-topics__empty">No topics match</p>
+      ) : null}
       {open.map((t) => (
         <TopicRow
           key={t.session_id}
@@ -116,15 +139,15 @@ export function TopicTree({
         {doneTopics.length > 0 ? (
           <ButtonInline
             color="muted"
-            aria-expanded={showDone}
-            aria-label={showDone ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
-            onClick={() => setShowDone((v) => !v)}
+            aria-expanded={expanded}
+            aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
+            onClick={() => setShowDone(!expanded)}
           >
-            {showDone ? 'Hide done' : `${doneTopics.length} done`}
+            {expanded ? 'Hide done' : `${doneTopics.length} done`}
           </ButtonInline>
         ) : null}
       </div>
-      {showDone && doneTopics.length > 0 ? (
+      {expanded && doneTopics.length > 0 ? (
         <div className="agents-topics__done" role="group" aria-label="Done topics">
           <p className="agents-topics__label">Done</p>
           {doneTopics.map((t) => (
