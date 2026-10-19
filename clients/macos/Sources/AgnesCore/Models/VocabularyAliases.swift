@@ -1,7 +1,5 @@
 import Foundation
 
-/// Readable aliases for generated keys whose catalog name carries a
-/// `desktop.` prefix. One file, so the generated output stays untouched.
 extension Vocabulary {
   public static let accountSignOut = desktopSignOut
   public static let accountSignOutConfirmation = desktopSignOutConfirmation
@@ -22,10 +20,6 @@ extension Vocabulary {
   public static let libraryAccessLocked = desktopLibraryAccessLocked
   public static let libraryDetailVersion = desktopLibraryDetailVersion
   public static let libraryDetailTagline = desktopLibraryDetailTagline
-  // libraryDetailUseCases/Skills/Agents/Commands/McpServers/Tables need no
-  // alias: they moved from `desktop_only` to
-  // `keys` (verified web literals), so the generator already emits those
-  // exact names without a "desktop" prefix.
   public static let libraryDetailState = desktopLibraryDetailState
   public static let libraryDetailUrl = desktopLibraryDetailUrl
   public static let libraryViewTable = desktopLibraryViewTable
@@ -34,9 +28,6 @@ extension Vocabulary {
   public static let agentsLoadFailed = desktopAgentsLoadFailed
   public static let retryButton = desktopRetry
 
-  /// A `let` alias would drop the generated function's argument label
-  /// (assigning a function value erases labels), so this one stays a thin
-  /// wrapper function instead.
   public static func libraryAgentsUseItWithCount(count: CustomStringConvertible) -> String {
     desktopLibraryAgentsUseItWithCount(count: count)
   }
@@ -56,14 +47,8 @@ extension Vocabulary {
   public static let chatRefreshHistory = desktopChatRefreshHistory
   public static let chatContinueAnyway = desktopChatContinueAnyway
   public static let chatReconnect = desktopChatReconnect
-  // chatUploadTableNamePlaceholder/chatUploadConfirm need no alias: they
-  // moved from desktop_only to verified `keys`
-  // entries (chat.html DOES render both), so the generator already emits
-  // those exact names without a "desktop" prefix.
   public static let chatMessageTruncated = desktopChatMessageTruncated
   public static let chatHistoryTruncatedNotice = desktopChatHistoryTruncatedNotice
   public static let chatReadOnlyNotice = desktopChatReadOnlyNotice
-  // chat.send moved to desktop_only — the web's send button is aria-label
-  // only, not verified rendered text.
   public static let chatSend = desktopChatSend
 }

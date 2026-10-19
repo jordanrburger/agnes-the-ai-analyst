@@ -1,7 +1,7 @@
 import Foundation
 
-enum ChatInlineIcons {
-  static let symbols: [String: String] = [
+public enum ChatInlineIcons {
+  public static let symbols: [String: String] = [
     "arrow-down": "arrow.down", "arrow-left": "arrow.left", "arrow-right": "arrow.right",
     "arrow-up": "arrow.up", "ban": "nosign", "bell": "bell", "book-open": "book",
     "bookmark": "bookmark", "box": "shippingbox", "calendar": "calendar",
@@ -29,14 +29,14 @@ enum ChatInlineIcons {
     "x": "xmark", "zap": "bolt",
   ]
 
-  enum Segment: Equatable {
+  public enum Segment: Equatable {
     case text(String)
     case icon(String)
   }
 
   private static let token = try? NSRegularExpression(pattern: "`?icon:([a-z0-9]+(?:-[a-z0-9]+)*)`?")
 
-  static func segments(_ source: String) -> [Segment] {
+  public static func segments(_ source: String) -> [Segment] {
     guard let token else { return [.text(source)] }
     var result: [Segment] = []
     var cursor = source.startIndex
