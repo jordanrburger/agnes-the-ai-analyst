@@ -4030,6 +4030,7 @@ class _PausedAgentCheck:
                     return AGENT_PAUSED
             except Exception:
                 logger.warning("chat: could not read the pause of agent %s", self._agent_id, exc_info=True)
+                return AGENT_PAUSED
         return self._owner_block
 
 
