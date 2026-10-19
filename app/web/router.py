@@ -12738,6 +12738,13 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
         row = agents_repo().get_by_id(session.agent_id)
         if not row or row.get("is_default"):
             return None
+        from app.chat.agent_conversations import is_topic, topics_enabled
+
+        if is_topic(session) and topics_enabled() and agents_repo().get_runnable_by_slug(user["id"], str(row["id"])):
+            return (
+                f"/agents?open={quote(str(row['id']), safe='')}&session={quote(session.id, safe='')}"
+                + _ask_param(params.get("q"))
+            )
         rows = _conversation_sessions(repo, user, str(row["id"]))
         if not any(s.id == session.id for s in rows):
             return None

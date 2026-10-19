@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, CSSProperties, ReactNode, Ref } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, MouseEvent, ReactNode, Ref } from 'react'
 import { AppLink } from './AppLink'
 
 type Tone = 'danger'
@@ -14,6 +14,7 @@ interface ListRowBase {
   meta?: ReactNode
   trailing?: ReactNode
   action?: ReactNode
+  actionReveal?: 'hover'
   clamp?: number
   muted?: boolean
   strong?: boolean
@@ -35,6 +36,7 @@ export interface ListRowButtonProps
 export interface ListRowLinkProps extends ListRowBase {
   href: string
   'aria-label'?: string
+  onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
 }
 
 export type ListRowProps = ListRowButtonProps | ListRowLinkProps
@@ -80,10 +82,11 @@ function Shell({
   tone,
   selected,
   action,
+  actionReveal,
   presentational,
   inert,
   children,
-}: Pick<ListRowBase, 'muted' | 'strong' | 'tone' | 'selected' | 'action'> & {
+}: Pick<ListRowBase, 'muted' | 'strong' | 'tone' | 'selected' | 'action' | 'actionReveal'> & {
   presentational?: boolean
   inert?: boolean
   children: ReactNode
@@ -97,6 +100,7 @@ function Shell({
       data-tone={tone}
       data-selected={selected || undefined}
       data-action={action != null || undefined}
+      data-action-reveal={(action != null && actionReveal) || undefined}
       data-inert={inert || undefined}
     >
       {children}
@@ -105,7 +109,14 @@ function Shell({
   )
 }
 
-function LinkRow({ href, selected, tooltip, 'aria-label': label, ...row }: ListRowLinkProps) {
+function LinkRow({
+  href,
+  selected,
+  tooltip,
+  'aria-label': label,
+  onClick,
+  ...row
+}: ListRowLinkProps) {
   return (
     <Shell {...row} selected={selected}>
       <AppLink
@@ -114,6 +125,7 @@ function LinkRow({ href, selected, tooltip, 'aria-label': label, ...row }: ListR
         aria-current={selected ? 'page' : undefined}
         aria-label={label}
         title={tooltip}
+        onClick={onClick}
       >
         <Body {...row} />
       </AppLink>
@@ -131,6 +143,7 @@ function ButtonRow({
   meta,
   trailing,
   action,
+  actionReveal,
   clamp,
   muted,
   strong,
@@ -164,6 +177,7 @@ function ButtonRow({
       tone={tone}
       selected={selected}
       action={action}
+      actionReveal={actionReveal}
       inert={!interactive}
       presentational={interactive}
     >

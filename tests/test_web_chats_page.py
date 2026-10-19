@@ -198,6 +198,58 @@ class TestTheAgentCell:
 
         assert r.headers["location"] == f"/agents?open=agt_dh&session={earlier}"
 
+    @staticmethod
+    def _as_topic(web_client, monkeypatch, sid, *, topics_on=True):
+        import dataclasses
+
+        import app.chat.agent_conversations as conversations
+
+        repo = web_client.app.state.chat_repo
+        real = repo.get_session
+
+        def get_session(session_id):
+            session = real(session_id)
+            if session is None or session_id != sid:
+                return session
+            if dataclasses.is_dataclass(session):
+                return dataclasses.replace(session, agent_thread="topic")
+            return session.model_copy(update={"agent_thread": "topic"})
+
+        monkeypatch.setattr(repo, "get_session", get_session)
+        monkeypatch.setattr(conversations, "topics_enabled", lambda: topics_on)
+
+    def test_a_topic_link_opens_the_topic_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={topic}"
+
+    def test_a_topic_link_stays_in_chat_when_topics_are_off(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic, topics_on=False)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
+
+    def test_a_topic_link_stays_in_chat_when_the_agent_is_not_yours_to_run(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, uid="someone-else", id="agt_x", name="Not Shared", slug="not-shared")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_x", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
+
     def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
         """Its row is literally named "Default", which answers "who am I talking
         to" with the mechanism — so the instance's own brand is the answer, and
