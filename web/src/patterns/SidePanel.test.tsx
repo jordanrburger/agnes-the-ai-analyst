@@ -339,12 +339,11 @@ function Docked({ onOpenChange = () => undefined }: { onOpenChange?: (open: bool
       title="Close checker"
       closeLabel="Close agent panel"
       tabs={{
-        label: 'Agent panel',
         value: tab,
         onChange: setTab,
         items: [
           { value: 'runs', label: 'Runs', flag: 'Needs your attention' },
-          { value: 'how', label: 'How it works' },
+          { value: 'about', label: 'About' },
         ],
       }}
     >
@@ -364,8 +363,12 @@ describe('SidePanel docked', () => {
     const region = screen.getByRole('region', { name: 'Close checker' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(within(region).getByRole('img', { name: 'Needs your attention' })).toBeInTheDocument()
-    await user.click(within(region).getByRole('radio', { name: 'How it works' }))
-    expect(within(region).getByText('Showing how')).toBeInTheDocument()
+    expect(within(region).getByRole('radiogroup')).toBeInTheDocument()
+    await user.click(within(region).getByRole('radio', { name: 'About' }))
+    const about = within(region).getByRole('radio', { name: 'About' })
+    expect(about).toBeChecked()
+    expect(within(region).getByText('Showing about')).toBeInTheDocument()
+    expect(within(region).queryByRole('heading', { name: 'Close checker' })).toBeNull()
     await user.click(within(region).getByRole('button', { name: 'Close agent panel' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
@@ -380,12 +383,17 @@ describe('SidePanel docked', () => {
     expect(screen.queryByRole('region', { name: 'Panel' })).toBeNull()
   })
 
-  it('falls back to the overlay sheet on a phone, with the same tabs', async () => {
+  it('falls back to the overlay sheet on a phone, with the tabs pinned above the body', async () => {
     setPhone(true)
     render(<Docked />)
     const dialog = await screen.findByRole('dialog', { name: 'Close checker' })
     expect(screen.queryByRole('region', { name: 'Close checker' })).toBeNull()
-    expect(within(dialog).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
+    const tablist = within(dialog).getByRole('radiogroup')
+    expect(within(tablist).getByRole('radio', { name: /Runs/ })).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Showing runs').closest('[class*="side-panel__tabrow"]'),
+    ).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Close agent panel' })).toBeInTheDocument()
   })
 
   it('puts the action bar and Close on the header row above the title block', async () => {

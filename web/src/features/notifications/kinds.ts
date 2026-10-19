@@ -10,10 +10,22 @@ export interface KindStyle {
 }
 
 export const TONES: Record<KindTone, { background: string; color: string }> = {
-  library: { background: 'var(--ds-kind-library-soft)', color: 'var(--ds-kind-library)' },
-  plugin: { background: 'var(--ds-kind-plugin-soft)', color: 'var(--ds-kind-plugin)' },
-  memory: { background: 'var(--ds-kind-memory-soft)', color: 'var(--ds-kind-memory)' },
-  agent: { background: 'var(--ds-kind-agent-soft)', color: 'var(--ds-kind-agent)' },
+  library: {
+    background: 'var(--ds-kind-library-soft)',
+    color: 'var(--ds-kind-library-mark, var(--ds-kind-library))',
+  },
+  plugin: {
+    background: 'var(--ds-kind-plugin-soft)',
+    color: 'var(--ds-kind-plugin-mark, var(--ds-kind-plugin))',
+  },
+  memory: {
+    background: 'var(--ds-kind-memory-soft)',
+    color: 'var(--ds-kind-memory-mark, var(--ds-kind-memory))',
+  },
+  agent: {
+    background: 'var(--ds-kind-agent-soft)',
+    color: 'var(--ds-kind-agent-mark, var(--ds-kind-agent))',
+  },
   neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
@@ -21,7 +33,6 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
-  agent_schedule_attention: { label: 'Scheduled agent', glyph: 'agent', tone: 'agent' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
@@ -37,6 +48,10 @@ const KINDS: Record<string, KindStyle> = {
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_transferred: { label: 'Agent ownership', glyph: 'agent', tone: 'agent' },
+  template_share_decision: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_share_declined: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 

@@ -33,8 +33,9 @@
       ".note__content",
       ".page-header__actions",
       ".index-toolbar",
-      ".data-table-wrap"
+      ".data-table-wrap",
+      ".index-state"
     ],
-    "reason": "The twin keeps the draft editor (textareas, Save draft, Publish, format help, preview) always open; React opens it on demand behind New draft (D24). The versions list is a plain panel with a one-line empty state on the twin and an IndexSection with search, header row and a StateView in React. The no-version copy names a draft 'below' on the twin only."
+    "reason": "The twin keeps the draft editor (textareas, Save draft, Publish, format help, preview) always open; React opens it on demand behind New draft (D24). The versions list is a plain panel with a one-line empty state on the twin and an IndexSection with search and a table in React, whose empty state (a StateView that repeats New draft) renders in .index-state in place of the table. The no-version copy names a draft 'below' on the twin only."
   }
 }

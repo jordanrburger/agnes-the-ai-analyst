@@ -6,57 +6,82 @@ import SwiftUI
 /// The palette deliberately follows Agnes' light web surface: a cool canvas,
 /// quiet white cards, slate text, and a single sky-blue action color.
 enum AgnesTheme {
-  static let canvas = Color(red: 243 / 255, green: 246 / 255, blue: 250 / 255)
-  static let surface = Color.white
-  static let surfaceMuted = Color(red: 248 / 255, green: 250 / 255, blue: 252 / 255)
-  static let text = Color(red: 15 / 255, green: 23 / 255, blue: 42 / 255)
-  static let textSecondary = Color(red: 71 / 255, green: 85 / 255, blue: 105 / 255)
-  static let textMuted = Color(red: 100 / 255, green: 116 / 255, blue: 139 / 255)
-  static let border = Color(red: 226 / 255, green: 232 / 255, blue: 240 / 255)
+  static let canvas = Color(light: "f3f6fa", dark: "0c1224")
+  static let surface = Color(light: "ffffff", dark: "141a30")
+  static let surfaceMuted = Color(light: "f5f7fb", dark: "1c2440")
+  static let surfaceSunken = Color(light: "eaeef2", dark: "1a2038")
+  static let border = Color(light: "e2e8f0", dark: "283255")
+  static let divider = Color(light: "edf2f8", dark: "1f2845")
+  static let text = Color(light: "0f172a", dark: "f3f6ff")
+  static let textSecondary = Color(light: "475569", dark: "b9c1d8")
+  static let textMuted = Color(light: "5c6b80", dark: "939bb6")
+  static let textDisabled = Color(light: "94a3b8", dark: "4a5168")
 
-  // Web tokens (spec 6, `design-tokens.css` `[data-theme="paper"]` — paper
-  // is the default theme since Wave 0). The hex strings are kept next to
-  // the colours so a test can assert the token value, not a float triple.
-  //
-  // `primary`/`primaryLight` used to be separate `Color` constants with no
-  // consumer of their own — only `action`/`actionTint` aliased them, so
-  // the pair existed purely to give the same colour two names.
-  // `action`/`actionTint` now build directly from the hex constants below
-  // (still asserted by name in
-  // `AgnesThemeTests.testGeometryAndPaletteMatchTheWebTokens`), and the
-  // semantic names (what a caller reaches for: "the action colour") are
-  // the only ones left — the raw web-token names were never referenced
-  // outside this file.
-  static let primaryHex = "0284c7"
+  static let primaryHex = "0369a1"
   static let primaryLightHex = "e0f2fe"
 
-  static let action = Color(hex: primaryHex)
-  // Named next to its verified source, like its two siblings, so a future
-  // review does not have to re-derive that this is paper's
-  // `--ds-primary-dark` (`#0369a1`) rather than an unverified guess.
-  static let actionHoverHex = "0369a1"
-  static let actionHover = Color(hex: actionHoverHex)
-  static let actionTint = Color(hex: primaryLightHex)
+  static let action = Color(light: primaryHex, dark: "7dd3fc")
+  static let actionHover = Color(light: "075985", dark: "bae6fd")
+  static let actionFill = Color(light: primaryHex, dark: "38bdf8")
+  static let actionFillHover = Color(light: "075985", dark: "7dd3fc")
+  static let actionInk = Color(light: "ffffff", dark: "0c1224")
+  static let actionTint = Color(light: primaryLightHex, dark: "38bdf8", darkOpacity: 0.16)
+  static let selectedInk = Color(light: "075985", dark: "7dd3fc")
 
-  static let cardRadius: CGFloat = 14
+  static let assistant = Color(light: "0284c7", dark: "38bdf8")
+  static let assistantHover = Color(light: "0369a1", dark: "7dd3fc")
+  static let assistantSoft = Color(light: "e0f2fe", dark: "38bdf8", darkOpacity: 0.16)
+  static let assistantLine = Color(light: "bae6fd", dark: "38bdf8", darkOpacity: 0.4)
+  static let userBubble = Color(light: "f0f9ff", dark: "1c2440")
+
+  static let hoverWash = text.opacity(0.055)
+  static let pressedWash = text.opacity(0.095)
+
+  static let successBackground = Color(light: "e6f6f4", dark: "86e1a3", darkOpacity: 0.14)
+  static let successInk = Color(light: "0f766e", dark: "86e1a3")
+  static let warnBackground = Color(light: "fff7e8", dark: "ffd970", darkOpacity: 0.14)
+  static let warnInk = Color(light: "b45309", dark: "ffd970")
+  static let warnIcon = Color(light: "d47206", dark: "ffd970")
+  static let dangerBackground = Color(light: "feecec", dark: "ff9b9b", darkOpacity: 0.14)
+  static let dangerInk = Color(light: "d12222", dark: "ff9b9b")
+  static let infoBackground = Color(light: "f0f9ff", dark: "7dd3fc", darkOpacity: 0.14)
+  static let infoInk = Color(light: "075985", dark: "7dd3fc")
+
+  static let agentTileBackground = Color(light: "ecfdf5", dark: "10b981", darkOpacity: 0.16)
+  static let agentTileInk = Color(light: "047857", dark: "6ee7b7")
+  static let agentTileSize: CGFloat = 38
+
+  static let cardRadius: CGFloat = 10
+  static let controlRadius: CGFloat = 10
+  static let rowRadius: CGFloat = 8
+  static let menuRadius: CGFloat = 16
+  static let bubbleRadius: CGFloat = 16
+  static let composerRadius: CGFloat = 26
+  static let heroComposerRadius: CGFloat = 28
+  static let heroComposerMinHeight: CGFloat = 56
+  static let sendButtonSize: CGFloat = 44
+  static let readingColumnWidth: CGFloat = 880
+  static let userBubbleWidthFraction: CGFloat = 0.82
+  static let orbSize: CGFloat = 64
+  static let railOrbSize: CGFloat = 30
   static let compactSpacing: CGFloat = 8
   static let spacing: CGFloat = 16
   static let sectionSpacing: CGFloat = 24
-  /// The chat screen's inspector column width — named once instead of
-  /// repeated as a bare `300` in `ChatInspectorView.swift`. `sidebarWidth`
-  /// is unused since Task 3 retired `ChatSidebarView.swift` (the rail is
-  /// the one conversation list now); left for a future screen that needs
-  /// the same 270 pt column rather than deleted outright.
-  static let sidebarWidth: CGFloat = 270
   static let inspectorWidth: CGFloat = 300
-  static let controlRadius: CGFloat = 9
 
-  /// The rail's two widths and its row height — spec 6's web token
-  /// alignment: "rail 240 / 56, row 34". (this was 32, matching neither the
-  /// spec nor any grepped web token.)
   static let railWidth: CGFloat = 240
   static let railCollapsedWidth: CGFloat = 56
-  static let railRowHeight: CGFloat = 34
+  static let railRowHeight: CGFloat = 30
+
+  static let pageTitleFont = font(size: 22, weight: .semibold)
+  static let heroFont = font(size: 28, weight: .bold)
+  static let heroTracking: CGFloat = -0.4
+  static let sectionLabelFont = font(size: 11, weight: .semibold)
+  static let sectionLabelTracking: CGFloat = 0.44
+  static let railRowFont = font(size: 13, weight: .medium)
+  static let railRowSelectedFont = font(size: 13, weight: .semibold)
+  static let metaFont = font(size: 12)
+  static let bodyFont = font(size: 13)
 
   /// `--ds-kind-*` per Library kind, resolved for the paper theme's actual
   /// `--ds-resource-*` aliases (`design-tokens.css` lines ~360-536) — NOT
@@ -123,124 +148,42 @@ enum AgnesTheme {
     }
   }
 
-  /// Inter when the system has it, the system face otherwise; always
-  /// relative to a text style so Dynamic Type and the accessibility sizes
-  /// enlarge the whole chrome (spec 6).
-  static let preferredFontName = "Inter"
-  static let usesRelativeFonts = true
-
-  /// Web-role → macOS text-style anchor table. Every literal point size
-  /// this theme's call sites use maps to a `Font.TextStyle` whose
-  /// OS-reported base size is monotonically non-decreasing as the literal
-  /// size grows — verified against real
-  /// `NSFont.preferredFont(forTextStyle:)` metrics in
-  /// `AgnesThemeTests.testSizeStyleTableScalesMonotonically`, not assumed.
-  /// (14 pt had been anchored to `.subheadline`, whose macOS base — 11 pt
-  /// — sits BELOW the 13 pt `.body` anchor used for the 13 pt copy it is
-  /// supposed to outrank; 14 pt now shares `.body` with 13 pt, which keeps
-  /// both on the same growth curve and preserves their order at every
-  /// Dynamic Type step.)
-  static let sizeStyleTable: [(size: CGFloat, style: Font.TextStyle)] = [
-    (11, .caption),
-    (12, .footnote),
-    (13, .body),
-    (14, .body),
-    (15, .headline),
-    (16, .headline),
-    (18, .title3),
-    (20, .title2),
-    (22, .title2),
-    (24, .title),
-    (25, .title),
-    (27, .largeTitle),
-    (28, .largeTitle),
-  ]
-
-  /// The OS-measured base point size for a `Font.TextStyle`, bridging to
-  /// AppKit's `NSFont.TextStyle` — lets a test check `sizeStyleTable`'s
-  /// ordering against what the system actually reports rather than an
-  /// assumption about Apple's HIG sizes.
-  static func referenceSize(for style: Font.TextStyle) -> CGFloat {
-    let nsStyle: NSFont.TextStyle
-    switch style {
-    case .largeTitle: nsStyle = .largeTitle
-    case .title: nsStyle = .title1
-    case .title2: nsStyle = .title2
-    case .title3: nsStyle = .title3
-    case .headline: nsStyle = .headline
-    case .subheadline: nsStyle = .subheadline
-    case .body: nsStyle = .body
-    case .callout: nsStyle = .callout
-    case .footnote: nsStyle = .footnote
-    case .caption: nsStyle = .caption1
-    case .caption2: nsStyle = .caption2
-    default: nsStyle = .body
-    }
-    return NSFont.preferredFont(forTextStyle: nsStyle, options: [:]).pointSize
+  static func font(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    .system(size: size, weight: weight)
   }
 
-  /// The fallback branch used to be `.system(size: size, weight: weight)` —
-  /// exactly as fixed-size as the `.font(.system(size:))` calls this theme
-  /// replaced, and it is the branch that actually runs on a stock Mac
-  /// (Inter is not bundled — a recorded product decision, not an oversight
-  /// — and is not present on a default macOS install). The fallback is
-  /// now
-  /// `Font.system(style).weight(weight)`: relative on BOTH branches, so
-  /// Dynamic Type and the accessibility text sizes enlarge the whole chrome
-  /// regardless of whether Inter is installed. `size` still selects which
-  /// anchor a call site intends (via `sizeStyleTable`) but no longer
-  /// participates in the fallback's own rendering.
-  static func font(size: CGFloat, weight: Font.Weight = .regular, relativeTo style: Font.TextStyle)
-    -> Font
-  {
-    if NSFont(name: preferredFontName, size: size) != nil {
-      return .custom(preferredFontName, size: size, relativeTo: style).weight(weight)
-    }
-    return .system(style).weight(weight)
+  static func monoFont(size: CGFloat) -> Font {
+    .system(size: size, design: .monospaced)
   }
-
-  /// The monospaced sibling to `font(size:weight:relativeTo:)`.
-  /// `Font.custom(_:size:relativeTo:)` has no `design:` parameter — a custom face
-  /// IS its design — so a `design:` argument on `font(...)` could only apply on
-  /// the system-font branch, reproducing the split-behaviour bug a second time.
-  /// Instead this is a dedicated function with its own named mono face and its
-  /// own two-branch fallback, style-anchored on every branch: SF Mono (bundled
-  /// with Xcode, common on developer Macs) → Menlo (always present) →
-  /// `.system(style, design: .monospaced)`.
-  static let preferredMonoFontName = "SF Mono"
-  static let fallbackMonoFontName = "Menlo"
-
-  static func monoFont(size: CGFloat, relativeTo style: Font.TextStyle) -> Font {
-    if NSFont(name: preferredMonoFontName, size: size) != nil {
-      return .custom(preferredMonoFontName, size: size, relativeTo: style)
-    }
-    if NSFont(name: fallbackMonoFontName, size: size) != nil {
-      return .custom(fallbackMonoFontName, size: size, relativeTo: style)
-    }
-    return .system(style, design: .monospaced)
-  }
-
-  static let headerGradient = LinearGradient(
-    colors: [surface, Color(red: 247 / 255, green: 250 / 255, blue: 255 / 255)],
-    startPoint: .top,
-    endPoint: .bottom
-  )
 
   static let actionGradient = LinearGradient(
-    colors: [action, actionHover],
+    colors: [actionFill, actionFillHover],
     startPoint: .top,
     endPoint: .bottom
   )
 
-  /// A small repository-owned mark for native surfaces that need a brand cue.
   static var mark: Image {
     guard
-      let url = Bundle.module.url(forResource: "AgnesMark", withExtension: "svg"),
+      let url = resourceURL(named: "AgnesOrb", withExtension: "png"),
       let image = NSImage(contentsOf: url)
     else {
       return Image(systemName: "sparkles")
     }
     return Image(nsImage: image)
+  }
+
+  static func resourceURL(
+    named name: String, withExtension ext: String, in main: Bundle = .main
+  ) -> URL? {
+    let bundleName = "AgnesDesktop_AgnesDesktop.bundle"
+    for base in [main.resourceURL, main.bundleURL] {
+      guard let bundleURL = base?.appendingPathComponent(bundleName),
+        let bundle = Bundle(url: bundleURL),
+        let url = bundle.url(forResource: name, withExtension: ext)
+      else { continue }
+      return url
+    }
+    return nil
   }
 }
 
@@ -260,15 +203,31 @@ extension Color {
   /// non-literal input, and a release build must fail loudly rather than
   /// ship a wrong colour unnoticed.
   init(hex: String) {
+    self.init(nsColor: NSColor(hex: hex))
+  }
+
+  init(light: String, dark: String, darkOpacity: CGFloat = 1) {
+    let lightColor = NSColor(hex: light)
+    let darkColor = NSColor(hex: dark).withAlphaComponent(darkOpacity)
+    self.init(
+      nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkColor : lightColor
+      })
+  }
+}
+
+extension NSColor {
+  convenience init(hex: String) {
     var value: UInt64 = 0
     let scanned = Scanner(string: hex).scanHexInt64(&value)
     precondition(
       scanned && hex.count == 6,
       "Color(hex:) expects a 6-digit hex string with no '#', got \(hex.debugDescription)")
-    let r = Double((value & 0xFF0000) >> 16) / 255
-    let g = Double((value & 0x00FF00) >> 8) / 255
-    let b = Double(value & 0x0000FF) / 255
-    self.init(red: r, green: g, blue: b)
+    self.init(
+      srgbRed: CGFloat((value & 0xFF0000) >> 16) / 255,
+      green: CGFloat((value & 0x00FF00) >> 8) / 255,
+      blue: CGFloat(value & 0x0000FF) / 255,
+      alpha: 1)
   }
 }
 
@@ -283,13 +242,59 @@ struct AgnesCardModifier: ViewModifier {
         RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
           .stroke(AgnesTheme.border, lineWidth: 1)
       }
-      .shadow(color: .black.opacity(0.035), radius: 10, y: 3)
+  }
+}
+
+struct AgnesClickableCardModifier: ViewModifier {
+  var padding: CGFloat
+  @State private var isHovered = false
+
+  func body(content: Content) -> some View {
+    content
+      .padding(padding)
+      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
+          .stroke(isHovered ? AgnesTheme.action : AgnesTheme.border, lineWidth: 1)
+      }
+      .shadow(color: .black.opacity(isHovered ? 0.08 : 0), radius: 8, y: 2)
+      .onHover { isHovered = $0 }
+      .animation(.easeOut(duration: 0.12), value: isHovered)
+  }
+}
+
+struct AgnesHoverRowModifier: ViewModifier {
+  var isSelected: Bool
+  @State private var isHovered = false
+
+  func body(content: Content) -> some View {
+    content
+      .background(
+        isSelected ? AgnesTheme.actionTint : (isHovered ? AgnesTheme.hoverWash : .clear),
+        in: RoundedRectangle(cornerRadius: AgnesTheme.rowRadius)
+      )
+      .onHover { isHovered = $0 }
   }
 }
 
 extension View {
   func agnesCard(padding: CGFloat = AgnesTheme.spacing) -> some View {
     modifier(AgnesCardModifier(padding: padding))
+  }
+
+  func agnesClickableCard(padding: CGFloat = AgnesTheme.spacing) -> some View {
+    modifier(AgnesClickableCardModifier(padding: padding))
+  }
+
+  func agnesRowHighlight(isSelected: Bool) -> some View {
+    modifier(AgnesHoverRowModifier(isSelected: isSelected))
+  }
+
+  func agnesSectionLabel() -> some View {
+    font(AgnesTheme.sectionLabelFont)
+      .tracking(AgnesTheme.sectionLabelTracking)
+      .textCase(.uppercase)
+      .foregroundStyle(AgnesTheme.textMuted)
   }
 }
 
@@ -298,12 +303,15 @@ struct AgnesPrimaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(AgnesTheme.font(size: 14, weight: .semibold, relativeTo: .body))
-      .foregroundStyle(.white)
+      .font(AgnesTheme.font(size: 13, weight: .semibold))
+      .foregroundStyle(AgnesTheme.actionInk)
       .padding(.horizontal, AgnesTheme.spacing)
-      .padding(.vertical, 9)
-      .background(AgnesTheme.actionGradient, in: RoundedRectangle(cornerRadius: 9))
-      .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+      .padding(.vertical, 8)
+      .background(
+        configuration.isPressed ? AgnesTheme.actionFillHover : AgnesTheme.actionFill,
+        in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius)
+      )
+      .opacity(isEnabled ? 1 : 0.45)
       .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
   }
 }
@@ -313,15 +321,18 @@ struct AgnesSecondaryButtonStyle: ButtonStyle {
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
-      .font(AgnesTheme.font(size: 14, weight: .medium, relativeTo: .body))
+      .font(AgnesTheme.font(size: 13, weight: .medium))
       .foregroundStyle(AgnesTheme.text)
       .padding(.horizontal, AgnesTheme.spacing)
-      .padding(.vertical, 9)
-      .background(AgnesTheme.surface, in: RoundedRectangle(cornerRadius: 9))
+      .padding(.vertical, 8)
+      .background(
+        configuration.isPressed ? AgnesTheme.pressedWash : AgnesTheme.surface,
+        in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius)
+      )
       .overlay {
-        RoundedRectangle(cornerRadius: 9).stroke(AgnesTheme.border, lineWidth: 1)
+        RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border, lineWidth: 1)
       }
-      .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.45)
+      .opacity(isEnabled ? 1 : 0.45)
       .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
   }
 }

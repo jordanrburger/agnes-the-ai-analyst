@@ -1,0 +1,153 @@
+import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronLeftIcon } from '@keboola/design/icons'
+import { AppLink, dateTime, Note, relativeAgo, STATUS_WORDS } from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentRun, AgentsListApi } from '../agents-list/api'
+import { fixesConnection, plainError } from '../agents-list/errors'
+import { duration, isFailed, runStuck } from '../agents-list/RunDrawer'
+import { Transcript } from '../agents-list/Transcript'
+import { elapsed } from '../agents-list/when'
+import { conversationApi } from './api'
+import { sectionFix } from './SchedulesList'
+import { runMoment, runTone, type IndexRun } from './runIndex'
+
+function startedBy(run: AgentRun, schedule: ScheduleRow | undefined, owner: string): string {
+  if (run.trigger_kind === 'schedule' || schedule) return 'Scheduled'
+  if (run.started_by === 'you') return 'Started by you'
+  if (run.started_by === 'owner') return `Started by ${owner}`
+  return run.trigger_kind === 'chat' ? 'Started in a chat' : 'Started by someone else'
+}
+
+export function runTitle(run: IndexRun, schedule: ScheduleRow | undefined, owner: string): string {
+  return [
+    startedBy(run, schedule, owner),
+    schedule?.name,
+    runMoment(run) ? dateTime(runMoment(run)!) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function RunDetail({
+  run,
+  schedule,
+  owner,
+  slug,
+  client,
+  onBack,
+  onRunAgain,
+  onStop = null,
+}: {
+  run: AgentRun
+  schedule: ScheduleRow | undefined
+  owner: string
+  slug: string
+  client: AgentsListApi
+  onBack: () => void
+  onRunAgain: ((s: ScheduleRow) => void) | null
+  onStop?: ((runId: string) => void) | null
+}) {
+  const failed = isFailed(run.status)
+  const error = failed ? plainError(run.error_message, run.error_code) : null
+  const took = duration(run.duration_ms)
+  const issue = fixesConnection(error) ? schedule?.connection_issues[0] : undefined
+  const known = issue ? null : sectionFix(run.fix)
+  const retryHelps = !issue && !known && error?.cause !== 'ai_setup'
+  const reported = run as IndexRun
+  const card = useQuery({
+    queryKey: ['conversation-run-card', slug, run.id, run.status],
+    queryFn: () => conversationApi.run(slug, run.id),
+    enabled: run.trigger_kind === 'schedule' && !run.content_withheld,
+    retry: false,
+  })
+  const headline = card.data?.headline ?? reported.headline
+  const findings = card.data?.body ?? card.data?.summary ?? null
+  const files = card.data?.files ?? []
+  return (
+    <div className="agent-panel-run">
+      <Button variant="invisible" size="small" onClick={onBack} className="agent-panel-run__back">
+        <ChevronLeftIcon aria-hidden size={16} />
+        Runs
+      </Button>
+      <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>
+      {headline ? <p className="agent-panel-run__headline">{headline}</p> : null}
+      {findings && findings.trim() !== (headline ?? '').trim() ? (
+        <ProseBlock source={findings} />
+      ) : null}
+      {files.length > 0 ? (
+        <ul className="agent-panel-run__files" aria-label="Files from this run">
+          {files.map((f) => (
+            <li key={f.url}>
+              <AppLink href={f.url} download={f.name}>
+                {f.name}
+              </AppLink>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <dl className="agent-panel-run__facts">
+        <div>
+          <dt>Status</dt>
+          <dd>{runTone(reported).label}</dd>
+        </div>
+        {took || (run.status === 'running' && run.started_at) ? (
+          <div>
+            <dt>Duration</dt>
+            <dd>{took ?? elapsed(run.started_at!)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {failed ? (
+        <Note
+          tone="danger"
+          heading="It stopped before finishing"
+          actions={[
+            ...(issue
+              ? [
+                  {
+                    label: `${issue.kind === 'expired' ? 'Reconnect' : 'Connect'} ${issue.name}`,
+                    href: issue.href,
+                  },
+                ]
+              : []),
+            ...(known ? [{ label: known.label, href: known.href }] : []),
+            ...(schedule && onRunAgain && retryHelps
+              ? [{ label: 'Run again', onClick: () => onRunAgain(schedule) }]
+              : []),
+          ]}
+        >
+          {error?.text ?? 'The conversation below shows where it stopped.'}
+          {error && error.raw !== error.text ? (
+            <span className="agent-panel-run__raw">{error.raw}</span>
+          ) : null}
+        </Note>
+      ) : run.status === 'running' && run.can_cancel && onStop ? (
+        <Note
+          tone={runStuck(run) ? 'warn' : 'neutral'}
+          heading={runStuck(run) ? STATUS_WORDS.stuck : 'Still running'}
+          actions={[{ label: 'Stop', onClick: () => onStop(run.id) }]}
+        >
+          {run.started_at ? `Started ${relativeAgo(run.started_at)}.` : 'It started a moment ago.'}
+        </Note>
+      ) : run.status === 'needs_input' && run.attention_reason ? (
+        <Note tone="warn" heading="It asked you">
+          {run.attention_reason}
+        </Note>
+      ) : null}
+      <h4 className="agent-panel-run__heading">Transcript</h4>
+      {run.content_withheld ? (
+        <p className="run-transcript__notice">Its conversation is private to whoever ran it.</p>
+      ) : (
+        <Transcript
+          key={run.id}
+          client={client}
+          slug={slug}
+          runId={run.id}
+          kept={Boolean(run.session_id)}
+        />
+      )}
+    </div>
+  )
+}

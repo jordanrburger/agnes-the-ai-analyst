@@ -46,6 +46,15 @@ _INSTALL_DEFERRED = 2
 # Like DEFERRED, the caller treats it as a benign no-op (exit 0, no failure
 # recorded here) — the helper records the real outcome to upgrade_status.json.
 _INSTALL_STAGED = 3
+_INSTALL_APP_BUNDLE = 4
+
+APP_BUNDLE_MARKER = "agnes-app-bundle.json"
+APP_BUNDLE_SKIP_REASON = "app_bundle"
+APP_BUNDLE_MESSAGE = "This CLI ships inside the Agnes app for macOS; update the app to update it."
+
+
+def is_app_bundle_install() -> bool:
+    return (Path(sys.prefix) / APP_BUNDLE_MARKER).is_file()
 
 
 class _Unreachable:
@@ -459,12 +468,14 @@ def _in_user_site() -> bool:
 def _classify_install_method() -> tuple[str, dict]:
     """Classify how the running agnes was installed → ``(method, ctx)``.
 
-    ``method`` ∈ {"editable", "uv-tool", "pipx", "venv", "user", "system"}.
+    ``method`` ∈ {"app-bundle", "editable", "uv-tool", "pipx", "venv", "user", "system"}.
     Evaluated top-to-bottom, first match wins — the order disambiguates the
     overlaps: an editable install can also be inside a venv; a uv-tool venv is
     also a venv; a pipx venv is also a venv. ``ctx`` carries method-specific
     data (currently ``{"user": True}`` for the ``--user`` console-script lookup).
     """
+    if is_app_bundle_install():
+        return "app-bundle", {}
     if _is_editable_install():
         return "editable", {}
     if _python_is_uv_tool_install():
@@ -884,6 +895,9 @@ def _live_installed_version() -> str | None:
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
+    if is_app_bundle_install():
+        return _INSTALL_APP_BUNDLE
+
     from cli.profile import install_state_dir
     from cli.update_check import _version_lt
 
@@ -932,6 +946,8 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
     # route uv-tool → uv, everything else → pip targeting sys.executable so the
     # actually-running binary is the one upgraded.
     method, ctx = _classify_install_method()
+    if method == "app-bundle":
+        return _INSTALL_APP_BUNDLE
     if method == "editable":
         sys.stderr.write(
             "agnes self-upgrade: refusing to self-upgrade an editable "
@@ -1118,6 +1134,12 @@ def self_upgrade(
     prior_sentinel = os.environ.get(_SENTINEL_ENV)
     os.environ[_SENTINEL_ENV] = "1"
     try:
+        if is_app_bundle_install() and not check_only:
+            if not quiet:
+                typer.echo(f"agnes self-upgrade: {APP_BUNDLE_MESSAGE}", err=True)
+            _try_refresh_hooks(quiet=quiet)
+            raise typer.Exit(0)
+
         info = _resolve_info(force)
 
         # --check-only is read-only intent — never exit non-zero on

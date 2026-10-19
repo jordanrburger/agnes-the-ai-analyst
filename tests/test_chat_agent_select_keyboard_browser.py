@@ -128,14 +128,24 @@ def test_arrow_keys_walk_the_agent_list_and_enter_picks(page):
         ".querySelector('.cloud-chat-agent-select-item-name').textContent"
     )
     page.keyboard.press("End")
-    last = _focused(page)
+    assert _focused(page) == _last_option(page)
     page.keyboard.press("Home")
     assert _focused(page) == DEFAULT
-    page.keyboard.press("End")
     page.keyboard.press("Enter")
     assert _open(page) is False
-    assert page.text_content("#chat-agent-select-label") == last
+    assert page.text_content("#chat-agent-select-label") == DEFAULT
     assert _focused(page) == TRIGGER[1:]
+
+
+def test_enter_on_a_named_agent_opens_its_conversation(page):
+    page.focus(TRIGGER)
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("End")
+    picked = next(a for a in AGENTS["data"] if a["name"] == _focused(page))
+    with page.expect_navigation():
+        page.keyboard.press("Enter")
+    parts = urlsplit(page.url)
+    assert (parts.path, parts.query) == ("/agents", f"open={picked['slug']}")
 
 
 def test_escape_closes_and_returns_focus_to_the_trigger(page):

@@ -93,7 +93,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "POST /api/admin/org-snapshot": (
         "an org snapshot push writes `org_snapshots` and `org_snapshot_members`, PG-only tables "
-        "(0354_org_snapshot, A3 ratchet); the gate resolves before body validation"
+        "(0360_org_snapshot, A3 ratchet); the gate resolves before body validation"
     ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "

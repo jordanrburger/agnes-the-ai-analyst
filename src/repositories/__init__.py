@@ -298,6 +298,7 @@ __all__ = [
     "personal_agent_rules_repo",
     "standing_instructions_repo",
     "personal_agent_digests_repo",
+    "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
@@ -315,6 +316,9 @@ __all__ = [
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
+    "agent_pauses_repo",
+    "agent_questions_repo",
+    "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
@@ -1149,6 +1153,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "standing_instructions": {
         PG: ("src.repositories.standing_instructions_pg", "StandingInstructionsPgRepository"),
     },
+    "agent_notify_outbox": {
+        PG: ("src.repositories.agent_notify_outbox_pg", "AgentNotifyOutboxPgRepository"),
+    },
     "personal_agent_digests": {
         PG: ("src.repositories.personal_agent_digests_pg", "PersonalAgentDigestsPgRepository"),
     },
@@ -1243,6 +1250,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "agent_pauses": {
+        PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_tasks": {
+        PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
+    },
+    "agent_questions": {
+        PG: ("src.repositories.agent_questions_pg", "AgentQuestionsPgRepository"),
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
@@ -2109,6 +2125,10 @@ def standing_instructions_repo() -> Any:
     return _build("standing_instructions")
 
 
+def agent_notify_outbox_repo() -> Any:
+    return _build("agent_notify_outbox")
+
+
 def personal_agent_digests_repo() -> Any:
     return _build("personal_agent_digests")
 
@@ -2235,6 +2255,18 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def agent_pauses_repo() -> Any:
+    return _build("agent_pauses")
+
+
+def agent_tasks_repo() -> Any:
+    return _build("agent_tasks")
+
+
+def agent_questions_repo() -> Any:
+    return _build("agent_questions")
 
 
 def agent_voice_settings_repo() -> Any:
