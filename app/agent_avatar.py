@@ -36,7 +36,25 @@ _FROM_EIGHT: tuple[str, ...] = ("green", "teal", "sky", "slate", "pink", "violet
 _EXTRA: tuple[str, ...] = ("lime", "peach")
 
 
+BUILTIN_AGENT_COLORS: dict[str, str] = {
+    "builtin:account-brief": "amber",
+    "builtin:anomaly-watcher": "teal",
+    "builtin:board-metrics-pack": "violet",
+    "builtin:churn-early-warning": "peach",
+    "builtin:cohort-retention": "green",
+    "builtin:data-freshness-monitor": "slate",
+    "builtin:metric-explainer": "pink",
+    "builtin:month-end-close-check": "lime",
+    "builtin:pipeline-hygiene-review": "sky",
+    "builtin:sql-helper": "orchid",
+    "builtin:support-ticket-triage": "amber",
+    "builtin:weekly-kpi-digest": "teal",
+}
+
+
 def avatar_colour(seed: str) -> str:
+    if seed in BUILTIN_AGENT_COLORS:
+        return BUILTIN_AGENT_COLORS[seed]
     h = avatar_hash(seed)
     if (h >> 3) % 5 == 0:
         return _EXTRA[(h >> 6) % 2]

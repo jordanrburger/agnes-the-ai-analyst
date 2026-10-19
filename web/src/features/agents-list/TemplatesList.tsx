@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { AppLink, StateView, type FacetSelection } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { ResourceName } from '../../patterns/ResourceName'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { ShareMark } from './AgentRow'
 import type { Facet } from '../../patterns/facets'
@@ -144,8 +145,7 @@ export function TemplatesList({
               >
                 <AgentAvatar seed={t.id} size={28} flat />
                 <span className="agents-row__text">
-                  <span className="agents-row__name">{t.name}</span>
-                  {t.description ? <span className="agents-row__sub">{t.description}</span> : null}
+                  <ResourceName title={t.name} meta={t.description ?? undefined} />
                 </span>
                 {share ? <ShareMark share={share} /> : null}
                 {section.key === 'mine' ? (

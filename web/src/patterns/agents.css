@@ -1510,15 +1510,3 @@
   min-width: 0;
 }
 
-.agents-row__text .agents-row__name {
-  flex: none;
-}
-
-.agents-row__sub {
-  overflow: hidden;
-  color: var(--ds-text-muted);
-  font-size: 12.5px;
-  line-height: 17px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}

@@ -254,5 +254,8 @@ function hashedAgentColor(seed: string): IdentityName {
 }
 
 export function agentColorFor(seed: string): IdentityColor {
-  return identityByName(BUILTIN_AGENT_COLORS[seed] ?? hashedAgentColor(seed))!
+  const assigned = Object.hasOwn(BUILTIN_AGENT_COLORS, seed)
+    ? BUILTIN_AGENT_COLORS[seed]
+    : undefined
+  return identityByName(assigned ?? hashedAgentColor(seed))!
 }

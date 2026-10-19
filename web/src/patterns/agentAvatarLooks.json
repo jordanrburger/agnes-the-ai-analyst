@@ -263,5 +263,65 @@
     "seed": "agent-50",
     "hash": 1898671704,
     "colour": "green"
+  },
+  {
+    "seed": "builtin:account-brief",
+    "hash": 1337003953,
+    "colour": "amber"
+  },
+  {
+    "seed": "builtin:anomaly-watcher",
+    "hash": 3013841430,
+    "colour": "teal"
+  },
+  {
+    "seed": "builtin:board-metrics-pack",
+    "hash": 1394027935,
+    "colour": "violet"
+  },
+  {
+    "seed": "builtin:churn-early-warning",
+    "hash": 2338117521,
+    "colour": "peach"
+  },
+  {
+    "seed": "builtin:cohort-retention",
+    "hash": 3105385460,
+    "colour": "green"
+  },
+  {
+    "seed": "builtin:data-freshness-monitor",
+    "hash": 2711552773,
+    "colour": "slate"
+  },
+  {
+    "seed": "builtin:metric-explainer",
+    "hash": 285565559,
+    "colour": "pink"
+  },
+  {
+    "seed": "builtin:month-end-close-check",
+    "hash": 1937160247,
+    "colour": "lime"
+  },
+  {
+    "seed": "builtin:pipeline-hygiene-review",
+    "hash": 3836661703,
+    "colour": "sky"
+  },
+  {
+    "seed": "builtin:sql-helper",
+    "hash": 3536046951,
+    "colour": "orchid"
+  },
+  {
+    "seed": "builtin:support-ticket-triage",
+    "hash": 2773801639,
+    "colour": "amber"
+  },
+  {
+    "seed": "builtin:weekly-kpi-digest",
+    "hash": 2721522061,
+    "colour": "teal"
   }
 ]
