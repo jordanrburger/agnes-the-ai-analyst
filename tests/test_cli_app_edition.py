@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import click
 import httpx
@@ -142,14 +144,37 @@ def test_a_missing_excluded_module_in_a_supported_command_is_reported_as_a_packa
 
 def _route_cli_through(monkeypatch, target):
     real_send = httpx.Client.send
-    monkeypatch.setattr(httpx.Client, "send", lambda self, request, **kwargs: real_send(target, request, **kwargs))
+
+    def forward_to_app(request):
+        reply = target.request(request.method, str(request.url), headers=request.headers, content=request.read())
+        headers = [
+            (name, value)
+            for name, value in reply.headers.multi_items()
+            if name.lower() not in ("content-encoding", "content-length")
+        ]
+        return httpx.Response(reply.status_code, headers=headers, content=reply.content, request=request)
+
+    def send(self, request, **kwargs):
+        if isinstance(target, httpx.Client):
+            return real_send(target, request, **kwargs)
+        response = forward_to_app(request)
+        if not kwargs.get("stream"):
+            response.read()
+        return response
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+
+
+def _last_error_log():
+    root = Path(os.environ["AGNES_CONFIG_DIR"])
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(root.rglob("last-error.log")))
 
 
 def _run_desktop_form(monkeypatch, capsys, *argv):
     with app_edition_exclusions_blocked(only_current_thread=True) as attempts:
         code, out, err = _run_main(monkeypatch, capsys, *argv)
     assert not attempts, "\n".join(f"{package} imported via {chain}" for chain, package in attempts)
-    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}"
+    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}\n{_last_error_log()}"
     return out
 
 
