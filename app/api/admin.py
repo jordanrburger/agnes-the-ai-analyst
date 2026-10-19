@@ -16625,6 +16625,13 @@ def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    if request.data_source == "keboola":
+        from app.connections_seed import point_setup_keboola_connection
+
+        try:
+            point_setup_keboola_connection(request.keboola_url)
+        except Exception:
+            logger.exception("Could not point the Keboola source connection at the configured stack")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config

@@ -184,3 +184,15 @@ def test_first_time_setup_has_no_csv_dead_end(client):
     # Honest guidance pane in its place.
     assert "ds-wguide" in text
     assert "/library" in text
+
+
+def test_first_time_setup_ignores_seeded_system_identities(client):
+    from app.auth.system_users import (
+        ensure_memory_check_runner_user,
+        ensure_memory_curator_user,
+    )
+
+    ensure_memory_curator_user()
+    ensure_memory_check_runner_user()
+    resp = client.get("/first-time-setup", follow_redirects=False)
+    assert resp.status_code == 200

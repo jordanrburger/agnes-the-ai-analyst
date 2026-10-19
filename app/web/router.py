@@ -1535,16 +1535,12 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
 
 
 def instance_initialized() -> bool:
-    """Whether a user other than the scheduler service user exists.
-
-    - The scheduler user is provisioned at startup whenever `SCHEDULER_API_TOKEN` is set.
-    - Counts through the repo factory, so a Postgres instance counts its PG users.
-    """
-    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_EMAILS
 
     repo = users_repo()
-    return repo.count_all() > (1 if repo.get_by_email(SCHEDULER_USER_EMAIL) else 0)
+    seeded = sum(1 for email in SYSTEM_IDENTITY_EMAILS if repo.get_by_email(email))
+    return repo.count_all() > seeded
 
 
 @router.get("/first-time-setup", response_class=HTMLResponse)
