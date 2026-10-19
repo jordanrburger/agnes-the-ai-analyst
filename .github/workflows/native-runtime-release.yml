@@ -1,0 +1,49 @@
+name: Native runtime release variant
+
+on:
+  workflow_dispatch:
+    inputs:
+      application_image:
+        description: Tested application image including @sha256 digest
+        type: string
+        required: true
+      application_revision:
+        description: Full application commit carried by the image
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: native-runtime-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish the opt-in variant
+        env:
+          APPLICATION_IMAGE: ${{ inputs.application_image }}
+          APPLICATION_REVISION: ${{ inputs.application_revision }}
+          RELEASE_TAG: ghcr.io/keboola/agnes-the-ai-analyst:native-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 scripts/ci/build_native_runtime_release.py \
+            --image "$APPLICATION_IMAGE" --revision "$APPLICATION_REVISION" \
+            --output-dir "$RUNNER_TEMP/native-release" --publish-as "$RELEASE_TAG"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-runtime-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-release/deployment-release.json
+          if-no-files-found: error
+          retention-days: 90
