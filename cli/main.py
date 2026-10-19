@@ -56,10 +56,12 @@ def _profile_ready() -> bool:
 def _stdio_server_fast_path() -> bool:
     if sys.argv[1:] not in (["mcp"], ["mcp", "serve"]):
         return False
-    if not _profile_ready():
-        return False
     import os
 
+    if os.path.isfile(os.path.join(sys.prefix, "agnes-app-bundle.json")):
+        return False
+    if not _profile_ready():
+        return False
     if os.path.basename(sys.argv[0]) not in ("agnes", "agnes.exe", "main.py", "__main__.py"):
         return False
     if not _fast_path_allowed():
@@ -160,6 +162,15 @@ from cli.commands.update_workspace import update_workspace_app
 from cli.commands.notifications import notifications_app
 from cli.commands.wallet import wallet_app
 from cli.commands.watch import watch_command
+from cli.edition import (
+    HELP_NOTICE,
+    is_app_edition,
+    is_supported_in_app,
+    refuse_in_app,
+    render_missing_module,
+    resolve_invocation,
+    wants_json,
+)
 
 
 def _cli_version() -> str:
@@ -234,9 +245,20 @@ def _version_callback(value: bool) -> None:
 
 app = typer.Typer(
     name="agnes",
-    help="Agnes — AI Harness CLI",
+    help="Agnes — AI Harness CLI" + (f"\n\n{HELP_NOTICE}" if is_app_edition() else ""),
     no_args_is_help=True,
 )
+
+
+def _enforce_app_edition(ctx: typer.Context) -> None:
+    if not is_app_edition():
+        return
+    argv = _argv_without_profile()
+    if "--help" in argv:
+        return
+    path, command, rest = resolve_invocation(ctx.command, argv)
+    if not is_supported_in_app(path):
+        refuse_in_app(path, as_json=wants_json(command, rest))
 
 
 @app.callback()
@@ -268,6 +290,7 @@ def _root(
     network never blocks a working `agnes` command. Disable with
     `AGNES_NO_UPDATE_CHECK=1`.
     """
+    _enforce_app_edition(ctx)
     _require_profile_exists()
     ctx.call_on_close(_root_pins_profile())
     _maybe_warn_outdated()
@@ -750,6 +773,14 @@ def main() -> None:
     except (KeyboardInterrupt, SystemExit):
         raise
     except Exception as exc:  # last-resort net — escaped exceptions are bugs
+        if isinstance(exc, ModuleNotFoundError):
+            from typer.main import get_command
+
+            argv = _argv_without_profile()
+            path, command, rest = resolve_invocation(get_command(app), argv)
+            if render_missing_module(exc, path, as_json=wants_json(command, rest)):
+                _log_traceback(exc, context="omitted module needed in the app edition")
+                sys.exit(1)
         log = _log_traceback(exc, context="unhandled at CLI top-level")
         typer.echo(
             f"Error: internal CLI error ({type(exc).__name__}). Full traceback logged to {log}.",

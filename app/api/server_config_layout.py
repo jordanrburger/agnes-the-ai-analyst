@@ -3398,11 +3398,11 @@ FIELDS: dict[str, _Field] = {
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
     },
     "features.autonomous_agent_enabled": {
-        "label": "Let agents work on their own and notify their owner",
+        "label": "Let agents work on their own: owners pause them and are notified",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "A message an unattended agent run posts also sends its owner one Slack direct message with the conversation title and a link. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+        "help": "An agent's owner can pause the agent (it then starts no schedule, run or chat turn), and a message an unattended agent run posts also sends its owner one Slack direct message with the conversation title and a link. Needs agent conversations, agent topics and durable agent runs. Off by default.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
