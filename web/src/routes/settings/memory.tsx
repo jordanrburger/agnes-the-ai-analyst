@@ -218,8 +218,7 @@ function UserMemoriesRoute() {
       header={{
         eyebrow: 'Settings',
         title: 'Memory',
-        subtitle:
-          `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
+        subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={
         overBudget ? (

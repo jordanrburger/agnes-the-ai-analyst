@@ -76,7 +76,9 @@ export function SourceCredentialCard({
           </p>
         )}
         {credential.display_key && (
-          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Account: {credential.display_key}</p>
+          <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+            Account: {credential.display_key}
+          </p>
         )}
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <Button asChild variant={credential.connected ? 'secondary' : 'primary'}>

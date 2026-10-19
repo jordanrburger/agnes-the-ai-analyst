@@ -101,8 +101,8 @@ function MyConnectionsRoute() {
   const note = (
     <Note tone="neutral">
       Your token is encrypted and used only for your own requests. Admins cannot see it, and it
-      never passes through the chat. Disconnecting stops {brand} from using the token; to revoke
-      it completely, revoke it in the service itself.
+      never passes through the chat. Disconnecting stops {brand} from using the token; to revoke it
+      completely, revoke it in the service itself.
     </Note>
   )
 

@@ -35,8 +35,7 @@ function SettingsApiRoute() {
       header={() => ({
         eyebrow: 'Settings',
         title: 'API & CLI',
-        subtitle:
-          'Tokens for the agnes CLI, scripts and editors.',
+        subtitle: 'Tokens for the agnes CLI, scripts and editors.',
       })}
       sections={(profile) =>
         apiSections({

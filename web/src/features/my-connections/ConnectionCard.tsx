@@ -174,9 +174,7 @@ export function ConnectionSignIn({
 
   const canTest = source.has_secret && source.can_act
   const dates = [
-    oauth && source.expires_at && !source.has_secret
-      ? `Expired ${when(source.expires_at)}`
-      : null,
+    oauth && source.expires_at && !source.has_secret ? `Expired ${when(source.expires_at)}` : null,
     source.updated_at ? `Updated ${when(source.updated_at)}` : null,
   ].filter((d): d is string => d !== null)
 

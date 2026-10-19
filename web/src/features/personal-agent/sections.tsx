@@ -173,7 +173,10 @@ function rulesBody(
       {proposed.length > 0 && (
         <>
           <p>Your agent proposed these changes. Nothing changes until you confirm.</p>
-          <FactList facts={proposalFacts(proposed, deciding, onConfirm, onReject)} layout="columns" />
+          <FactList
+            facts={proposalFacts(proposed, deciding, onConfirm, onReject)}
+            layout="columns"
+          />
         </>
       )}
       {live.length === 0 ? (
@@ -387,7 +390,11 @@ export function agentSections({
   standing?: ReactNode
 }): DetailSection[] {
   const sections: DetailSection[] = [
-    { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} layout="columns" /> },
+    {
+      id: 'status',
+      title: 'Status',
+      body: <FactList facts={statusFacts(status)} layout="columns" />,
+    },
   ]
   if (settings) {
     sections.push({

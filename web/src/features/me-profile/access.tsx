@@ -12,7 +12,6 @@ import {
   type FacetSelection,
   type IndexGroup,
 } from '../../patterns'
-import { plural } from '../admin-users/format'
 import type { AccessItem, EffectiveAccess, Membership } from './api'
 import { policyReadout, policyVerdict } from './tablePolicy'
 
@@ -121,7 +120,8 @@ const KIND_GROUP: Record<string, string> = {
 
 function kindGroups(rows: AccessItem[]): IndexGroup<AccessItem>[] {
   const byKind = new Map<string, AccessItem[]>()
-  for (const row of rows) byKind.set(row.resource_type, [...(byKind.get(row.resource_type) ?? []), row])
+  for (const row of rows)
+    byKind.set(row.resource_type, [...(byKind.get(row.resource_type) ?? []), row])
   return [...byKind.entries()]
     .map(([kind, items]) => ({
       key: kind,
@@ -167,7 +167,6 @@ const accessColumns: Column<AccessItem>[] = [
     ),
   },
 ]
-
 
 export function AccessBody({
   query,

@@ -17,7 +17,10 @@ export function AppLink({ href, children, onClick: onClickProp, ...rest }: AppLi
     if (rest.download !== undefined || (rest.target && rest.target !== '_self')) return
     const context = router.options.context as Partial<RouterContext> | undefined
     const bootstrap = context?.bootstrap
-    if (bootstrap && leavesShell(bootstrap.routes, bootstrap.route, href, context.embedded === true))
+    if (
+      bootstrap &&
+      leavesShell(bootstrap.routes, bootstrap.route, href, context.embedded === true)
+    )
       return
     e.preventDefault()
     router.history.push(href)
