@@ -1,7 +1,7 @@
-import { ProseBlock } from '../../patterns/ProseView'
+import { ProseInline } from '../../patterns/ProseView'
 
 const EMPTY_STATEMENT = '–'
 
 export function StatementBody({ statement }: { statement: string }) {
-  return <ProseBlock source={statement.trim() ? statement : EMPTY_STATEMENT} />
+  return <ProseInline source={statement.trim() ? statement : EMPTY_STATEMENT} />
 }
