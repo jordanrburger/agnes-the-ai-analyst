@@ -5,6 +5,7 @@ import os
 
 import sqlalchemy as sa
 
+from src.sql_ident import quote_ident
 from tests.db_pg import _schema_replay as sr
 
 _counter = itertools.count(1)
@@ -35,15 +36,15 @@ def _ensure_template(base: sa.Engine) -> str:
     if S.template is not None:
         return S.template
     name = f"{base.url.database}_tmpl"
-    _ddl(base, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-    _ddl(base, f'CREATE DATABASE "{name}"')
+    _ddl(base, f"DROP DATABASE IF EXISTS {quote_ident(name)} WITH (FORCE)")
+    _ddl(base, f"CREATE DATABASE {quote_ident(name)}")
     template = sa.create_engine(base.url.set(database=name), poolclass=sa.pool.NullPool)
     try:
         sr.reset_to_head(template)
         sr.reset_to_head(template)
     finally:
         template.dispose()
-    _ddl(base, f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS false')
+    _ddl(base, f"ALTER DATABASE {quote_ident(name)} ALLOW_CONNECTIONS false")
     S.template = name
     return name
 
@@ -56,7 +57,7 @@ def _server_version_num(base: sa.Engine) -> int:
 def _create(base: sa.Engine, name: str, kind: str) -> None:
     source = _ensure_template(base) if kind == "head" else "template1"
     strategy = " STRATEGY FILE_COPY" if _server_version_num(base) >= 150000 else ""
-    _ddl(base, f'CREATE DATABASE "{name}" TEMPLATE "{source}"{strategy}')
+    _ddl(base, f"CREATE DATABASE {quote_ident(name)} TEMPLATE {quote_ident(source)}{strategy}")
 
 
 def _drop_app_engines() -> None:
@@ -89,7 +90,7 @@ def promote_to_head(engine: sa.Engine) -> bool:
     name = S.clone.url.database
     S.clone.dispose()
     _drop_app_engines()
-    _ddl(S.clone, f'DROP DATABASE "{name}" WITH (FORCE)')
+    _ddl(S.clone, f"DROP DATABASE {quote_ident(name)} WITH (FORCE)")
     _create(S.clone, name, "head")
     S.clone_kind = "head"
     sr._forget_snapshots_keyed_on_database_state()
@@ -104,4 +105,4 @@ def _teardown() -> None:
     _drop_app_engines()
     if S.admin is not None:
         with S.admin.connect() as conn:
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{engine.url.database}" WITH (FORCE)'))
+            conn.execute(sa.text(f"DROP DATABASE IF EXISTS {quote_ident(engine.url.database)} WITH (FORCE)"))
