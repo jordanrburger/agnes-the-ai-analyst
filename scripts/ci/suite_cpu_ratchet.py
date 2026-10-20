@@ -159,8 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         per_file, merge_base = growth(args.base, args.head)
         exceptions = declared_exceptions(args.head)
-    except UnreadableBlobError as error:
-        print(f"::error title=Suite CPU budget::{error}")
+    except RuntimeError as error:
+        print(f"::error title=Suite CPU budget::{' '.join(str(error).split())}")
         return 2
     counted, excused, problems = evaluate(per_file, exceptions)
     print(f"suite CPU growth against {merge_base[:10]}: {sum(per_file.values()):+.1f}s recorded-or-estimated")
