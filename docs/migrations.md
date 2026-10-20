@@ -238,7 +238,12 @@ your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
 `scripts/dev/pr_next_step.py` reports such a pull request as
-`migration-parent-taken` and prints the steps below. To resolve it, merge
+`migration-parent-taken` and prints the steps below. When a migration lands on
+`main`, the `migration-reparent-notice` workflow
+(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
+every open, non-draft pull request it left on an old parent. It reads the
+revision files as data and never runs a pull request's code, and it edits its
+comment instead of adding one until the author pushes. To resolve it, merge
 `main` and run:
 
 ```bash
