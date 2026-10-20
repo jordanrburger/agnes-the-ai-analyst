@@ -1,3 +1,0 @@
-### Added
-- `/admin/session-analysis` now shows an error banner when facet extraction is failing because the AI provider refuses the configured model, rejects the credentials, or reports an exhausted budget. The banner names the corpus, the model that was requested, the kind of failure, and when it last happened. `GET /api/admin/session-analysis/status` reports the same information as `last_failure`, which is `null` while extraction is healthy.
-- Saving `ai.model`, `session_analysis.model` or `corporate_memory_v2.model` in `/admin/server-config` now warns when the value looks like a Claude model id but isn't a known one, and suggests the closest known id (for example `claude-haiku-5.5` → `claude-haiku-5-5`). The save still goes through.
