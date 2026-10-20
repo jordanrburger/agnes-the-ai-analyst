@@ -8,6 +8,7 @@ import {
   Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
+import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
@@ -78,11 +79,12 @@ export function proposalHeader(
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
-    back: gap
-      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : proposal.evidence_withheld
-        ? { href: '/metric-catalog', label: 'Metrics' }
-        : { href: IMPROVEMENT_PATH, label: 'Review' },
+    back:
+      gap && handlers.isAdmin
+        ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+        : gap || proposal.evidence_withheld
+          ? { href: '/metric-catalog', label: 'Metrics' }
+          : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
@@ -98,7 +100,10 @@ export function proposalHeader(
 }
 
 export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
-  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
+  const step =
+    proposal.target_kind === 'source_gap'
+      ? null
+      : nextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
   const action = step
     ? nextStepNoteAction(step, {
         isAdmin: handlers.isAdmin,

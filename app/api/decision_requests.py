@@ -66,10 +66,12 @@ class DecisionRequestDecideIn(BaseModel):
     review_by: date | None = None
     source_refs: list[CompanyDecisionSourceRef] = Field(default_factory=list, max_length=18)
     contradicted_item_ids: list[str] = Field(default_factory=list, max_length=20)
+    memory_conflict_choice: Literal["new", "current"] | None = None
 
     @model_validator(mode="after")
     def _record_or_link(self) -> DecisionRequestDecideIn:
-        recording = bool((self.title or "").strip()) and bool((self.statement or "").strip())
+        stated = bool((self.statement or "").strip()) or self.memory_conflict_choice is not None
+        recording = bool((self.title or "").strip()) and stated
         if bool(self.link_decision_id) == recording:
             raise ValueError("give either link_decision_id, or a title and statement for a new decision")
         return self
@@ -304,12 +306,21 @@ def decide_decision_request(
     """Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).
 
     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
+    A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
+    newer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is
+    the chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider
+    themselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.
     """
     caller = _caller(request, user)
     payload = body.model_dump(exclude_none=True)
     row, decision = _run(service.decide_request, caller, request_id, payload)
     action = "decision_request.link" if body.link_decision_id else "decision_request.decide"
-    _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"])
+    conflict = (
+        {"memory_conflict_choice": body.memory_conflict_choice, "proposal_id": row["origin_ref"]}
+        if body.memory_conflict_choice
+        else {}
+    )
+    _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"], **conflict)
     return DecisionRequestDecidedOut(
         request=_out(caller, row), decision_id=decision["id"], decision_status=decision["status"]
     )

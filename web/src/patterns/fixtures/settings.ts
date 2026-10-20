@@ -142,6 +142,46 @@ export const WORKSPACE_ITEMS: SettingItem[] = [
   },
 ]
 
+const SQUARE_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0073D1"/></svg>'
+
+export const UPLOAD_ITEMS: SettingItem[] = [
+  {
+    ...base,
+    key: 'look.logo',
+    area: 'look',
+    group: 'Branding',
+    essential: 4,
+    control: 'upload',
+    label: 'Logo',
+    help: 'Replaces the logo in the menu and on the sign-in page.',
+    kind: 'text',
+    value: SQUARE_SVG,
+    defaultValue: null,
+    source: 'changed',
+  },
+  {
+    ...base,
+    key: 'look.tab_icon',
+    area: 'look',
+    group: 'Branding',
+    essential: 5,
+    control: 'upload',
+    label: 'Browser tab icon',
+    help: 'The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.',
+    kind: 'text',
+    value: null,
+    defaultValue: null,
+    upload: {
+      accept: { 'image/png': ['.png'], 'image/x-icon': ['.ico'], 'image/svg+xml': ['.svg'] },
+      types: 'PNG, ICO or SVG',
+      maxBytes: 50 * 1024,
+      store: 'href',
+      link: true,
+    },
+  },
+]
+
 export const WORKSPACE_AREAS: {
   id: string
   name: string
