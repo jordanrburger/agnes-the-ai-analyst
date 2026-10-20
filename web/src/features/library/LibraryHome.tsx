@@ -739,6 +739,7 @@ export function LibraryHome({
                   <li key={entry.key}>
                     <ListRow
                       href={`/library?view=${tabOfSection(entry.section.key) ?? 'all'}&sel=${encodeURIComponent(entry.key)}`}
+                      onClick={open(entry)}
                       mark={<EntryMark entry={entry} size={32} />}
                       title={displayName(entry)}
                       sub={`${kindName(entry)} · ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
