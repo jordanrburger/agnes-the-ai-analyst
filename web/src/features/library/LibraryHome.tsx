@@ -617,9 +617,6 @@ export function LibraryHome({
                 ))}
             {said.length > 0 ? '.' : null}
           </p>
-          {said.length > 0 && (
-            <p className="library-home__scope">Each agent uses only what you attach to it.</p>
-          )}
           <span className="library-home__cta">
             <Button variant="secondary" asChild>
               <AppLink href="/documentation/finding-data">

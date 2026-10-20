@@ -267,7 +267,6 @@ describe('Library page', () => {
     const summary = screen.getByRole('region', { name: 'Summary' })
     expect(summary).toHaveTextContent(/Agnes has access to /)
     expect(summary).not.toHaveTextContent(/Your agents can/)
-    expect(within(summary).getByText('Each agent uses only what you attach to it.')).toBeVisible()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search the library' }), 'org')
     const [results] = await screen.findAllByRole('table')

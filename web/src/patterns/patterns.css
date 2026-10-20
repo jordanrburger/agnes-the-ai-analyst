@@ -7504,7 +7504,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__cta {
   display: flex;
-  margin-top: 18px;
+  margin-top: 20px;
 }
 
 .library-home__hero {
@@ -7561,13 +7561,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .library-home__sentence .library-home__link,
 .library-home__sentence .library-home__phrase {
   color: var(--library-home-brand);
-}
-
-.library-home__scope {
-  margin: 10px 0 0;
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--ds-text-muted);
 }
 
 .library-home__link {
