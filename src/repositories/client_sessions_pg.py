@@ -418,6 +418,15 @@ class ClientSessionsPgRepository:
                 sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
             )
 
+    def session_exists_in(self, conn: Connection, client: str, client_session_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text("select 1 from client_sessions where client = :c and client_session_id = :s"),
+                {"c": client, "s": client_session_id},
+            ).first()
+            is not None
+        )
+
     def session_owner_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
         return conn.execute(
             sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
@@ -932,7 +941,9 @@ class ClientSessionsPgRepository:
             refs = [
                 session_ref(client, client_session_id)
                 for client in conn.execute(
-                    sa.text("select client from client_sessions where client_session_id = :s and owner_user_id = :u"),
+                    sa.text(
+                        "select client from client_sessions where client_session_id = :s and owner_user_id = :u for share"
+                    ),
                     {"s": client_session_id, "u": user_id},
                 ).scalars()
             ]
