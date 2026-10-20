@@ -3000,6 +3000,13 @@ def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) ->
     resp = api_get("/api/memory/bundle", params={"include": "personal"})
     resp.raise_for_status()
     bundle = resp.json()
+    if isinstance(bundle, dict) and "personal" in bundle:
+        personal = bundle.get("personal")
+        try:
+            write_personal_rules(workspace, personal.get("text") if isinstance(personal, dict) else None)
+        except PersonalRulesRefused as exc:
+            if errors is not None:
+                errors.append({"stage": "personal_notes", "error": str(exc)})
 
     decisions_resp = api_get("/api/decisions/bundle")
     decisions = None
@@ -3013,13 +3020,6 @@ def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) ->
     written = write_rule_files(rules_dir, files)
     if written if files else not any(rules_dir.glob("km_*.md")):
         record_bundle(workspace, approved)
-    if isinstance(bundle, dict) and "personal" in bundle:
-        personal = bundle.get("personal")
-        try:
-            write_personal_rules(workspace, personal.get("text") if isinstance(personal, dict) else None)
-        except PersonalRulesRefused as exc:
-            if errors is not None:
-                errors.append({"stage": "personal_notes", "error": str(exc)})
     return written
 
 

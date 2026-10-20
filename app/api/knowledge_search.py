@@ -139,7 +139,8 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         if result.get("origin") == "personal":
             return "/settings/memory"
         if result.get("origin") == "agent":
-            return "/agents"
+            agent_id = result.get("agent_id")
+            return f"/agents/{quote(str(agent_id), safe='')}" if agent_id else "/agents"
         return "/corporate-memory"
     if result_type == "decision":
         return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
@@ -474,7 +475,7 @@ async def knowledge_search(
             logger.exception("knowledge search: note leg unavailable, degrading to empty")
             note_degraded = True
     if note_hits:
-        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))[:k]
+        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))
 
     decision_hits: list[dict[str, Any]] | None = None
     decision_degraded = False

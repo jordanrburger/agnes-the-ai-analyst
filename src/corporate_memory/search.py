@@ -25,11 +25,19 @@ def _hit(item: Mapping, score: float) -> dict:
     }
 
 
+NOTE_TITLE_CHARS = 80
+
+
+def _note_title(content: object) -> str:
+    flat = " ".join(str(content or "").split())
+    return flat if len(flat) <= NOTE_TITLE_CHARS else f"{flat[: NOTE_TITLE_CHARS - 1].rstrip()}…"
+
+
 def _note_hit(note: Mapping, score: float, origin: str, label: str) -> dict:
     return {
         "type": "knowledge",
         "id": note["id"],
-        "title": label,
+        "title": _note_title(note.get("content")),
         "snippet": str(note.get("content") or "")[:SNIPPET_CHARS],
         "domain": None,
         "domain_ids": [],
