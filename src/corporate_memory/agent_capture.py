@@ -91,7 +91,7 @@ def _route_agent(agent_id: str, gate: Gate) -> dict[str, int]:
             )
             if not pending:
                 break
-            if route_batch(signals, pending, _notebook(signals, agent), cfg, counts, gate):
+            if route_batch(pending, _notebook(signals, agent), cfg, counts, gate):
                 break
     if counts["written"]:
         notify_agent_capture(agent)

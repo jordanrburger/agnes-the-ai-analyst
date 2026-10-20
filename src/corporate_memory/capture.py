@@ -24,13 +24,7 @@ from src.corporate_memory.signal_pass import (
     draft_or_drop,
     missing_knowledge_draft,
 )
-from src.corporate_memory.signal_routing import (
-    OFFERED,
-    OUTCOME_STORED,
-    content_hash,
-    dropped,
-    route_signal,
-)
+from src.corporate_memory.signal_routing import OUTCOME_STORED, content_hash, dropped, route_signal
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.db_transient import is_transient_db_error
 from src.repositories import memory_signals_repo
@@ -54,7 +48,7 @@ UNCAPTURED_GRACE = timedelta(minutes=30)
 
 FACET_VERSIONS = (SIGNALS_PROMPT_VERSION, PERSONAL_SIGNALS_PROMPT_VERSION)
 
-NO_PERSONAL_OWNER = "no_personal_owner"
+PERSONAL_AUDIENCE = "personal_audience"
 
 
 class CaptureStatus(StrEnum):
@@ -65,12 +59,10 @@ class CaptureStatus(StrEnum):
     ABANDONED = "abandoned"
 
 
-def _entry(ref: KnowledgeSignalRef, ordinal: int, outcome: str, *, personal: bool = False) -> dict[str, Any]:
+def _entry(ref: KnowledgeSignalRef, outcome: str, *, personal: bool = False) -> dict[str, Any]:
     entry = {**ref.to_dict(), "outcome": outcome}
-    if personal or ref.kind == PERSONAL_KIND:
+    if personal:
         del entry["subject"]
-    if outcome == OFFERED:
-        entry["ordinal"] = ordinal
     return entry
 
 
@@ -98,12 +90,10 @@ def _offer_personal(
     owner: str | None,
 ) -> None:
     if owner is None:
-        dispatch.ledger.append(_entry(ref, ordinal, dropped(NO_PERSONAL_OWNER), personal=True))
         return
     remaining = _remaining(deadline)
     if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
         logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("budget_spent"), personal=True))
         return
     try:
         draft = run_personal_signal_pass(
@@ -117,13 +107,9 @@ def _offer_personal(
             ordinal,
             exc_info=True,
         )
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_pass_failed"), personal=True))
         return
-    if draft is None:
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("no_personal_note"), personal=True))
-        return
-    dispatch.personal.append(draft)
-    dispatch.ledger.append(_entry(ref, ordinal, OFFERED, personal=True))
+    if draft is not None:
+        dispatch.personal.append(draft)
 
 
 def _place(
@@ -138,19 +124,18 @@ def _place(
     agent: dict | None,
 ) -> None:
     destinations = route_signal(draft, owner=owner, agent=agent)
-    if "dropped" in destinations:
-        logger.info("memory-signals: dropped %s/%s#%d (%s, personal_audience)", record.source, record.thread_id, ordinal, ref.kind)
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_audience"), personal=True))
-        return
-    if "personal_note" in destinations:
-        _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
+    if "dropped" in destinations or "personal_note" in destinations:
+        logger.info("memory-signals: %s/%s#%d is personal, not the organisation's", record.source, record.thread_id, ordinal)
+        dispatch.ledger.append(_entry(ref, dropped(PERSONAL_AUDIENCE), personal=True))
+        if "personal_note" in destinations:
+            _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
         return
     if agent is not None:
         draft = replace(draft, agent_id=agent["id"])
     dispatch.organisation.append(draft)
     if "agent_lesson" in destinations:
         dispatch.lessons.append(draft)
-    dispatch.ledger.append(_entry(ref, ordinal, OUTCOME_STORED))
+    dispatch.ledger.append(_entry(ref, OUTCOME_STORED))
 
 
 def _dispatch(
@@ -204,7 +189,7 @@ def _dispatch(
                 ref.kind,
                 outcome.reason,
             )
-            dispatch.ledger.append(_entry(ref, ordinal, dropped(outcome.reason)))
+            dispatch.ledger.append(_entry(ref, dropped(outcome.reason)))
             continue
         _place(dispatch, record, ref, ordinal, outcome, extractor, deadline, owner, agent)
     return dispatch
@@ -394,27 +379,11 @@ def _store_personal(
             )
     except Exception:
         logger.exception("personal-capture: storing failed for %s/%s", record.source, record.thread_id)
-        _mark_store_failed(repo, record, prompt_version, personal)
         return
     try:
         logger.info("personal-capture: %s %s", owner, route_personal(owner))
     except Exception:
         logger.exception("personal-capture: routing failed for %s/%s", record.source, record.thread_id)
-
-
-def _mark_store_failed(
-    repo: Any, record: ConversationRecord, prompt_version: int, personal: list[MemorySignalDraft]
-) -> None:
-    try:
-        repo.record_signal_fates(
-            source=record.source,
-            thread_id=record.thread_id,
-            prompt_version=prompt_version,
-            fates={str(draft.signal_ordinal): {"outcome": dropped("store_failed")} for draft in personal},
-            key="ordinal",
-        )
-    except Exception:
-        logger.exception("personal-capture: could not record the failed store of %s/%s", record.source, record.thread_id)
 
 
 def _record_incomplete(

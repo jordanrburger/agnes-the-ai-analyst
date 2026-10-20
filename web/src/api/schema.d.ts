@@ -39085,7 +39085,7 @@ export interface components {
             };
             /**
              * Notes
-             * @description References offered to the person as personal notes: still being routed, applied, or waiting for their review.
+             * @description Statements offered to people as personal notes in the window, counted from their notebooks' signals and not part of refs; one that was a duplicate, declined or refused is no longer counted.
              */
             notes: number;
             /**

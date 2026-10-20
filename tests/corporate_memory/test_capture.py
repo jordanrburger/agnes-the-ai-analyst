@@ -63,7 +63,6 @@ class FakeRepo:
         self.calls = []
         self.incomplete = []
         self.personal = []
-        self.fates = []
         self.error = error
         self.incomplete_status = incomplete_status
 
@@ -79,14 +78,7 @@ class FakeRepo:
 
     def record_personal_signals(self, **kwargs):
         self.personal.extend(kwargs["rows"])
-        return [
-            {"id": f"msig_{row['signal_ordinal']}", "signal_ordinal": row["signal_ordinal"], "inserted": True, "routed": False}
-            for row in kwargs["rows"]
-        ]
-
-    def record_signal_fates(self, **kwargs):
-        self.fates.append(kwargs)
-        return len(kwargs["fates"])
+        return len(kwargs["rows"])
 
 
 def _record():
@@ -248,12 +240,7 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
     capture_mod.capture_memory_signals(_facets(off), off, model="m", repo_factory=lambda: repo)
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
     assert off.calls == 3
-    assert [entry["outcome"] for entry in repo.calls[0]["knowledge_signals"]] == [
-        "stored",
-        "dropped:personal_audience",
-        "dropped:no_personal_owner",
-    ]
-    assert ["subject" in entry for entry in repo.calls[0]["knowledge_signals"]] == [True, False, False]
+    off_ledger = repo.calls[0]["knowledge_signals"]
     assert repo.personal == []
 
     passes, routed = [], []
@@ -289,12 +276,10 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
     assert passes == [("user_stated_self", 1), ("user_stated_self", 2)]
     assert routed == ["u1"]
     ledger = repo.calls[0]["knowledge_signals"]
-    assert [(entry["kind"], entry["outcome"], entry.get("ordinal")) for entry in ledger] == [
-        ("user_corrected", "stored", None),
-        ("user_taught", "note:offered", 1),
-        ("user_stated_self", "note:offered", 2),
+    assert ledger == off_ledger == [
+        {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2], "outcome": "stored"},
+        {"kind": "user_taught", "turn_ids": [2], "outcome": "dropped:personal_audience"},
     ]
-    assert ["subject" in entry for entry in ledger] == [True, False, False]
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):

@@ -104,7 +104,7 @@ def _route_personal(owner_user_id: str, gate: Gate) -> dict[str, int]:
             if not pending:
                 return counts
             agent = agent or agents_repo().get_or_create_default(owner_user_id)
-            if route_batch(signals, pending, _notebook(signals, agent, owner_user_id), cfg, counts, gate):
+            if route_batch(pending, _notebook(signals, agent, owner_user_id), cfg, counts, gate):
                 return counts
 
 
@@ -163,5 +163,4 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
         mark_routed=signals.mark_personal_routed,
         session_id=lambda row: row["thread_id"] if row["source"] == "chat" else None,
         on_written=written,
-        records_fate=True,
     )

@@ -80,7 +80,6 @@ WRITES = {
     "record_incomplete",
     "record_personal_decline",
     "record_personal_signals",
-    "record_signal_fates",
     "record_recheck",
     "record_reteaching",
     "release_direct",

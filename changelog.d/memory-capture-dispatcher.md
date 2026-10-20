@@ -5,14 +5,12 @@
   ("I only look at EMEA numbers"), it goes through the same steps as any other
   personal note: the person's Ask/Auto setting, the check of the note on its
   own, pending when that check fails, and the Inbox notice. It never becomes
-  company memory. In a shared or co-session conversation it is still dropped.
-- **Every knowledge signal in a conversation now has a recorded fate.** A
-  personal signal shows as offered, applied, waiting for the person, or
-  dropped with a reason (no eligible owner, duplicate, declined, the person's
-  memory turned off, and so on). The memory loop health page and
-  `agnes admin memory pipeline` count references offered as personal notes, and
-  list the new drop reasons beside the existing ones. A personal signal's
-  entry never holds its subject.
+  company memory, and the organisation's capture record shows it only as a
+  personal statement, without its subject and without saying whether it became
+  a note. In a shared or co-session conversation it is still dropped.
+- **Memory loop health counts the statements offered to people as personal
+  notes** (`notes`, on the improvement health page and in
+  `agnes admin memory pipeline`), as one total, never per conversation.
 
 ### Internal
 - One capture dispatcher (`src/corporate_memory/signal_routing.py`) replaces

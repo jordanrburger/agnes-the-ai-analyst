@@ -10,7 +10,6 @@ from typing import Any, Literal
 from src.corporate_memory.capture_gate import Gate
 from src.corporate_memory.signal_pass import MemorySignalDraft
 from src.repositories.improvement_proposals_pg import normalise_statement
-from src.repositories.memory_signals_pg import NOTE_OUTCOME_PREFIX
 from src.session_analysis.signals import EXCERPTABLE_KINDS
 
 logger = logging.getLogger(__name__)
@@ -28,10 +27,6 @@ ROUTE_COUNTS = ("written", "duplicate", "declined", "refused", "deferred")
 OUTCOME_STORED = "stored"
 
 DROPPED_PREFIX = "dropped:"
-
-OFFERED = NOTE_OUTCOME_PREFIX + "offered"
-
-NOTE_STATUS_OUTCOMES = {"active": NOTE_OUTCOME_PREFIX + "applied", "pending": NOTE_OUTCOME_PREFIX + "pending"}
 
 SPEAKER_ERASED = "speaker_erased"
 
@@ -82,7 +77,6 @@ class Notebook:
     on_written: Callable[[dict, dict], None]
     on_deferred: Callable[[dict, str], None] = lambda row, code: None
     refused: Callable[[dict], bool] = lambda row: False
-    records_fate: bool = False
 
 
 def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
@@ -95,27 +89,7 @@ def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
     return None
 
 
-def _record_fate(signals: Any, row: dict, outcome: str) -> None:
-    try:
-        signals.record_signal_fates(
-            source=row["source"],
-            thread_id=row["thread_id"],
-            prompt_version=row["prompt_version"],
-            fates={str(row["id"]): {"outcome": outcome}},
-        )
-    except Exception:
-        logger.exception("signal-routing: could not record the fate of %s", row.get("id"))
-
-
-def _settle(signals: Any, notebook: Notebook, row: dict, note_id: str | None, outcome: str) -> None:
-    if notebook.records_fate:
-        _record_fate(signals, row, outcome)
-    notebook.mark_routed(row["id"], note_id=note_id)
-
-
-def route_batch(
-    signals: Any, rows: list[dict], notebook: Notebook, cfg: Any, counts: dict[str, int], gate: Gate
-) -> bool:
+def route_batch(rows: list[dict], notebook: Notebook, cfg: Any, counts: dict[str, int], gate: Gate) -> bool:
     from app.api.agent_memory import MemoryWriteRefused, write_memory
 
     for row in rows:
@@ -123,7 +97,7 @@ def route_batch(
         blocked = _blocked(notebook, row, statement)
         if blocked is not None:
             counts["refused" if blocked == SPEAKER_ERASED else blocked] += 1
-            _settle(signals, notebook, row, None, dropped(blocked))
+            notebook.mark_routed(row["id"], note_id=None)
             continue
         when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
         try:
@@ -148,10 +122,9 @@ def route_batch(
                 notebook.on_deferred(row, refusal.code)
                 return True
             counts["refused"] += 1
-            _settle(signals, notebook, row, None, dropped(refusal.code))
+            notebook.mark_routed(row["id"], note_id=None)
             continue
         notebook.on_written(row, note)
         counts["written"] += 1
-        status = str(note.get("status") or "")
-        _settle(signals, notebook, row, note["id"], NOTE_STATUS_OUTCOMES.get(status, NOTE_OUTCOME_PREFIX + status))
+        notebook.mark_routed(row["id"], note_id=note["id"])
     return False

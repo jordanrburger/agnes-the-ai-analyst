@@ -213,15 +213,16 @@ class CaptureHealthOut(BaseModel):
     refs: int = Field(description="Knowledge-signal references found in conversations; the sum of every bucket below.")
     stored: int = Field(description="References stored as memory signals.")
     questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
-    notes: int = Field(
-        description="References offered to the person as personal notes: still being routed, applied, or waiting for their review."
-    )
     dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
     pending: int = Field(description="References on captures waiting for a retry.")
     abandoned: int = Field(description="References on captures abandoned after repeated failures.")
     untracked: int = Field(description="References on captures stored before per-reference outcomes were recorded.")
     pending_conversations: int = Field(description="Conversations whose capture is waiting for a retry.")
     abandoned_conversations: int = Field(description="Conversations whose capture was abandoned.")
+    notes: int = Field(
+        description="Statements offered to people as personal notes in the window, counted from their notebooks' "
+        "signals and not part of refs; one that was a duplicate, declined or refused is no longer counted."
+    )
 
 
 class UnbackedProposalOut(BaseModel):

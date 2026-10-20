@@ -637,29 +637,24 @@ completed capture — including one that found nothing — records the
 `conversation_end` it covered, so a slower capture of an older state of the
 same conversation can never write over it. A completed capture also keeps
 every knowledge-signal reference it was given (kind, subject and turn ids, never a quote
-or statement) with its outcome:
+or statement, and never a `user_stated_self` reference) with its outcome:
 `stored`, or `dropped:<reason>` when the signal pass rejected the result
 (`empty_excerpt`, `empty_statement`, `statement_too_long`,
 `unsupported_number`, `quote_too_short`, `quote_not_in_excerpt`,
 `quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
 that result, so it is logged and recorded, not retried.
 
-A reference that is about the person, a `user_stated_self` signal or a lesson
-the signal pass marked `personal`, is kept without its subject. One dispatcher
-(`src/corporate_memory/signal_routing.py`, `route_signal`) decides where each
-draft goes: organisation, organisation plus the named agent's lesson, an open
-question, the person's notebook, or nowhere. A personal draft never reaches the
-organisation. In a private conversation with an eligible owner it is offered to
-the person (`note:offered`, with the personal signal's id), and the notebook
-router later rewrites the outcome to `note:applied`, `note:pending`, or
-`dropped:<reason>` (`duplicate`, `declined`, a write refusal such as
-`memory_off`). A signal stored again by a later read of the same conversation
-after its note was written reads `note:routed`, and one never routed within 14
-days reads `dropped:expired`. Without an eligible owner it reads
-`dropped:no_personal_owner` (or `personal_audience` for a lesson the signal pass
-marked personal). The personal pass's own outcomes are `no_personal_note`,
-`personal_pass_failed`, `budget_spent` and `store_failed`. Personal drops are
-not retried.
+One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
+decides where each draft goes: organisation, organisation plus the named
+agent's lesson, an open question, the person's notebook, or nowhere. A personal
+draft never reaches the organisation. A lesson the signal pass marked
+`personal` is recorded as `dropped:personal_audience` without its subject, and
+in a private conversation with an eligible owner it is also offered to the
+person through the personal signal pass and their notebook's gates. The ledger
+looks the same whether or not it became a note: what happens to a personal
+statement is recorded only in the person's own notebook signals, and
+`user_stated_self` references never enter the ledger. Loop health counts the
+statements offered to people as one aggregate (`notes`).
 
 A run that skips or fails any excerptable knowledge signal (a spent deadline, a
 provider error, a capture that could not be stored) leaves the stored set untouched
