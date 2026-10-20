@@ -99,6 +99,8 @@ def test_the_home_directory_is_never_a_notes_workspace(tmp_path, monkeypatch):
 
 def test_no_notes_removes_an_untracked_copy(tmp_path):
     workspace = _repository(tmp_path)
+    assert write_personal_rules(workspace, None) is False
+    assert not (workspace / ".claude").exists()
     write_personal_rules(workspace, NOTES)
     assert write_personal_rules(workspace, None) is False
     assert not (workspace / ".claude/rules/agnes_memory.md").exists()

@@ -95,6 +95,8 @@ def _write_personal_rules(workspace: Path, text: str | None) -> bool:
             raise PersonalRulesRefused(f"{path} is a symlink; the notes file was not written")
     in_repository = _inside_repository(workspace.resolve())
     if text is None:
+        if not target.exists():
+            return False
         if not (in_repository and _tracked(rules_dir, USER_NOTES_FILENAME)):
             _remove_our_copy(target)
         return False
