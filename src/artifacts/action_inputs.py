@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -78,7 +79,7 @@ def _plain(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
+        if not math.isfinite(value):
             return str(value)
         spec = ".2f" if abs(value) >= 1000 else ".6g"
         text = format(Decimal(format(value, spec)), "f")
@@ -88,17 +89,26 @@ def _plain(value: Any) -> str:
     return str(value)
 
 
+def _table_line(row: list[Any]) -> str:
+    return " | ".join(_plain(v) for v in row)
+
+
 def render_text(columns: list[str], rows: list[list[Any]], row_count: int, truncated: bool) -> str:
     if not rows:
+        if truncated and row_count > 0:
+            return f"(0 of {row_count} rows shown: data too large)"
         return "no rows"
     if len(rows) == 1 and len(columns) == 1:
         body = _plain(rows[0][0])
     elif len(rows) == 1:
         body = ", ".join(f"{c}: {_plain(v)}" for c, v in zip(columns, rows[0], strict=False))
     else:
-        body = "; ".join(" ".join(f"{c}={_plain(v)}" for c, v in zip(columns, row, strict=False)) for row in rows)
+        body = "\n".join([" | ".join(columns), *(_table_line(row) for row in rows)])
     if truncated:
-        body += f" (first {len(rows)} of {max(row_count, len(rows))} rows)"
+        if row_count > len(rows):
+            body += f" (first {len(rows)} of {row_count} rows)"
+        else:
+            body += f" (first {len(rows)} rows; more exist)"
     return body
 
 
@@ -109,11 +119,11 @@ def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> Resolv
     reported = found.get("row_count")
     row_count = len(rows) if reported is None else int(reported)
     head = {"query": query, "columns": columns, "row_count": row_count, "computed_at": found.get("computed_at")}
-    budget = MAX_INPUT_BYTES - len(_dump(head)) - 128
+    budget = MAX_INPUT_BYTES - max(len(_dump(head)), len(" | ".join(columns))) - 128
     kept: list[list[Any]] = []
     used = 0
     for row in rows:
-        size = len(_dump(row)) + 1
+        size = max(len(_dump(row)), len(_table_line(row))) + 1
         if used + size > budget:
             break
         kept.append(row)

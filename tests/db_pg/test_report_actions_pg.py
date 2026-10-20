@@ -162,8 +162,20 @@ def test_an_input_renders_as_plain_text_in_the_task():
     assert render(["value"], [[33750419.8849]], 1, False) == "33750419.88"
     assert render(["r", "t", "s"], [[0.153, 0.0012, 0.000012]], 1, False) == "r: 0.153, t: 0.0012, s: 0.000012"
     assert render(["n", "ok"], [[3.0, True]], 1, False) == "n: 3, ok: true"
-    assert render(["m", "v"], [["a", 1.5], ["b", 2]], 5, True) == "m=a v=1.5; m=b v=2 (first 2 of 5 rows)"
+    assert render(["m", "v"], [["a", 1.5], ["b", 2]], 5, True) == "m | v\na | 1.5\nb | 2 (first 2 of 5 rows)"
     assert render(["v"], [], 0, False) == "no rows"
+    assert render(["v"], [[1], [2]], 2, True) == "v\n1\n2 (first 2 rows; more exist)"
+    assert render(["v"], [], 3, True) == "(0 of 3 rows shown: data too large)"
+
+    wide = [f"column_{n}" for n in range(40)]
+    many = [[f"value_{r}_{n}" for n in range(40)] for r in range(400)]
+    frozen = action_inputs._freeze("a", "q", {"columns": wide, "rows": many}, "p")
+    assert frozen.truncated and 0 < frozen.shown_rows < 400
+    assert len(frozen.serialized.encode()) < action_inputs.MAX_INPUT_BYTES
+    assert frozen.serialized.endswith(f"(first {frozen.shown_rows} of 400 rows)")
+
+    huge = action_inputs._freeze("a", "q", {"columns": ["v"], "rows": [["x" * 40000]]}, "p")
+    assert huge.serialized == "(0 of 1 rows shown: data too large)"
 
 
 def test_publishing_seals_actions_inherits_them_and_refuses_a_query_that_is_gone(actions_env):
@@ -219,7 +231,7 @@ def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_se
     prepared = _prepared(env)
     run = prepared["run"]
     assert prepared["state"] == "prepared"
-    assert "Open an issue about this: 1." in run["task"] and "{braces}" in run["task"]
+    assert '{"query"' not in run["task"] and "{braces}" in run["task"] and "{braces}" in run["task"]
 
     first = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
     second = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
