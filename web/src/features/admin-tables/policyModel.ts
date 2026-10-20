@@ -185,29 +185,38 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
   if (!preview.base_sample_comparable) {
     return { columns: visible, rows, changed: new Set(), dropped: 0, comparable: false }
   }
+  const base = preview.base_sample_rows
+  const pairs = new Map<number, number>()
   const claimed = new Set<number>()
-  const changed = new Set<string>()
-  let dropped = 0
-  for (const base of preview.base_sample_rows) {
+  base.forEach((row, baseIndex) => {
     let best = -1
     let bestScore = 0
-    policied.forEach((row, index) => {
+    policied.forEach((candidate, index) => {
       if (claimed.has(index)) return
-      const score = visible.filter((name) => same(row[name], base[name])).length
-      if (score > bestScore || (visible.length === 0 && best < 0)) {
+      const score = visible.filter((name) => same(candidate[name], row[name])).length
+      if (score > bestScore) {
         best = index
         bestScore = score
       }
     })
-    if (best < 0) {
-      dropped++
-      continue
+    if (best >= 0) {
+      pairs.set(baseIndex, best)
+      claimed.add(best)
     }
-    claimed.add(best)
-    if (best < 10)
-      visible.forEach((name, column) => {
-        if (!same(policied[best]![name], base[name])) changed.add(`${best}:${column}`)
-      })
+  })
+  const dropped = Math.max(0, base.length - policied.length)
+  const unclaimed = policied.map((_, index) => index).filter((index) => !claimed.has(index))
+  const unmatched = base.map((_, index) => index).filter((index) => !pairs.has(index))
+  unmatched.slice(0, Math.max(0, unmatched.length - dropped)).forEach((baseIndex, n) => {
+    const index = unclaimed[n]
+    if (index !== undefined) pairs.set(baseIndex, index)
+  })
+  const changed = new Set<string>()
+  for (const [baseIndex, index] of pairs) {
+    if (index >= 10) continue
+    visible.forEach((name, column) => {
+      if (!same(policied[index]![name], base[baseIndex]![name])) changed.add(`${index}:${column}`)
+    })
   }
   return { columns: visible, rows, changed, dropped, comparable: true }
 }

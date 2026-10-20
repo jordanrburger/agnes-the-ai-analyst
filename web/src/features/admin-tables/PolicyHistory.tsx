@@ -12,6 +12,12 @@ import {
 import type { PolicyClient, PolicyRevision } from './policyApi'
 import { isPolicyAudit, policyAuditEntry, revisionSummary } from './policyModel'
 
+const DIFF_LINES = 400
+
+function tooLong(sql: string): boolean {
+  return sql.split('\n').length > DIFF_LINES
+}
+
 function changeNote(revision: PolicyRevision, previous: PolicyRevision | undefined): string | null {
   if (!previous) return null
   const notes: string[] = []
@@ -86,7 +92,14 @@ export function PolicyHistory({
             panel: (
               <>
                 {note ? <Note tone="neutral">{note}</Note> : null}
-                {revision.cleared ? null : (
+                {revision.cleared ? null : tooLong(sql) || tooLong(previous?.policy_sql ?? '') ? (
+                  <>
+                    <Note tone="neutral">
+                      This version is too long to compare here, so it is shown in full.
+                    </Note>
+                    <CodeBlock label="Policy SQL" code={sql} />
+                  </>
+                ) : (
                   <CodeBlock
                     label={previous ? 'Changes since the previous version' : 'Policy SQL'}
                     code={sql}
@@ -110,12 +123,15 @@ function AuditFallback({ tableId, client }: { tableId: string; client: PolicyCli
   const audit = useQuery({
     queryKey: ['admin-tables', 'policy', tableId, 'audit'],
     queryFn: async () => {
-      const direct = (await client.activity(tableId, 'access_policy.')).filter(isPolicyAudit)
-      const rows =
-        direct.length > 0
-          ? direct
-          : (await client.activity(tableId, 'update_table')).filter(isPolicyAudit)
-      return rows.slice(0, 5).map(policyAuditEntry)
+      const [direct, legacy] = await Promise.all([
+        client.activity(tableId, 'access_policy.'),
+        client.activity(tableId, 'update_table'),
+      ])
+      return [...direct, ...legacy]
+        .filter(isPolicyAudit)
+        .sort((a, b) => String(b.timestamp ?? '').localeCompare(String(a.timestamp ?? '')))
+        .slice(0, 5)
+        .map(policyAuditEntry)
     },
   })
   if (audit.isPending) return <StateView state="loading" message="Loading policy changes…" />

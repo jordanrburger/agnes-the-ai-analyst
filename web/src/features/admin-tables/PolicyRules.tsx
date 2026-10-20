@@ -1,6 +1,6 @@
 import { Button, ToggleGroup } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   EditableRows,
   FactList,
@@ -179,6 +179,15 @@ export function PolicyRules({
     invalid: 0,
   })
   const [combine, setCombine] = useState(applied.combine)
+  const [appliedCombine, setAppliedCombine] = useState(applied.combine)
+  if (appliedCombine !== applied.combine) {
+    setAppliedCombine(applied.combine)
+    setCombine(applied.combine)
+  }
+  const combineChanged = combine !== applied.combine
+  useEffect(() => {
+    onDirtyChange('combine', combineChanged)
+  }, [combineChanged, onDirtyChange])
   const [building, setBuilding] = useState(false)
   const [buildError, setBuildError] = useState<string | null>(null)
   const ruleRows = useMemo<Keyed<RuleValues>[]>(

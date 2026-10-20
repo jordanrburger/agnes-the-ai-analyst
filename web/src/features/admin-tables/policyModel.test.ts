@@ -72,4 +72,17 @@ describe('policy model', () => {
     expect(table.dropped).toBe(1)
     expect([...table.changed]).toEqual(['0:1'])
   })
+
+  it('keeps a row whose every visible value is masked instead of calling it hidden', () => {
+    const table = previewTable({
+      columns: [{ name: 'email', hidden: false }],
+      base_sample_rows: [{ email: 'a@x.io' }],
+      sample_rows: [{ email: 'a*****@x.io' }],
+      base_sample_comparable: true,
+      rows_visible: 1,
+      rows_total: 1,
+    })
+    expect(table.dropped).toBe(0)
+    expect([...table.changed]).toEqual(['0:0'])
+  })
 })

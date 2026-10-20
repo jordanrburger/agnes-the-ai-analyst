@@ -1,6 +1,6 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AppLink, ConfirmAction, KindTile, Note, SidePanel, SidePanelSection } from '../../patterns'
 import { useFormSections, type FormValues, type SubmitConfirm } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -70,6 +70,11 @@ export function PolicyPanel({
   const [clearing, setClearing] = useState(false)
   const [saved, setSaved] = useState(false)
   const [rulesDirty, setRulesDirty] = useState<Record<string, boolean>>({})
+  const markRulesDirty = useCallback(
+    (part: string, value: boolean) =>
+      setRulesDirty((d) => (d[part] === value ? d : { ...d, [part]: value })),
+    [],
+  )
   const eligible = policyEligible(row)
   const remote = row.query_mode === 'remote'
   const stored = row.access_policy_sql ?? ''
@@ -139,6 +144,12 @@ export function PolicyPanel({
   const confirmFor = (values: FormValues): SubmitConfirm | null => {
     const sql = String(values.sql ?? '').trim()
     if (!sql) return null
+    if (!eligible && !remote)
+      return {
+        title: 'Make this table server only and attach the policy?',
+        body: 'From now on agnes pull no longer downloads this table and the policy applies to every server-side read. Copies people already pulled stay on their machines unfiltered.',
+        label: 'Make server only and save',
+      }
     if (draft.origin === 'rules' && stored && sql !== stored.trim())
       return {
         title: 'Replace the saved policy?',
@@ -202,6 +213,7 @@ export function PolicyPanel({
         >
           agnes pull downloads it, so a policy here could be routed around by reading the raw
           parquet. Make it server only, or move it to query_mode remote, before attaching a policy.
+          Copies already pulled stay on people&apos;s machines unfiltered.
         </Note>
       ) : null}
       {draft.notice ? <Note tone="neutral">{draft.notice}</Note> : null}
@@ -253,7 +265,14 @@ export function PolicyPanel({
                 {
                   label: 'Preview this SQL',
                   run: async (value) => {
-                    setPreviewSql(value.trim() || null)
+                    if (!value.trim()) {
+                      toast(
+                        'There is no SQL to preview. An empty policy clears the saved one when you save.',
+                        'warning',
+                      )
+                      return
+                    }
+                    setPreviewSql(value.trim())
                     setTab('preview')
                   },
                 },
@@ -294,7 +313,7 @@ export function PolicyPanel({
         writtenAsSql={stored !== '' && draft.origin !== 'rules'}
         onOpenPolicy={() => setTab('policy')}
         onBuild={applyRules}
-        onDirtyChange={(part, value) => setRulesDirty((d) => ({ ...d, [part]: value }))}
+        onDirtyChange={markRulesDirty}
       />
     ),
     preview: (
