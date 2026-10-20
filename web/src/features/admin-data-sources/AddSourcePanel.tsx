@@ -27,6 +27,7 @@ import {
   writeGrants,
   type Board,
   type Bundled,
+  type FailedGrant,
   type BundleTable,
   type Plan,
   type Shares,
@@ -270,10 +271,11 @@ export function AddSourcePanel({
   const [committedKeys, setCommittedKeys] = useState<ReadonlySet<string>>(new Set())
   const [bundled, setBundled] = useState<Bundled | null>(null)
   const [shares, setShares] = useState<Shares>({})
-  const [shareErrors, setShareErrors] = useState<string[]>([])
+  const [shareErrors, setShareErrors] = useState<FailedGrant[]>([])
   const [existingChoice, setExistingChoice] = useState('')
   const committed = useRef(new Map<string, { id: string; name: string }>())
   const trayCounter = useRef(0)
+  const generation = useRef(0)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -294,6 +296,7 @@ export function AddSourcePanel({
   }
 
   function startOver() {
+    generation.current += 1
     setDone(new Map())
     setBoard(null)
     setTrays([])
@@ -539,7 +542,17 @@ export function AddSourcePanel({
     if (!plan) return 'Register tables first.'
     const problem = unnamedProblem(plan)
     if (problem) return problem
-    const outcome = await commitBundle(client, plan, packagesQuery.data ?? [], committed.current)
+    const run = generation.current
+    const packages = await queryClient
+      .fetchQuery({
+        queryKey: ['admin-data-sources', 'packages'],
+        queryFn: client.packages,
+        staleTime: 0,
+      })
+      .catch(() => packagesQuery.data ?? [])
+    if (run !== generation.current) return null
+    const outcome = await commitBundle(client, plan, packages, committed.current)
+    if (run !== generation.current) return null
     setCommittedKeys(new Set(committed.current.keys()))
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     if (outcome.error) return outcome.error

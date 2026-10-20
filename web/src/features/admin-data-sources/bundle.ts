@@ -178,6 +178,11 @@ export async function commitBundle(
     let made = committed.get(tray.key)
     if (!made) {
       const name = tray.name.trim()
+      if (packages.some((p) => p.name.trim().toLowerCase() === name.toLowerCase()))
+        return {
+          bundled,
+          error: `A data package named “${name}” already exists. Choose it from the existing packages, or give the new one another name.`,
+        }
       try {
         made = { id: await create(client, name), name }
       } catch (error) {
@@ -206,6 +211,12 @@ export async function commitBundle(
 
 export type Shares = Record<string, Record<string, Requirement>>
 
+export interface FailedGrant {
+  pkg: string
+  group: string
+  error: string
+}
+
 export interface GrantClient {
   grant: (pkg: string, group: string, requirement: Requirement) => Promise<unknown>
 }
@@ -214,13 +225,13 @@ export async function writeGrants(
   client: GrantClient,
   created: readonly BundledPackage[],
   shares: Shares,
-): Promise<string[]> {
-  const failed: string[] = []
+): Promise<FailedGrant[]> {
+  const failed: FailedGrant[] = []
   for (const pkg of created)
     for (const [group, requirement] of Object.entries(shares[pkg.id] ?? {}))
       await client.grant(pkg.id, group, requirement).catch((error: unknown) => {
         if (error instanceof ApiError && error.status === 409) return
-        failed.push(`${pkg.name}: ${detailOf(error)}`)
+        failed.push({ pkg: pkg.id, group, error: detailOf(error) })
       })
   return failed
 }

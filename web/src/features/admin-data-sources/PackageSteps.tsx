@@ -19,6 +19,7 @@ import {
   type Board,
   type Bundled,
   type BundledPackage,
+  type FailedGrant,
   type BundleTable,
   type Shares,
   type Tray,
@@ -297,15 +298,18 @@ export interface PackagesOutcomeProps {
   bundled: Bundled
   shares: Shares
   groups: readonly Group[]
-  shareErrors: readonly string[]
+  shareErrors: readonly FailedGrant[]
 }
 
 export function PackagesOutcome({ bundled, shares, groups, shareErrors }: PackagesOutcomeProps) {
   const groupName = (id: string) => groups.find((g) => g.id === id)?.name ?? id
   const sharing = (pkg: BundledPackage) => {
-    const names = Object.keys(shares[pkg.id] ?? {}).map(groupName)
+    const names = Object.keys(shares[pkg.id] ?? {})
+      .filter((id) => !shareErrors.some((f) => f.pkg === pkg.id && f.group === id))
+      .map(groupName)
     return sharingLabel(names.length > 0 ? 'groups' : 'private', { names })
   }
+  const packageName = (id: string) => bundled.created.find((p) => p.id === id)?.name ?? id
   const failed = [...bundled.created, ...bundled.added].flatMap((p) => p.failed)
   const facts = [
     ...bundled.created.map((p) => ({
@@ -326,7 +330,7 @@ export function PackagesOutcome({ bundled, shares, groups, shareErrors }: Packag
         <Note tone="warn">{`Some tables could not be added to a package: ${failed.join(' · ')}`}</Note>
       )}
       {shareErrors.length > 0 && (
-        <Note tone="warn">{`Some groups could not be given access: ${shareErrors.join(' · ')}. Share again from Data packages.`}</Note>
+        <Note tone="warn">{`Some groups could not be given access: ${shareErrors.map((f) => `${groupName(f.group)} on “${packageName(f.pkg)}” (${f.error})`).join(' · ')}. Share again from Data packages.`}</Note>
       )}
       {bundled.leftOut > 0 && (
         <p>

@@ -27,6 +27,8 @@ describe('bundle', () => {
     expect(first.bundled.leftOut).toBe(1)
     await commitBundle(client, plan, [], committed)
     expect(calls.filter((c) => c.startsWith('create'))).toEqual(['create Sales sales'])
+    const late = await commitBundle(client, plan, [{ id: 'p1', name: 'Sales' }], new Map())
+    expect(late.error).toContain('already exists')
   })
 
   it('retries a taken slug and stops at a package that cannot be created', async () => {
@@ -65,6 +67,6 @@ describe('bundle', () => {
       [{ id: 'p1', name: 'Sales', tables: 1, failed: [] }],
       { p1: { g1: 'required', g2: 'available' } },
     )
-    expect(failed).toEqual(['Sales: nope'])
+    expect(failed).toEqual([{ pkg: 'p1', group: 'g2', error: 'nope' }])
   })
 })
