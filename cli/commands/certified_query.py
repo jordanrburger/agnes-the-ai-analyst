@@ -238,7 +238,10 @@ def query_refresh_policy(
         help="Let reports refresh this query's numbers when a reader opens them",
     ),
 ):
-    """Set whether reports refresh this certified query when a reader opens them (owner or admin)."""
+    """Set whether reports refresh this query when a reader opens them.
+
+    Only the query's owner or an admin can change it.
+    """
     resp = api_put(f"/api/certified-queries/{_ref(query_id)}/refresh-policy", json={"refresh_on_open": refresh_on_open})
     if resp.status_code != 200:
         _fail(resp)
