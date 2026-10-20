@@ -1166,6 +1166,12 @@ def _convert_document(path: Path, filename: str, suffix: str, hint: str | None) 
     return _convert_markitdown(path, filename, file_extension=hint), ENGINE_MARKITDOWN
 
 
+def import_conversion_backends() -> None:
+    import pypdfium2  # noqa: F401
+
+    import_markitdown()
+
+
 def _convert_markitdown(path: Path, filename: str, *, file_extension: str | None = None) -> str:
     """Office and everything else → markitdown (MIT).
 

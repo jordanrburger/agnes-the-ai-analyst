@@ -1228,7 +1228,8 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
     is the ``extraction`` optional dependency extra: since the built-in
     pipeline became the only pipeline (owner decision 2026-08-31) the crawl
     runs IN-PROCESS, so on a server without the converter backends installed
-    every document of a run would fail with the same ``MissingConversionDependency``. ``src.ingest.convert`` is
+    every document of a run would fail with the same
+    ``MissingConversionDependency``. ``src.ingest.convert`` is
     deliberately importable WITHOUT the extra (its backends are imported
     lazily), so the probe has to reach past it to the backends themselves.
 
@@ -1250,11 +1251,9 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
         }
 
     try:
-        import pypdfium2  # noqa: F401
+        from src.ingest.convert import import_conversion_backends
 
-        from src.ingest.convert import import_markitdown
-
-        import_markitdown()
+        import_conversion_backends()
     except ImportError:
         return False, {
             "error": "extraction_dependencies_missing",

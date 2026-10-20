@@ -432,6 +432,8 @@ def test_existing_async_route_with_an_edited_body_is_not_reported():
         'mod = importlib.import_module("markitdown")',
         '__import__("magika")',
         'pytest.importorskip("markitdown")',
+        'importlib.import_module(name="magika")',
+        'pytest.importorskip(modname="markitdown")',
     ],
 )
 def test_direct_markitdown_import_outside_the_helper_is_refused(text: str):

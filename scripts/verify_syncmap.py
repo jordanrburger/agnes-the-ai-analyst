@@ -30,7 +30,6 @@ belongs in the edit loop instead:
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
-* a direct ``markitdown``/``magika`` import outside ``src/ingest/markitdown_import.py``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::
@@ -1097,6 +1096,7 @@ def check_cloud_provider_dependencies(
 MARKITDOWN_IMPORT_HELPER = "src/ingest/markitdown_import.py"
 _DOTENV_LOADING_MODULES = frozenset({"markitdown", "magika"})
 _DYNAMIC_IMPORTERS = {"import_module", "__import__", "importorskip"}
+_DYNAMIC_IMPORT_NAME_KEYWORDS = {"name", "modname"}
 
 
 def _dotenv_loading_module(name: str) -> bool:
@@ -1108,9 +1108,10 @@ def _dotenv_loading_imports_of(node: ast.AST) -> list[tuple[str, int, int | None
         return [(a.name, a.lineno, a.end_lineno) for a in node.names if _dotenv_loading_module(a.name)]
     if isinstance(node, ast.ImportFrom) and node.module and not node.level and _dotenv_loading_module(node.module):
         return [(node.module, node.lineno, node.end_lineno)]
-    if not isinstance(node, ast.Call) or not node.args or _call_name(node) not in _DYNAMIC_IMPORTERS:
+    if not isinstance(node, ast.Call) or _call_name(node) not in _DYNAMIC_IMPORTERS:
         return []
-    target = node.args[0]
+    named = (kw.value for kw in node.keywords if kw.arg in _DYNAMIC_IMPORT_NAME_KEYWORDS)
+    target = node.args[0] if node.args else next(named, None)
     if isinstance(target, ast.Constant) and isinstance(target.value, str) and _dotenv_loading_module(target.value):
         return [(target.value, node.lineno, node.end_lineno)]
     return []

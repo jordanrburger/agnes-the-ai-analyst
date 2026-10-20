@@ -10,10 +10,10 @@ _import_lock = threading.Lock()
 
 
 def import_markitdown() -> ModuleType:
-    loaded = sys.modules.get("markitdown")
-    if loaded is not None:
-        return loaded
     with _import_lock:
+        loaded = sys.modules.get("markitdown")
+        if loaded is not None:
+            return loaded
         previous = os.environ.pop(DOTENV_SWITCH, None)
         os.environ[DOTENV_SWITCH] = "1"
         try:
