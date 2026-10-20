@@ -43189,6 +43189,19 @@
             ],
             "title": "Page Url"
           },
+          "screenshot_file": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached as the report's screenshot. PNG, JPEG, WebP or GIF, stored as a PNG of at most 3 MiB. Only for a call made from inside one of the reporter's own conversations.",
+            "title": "Screenshot File"
+          },
           "title": {
             "maxLength": 200,
             "title": "Title",
@@ -91306,6 +91319,19 @@
             "minimum": 0.0,
             "title": "Attachment Count",
             "type": "integer"
+          },
+          "attachment_file": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached to the comment. Only for a call made from inside one of the author's own conversations.",
+            "title": "Attachment File"
           },
           "body": {
             "maxLength": 8000,

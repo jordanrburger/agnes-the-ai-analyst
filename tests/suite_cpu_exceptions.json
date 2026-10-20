@@ -2,6 +2,7 @@
   "tests/corporate_memory/test_policy.py": "non_obvious_logic",
   "tests/db_pg/test_audit_contract.py": "frozen_pair_contract",
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
+  "tests/db_pg/test_issues_api_pg.py": "new_feature",
   "tests/db_pg/test_memory_isolation_sweep_pg.py": "security",
   "tests/db_pg/test_memory_review_api_pg.py": "security",
   "tests/db_pg/test_past_conversations_pg.py": "security",
