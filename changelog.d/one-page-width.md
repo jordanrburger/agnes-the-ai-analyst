@@ -9,5 +9,4 @@
 ### Internal
 - `--width-page` (1400px) in `style-custom.css` is the single page measure;
   `--width-app` and `--width-wide` alias it. Two `.container:has(...)`
-  overrides are gone, the decision is recorded as D49, and
-  `tests/test_page_width.py` guards the shells and the global stylesheets.
+  overrides are gone, and the decision is recorded as D49.
