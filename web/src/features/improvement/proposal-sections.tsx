@@ -188,6 +188,7 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
       />
     ) : original ? (
       <FactList
+        layout="columns"
         facts={[
           { label: 'Statement', value: <StatementBody statement={proposal.statement} /> },
           ...originalFact(proposal),
