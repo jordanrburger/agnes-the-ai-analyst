@@ -13,6 +13,7 @@ import type { ProposalSummary, StatementEditBody } from './types'
 export interface EditStatementDialogProps {
   proposal: ProposalSummary
   busy: boolean
+  canDiscardOriginal: boolean
   onCancel: () => void
   onSave: (body: StatementEditBody) => void
 }
@@ -20,6 +21,7 @@ export interface EditStatementDialogProps {
 export function EditStatementDialog({
   proposal,
   busy,
+  canDiscardOriginal,
   onCancel,
   onSave,
 }: EditStatementDialogProps) {
@@ -56,13 +58,15 @@ export function EditStatementDialog({
         onTitleChange={(title) => setDraft((current) => ({ ...current, title }))}
         onStatementChange={(statement) => setDraft((current) => ({ ...current, statement }))}
       />
-      <Checkbox
-        checked={discardOriginal}
-        disabled={busy}
-        onCheckedChange={(on) => setDiscardOriginal(on === true)}
-      >
-        Discard the original wording (default: kept for admins)
-      </Checkbox>
+      {canDiscardOriginal && (
+        <Checkbox
+          checked={discardOriginal}
+          disabled={busy}
+          onCheckedChange={(on) => setDiscardOriginal(on === true)}
+        >
+          Discard the original wording (default: kept for admins)
+        </Checkbox>
+      )}
     </DialogShell>
   )
 }

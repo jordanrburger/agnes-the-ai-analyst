@@ -397,7 +397,8 @@ class MemoryStatementEditIn(BaseModel):
     title: str | None = Field(None, max_length=200)
     discard_original: bool = Field(
         False,
-        description="Also delete the stored original wording, for when it held something that must not be kept.",
+        description="Also delete the stored original wording, for when it held something that must not be kept. "
+        "Admins only: a curator sending it gets 403 admin_only_option.",
     )
     expected_title: str | None = Field(
         None, max_length=200, description="The title the editor was looking at; required to change the title safely."

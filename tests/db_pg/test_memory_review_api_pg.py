@@ -1673,3 +1673,39 @@ def test_the_new_statement_has_contact_details_redacted_like_a_new_proposal(api,
     )
     assert response.status_code == 200
     assert "jane.roe@example.com" not in response.json()["proposal"]["statement"]
+
+
+def test_a_curator_cannot_discard_the_original_and_it_is_kept(api, requested_checks):
+    proposal = api["propose"]()
+    refused = api["client"].put(
+        _edit_url(proposal["id"]), json=_edit_body(discard_original=True), headers=api["curator"]
+    )
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["error"] == "admin_only_option"
+    assert _proposal_row(proposal["id"])["payload"]["statement"] == "Bench means the is_bench flag."
+    assert "original_statement" not in _proposal_row(proposal["id"])["payload"]
+    assert api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["curator"]).status_code == 200
+    again = api["client"].put(
+        _edit_url(proposal["id"]),
+        json={"statement": "Hide it.", "expected_statement": NEW_STATEMENT, "discard_original": True},
+        headers=api["curator"],
+    )
+    assert again.status_code == 403
+    assert _proposal_row(proposal["id"])["payload"]["original_statement"] == "Bench means the is_bench flag."
+
+
+def test_the_domain_layer_refuses_discard_for_a_curator(api, requested_checks):
+    import pytest as _pytest
+
+    from src.corporate_memory.review import ReviewError, edit_statement
+
+    proposal = api["propose"]()
+    with _pytest.raises(ReviewError) as caught:
+        edit_statement(
+            proposal["id"],
+            expected_statement="Bench means the is_bench flag.",
+            statement="New.",
+            discard_original=True,
+            curated={"md_finance"},
+        )
+    assert caught.value.status == 403

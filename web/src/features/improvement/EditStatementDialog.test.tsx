@@ -38,6 +38,7 @@ const subject = (props: Partial<Parameters<typeof EditStatementDialog>[0]> = {})
     <EditStatementDialog
       proposal={proposal()}
       busy={false}
+      canDiscardOriginal
       onCancel={onCancel}
       onSave={onSave}
       {...props}
@@ -76,6 +77,11 @@ describe('EditStatementDialog', () => {
     await user.click(dialog.getByRole('checkbox'))
     await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({ discard_original: true })
+  })
+
+  it('offers no discard option to someone who is not an admin', () => {
+    const { dialog } = subject({ canDiscardOriginal: false })
+    expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('allows a title-only change', async () => {

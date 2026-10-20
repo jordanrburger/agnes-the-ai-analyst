@@ -51352,7 +51352,7 @@ export interface components {
         MemoryStatementEditIn: {
             /**
              * Discard Original
-             * @description Also delete the stored original wording, for when it held something that must not be kept.
+             * @description Also delete the stored original wording, for when it held something that must not be kept. Admins only: a curator sending it gets 403 admin_only_option.
              * @default false
              */
             discard_original: boolean;

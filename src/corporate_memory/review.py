@@ -284,6 +284,8 @@ def edit_statement(
     discard_original: bool = False,
     curated: set[str] | None = None,
 ) -> dict:
+    if discard_original and curated is not None:
+        raise ReviewError("admin_only_option", 403)
     proposals = improvement_proposals_repo()
     with memory_items_repo().transaction() as conn:
         proposal = proposals.lock(proposal_id, conn=conn)

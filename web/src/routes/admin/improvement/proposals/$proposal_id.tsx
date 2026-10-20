@@ -189,6 +189,7 @@ function ProposalRoute() {
             <EditStatementDialog
               proposal={proposal.data}
               busy={editStatement.isPending}
+              canDiscardOriginal={bootstrap.user.is_admin}
               onCancel={() => setDialog(null)}
               onSave={(body) => editStatement.mutate(body)}
             />
