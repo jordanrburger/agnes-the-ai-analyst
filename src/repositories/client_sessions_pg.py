@@ -864,11 +864,18 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
-            since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
+            purged = conn.execute(
+                sa.text(
+                    "select batches_purged_at from private_client_sessions "
+                    "where client_session_id = :s and user_id = :u"
+                ),
+                {"s": client_session_id, "u": user_id},
+            ).scalar()
+            since = None if purged else min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
 
-    def purge_private_batches(self, client_session_id: str, since: date) -> int | None:
+    def purge_private_batches(self, client_session_id: str, user_id: str, since: date) -> int | None:
         with self._engine.begin() as conn:
             claimed = conn.execute(
                 sa.text("select pg_try_advisory_xact_lock(:ns, 0)"),
@@ -876,10 +883,18 @@ class ClientSessionsPgRepository:
             ).scalar()
             if not claimed:
                 return None
-            return conn.execute(
+            deleted = conn.execute(
                 sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
                 {"since": since, "needle": client_session_id.encode()},
             ).rowcount
+            conn.execute(
+                sa.text(
+                    "update private_client_sessions set batches_purged_at = now() "
+                    "where client_session_id = :s and user_id = :u"
+                ),
+                {"s": client_session_id, "u": user_id},
+            )
+            return deleted
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(

@@ -358,7 +358,7 @@ def mark_session_private(
     user_id = user["id"]
     repo = client_sessions_repo()
     mark = repo.mark_private(session_id, user_id)
-    batches = repo.purge_private_batches(session_id, mark.batches_since) if mark and mark.batches_since else 0
+    batches = repo.purge_private_batches(session_id, user_id, mark.batches_since) if mark and mark.batches_since else 0
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
     failed = [*(analysis.failed if analysis else ()), *(["telemetry_batches"] if batches is None else [])]
     log_safe(

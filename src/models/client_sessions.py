@@ -119,5 +119,6 @@ class PrivateClientSession(Base):
     client_session_id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str] = mapped_column(String, primary_key=True)
     marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    batches_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)
