@@ -41788,10 +41788,6 @@ export interface components {
             surface: string;
             /** Title */
             title?: string | null;
-            /** Ws Ticket */
-            ws_ticket: string;
-            /** Ws Url */
-            ws_url: string;
         } & {
             [key: string]: unknown;
         };
