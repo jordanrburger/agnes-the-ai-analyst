@@ -67,7 +67,7 @@ _IGNORABLE = dict.fromkeys(
 
 
 def _fold(text: str) -> str:
-    cleaned = unicodedata.normalize("NFC", text).translate(_IGNORABLE).casefold()
+    cleaned = unicodedata.normalize("NFKC", text).translate(_IGNORABLE).casefold()
     return "/".join(segment.rstrip(". ") or segment for segment in cleaned.split("/"))
 
 

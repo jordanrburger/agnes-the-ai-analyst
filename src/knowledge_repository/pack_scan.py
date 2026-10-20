@@ -5,6 +5,9 @@ import zlib
 OFS_DELTA = 6
 REF_DELTA = 7
 _CHUNK = 16 * 1024
+_OUTPUT_STEP = 256 * 1024
+_STRUCTURE_FLOOR = 128 * 1024 * 1024
+BLOB = 3
 _HASH_BYTES = 20
 
 
@@ -64,16 +67,19 @@ def _inflate(data: memoryview, pos: int, declared: int, budget: int) -> tuple[in
         chunk = data[pos : pos + _CHUNK]
         if not chunk:
             raise PackRefused("malformed")
-        try:
-            out = inflater.decompress(chunk)
-        except zlib.error as exc:
-            raise PackRefused("malformed") from exc
-        produced += len(out)
-        if produced > declared or produced > budget:
-            raise PackRefused("malformed" if produced > declared else "too_large")
-        if len(head) < 32:
-            head += out[: 32 - len(head)]
-        pos += len(chunk) - len(inflater.unused_data)
+        pending: bytes | memoryview = chunk
+        while pending and not inflater.eof:
+            try:
+                out = inflater.decompress(pending, _OUTPUT_STEP)
+            except zlib.error as exc:
+                raise PackRefused("malformed") from exc
+            produced += len(out)
+            if produced > declared or produced > budget:
+                raise PackRefused("malformed" if produced > declared else "too_large")
+            if len(head) < 32:
+                head += out[: 32 - len(head)]
+            pending = inflater.unconsumed_tail
+        pos += len(chunk) - len(inflater.unused_data) if inflater.eof else len(chunk)
     return produced, head, pos
 
 
@@ -84,9 +90,10 @@ def check_pack(pack: bytes | memoryview, *, max_object_bytes: int, max_inflated_
     count = int.from_bytes(data[8:12], "big")
     pos = 12
     budget = max_inflated_bytes
+    structure_limit = max(max_object_bytes, _STRUCTURE_FLOOR)
     for _ in range(count):
         kind, size, pos = _object_header(data, pos)
-        if size > max_object_bytes:
+        if size > (max_object_bytes if kind == BLOB else structure_limit):
             raise PackRefused("too_large")
         produced, head, pos = _inflate(data, pos, size, budget)
         budget -= produced
@@ -94,5 +101,5 @@ def check_pack(pack: bytes | memoryview, *, max_object_bytes: int, max_inflated_
             view = memoryview(head)
             _, cursor = _varint(view, 0)
             result, _ = _varint(view, cursor)
-            if result > max_object_bytes:
+            if result > structure_limit:
                 raise PackRefused("too_large")

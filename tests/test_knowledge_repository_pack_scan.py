@@ -74,10 +74,16 @@ def test_a_real_pack_with_deltas_passes(tmp_path):
     check_pack(_real_pack(tmp_path), max_object_bytes=MB, max_inflated_bytes=10 * MB)
 
 
+def test_a_tree_larger_than_the_blob_limit_passes():
+    tree = b"\0" * (2 * MB)
+    check_pack(_pack([_object_header(2, len(tree)) + zlib.compress(tree)]), max_object_bytes=MB, max_inflated_bytes=10 * MB)
+
+
 @pytest.mark.parametrize(
     "pack,code",
     [
         (_pack([_delta_claiming(400 * MB)]), "too_large"),
+        (_pack([_object_header(3, 25 * MB) + zlib.compress(b"\0" * (25 * MB))]), "too_large"),
         (_pack([_object_header(3, 30 * MB) + zlib.compress(b"x")]), "too_large"),
         (_pack([_object_header(3, 2) + zlib.compress(b"far more than two bytes")]), "malformed"),
         (_pack([_object_header(3, 5) + b"not zlib"]), "malformed"),
@@ -96,6 +102,7 @@ def test_a_pack_that_would_expand_past_the_limit_is_refused_before_git_reads_it(
         (".claude", [], True),
         (".cl‌aude/settings.json", [], True),
         (".claude./settings.json", [], True),
+        (".\uff43\uff4c\uff41\uff55\uff44\uff45/settings.json", [], True),
         ("Knowledge-Base/Personal/x.md", ["knowledge-base/personal/"], True),
         ("café/x.md", ["café/"], True),
         (".scout-state/schedule.yaml", [], False),
