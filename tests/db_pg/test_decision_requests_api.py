@@ -414,10 +414,4 @@ def test_an_owner_of_only_one_of_the_items_domains_waits_for_the_admins(env, mon
     assert shown["unowned"] is True
 
     moved = client.patch(f"{BASE}/{request['id']}", json={"domain_id": finance}, headers=_h(tokens["admin"]))
-    assert moved.status_code == 200, moved.text
-    kept = client.post(
-        f"{BASE}/{request['id']}/decision",
-        json={"title": "Travel class", "memory_conflict_choice": "current"},
-        headers=_h(tokens["owner"]),
-    )
-    assert (kept.status_code, kept.json()["detail"]["code"]) == (403, "memory_conflict_not_a_curator")
+    assert (moved.status_code, moved.json()["detail"]["code"]) == (409, "memory_conflict_not_movable")
