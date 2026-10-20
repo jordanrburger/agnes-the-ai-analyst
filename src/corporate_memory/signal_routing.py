@@ -82,6 +82,7 @@ class Notebook:
     on_written: Callable[[dict, dict], None]
     on_deferred: Callable[[dict, str], None] = lambda row, code: None
     refused: Callable[[dict], bool] = lambda row: False
+    records_fate: bool = False
 
 
 def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
@@ -107,7 +108,8 @@ def _record_fate(signals: Any, row: dict, outcome: str) -> None:
 
 
 def _settle(signals: Any, notebook: Notebook, row: dict, note_id: str | None, outcome: str) -> None:
-    _record_fate(signals, row, outcome)
+    if notebook.records_fate:
+        _record_fate(signals, row, outcome)
     notebook.mark_routed(row["id"], note_id=note_id)
 
 

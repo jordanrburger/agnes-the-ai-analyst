@@ -214,7 +214,7 @@ class CaptureHealthOut(BaseModel):
     stored: int = Field(description="References stored as memory signals.")
     questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
     notes: int = Field(
-        description="References offered to the person as personal notes: offered, applied or waiting for them."
+        description="References offered to the person as personal notes: still being routed, applied, or waiting for their review."
     )
     dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
     pending: int = Field(description="References on captures waiting for a retry.")

@@ -39085,7 +39085,7 @@ export interface components {
             };
             /**
              * Notes
-             * @description References offered to the person as personal notes: offered, applied or waiting for them.
+             * @description References offered to the person as personal notes: still being routed, applied, or waiting for their review.
              */
             notes: number;
             /**

@@ -65,9 +65,9 @@ class CaptureStatus(StrEnum):
     ABANDONED = "abandoned"
 
 
-def _entry(ref: KnowledgeSignalRef, ordinal: int, outcome: str) -> dict[str, Any]:
+def _entry(ref: KnowledgeSignalRef, ordinal: int, outcome: str, *, personal: bool = False) -> dict[str, Any]:
     entry = {**ref.to_dict(), "outcome": outcome}
-    if ref.kind == PERSONAL_KIND:
+    if personal or ref.kind == PERSONAL_KIND:
         del entry["subject"]
     if outcome == OFFERED:
         entry["ordinal"] = ordinal
@@ -98,12 +98,12 @@ def _offer_personal(
     owner: str | None,
 ) -> None:
     if owner is None:
-        dispatch.ledger.append(_entry(ref, ordinal, dropped(NO_PERSONAL_OWNER)))
+        dispatch.ledger.append(_entry(ref, ordinal, dropped(NO_PERSONAL_OWNER), personal=True))
         return
     remaining = _remaining(deadline)
     if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
         logger.info("personal-capture: budget spent before %s/%s#%d", record.source, record.thread_id, ordinal)
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("budget_spent")))
+        dispatch.ledger.append(_entry(ref, ordinal, dropped("budget_spent"), personal=True))
         return
     try:
         draft = run_personal_signal_pass(
@@ -117,13 +117,13 @@ def _offer_personal(
             ordinal,
             exc_info=True,
         )
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_pass_failed")))
+        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_pass_failed"), personal=True))
         return
     if draft is None:
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("no_personal_note")))
+        dispatch.ledger.append(_entry(ref, ordinal, dropped("no_personal_note"), personal=True))
         return
     dispatch.personal.append(draft)
-    dispatch.ledger.append(_entry(ref, ordinal, OFFERED))
+    dispatch.ledger.append(_entry(ref, ordinal, OFFERED, personal=True))
 
 
 def _place(
@@ -140,7 +140,7 @@ def _place(
     destinations = route_signal(draft, owner=owner, agent=agent)
     if "dropped" in destinations:
         logger.info("memory-signals: dropped %s/%s#%d (%s, personal_audience)", record.source, record.thread_id, ordinal, ref.kind)
-        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_audience")))
+        dispatch.ledger.append(_entry(ref, ordinal, dropped("personal_audience"), personal=True))
         return
     if "personal_note" in destinations:
         _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
@@ -381,37 +381,40 @@ def _store_personal(
     model: str,
 ) -> None:
     try:
-        stored = repo.record_personal_signals(
-            source=record.source,
-            thread_id=record.thread_id,
-            conversation_end=record.conversation_end,
-            prompt_version=prompt_version,
-            rows=[
-                {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
-                for draft in personal
-            ],
-        ) if personal else []
+        if personal:
+            repo.record_personal_signals(
+                source=record.source,
+                thread_id=record.thread_id,
+                conversation_end=record.conversation_end,
+                prompt_version=prompt_version,
+                rows=[
+                    {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                    for draft in personal
+                ],
+            )
     except Exception:
         logger.exception("personal-capture: storing failed for %s/%s", record.source, record.thread_id)
+        _mark_store_failed(repo, record, prompt_version, personal)
         return
-    _link_ledger(repo, record, prompt_version, stored)
     try:
         logger.info("personal-capture: %s %s", owner, route_personal(owner))
     except Exception:
         logger.exception("personal-capture: routing failed for %s/%s", record.source, record.thread_id)
 
 
-def _link_ledger(repo: Any, record: ConversationRecord, prompt_version: int, stored: list[dict[str, Any]]) -> None:
-    fates = {
-        str(row["signal_ordinal"]): {"signal_id": row["id"], **({"outcome": dropped("duplicate")} if row["routed"] else {})}
-        for row in stored
-    }
+def _mark_store_failed(
+    repo: Any, record: ConversationRecord, prompt_version: int, personal: list[MemorySignalDraft]
+) -> None:
     try:
         repo.record_signal_fates(
-            source=record.source, thread_id=record.thread_id, prompt_version=prompt_version, fates=fates, key="ordinal"
+            source=record.source,
+            thread_id=record.thread_id,
+            prompt_version=prompt_version,
+            fates={str(draft.signal_ordinal): {"outcome": dropped("store_failed")} for draft in personal},
+            key="ordinal",
         )
     except Exception:
-        logger.exception("personal-capture: could not link the ledger of %s/%s", record.source, record.thread_id)
+        logger.exception("personal-capture: could not record the failed store of %s/%s", record.source, record.thread_id)
 
 
 def _record_incomplete(

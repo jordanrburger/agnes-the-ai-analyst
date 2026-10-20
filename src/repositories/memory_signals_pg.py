@@ -1036,6 +1036,20 @@ class MemorySignalsPgRepository:
                         "routed": existing is not None and existing.consumed_at is not None,
                     }
                 )
+            self._apply_fates(
+                conn,
+                source,
+                thread_id,
+                prompt_version,
+                {
+                    str(row["signal_ordinal"]): {
+                        "signal_id": row["id"],
+                        **({"outcome": NOTE_OUTCOME_PREFIX + "routed"} if row["routed"] else {}),
+                    }
+                    for row in stored
+                },
+                "ordinal",
+            )
         return stored
 
     def record_signal_fates(
@@ -1049,26 +1063,37 @@ class MemorySignalsPgRepository:
     ) -> int:
         if not fates:
             return 0
+        with self._engine.begin() as conn:
+            return self._apply_fates(conn, source, thread_id, prompt_version, fates, key)
+
+    def _apply_fates(
+        self,
+        conn: Connection,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        fates: Mapping[str, Mapping[str, Any]],
+        key: str,
+    ) -> int:
         captures = self._captures
         where = sa.and_(
             captures.c.source == source,
             captures.c.thread_id == thread_id,
             captures.c.prompt_version == prompt_version,
         )
-        with self._engine.begin() as conn:
-            self._lock(conn, source, thread_id)
-            ledger = conn.execute(sa.select(captures.c.knowledge_signals).where(where).with_for_update()).scalar()
-            entries = _json_list(ledger)
-            changed = 0
-            for entry in entries:
-                if not isinstance(entry, dict):
-                    continue
-                fate = fates.get(str(entry.get(key)))
-                if fate is not None:
-                    entry.update(fate)
-                    changed += 1
-            if changed:
-                conn.execute(sa.update(captures).where(where).values(knowledge_signals=entries))
+        self._lock(conn, source, thread_id)
+        ledger = conn.execute(sa.select(captures.c.knowledge_signals).where(where).with_for_update()).scalar()
+        entries = _json_list(ledger)
+        changed = 0
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            fate = fates.get(str(entry.get(key)))
+            if fate is not None:
+                entry.update(fate)
+                changed += 1
+        if changed:
+            conn.execute(sa.update(captures).where(where).values(knowledge_signals=entries))
         return changed
 
     def personal_signals_for_conversation(self, *, source: str, thread_id: str, reader: MemoryReader) -> list[dict[str, Any]]:
@@ -1098,14 +1123,23 @@ class MemorySignalsPgRepository:
     def delete_stale_personal_signals(self, *, before: datetime) -> int:
         table = self._table
         with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.delete(table).where(
+            expired = conn.execute(
+                sa.delete(table)
+                .where(
                     table.c.origin == ORIGIN_PERSONAL_CAPTURE,
                     table.c.consumed_at.is_(None),
                     table.c.created_at < before,
                 )
-            )
-        return int(result.rowcount or 0)
+                .returning(table.c.id, table.c.source, table.c.thread_id, table.c.prompt_version)
+            ).all()
+        by_conversation: dict[tuple[str, str, int], dict[str, dict[str, Any]]] = {}
+        for row in expired:
+            by_conversation.setdefault((row.source, row.thread_id, row.prompt_version), {})[row.id] = {
+                "outcome": "dropped:expired"
+            }
+        for (source, thread_id, prompt_version), fates in by_conversation.items():
+            self.record_signal_fates(source=source, thread_id=thread_id, prompt_version=prompt_version, fates=fates)
+        return len(expired)
 
     def delete_personal_for_note(self, note_id: str) -> int:
         table = self._table

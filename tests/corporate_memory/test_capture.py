@@ -253,7 +253,7 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
         "dropped:personal_audience",
         "dropped:no_personal_owner",
     ]
-    assert "subject" not in repo.calls[0]["knowledge_signals"][2]
+    assert ["subject" in entry for entry in repo.calls[0]["knowledge_signals"]] == [True, False, False]
     assert repo.personal == []
 
     passes, routed = [], []
@@ -294,8 +294,7 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
         ("user_taught", "note:offered", 1),
         ("user_stated_self", "note:offered", 2),
     ]
-    assert "subject" not in ledger[2]
-    assert repo.fates[0]["fates"] == {"1": {"signal_id": "msig_1"}, "2": {"signal_id": "msig_2"}}
+    assert ["subject" in entry for entry in ledger] == [True, False, False]
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):

@@ -163,4 +163,5 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
         mark_routed=signals.mark_personal_routed,
         session_id=lambda row: row["thread_id"] if row["source"] == "chat" else None,
         on_written=written,
+        records_fate=True,
     )

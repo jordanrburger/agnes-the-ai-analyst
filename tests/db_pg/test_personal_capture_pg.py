@@ -272,17 +272,41 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
 
     set_personal_mode("u1", "propose")
     assert capture_as("private", "u1") == (
-        [("user_taught", "note:pending", True), ("user_stated_self", "note:pending", False)],
+        [("user_taught", "note:pending", False), ("user_stated_self", "note:pending", False)],
         [],
     )
     assert sorted(note["content"] for note in _pending(world)) == sorted(statements.values())
 
+    assert capture_as("private", "u1")[0] == [
+        ("user_taught", "note:routed", False),
+        ("user_stated_self", "note:routed", False),
+    ]
     assert capture_as("private-again", "u1")[0] == [
-        ("user_taught", "dropped:duplicate", True),
+        ("user_taught", "dropped:duplicate", False),
         ("user_stated_self", "dropped:duplicate", False),
     ]
     assert capture_as("shared", None) == (
-        [("user_taught", "dropped:personal_audience", True), ("user_stated_self", "dropped:no_personal_owner", False)],
+        [("user_taught", "dropped:personal_audience", False), ("user_stated_self", "dropped:no_personal_owner", False)],
         [],
     )
     assert len(_pending(world)) == 2
+
+    from src.corporate_memory.personal_capture import route_personal
+
+    statements.update(user_taught="The user reviews EMEA on Fridays.", user_stated_self="The user sits in Prague.")
+    monkeypatch.setattr(capture, "route_personal", lambda owner: {})
+    assert capture_as("never-routed", "u1")[0] == [
+        ("user_taught", "note:offered", False),
+        ("user_stated_self", "note:offered", False),
+    ]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE memory_signals SET created_at = now() - interval '20 days' WHERE thread_id = 'never-routed'")
+        )
+    route_personal("u1")
+    with pg_engine.connect() as conn:
+        ledger = conn.execute(
+            sa.text("SELECT knowledge_signals FROM memory_signal_captures WHERE thread_id = 'never-routed'")
+        ).scalar_one()
+    entries = json.loads(ledger) if isinstance(ledger, str) else ledger
+    assert [entry["outcome"] for entry in entries] == ["dropped:expired", "dropped:expired"]
