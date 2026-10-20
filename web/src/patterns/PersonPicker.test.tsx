@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,13 +10,18 @@ const GRACE: PersonOption = { id: 'u2', email: 'grace@example.com', name: 'Grace
 function picker(props: Partial<Parameters<typeof PersonPicker>[0]> = {}) {
   const onChange = vi.fn()
   render(
-    <PersonPicker
-      id="member"
-      aria-label="Add a member"
-      search={async (term) => [ADA, GRACE].filter((p) => p.name?.toLowerCase().includes(term))}
-      onChange={onChange}
-      {...props}
-    />,
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <PersonPicker
+        id="member"
+        aria-label="Add a member"
+        source="test-people"
+        search={async (term) => [ADA, GRACE].filter((p) => p.name?.toLowerCase().includes(term))}
+        onChange={onChange}
+        {...props}
+      />
+    </QueryClientProvider>,
   )
   return { onChange, box: screen.getByRole('combobox', { name: 'Add a member' }) }
 }

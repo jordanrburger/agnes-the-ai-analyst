@@ -1,4 +1,5 @@
 import { Combobox } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 export interface PersonOption {
@@ -16,6 +17,7 @@ export interface PersonInvite {
 export interface PersonPickerProps {
   id: string
   search: (term: string) => Promise<PersonOption[]>
+  source: string
   onChange: (person: PersonOption | null) => void
   value?: PersonOption | null
   taken?: (person: PersonOption) => string | null
@@ -49,6 +51,7 @@ export function invitableEmail(typed: string, domains: readonly string[]): strin
 export function PersonPicker({
   id,
   search,
+  source,
   onChange,
   value = null,
   taken,
@@ -60,31 +63,21 @@ export function PersonPicker({
 }: PersonPickerProps) {
   const [typed, setTyped] = useState('')
   const [term, setTerm] = useState('')
-  const [found, setFound] = useState<{ term: string; people: PersonOption[] } | null>(null)
-  const [failed, setFailed] = useState(false)
   const [pickKey, setPickKey] = useState(0)
-
   useEffect(() => {
-    setFailed(false)
     const timer = window.setTimeout(() => setTerm(typed.trim()), SETTLE_MS)
     return () => window.clearTimeout(timer)
   }, [typed])
 
-  useEffect(() => {
-    if (term.length < PERSON_SEARCH_MIN_CHARS) return
-    let live = true
-    setFailed(false)
-    search(term).then(
-      (people) => live && setFound({ term, people }),
-      () => live && setFailed(true),
-    )
-    return () => {
-      live = false
-    }
-  }, [term, search])
-
-  const settled = found !== null && found.term === term && term === typed.trim()
-  const people = settled ? found.people : []
+  const current = term === typed.trim()
+  const query = useQuery({
+    queryKey: ['person-picker', source, term],
+    queryFn: () => search(term),
+    enabled: term.length >= PERSON_SEARCH_MIN_CHARS,
+  })
+  const settled = current && query.isSuccess && !query.isPlaceholderData
+  const failed = current && query.isError
+  const people = settled ? query.data : []
   const items: Choice[] = people.map((person) => ({ kind: 'person', person }))
   const selected: Choice | null = value ? { kind: 'person', person: value } : null
 
@@ -151,6 +144,9 @@ export function PersonPicker({
       })}
       empty={empty}
       onQueryChange={setTyped}
+      onOpenChangeComplete={(open) => {
+        if (open && query.isError) void query.refetch()
+      }}
       onValueChange={(choice) => {
         if (choice?.kind === 'invite') {
           invite?.onInvite(choice.email)

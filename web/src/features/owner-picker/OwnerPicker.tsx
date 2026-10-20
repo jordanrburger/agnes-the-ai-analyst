@@ -34,6 +34,7 @@ export function OwnerPicker({ api, id, value, onChange, disabled }: OwnerPickerP
     <PersonPicker
       id={id}
       search={search}
+      source="active-users"
       disabled={disabled}
       value={value ? { id: value.id, email: value.email, name: value.label } : null}
       nobodyMatches="Nobody matches. Only active people who have signed in once can own this."

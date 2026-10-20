@@ -27,7 +27,13 @@ function searchPeople(term: string) {
 const meta = {
   title: 'Patterns/PersonPicker',
   component: PersonPicker,
-  args: { id: 'person', 'aria-label': 'Person', search: searchPeople, onChange: () => {} },
+  args: {
+    id: 'person',
+    'aria-label': 'Person',
+    search: searchPeople,
+    source: 'story-people',
+    onChange: () => {},
+  },
 } satisfies Meta<typeof PersonPicker>
 
 export default meta
@@ -53,5 +59,5 @@ export const AddMemberWithInvite: Story = {
 }
 
 export const SearchFails: Story = {
-  args: { search: () => Promise.reject(new Error('offline')) },
+  args: { search: () => Promise.reject(new Error('offline')), source: 'story-offline' },
 }
