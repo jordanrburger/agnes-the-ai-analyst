@@ -113,7 +113,7 @@ def _taxonomy_node_aggregate(node: dict, *, compact: bool = False) -> dict:
 
 
 def _rounded(value: Any) -> Any:
-    return round(value, 3) if isinstance(value, float) else value
+    return float(f"{value:.3g}") if isinstance(value, float) else value
 
 
 def _taxonomy_event_aggregate(event: dict) -> dict:
