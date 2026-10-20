@@ -153,6 +153,7 @@ flowchart TB
     e_extracts[("Extracts tree<br/>[Container: Filesystem]")]
     e_analytics[("Analytics plane<br/>[Container: DuckDB #124; DuckLake]")]
     e_stateDisk[("Instance data disk<br/>[Container: Filesystem]")]
+    e_nativeRuntimeHost["Native runtime host operations<br/>[Container: Python, systemd, Docker CLI]"]
   end
   subgraph b2["Analyst workstation"]
     e_cli["agnes CLI<br/>[Container: Python]"]
@@ -227,7 +228,11 @@ flowchart TB
   e_telegramBot -->|"Resolves users and writes audit rows [SQL]"| e_appState
   e_telegramBot -->|"Linked chat ids and pending verification codes as JSON [File]"| e_stateDisk
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
-  e_appsRunner -->|"Data-app config.json and kai-sandbox state records [File]"| e_stateDisk
+  e_appsRunner -->|"Data-app config.json, kai-sandbox state records, live memory reserve and…"| e_stateDisk
+  e_nativeRuntimeHost -->|"Reads the admin-selected runtime settings and imports verified conversation…"| e_stateDisk
+  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration before provider…"| e_appState
+  e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
+  e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
@@ -236,7 +241,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -499,7 +504,7 @@ flowchart TB
   e_sandbox -->|"Outbound connections when the docker provider runs in allowlist egress mode…"| e_egressProxy
   e_kaiAgent -->|"Session-scoped broker tickets and the workspace tarball [HTTP]"| e_api
   e_kaiAgent -->|"E2B-compatible sandbox gateway when sandboxes run locally [HTTP]"| e_appsRunner
-  e_appsRunner -->|"Data-app config.json and kai-sandbox state records [File]"| e_stateDisk
+  e_appsRunner -->|"Data-app config.json, kai-sandbox state records, live memory reserve and…"| e_stateDisk
   e_gwChatApi -->|"Starts sessions, sends turns, streams frames [in-process]"| e_gwChatManager
   e_gwChatApi -->|"Join tickets; replay and inbound streams [Redis]"| e_coordination
   e_gwChatApi -->|"chat_sessions and chat_messages [SQL]"| e_appState
