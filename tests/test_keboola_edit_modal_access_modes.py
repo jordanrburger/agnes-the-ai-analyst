@@ -100,7 +100,7 @@ def test_the_edit_modal_renders_its_radios_from_the_shared_definition(seeded_app
     with `CONNECTORS.keboola.modes`. A label added to the wizard therefore
     shows up in Edit with no second edit."""
     c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
     assert 'id="editKbSyncModeGroup"' in html
     assert "RegisterTableForm.renderModeCards(" in html
@@ -414,7 +414,7 @@ def test_live_mode_disables_the_server_only_checkbox(seeded_app):
     """Mirrors the wizard, which hides server-only for `remote` entirely —
     the server refuses `server_only=true` + `remote` (422)."""
     c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     start = html.index("function onEditKbSyncModeChange(")
     end = html.index("\n    function ", start)
     handler = html[start:end]

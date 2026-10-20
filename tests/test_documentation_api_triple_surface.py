@@ -1745,6 +1745,22 @@ _EXEMPT: dict[str, str] = {
         "verb and no MCP tool); the scriptable sibling is the owner's own "
         "`agnes agent token` flow over /api/v1/agents"
     ),
+    "/api/admin/grants:batch": (
+        "the /admin/access grant picker and its 'grant/revoke all in this "
+        "block' controls sending one all-or-nothing request instead of a loop "
+        "of single grants. It HAS a CLI (`agnes admin grant batch`); like the "
+        "single-grant writes it is withheld from MCP, because a tool that "
+        "creates and revokes grants in bulk hands an agent a lever on who can "
+        "see what, and that decision stays with an admin"
+    ),
+    "/api/admin/view-as": (
+        "the JSON twin of the browser-only POST /admin/view-as for the React "
+        "admin pages: it starts a read-only view-as session, which needs an "
+        "interactive browser session and the web CSRF token and refuses a PAT "
+        "or service token. No CLI command and no MCP tool by design: a tool "
+        "that changes whose eyes the caller looks through is a "
+        "privilege-escalation seam, the same reason the form route has none"
+    ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
         "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "

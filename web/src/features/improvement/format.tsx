@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { useCanOpenAccess } from './access'
 import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -309,6 +310,7 @@ export function nextStep(
     | 'check_wait'
   >,
   domains: readonly Domain[],
+  canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
@@ -322,6 +324,11 @@ export function nextStep(
           'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
       }
     const names = known.map((id) => domainLabel(domains, id)).join(', ')
+    if (!canOpenAccess)
+      return {
+        label: `Ask an admin to share ${domainLabel(domains, first)}`,
+        detail: `Ask an admin to share ${names} with a group on Access, or only admins receive this.`,
+      }
     return {
       label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
@@ -449,7 +456,7 @@ export function NextStepCell({
   proposal: Parameters<typeof nextStep>[0]
   domains: readonly Domain[]
 }) {
-  const step = nextStep(proposal, domains)
+  const step = nextStep(proposal, domains, useCanOpenAccess())
   if (!step) return null
   return (
     <span className="tw:inline-flex tw:items-center tw:gap-1">
