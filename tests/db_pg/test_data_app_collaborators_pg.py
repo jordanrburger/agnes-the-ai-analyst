@@ -211,3 +211,50 @@ def test_deleting_the_app_removes_its_collaborators(env):
     resp = env["client"].delete("/api/data-apps/cms", headers=_auth(env["tokens"]["owner1"]))
     assert resp.status_code == 204, resp.text
     assert data_app_collaborators_repo().list_for_app(app_id) == []
+
+
+def test_a_collaborator_cannot_change_data_packages_in_owner_mode(env):
+    client, tokens = env["client"], env["tokens"]
+
+    from src.repositories import (
+        data_apps_repo,
+        data_packages_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", authors["id"], source="system_seed")
+    resource_grants_repo().create(authors["id"], "data_app_authoring", "data_app_authoring")
+    package = data_packages_repo().create(
+        name="Sales", slug="sales", description=None, icon=None, color=None, created_by="admin1"
+    )
+    data_apps_repo().create(slug="ext", name="Ext", owner_user_id="owner1", repo_mode="external")
+    client.put(
+        "/api/data-apps/ext/collaborators",
+        json={"principals": [{"type": "user", "id": "collab1@test.local"}], "confirm_owner_data_access": True},
+        headers=_auth(tokens["owner1"]),
+    )
+
+    def patch(who: str):
+        return client.patch(
+            "/api/data-apps/ext",
+            json={"data_package_ids": [package], "confirm_broad_share": True},
+            headers=_auth(tokens[who]),
+        )
+
+    refused = patch("collab1")
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["error"] == "collaborator_cannot_change_data_packages"
+    assert patch("owner1").status_code == 200
+    assert (
+        client.patch(
+            "/api/data-apps/ext", json={"data_identity": "viewer"}, headers=_auth(tokens["owner1"])
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch("/api/data-apps/ext", json={"data_package_ids": []}, headers=_auth(tokens["collab1"])).status_code
+        == 200
+    )

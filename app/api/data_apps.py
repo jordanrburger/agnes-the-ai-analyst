@@ -819,6 +819,12 @@ def _my_role(user: dict, row: dict) -> str:
     return data_app_role(user["id"], row)
 
 
+def _collaborator_blocked_from_data_packages(user: dict, row: dict) -> bool:
+    return (
+        _my_role(user, row) == "collaborator" and row.get("repo_mode") != "linked" and data_identity_of(row) == "owner"
+    )
+
+
 def _collaborating_app_ids(user: dict) -> set[str]:
     from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo, user_group_members_repo
 
@@ -1483,9 +1489,7 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(
-    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
-) -> tuple[str, str]:
+def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -2581,6 +2585,18 @@ async def patch_data_app(
                         "hint": "Only the app's owner or an Admin can change whose data the app reads.",
                     },
                 )
+            if (
+                payload.data_package_ids is not None
+                and sorted(payload.data_package_ids) != sorted(previous_package_ids)
+                and _collaborator_blocked_from_data_packages(user, row)
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error": "collaborator_cannot_change_data_packages",
+                        "hint": "On an app that reads the owner's data, only the owner or an Admin can change the data packages it is built on.",
+                    },
+                )
             newly_added_package_ids = (
                 [p for p in payload.data_package_ids if p not in previous_package_ids]
                 if payload.data_package_ids is not None
@@ -3158,6 +3174,7 @@ async def _deploy_locked(
                     tables_ref,
                     user["id"],
                     limits=tables_service.TableLimits.from_config(_effective_config()),
+                    may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
             except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
                 logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)

@@ -3,3 +3,4 @@
 
 ### Changed
 - **The admin Tables page labels a table a data app collects as "Server only".** It showed "Synced copy" although `agnes pull` never copies such a table. The docs now describe adding an app's table to a data package.
+- **A collaborator can no longer change the data packages an app that reads the owner's data is built on.** Changing the declared packages, by `PATCH` or in `agnes-config/tables.json` at deploy, is refused for a collaborator with `collaborator_cannot_change_data_packages` while the app's data identity is `owner`; a deploy still applies its tables and reports `data_packages_refused`. In viewer mode and on a linked app a collaborator may still change them.
