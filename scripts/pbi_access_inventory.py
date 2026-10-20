@@ -115,6 +115,7 @@ _M_SOURCE_VERBS = frozenset(
 )
 _SQL_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s++([\w.\"\[\]$`]++)", re.IGNORECASE)
 _M_ESCAPE = re.compile(r"#\(([^()]{1,40})\)")
+_M_HEX_ESCAPE = re.compile(r"[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}")
 _M_NAMED_ESCAPES = {"cr": "\r", "lf": "\n", "tab": "\t", "#": "#"}
 _WAREHOUSE_SECOND_ARGUMENT = frozenset({"Snowflake.Databases"})
 
@@ -449,7 +450,7 @@ def _m_escape(match: re.Match[str]) -> str:
         name = part.strip()
         if name in _M_NAMED_ESCAPES:
             decoded.append(_M_NAMED_ESCAPES[name])
-        elif re.fullmatch(r"[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8}", name) and int(name, 16) <= 0x10FFFF:
+        elif _M_HEX_ESCAPE.fullmatch(name) and int(name, 16) <= 0x10FFFF:
             decoded.append(chr(int(name, 16)))
         else:
             return match.group(0)
@@ -470,11 +471,14 @@ def parameter_values(shared: dict[str, str]) -> dict[str, str]:
     return values
 
 
+def _m_identifier(token: str) -> str:
+    return _unquote_m(token) if token.startswith('#"') else token
+
+
 def _m_text(token: str, params: dict[str, str]) -> str | None:
     if token.startswith('"'):
         return _unquote_m(token)
-    name = _unquote_m(token) if token.startswith('#"') else token
-    return params.get(name)
+    return params.get(_m_identifier(token))
 
 
 def _m_tokens(expression: str) -> list[str]:
@@ -581,15 +585,21 @@ def _native_query_tables(tokens: list[str]) -> list[str]:
 def _step_references(tokens: list[str], shared: dict[str, str]) -> list[str]:
     names: list[str] = []
     for index, token in enumerate(tokens):
-        name = _unquote_m(token) if token.startswith("#") else token
+        name = _m_identifier(token)
         if name in shared and index > 0 and tokens[index - 1] == "=":
             names.append(name)
     return names
 
 
-def recover_sources(expression: str, shared: dict[str, str] | None = None, _depth: int = 0) -> list[dict[str, Any]]:
+def recover_sources(
+    expression: str,
+    shared: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    _depth: int = 0,
+) -> list[dict[str, Any]]:
     shared = shared or {}
-    params = parameter_values(shared)
+    if params is None:
+        params = parameter_values(shared)
     tokens = _m_tokens(expression)
     sources = _source_calls(tokens, params)
     navigation = _navigation_steps(tokens, params)
@@ -600,7 +610,8 @@ def recover_sources(expression: str, shared: dict[str, str] | None = None, _dept
         return []
     for name in _step_references(tokens, shared):
         inherited = [
-            dict(source, via_shared_expression=name) for source in recover_sources(shared[name], shared, _depth + 1)
+            dict(source, via_shared_expression=name)
+            for source in recover_sources(shared[name], shared, params, _depth + 1)
         ]
         if inherited:
             return _attach_navigation(inherited, navigation, native_tables)
@@ -740,6 +751,7 @@ def build_inventory(
                 for e in dataset.get("expressions") or []
                 if isinstance(e, dict) and isinstance(e.get("name"), str) and isinstance(e.get("expression"), str)
             }
+            params = parameter_values(shared)
             tables_out = []
             for table in dataset.get("tables") or []:
                 if not isinstance(table, dict):
@@ -751,7 +763,7 @@ def build_inventory(
                     if isinstance(src, dict) and isinstance(src.get("expression"), str)
                 ]
                 for expression in expressions:
-                    table_sources.extend(recover_sources(expression, shared))
+                    table_sources.extend(recover_sources(expression, shared, params))
                 names = sorted({name for s in table_sources for name in source_table_names(s)})
                 resolved_tables.update(names)
                 if names:
