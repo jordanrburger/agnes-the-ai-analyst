@@ -158,7 +158,8 @@ class MemoryProposalSummaryOut(BaseModel):
     title: str
     statement: str
     original_statement: str | None = Field(
-        None, description="The statement as first proposed, present once a reviewer has edited it."
+        None,
+        description="The statement as first proposed, present once a reviewer has edited it. Admins only.",
     )
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
@@ -394,6 +395,10 @@ class MemoryStatementEditIn(BaseModel):
         max_length=4000, description="The statement the editor was looking at; a different current one is a 409."
     )
     title: str | None = Field(None, max_length=200)
+    discard_original: bool = Field(
+        False,
+        description="Also delete the stored original wording, for when it held something that must not be kept.",
+    )
     expected_title: str | None = Field(
         None, max_length=200, description="The title the editor was looking at; required to change the title safely."
     )
@@ -537,7 +542,6 @@ def _summary(
         "subject": row["subject"],
         "title": str(payload.get("title") or row["subject"]),
         "statement": str(payload.get("statement") or ""),
-        "original_statement": payload.get("original_statement"),
         "scope": scope,
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),
@@ -657,6 +661,11 @@ def _check_waits(proposal_ids: Sequence[str]) -> dict[str, dict]:
         return {}
 
 
+def _original_statement(row: dict[str, Any], reviewer: _Reviewer) -> dict[str, Any]:
+    original = (row.get("payload") or {}).get("original_statement")
+    return {"original_statement": original} if original and reviewer.curated is None else {}
+
+
 def _proposal(
     row: dict[str, Any], reviewer: _Reviewer, *, withhold_evidence: bool = False, can_decide: bool = False
 ) -> MemoryProposalOut:
@@ -691,6 +700,7 @@ def _proposal(
     return MemoryProposalOut.model_validate(
         {
             **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait, can_decide=can_decide),
+            **_original_statement(row, reviewer),
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest),
         }
@@ -1028,6 +1038,7 @@ def edit_memory_proposal_statement(
             statement=body.statement,
             title=body.title,
             expected_title=body.expected_title,
+            discard_original=body.discard_original,
             curated=reviewer.curated,
         )
     except ReviewError as exc:
@@ -1039,13 +1050,14 @@ def edit_memory_proposal_statement(
         params={
             "edited": result["edited"],
             "retired_checks": result["retired_checks"],
+            "original_discarded": result["discarded_original"],
             "checks": result["checks"],
             "statement_chars": len(result["proposal"]["payload"]["statement"]),
         },
         result="success",
     )
     return MemoryStatementEditOut(
-        proposal=_proposal(result["proposal"], can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
         retired_checks=result["retired_checks"],
         checks=result["checks"],
     )

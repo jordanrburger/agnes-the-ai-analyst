@@ -10,6 +10,7 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
+from src.anonymization import redact_contact_details
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
@@ -280,6 +281,7 @@ def edit_statement(
     statement: str,
     title: str | None = None,
     expected_title: str | None = None,
+    discard_original: bool = False,
     curated: set[str] | None = None,
 ) -> dict:
     proposals = improvement_proposals_repo()
@@ -301,10 +303,18 @@ def edit_statement(
             raise ReviewError("statement_changed", 409)
         if expected_title is not None and not _same_statement(expected_title, original.get("title")):
             raise ReviewError("statement_changed", 409)
-        payload = merged_payload(original, {"statement": statement, "title": title})
+        payload = merged_payload(
+            original,
+            {
+                "statement": redact_contact_details(statement),
+                "title": redact_contact_details(title) if title is not None else None,
+            },
+        )
         if not payload["statement"]:
             raise ReviewError("empty_statement", 422)
-        payload["original_statement"] = original.get("original_statement") or original.get("statement")
+        payload.pop("original_statement", None)
+        if not discard_original:
+            payload["original_statement"] = original.get("original_statement") or original.get("statement")
         edited = edited_fields(original, payload)
         if not edited:
             raise ReviewError("nothing_to_edit", 422)
@@ -317,6 +327,7 @@ def edit_statement(
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "edited": edited,
         "retired_checks": retired,
+        "discarded_original": discard_original,
         "checks": _checks_request_outcome(proposal_id),
     }
 

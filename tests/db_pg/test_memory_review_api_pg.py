@@ -1591,3 +1591,85 @@ def test_the_first_wording_is_kept_across_edits(api, requested_checks):
     assert second.status_code == 200
     assert second.json()["proposal"]["statement"] == "Third wording."
     assert second.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."
+
+
+SECRET_WORDING = "Bench means the is_bench flag, ask jane.roe@example.com"
+
+
+def _edit_away_the_secret(api, proposal_id, **extra):
+    body = {"statement": NEW_STATEMENT, "expected_statement": "Bench means the is_bench flag.", **extra}
+    return api["client"].put(_edit_url(proposal_id), json=body, headers=api["admin"])
+
+
+def test_only_an_admin_ever_receives_the_original_wording(api, requested_checks):
+    proposal = api["propose"]()
+    c = api["client"]
+    edited = _edit_away_the_secret(api, proposal["id"])
+    assert edited.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."
+    url = f"/api/memory/proposals/{proposal['id']}"
+    assert c.get(url, headers=api["admin"]).json()["original_statement"] == "Bench means the is_bench flag."
+    assert c.get(url, headers=api["curator"]).json()["original_statement"] is None
+    for headers in (api["admin"], api["curator"]):
+        listed = c.get("/api/memory/proposals", headers=headers).json()["proposals"]
+        assert all(row["original_statement"] is None for row in listed)
+        assert "Bench means the is_bench flag." not in json.dumps([r for r in listed if r["id"] == proposal["id"]]).replace(
+            NEW_STATEMENT, ""
+        )
+    by_curator = c.put(
+        _edit_url(proposal["id"]),
+        json={"statement": "Curator rewrite.", "expected_statement": NEW_STATEMENT},
+        headers=api["curator"],
+    )
+    assert by_curator.status_code == 200
+    assert by_curator.json()["proposal"]["original_statement"] is None
+
+
+def test_discarding_the_original_removes_it_everywhere(api, requested_checks):
+    from src.repositories import audit_repo
+
+    proposal = api["propose"]()
+    first = _edit_away_the_secret(api, proposal["id"], discard_original=True)
+    assert first.status_code == 200
+    assert first.json()["proposal"]["original_statement"] is None
+    assert "original_statement" not in _proposal_row(proposal["id"])["payload"]
+    kept = api["client"].put(
+        _edit_url(proposal["id"]), json={"statement": "Again.", "expected_statement": NEW_STATEMENT}, headers=api["admin"]
+    )
+    assert kept.json()["proposal"]["original_statement"] == NEW_STATEMENT
+    purged = api["client"].put(
+        _edit_url(proposal["id"]),
+        json={"statement": "Third.", "expected_statement": "Again.", "discard_original": True},
+        headers=api["admin"],
+    )
+    assert purged.json()["proposal"]["original_statement"] is None
+    assert NEW_STATEMENT not in json.dumps(_proposal_row(proposal["id"])["payload"])
+    rows, _ = audit_repo().query(action="memory.proposal_statement_edited", limit=10)
+    assert any(json.loads(r["params"]) .get("original_discarded") is True if isinstance(r["params"], str) else r["params"].get("original_discarded") for r in rows)
+    assert "Bench means the is_bench flag." not in json.dumps([str(r["params"]) for r in rows])
+
+
+def test_approving_an_edited_proposal_does_not_carry_the_original_into_the_item(api, requested_checks):
+    proposal = api["propose"]()
+    _edit_away_the_secret(api, proposal["id"])
+    approved = api["client"].patch(
+        f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"]
+    )
+    assert approved.status_code == 200, approved.text
+    item = approved.json()["item"]
+    assert item["statement"] == NEW_STATEMENT
+    assert "Bench means the is_bench flag." not in json.dumps(item)
+    from src.repositories import memory_items_repo
+
+    stored = memory_items_repo().get(item["id"], reader=MemoryReader.organisation())
+    assert "original" not in json.dumps(stored, default=str).lower()
+
+
+def test_the_new_statement_has_contact_details_redacted_like_a_new_proposal(api, requested_checks):
+    proposal = api["propose"]()
+    response = api["client"].put(
+        _edit_url(proposal["id"]),
+        json={"statement": SECRET_WORDING, "expected_statement": "Bench means the is_bench flag."},
+        headers=api["admin"],
+    )
+    assert response.status_code == 200
+    assert "jane.roe@example.com" not in response.json()["proposal"]["statement"]

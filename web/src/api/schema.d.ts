@@ -51049,7 +51049,7 @@ export interface components {
             id: string;
             /**
              * Original Statement
-             * @description The statement as first proposed, present once a reviewer has edited it.
+             * @description The statement as first proposed, present once a reviewer has edited it. Admins only.
              */
             original_statement?: string | null;
             /** Policy Decision */
@@ -51138,7 +51138,7 @@ export interface components {
             id: string;
             /**
              * Original Statement
-             * @description The statement as first proposed, present once a reviewer has edited it.
+             * @description The statement as first proposed, present once a reviewer has edited it. Admins only.
              */
             original_statement?: string | null;
             /** Policy Decision */
@@ -51350,6 +51350,12 @@ export interface components {
         };
         /** MemoryStatementEditIn */
         MemoryStatementEditIn: {
+            /**
+             * Discard Original
+             * @description Also delete the stored original wording, for when it held something that must not be kept.
+             * @default false
+             */
+            discard_original: boolean;
             /**
              * Expected Statement
              * @description The statement the editor was looking at; a different current one is a 409.

@@ -51937,7 +51937,7 @@
                 "type": "null"
               }
             ],
-            "description": "The statement as first proposed, present once a reviewer has edited it.",
+            "description": "The statement as first proposed, present once a reviewer has edited it. Admins only.",
             "title": "Original Statement"
           },
           "policy_decision": {
@@ -52233,7 +52233,7 @@
                 "type": "null"
               }
             ],
-            "description": "The statement as first proposed, present once a reviewer has edited it.",
+            "description": "The statement as first proposed, present once a reviewer has edited it. Admins only.",
             "title": "Original Statement"
           },
           "policy_decision": {
@@ -52986,6 +52986,12 @@
       "MemoryStatementEditIn": {
         "additionalProperties": false,
         "properties": {
+          "discard_original": {
+            "default": false,
+            "description": "Also delete the stored original wording, for when it held something that must not be kept.",
+            "title": "Discard Original",
+            "type": "boolean"
+          },
           "expected_statement": {
             "description": "The statement the editor was looking at; a different current one is a 409.",
             "maxLength": 4000,

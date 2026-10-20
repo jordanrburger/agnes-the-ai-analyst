@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, Checkbox } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import {
@@ -25,6 +25,7 @@ export function EditStatementDialog({
 }: EditStatementDialogProps) {
   const [base] = useState(proposal)
   const [draft, setDraft] = useState<StatementDraft>(() => draftOfStatement(proposal))
+  const [discardOriginal, setDiscardOriginal] = useState(false)
   const blocked = draft.statement.trim() === '' || !statementEditChanged(base, draft)
 
   return (
@@ -39,7 +40,10 @@ export function EditStatementDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSave(statementEditBody(base, draft))} disabled={busy || blocked}>
+          <Button
+            onClick={() => onSave(statementEditBody(base, draft, discardOriginal))}
+            disabled={busy || blocked}
+          >
             {busy ? 'Saving…' : 'Save and re-check'}
           </Button>
         </>
@@ -52,6 +56,13 @@ export function EditStatementDialog({
         onTitleChange={(title) => setDraft((current) => ({ ...current, title }))}
         onStatementChange={(statement) => setDraft((current) => ({ ...current, statement }))}
       />
+      <Checkbox
+        checked={discardOriginal}
+        disabled={busy}
+        onCheckedChange={(on) => setDiscardOriginal(on === true)}
+      >
+        Discard the original wording (default: kept for admins)
+      </Checkbox>
     </DialogShell>
   )
 }

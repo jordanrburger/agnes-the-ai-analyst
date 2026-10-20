@@ -242,6 +242,9 @@ def proposals_edit(
     expected: Optional[str] = typer.Option(
         None, "--expected", help="The statement you started from; defaults to the current one"
     ),
+    discard_original: bool = typer.Option(
+        False, "--discard-original", help="Also delete the stored original wording"
+    ),
 ):
     """Rewrite a waiting memory proposal's statement and run its checks again."""
     if expected is None:
@@ -252,6 +255,8 @@ def proposals_edit(
     body: dict = {"statement": statement, "expected_statement": expected}
     if title:
         body["title"] = title
+    if discard_original:
+        body["discard_original"] = True
     resp = api_put(f"/api/memory/proposals/{proposal_id}/statement", json=body)
     if resp.status_code != 200:
         _fail(resp, "edit memory proposal statement")

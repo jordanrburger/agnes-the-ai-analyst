@@ -68,6 +68,15 @@ describe('EditStatementDialog', () => {
     })
   })
 
+  it('keeps the original wording unless the box is ticked', async () => {
+    const { dialog, onSave } = subject()
+    const user = userEvent.setup()
+    await user.type(dialog.getByLabelText('Statement'), ' More.')
+    await user.click(dialog.getByRole('checkbox'))
+    await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ discard_original: true })
+  })
+
   it('allows a title-only change', async () => {
     const { dialog } = subject()
     await userEvent.setup().type(dialog.getByLabelText('Title'), ' v2')

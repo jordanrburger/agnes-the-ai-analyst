@@ -36,11 +36,13 @@ export function statementEditChanged(
 export function statementEditBody(
   proposal: Pick<ProposalSummary, 'title' | 'statement'>,
   draft: StatementDraft,
+  discardOriginal = false,
 ): StatementEditBody {
   const titleChanged = collapsed(draft.title) !== collapsed(proposal.title)
   return {
     statement: draft.statement,
     expected_statement: proposal.statement,
+    ...(discardOriginal ? { discard_original: true } : {}),
     ...(titleChanged ? { title: draft.title, expected_title: proposal.title } : {}),
   }
 }

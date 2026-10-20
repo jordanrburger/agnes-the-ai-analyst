@@ -63,6 +63,12 @@ describe('statementEditBody', () => {
     })
   })
 
+  it('asks to discard the original wording only when told to', () => {
+    const draft = { title: proposal.title, statement: 'New.' }
+    expect(statementEditBody(proposal, draft)).not.toHaveProperty('discard_original')
+    expect(statementEditBody(proposal, draft, true)).toMatchObject({ discard_original: true })
+  })
+
   it('leaves the title out when only the statement changed', () => {
     expect(statementEditBody(proposal, { title: proposal.title, statement: 'New.' })).toEqual({
       statement: 'New.',

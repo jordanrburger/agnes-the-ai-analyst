@@ -8708,7 +8708,7 @@ the current statement is not `expected_statement` (someone edited it first),
 `422 empty_statement` and `422 nothing_to_edit` when neither statement nor
 title differs. Evaluations from before the edit no longer count: `verification` and
 `evaluation` are `null` until the new run starts, and an approval before then
-is recorded `unverified`. The proposal then carries `original_statement`, the wording as first proposed. Audited as `memory.proposal_statement_edited`; the
+is recorded `unverified`. The new statement and title have contact details redacted, as a new proposal's do. The proposal then carries `original_statement`, the wording as first proposed, in the detail answers an admin reads and never for a curator or in a list; `discard_original: true` deletes it (the audit event records only that it was discarded). It is never copied into the approved item. Audited as `memory.proposal_statement_edited`; the
 text itself is not logged.
 
 ### `/api/metrics` — Metric catalog (user-facing)
