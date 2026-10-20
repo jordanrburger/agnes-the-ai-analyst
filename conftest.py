@@ -194,6 +194,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 _SHARD_FILES: pytest.StashKey[frozenset[Path]] = pytest.StashKey()
 _SHARD_CHUNKS: pytest.StashKey[dict[str, tuple[frozenset[int], int]]] = pytest.StashKey()
+_SHARD_IDS: pytest.StashKey[dict[str, frozenset[str]]] = pytest.StashKey()
 
 
 def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
@@ -202,14 +203,18 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
     if listing is None:
         return None
     if _SHARD_FILES not in config.stash:
-        from scripts.ci.shard_files import parse_entry
+        from scripts.ci.shard_files import ID_SEPARATOR, is_test_id, parse_entry
 
         root = config.rootpath
         whole: set[str] = set()
         chunked: dict[str, tuple[set[int], int]] = {}
+        ids: dict[str, set[str]] = {}
         for line in Path(listing).read_text().splitlines():
             entry = line.strip()
             if not entry:
+                continue
+            if is_test_id(entry):
+                ids.setdefault(entry.split(ID_SEPARATOR, 1)[0], set()).add(entry)
                 continue
             parsed = parse_entry(entry)
             if parsed is None:
@@ -217,13 +222,34 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
                 continue
             path, chunk, chunks = parsed
             chunked.setdefault(path, (set(), chunks))[0].add(chunk)
-        if not whole and not chunked:
+        if not whole and not chunked and not ids:
             raise pytest.UsageError(f"--shard-files {listing} lists no test files")
-        config.stash[_SHARD_FILES] = frozenset((root / path).resolve() for path in whole | set(chunked))
+        config.stash[_SHARD_FILES] = frozenset((root / path).resolve() for path in whole | set(chunked) | set(ids))
+        config.stash[_SHARD_IDS] = {
+            path: frozenset(held) for path, held in ids.items() if path not in whole and path not in chunked
+        }
         config.stash[_SHARD_CHUNKS] = {
             path: (frozenset(held), chunks) for path, (held, chunks) in chunked.items() if path not in whole
         }
     return config.stash[_SHARD_FILES]
+
+
+def _keep_shard_ids(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if _shard_files(config) is None:
+        return
+    restricted = config.stash[_SHARD_IDS]
+    if not restricted:
+        return
+    kept: list[pytest.Item] = []
+    dropped: list[pytest.Item] = []
+    for item in items:
+        held = restricted.get(item.nodeid.split("::", 1)[0])
+        base = item.nodeid.split("[", 1)[0]
+        wanted = held is None or base in held or any(base.startswith(f"{entry}::") for entry in held)
+        (kept if wanted else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 def _keep_shard_chunks(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -447,6 +473,7 @@ def pytest_collection_modifyitems(
     items: list[pytest.Item],
 ) -> None:
     _keep_shard_chunks(config, items)
+    _keep_shard_ids(config, items)
     lane = config.getoption("--lane")
     if lane == "full":
         return

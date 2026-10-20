@@ -99,9 +99,28 @@ jobs:
           cat "$RUNNER_TEMP/retest-plan.txt" "$RUNNER_TEMP/retest.txt" 2>/dev/null || true
           cat "$RUNNER_TEMP/retest-plan.txt" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch the latest coverage map
+        id: coverage_map
+        if: github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapdir="$RUNNER_TEMP/coverage-map"
+          mkdir -p "$mapdir"
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir "$mapdir" 2>/dev/null && [ -s "$mapdir/coverage-map.json.gz" ]; then
+              echo "coverage map from run $run_id"
+              echo "path=$mapdir/coverage-map.json.gz" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=Coverage map::no coverage-map artifact is available; the coverage selector runs its rule layer only"
+
       - name: Decide between the full suite, the impacted lane, the stratified sample and the markdown lane
         id: scope
         env:
+          PR_SELECTION: ${{ vars.PR_SELECTION }}
+          COVERAGE_MAP: ${{ steps.coverage_map.outputs.path }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -127,7 +146,11 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted --also-file "$RUNNER_TEMP/retest.txt" "$PR_BASE" "$PR_HEAD")
+                scope+=(--impacted --selector "$PR_SELECTION" --also-file "$RUNNER_TEMP/retest.txt")
+                if [ -n "$COVERAGE_MAP" ]; then
+                  scope+=(--coverage-map "$COVERAGE_MAP")
+                fi
+                scope+=("$PR_BASE" "$PR_HEAD")
               fi
               ;;
             merge_group) scope+=("$MQ_BASE" "$MQ_HEAD") ;;
@@ -136,6 +159,13 @@ jobs:
           "${scope[@]}" > "$RUNNER_TEMP/ci_scope.txt"
           cat "$RUNNER_TEMP/ci_scope.txt"
           grep -v '^#' "$RUNNER_TEMP/ci_scope.txt" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Test selection"
+            sed -n 's/^# selector: \(.*\)$/- Selector: \1/p; s/^# selection: \(.*\)$/- Selection: \1/p; s/^# reason: \(.*\)$/- Reason: \1/p' "$RUNNER_TEMP/ci_scope.txt"
+            if [ "$EVENT" = pull_request ] && [ "$PR_SELECTION" = coverage ] && [ -z "$COVERAGE_MAP" ]; then
+              echo "- No coverage-map artifact was available: the coverage selector ran its rule layer only"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   docs-tests:
     needs: decide
@@ -306,7 +336,7 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" --ignore tests/db_pg tests connectors > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py$' "$shard_list"; then
+          if grep -qE '^tests/(test_phone_width_[a-z_]+|test_rc_ui_offenders)\.py(::.*)?$' "$shard_list"; then
             python -m playwright install --with-deps chromium
             export AGNES_REQUIRE_BROWSER=1
           fi

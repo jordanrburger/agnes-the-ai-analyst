@@ -397,6 +397,27 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
   runs non-interactively.
 
+### The pull-request test selector: `PR_SELECTION`
+
+`ci.yml`'s `decide` job picks what a pull request runs. The repository
+variable `PR_SELECTION` chooses the selector:
+
+| Value | A pull request runs |
+|---|---|
+| unset, empty, `impacted` or anything else | the impacted lane and the stratified sample, as before |
+| `coverage` | `scripts/ci/coverage_select.py` on the diff, against the latest `coverage-map` artifact built on `main` by `coverage-map.yml` |
+
+Set it with `gh variable set PR_SELECTION --body coverage`, unset it with
+`gh variable delete PR_SELECTION`; it takes effect on the next run of any PR,
+no code change. The `full-ci` label, the full-suite triggers in
+`scripts/ci/selection_rules.json`, the docs lane and an unclassifiable diff
+behave the same under both values. With `coverage`, `decide` fetches the newest
+of the last five successful `coverage-map.yml` runs that still holds its
+artifact; none available means the rule layer alone selects, and the step
+summary says so. The summary also names the selector, the selection size
+(files and test ids) and its share of the recorded runtime. Merge queue
+entries and pushes are not affected by this variable.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
