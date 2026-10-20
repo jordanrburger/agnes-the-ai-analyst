@@ -205,6 +205,10 @@
       "connectors/*.py"
     ]
   },
+  "test_tree_data": {
+    "harness_roots": ["tests"],
+    "quarantine_file": "tests/quarantine.json"
+  },
   "reference_roots": {
     "templates": "app/web/templates/",
     "static": "app/web/static/"
