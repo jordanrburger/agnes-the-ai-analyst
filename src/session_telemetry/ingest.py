@@ -109,6 +109,8 @@ def ingest(
                 row_id = repo.session_row_id_in(conn, *key)
                 if row_id:
                     refs.append(row_id)
+                else:
+                    unreferenced = True
                 continue
             savepoint.commit()
             refs.append(result.session_id)
