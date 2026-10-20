@@ -4,5 +4,11 @@
   "tests/db_pg/test_audit_contract.py": "frozen_pair_contract",
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
   "tests/db_pg/test_personal_capture_pg.py": "bug",
-  "tests/test_adoption_connector_activity.py": "new_feature"
+  "tests/test_adoption_connector_activity.py": "new_feature",
+  "tests/test_chat_runtime_host_reconcile.py": "non_obvious_logic",
+  "tests/test_native_runtime_capacity_tools.py": "non_obvious_logic",
+  "tests/test_native_runtime_migration_tools.py": "non_obvious_logic",
+  "tests/test_postmerge_bisect.py": "non_obvious_logic",
+  "tests/test_runner_memory_budget.py": "non_obvious_logic",
+  "tests/test_server_config_layout.py": "bug"
 }
