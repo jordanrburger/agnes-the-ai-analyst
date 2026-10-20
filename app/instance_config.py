@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 from urllib.parse import unquote_to_bytes
 
+from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
@@ -2845,6 +2846,11 @@ def get_company_decisions_bundle_token_budget() -> int:
     if not isinstance(raw, int) or isinstance(raw, bool):
         return 4000
     return max(500, min(50000, raw))
+
+
+def get_memory_rules_budget() -> RulesBudget:
+    section = get_value("memory", default=None)
+    return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
