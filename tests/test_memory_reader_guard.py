@@ -90,6 +90,7 @@ WRITES = {
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",
+    "requeue_with_payload",
     "requeue_orphaned_evaluations",
     "restore",
     "restore_evidence",
