@@ -59,7 +59,7 @@ approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
 Devin's approval holds only for a head Devin has analysed: a push dismisses
 it, and it comes back once Devin's "Devin Review" status lands on the new
-head; a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
+head saying the analysis completed (a status saying the review was skipped approves nothing, and the PR then needs a person); a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
 
 - **Make the PR ready as soon as it is finished — that is what starts the
   review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a

@@ -357,7 +357,10 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   gate is CI green + Devin clean. The approval holds only while Devin has
   analysed the current head: Devin's own "Devin Review" commit status on the
   head is `success` and at least two minutes old (only a status the Devin app
-  itself created counts, never one merely named like it). A push moves the
+  itself created counts, never one merely named like it), and its description
+  says the analysis completed (`DEVIN_ANALYSED_RE` in the workflow, `^Completed
+  analysis`): a `success` that says the review was skipped, as Devin posts when
+  it has no credits, is not an analysis and approves nothing. A push moves the
   head, so the bridge dismisses its approval on the push (#3619) and approves
   again once Devin's status lands on the new head — the ruleset's "dismiss
   stale reviews on push" stays off, because Devin often re-analyses a head

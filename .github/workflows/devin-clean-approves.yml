@@ -110,6 +110,7 @@ jobs:
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DEVIN_ANALYSED_RE: '^Completed analysis'
           ONLY_PR: ${{ inputs.pr || github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -223,10 +224,11 @@ jobs:
             fi
             rm -f "$status_err"
             analysed_at=$(printf '%s\n' "$statuses_json" \
-              | jq -rs '[.[] | select(.context == "Devin Review"
+              | jq -rs --arg analysed "$DEVIN_ANALYSED_RE" '[.[] | select(.context == "Devin Review"
                                   and .creator.type == "Bot"
                                   and (.creator.login | IN("devin-ai-integration[bot]", "devin-ai-integration")))]
-                       | sort_by(.updated_at) | last // {} | if .state == "success" then .updated_at else "" end' || true)
+                       | sort_by(.updated_at) | last // {}
+                       | if .state == "success" and ((.description // "") | test($analysed)) then .updated_at else "" end' || true)
             age=0
             if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
             if [ -z "$analysed_at" ] || [ "$age" -lt 120 ]; then
