@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +17,7 @@ import yaml
 
 from scripts.bench_memory import agnes, locomo, longmemeval, retrieval, scoring
 from scripts.bench_memory import answer as answerer
-from scripts.bench_memory.budget import Unlimited
+from scripts.bench_memory.budget import BudgetExceeded, Unlimited
 from scripts.bench_memory.items import Item, Question, Session
 from scripts.bench_memory.refusal import ProviderRefused, map_until_refused, raise_if_refused
 
@@ -240,10 +241,30 @@ def capture_turns(item: Item, session: Session) -> list[str]:
     return turns
 
 
-def _converse_with_retry(settings: Settings, chat: agnes.WebChat, turns: list[str]) -> dict[str, Any]:
+def _metered_turns(
+    settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, spent: list[dict]
+) -> Callable[[Callable[[], None]], None]:
+    def metered(send: Callable[[], None]) -> None:
+        estimate = settings.budget.reserve("turn")
+        before = admin.user_costs()
+        try:
+            send()
+        finally:
+            delta = agnes.cost_delta(before, admin.user_costs(), user.user_id)
+            settings.budget.settle("turn", estimate, delta["cost_usd"])
+            spent.append(delta)
+
+    return metered
+
+
+def _converse_with_retry(
+    settings: Settings, chat: agnes.WebChat, turns: list[str], metered: Callable[[Callable[[], None]], None]
+) -> dict[str, Any]:
     for attempt, pause in enumerate(RELAY_BACKOFF_S, start=1):
         try:
-            return chat.conversation(turns, timeout_s=settings.relay_timeout_s) | {"attempts": attempt}
+            return chat.conversation(turns, timeout_s=settings.relay_timeout_s, metered=metered) | {"attempts": attempt}
+        except BudgetExceeded:
+            raise
         except Exception as exc:
             raise_if_refused(exc)
             if attempt == len(RELAY_BACKOFF_S):
@@ -269,12 +290,11 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
     conversations: dict[str, Session] = {}
     for session in item.sessions:
         turns = capture_turns(item, session)
-        estimate = settings.budget.reserve("conversation")
-        before_costs = admin.user_costs()
+        spent: list[dict] = []
         try:
-            result = _converse_with_retry(settings, chat, turns)
+            result = _converse_with_retry(settings, chat, turns, _metered_turns(settings, admin, user, spent))
             status, error = "ok", None
-        except ProviderRefused:
+        except (ProviderRefused, BudgetExceeded):
             raise
         except Exception as exc:  # noqa: BLE001
             result, status, error = {}, "error", str(exc)[:500]
@@ -288,9 +308,8 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
             "seconds": result.get("seconds"),
             "chat_session_id": result.get("session_id"),
             "notes_after": agnes.active_note_count(user.agent_id),
-            "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
+            "cost": {k: round(sum(d[k] for d in spent), 6) for k in agnes.TOKEN_KINDS},
         }
-        settings.budget.settle("conversation", estimate, row["cost"]["cost_usd"])
         append_jsonl(directory / "ingest.jsonl", row)
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
@@ -299,7 +318,7 @@ def _ingest_captured(settings: Settings, admin: agnes.Admin, user: agnes.BenchUs
     estimate = settings.budget.reserve("capture")
     try:
         drained = agnes.drain_capture(
-            admin, list(conversations), settled_at=time.time(), job_timeout_s=settings.relay_timeout_s
+            admin, user, list(conversations), settled_at=time.time(), job_timeout_s=settings.relay_timeout_s
         )
     except agnes.CaptureFailed as exc:
         settings.budget.settle("capture", estimate)

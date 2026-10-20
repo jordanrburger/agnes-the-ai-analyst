@@ -5,8 +5,10 @@ import secrets
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -24,7 +26,6 @@ CAPTURE_SECTIONS: dict[str, dict[str, Any]] = {
     "session_analysis": {"enabled": True, "corpora": ["chat"]},
     "corporate_memory_v2": {"enabled": True, "check_daily_budget_usd": 0},
 }
-CAPTURE_WORKLOADS = ("session_analysis", "corporate_memory")
 CAPTURE_ROUNDS = 40
 _capture_lock = threading.Lock()
 
@@ -103,9 +104,15 @@ class Admin:
     def configure(self, sections: dict[str, dict[str, Any]]) -> None:
         self.request("POST", "/api/admin/server-config", json={"sections": sections})
 
-    def workload_costs(self) -> dict[str, float]:
-        body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "workload"}).json()
-        return {str(g.get("key")): float(g.get("cost_usd") or 0) for g in body.get("groups", [])}
+    def job_cost(self, job_id: str) -> float:
+        total = 0.0
+        params: dict[str, Any] = {"job_id": job_id, "limit": 1000}
+        while True:
+            body = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()
+            total += sum(float(row.get("cost_usd") or 0) for row in body["rows"])
+            if len(body["rows"]) < params["limit"]:
+                return total
+            params |= {"before": body["next_before"], "before_id": body["next_before_id"]}
 
     def run_job(self, kind: str, *, timeout_s: float) -> dict:
         job = self.request("POST", "/api/jobs", json={"kind": kind, "payload": {}}).json()["job"]
@@ -185,6 +192,10 @@ def relay(base_url: str, user: BenchUser, prompt: str, *, timeout_s: float) -> d
     return result
 
 
+def _unmetered(send: Callable[[], None]) -> None:
+    send()
+
+
 class WebChat:
     def __init__(self, base_url: str, session_token: str) -> None:
         self.base_url = base_url.rstrip("/")
@@ -203,31 +214,42 @@ class WebChat:
         scheme = "wss" if parsed.scheme == "https" else "ws"
         return str(body["id"]), f"{scheme}://{parsed.netloc}{body['ws_url']}"
 
-    def conversation(self, messages: list[str], *, timeout_s: float) -> dict[str, Any]:
+    def conversation(
+        self, messages: list[str], *, timeout_s: float, metered: Callable[[Callable[[], None]], None] = _unmetered
+    ) -> dict[str, Any]:
         from websockets.sync.client import connect
 
         session_id, ws_url = self.open()
         started = time.monotonic()
         with connect(ws_url, max_size=None, open_timeout=60) as socket:
             for text in messages:
-                _turn(socket, text, timeout_s=timeout_s)
+                metered(partial(_turn, socket, text, timeout_s=timeout_s))
         return {"session_id": session_id, "seconds": round(time.monotonic() - started, 1), "turns": len(messages)}
 
 
 def _turn(socket: Any, text: str, *, timeout_s: float) -> None:
-    socket.send(json.dumps({"type": "user_msg", "text": text, "client_msg_id": str(uuid.uuid4())}))
+    client_msg_id = str(uuid.uuid4())
+    socket.send(json.dumps({"type": "user_msg", "text": text, "client_msg_id": client_msg_id}))
     deadline = time.monotonic() + timeout_s
     error: str | None = None
+    acknowledged = False
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError(f"web chat turn did not finish within {timeout_s:.0f}s")
         frame = json.loads(socket.recv(timeout=remaining))
-        if frame.get("type") == "error":
+        kind = frame.get("type")
+        if kind == "user_message_nack" and frame.get("client_msg_id") == client_msg_id:
+            raise RuntimeError(f"web chat did not keep the turn: {frame.get('reason')} ({error or 'no message'})")
+        if kind == "user_message_ack" and frame.get("client_msg_id") == client_msg_id:
+            if frame.get("duplicate"):
+                raise RuntimeError("web chat dropped the turn as a duplicate of an earlier one")
+            acknowledged = True
+        if kind == "error":
             error = f"{frame.get('kind')}: {frame.get('message')}"
             if frame.get("kind") in SENDER_REFUSALS:
                 raise RuntimeError(f"web chat refused the turn: {error}")
-        if frame.get("type") == "done":
+        if kind == "done" and acknowledged:
             if error:
                 raise RuntimeError(f"web chat turn failed: {error}")
             return
@@ -256,19 +278,26 @@ def require_capture(user: BenchUser) -> None:
         raise CaptureFailed("automatic capture would not run on the bench instance: " + "; ".join(refusals))
 
 
-def retire_unrouted_signals(user: BenchUser) -> int:
+def unrouted_signals(user: BenchUser) -> list[dict]:
     from src.corporate_memory.personal_capture import PERSONAL_LOOKBACK_DAYS
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_signals_repo
 
-    signals = memory_signals_repo()
-    pending = signals.unconsumed_personal_signals(
-        owner_user_id=user.user_id,
-        since=datetime.now(UTC) - timedelta(days=PERSONAL_LOOKBACK_DAYS),
-        reader=MemoryReader.personal_router(user.user_id),
+    return list(
+        memory_signals_repo().unconsumed_personal_signals(
+            owner_user_id=user.user_id,
+            since=datetime.now(UTC) - timedelta(days=PERSONAL_LOOKBACK_DAYS),
+            reader=MemoryReader.personal_router(user.user_id),
+        )
     )
+
+
+def retire_unrouted_signals(user: BenchUser) -> int:
+    from src.repositories import memory_signals_repo
+
+    pending = unrouted_signals(user)
     for row in pending:
-        signals.mark_personal_routed(row["id"], note_id=None)
+        memory_signals_repo().mark_personal_routed(row["id"], note_id=None)
     return len(pending)
 
 
@@ -287,29 +316,30 @@ def captured(thread_ids: list[str]) -> dict[str, bool]:
     }
 
 
-def drain_capture(admin: Admin, thread_ids: list[str], *, settled_at: float, job_timeout_s: float) -> dict[str, Any]:
+def drain_capture(
+    admin: Admin, user: BenchUser, thread_ids: list[str], *, settled_at: float, job_timeout_s: float
+) -> dict[str, Any]:
     from src.conversation_export import SETTLE_WINDOW
 
     wait = settled_at + SETTLE_WINDOW.total_seconds() + 5 - time.time()
     if wait > 0:
         time.sleep(wait)
+    job_ids: list[str] = []
     with _capture_lock:
-        before = admin.workload_costs()
-        jobs = 0
         for _ in range(CAPTURE_ROUNDS):
-            state = captured(thread_ids)
-            if all(state.values()):
+            if all(captured(thread_ids).values()):
                 break
             job = admin.run_job("session-facets", timeout_s=job_timeout_s)
-            jobs += 1
+            job_ids.append(str(job["id"]))
             if job["status"] != "done":
                 raise CaptureFailed(f"session-facets job {job['id']} ended {job['status']}: {job.get('error')}")
         else:
             missing = sorted(t for t, done in captured(thread_ids).items() if not done)
             raise CaptureFailed(f"capture never completed for {len(missing)} conversations: {missing}")
-        after = admin.workload_costs()
-    cost = sum(after.get(w, 0.0) - before.get(w, 0.0) for w in CAPTURE_WORKLOADS)
-    return {"jobs": jobs, "cost_usd": round(cost, 6)}
+    unrouted = unrouted_signals(user)
+    if unrouted:
+        raise CaptureFailed(f"personal routing left {len(unrouted)} captured signals without a note or a decision")
+    return {"jobs": len(job_ids), "cost_usd": round(sum(admin.job_cost(job_id) for job_id in job_ids), 6)}
 
 
 def notes_with_ids(user: BenchUser, ids: set[str]) -> list[dict]:

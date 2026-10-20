@@ -7,7 +7,7 @@ from scripts.bench_memory.cost import GenerationLedger
 
 PRIOR_ESTIMATES_USD = {
     "relay": 0.25,
-    "conversation": 2.0,
+    "turn": 0.2,
     "capture": 0.5,
     "answer": 0.08,
     "judge": 0.02,
