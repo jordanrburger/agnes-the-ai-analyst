@@ -98,16 +98,15 @@ class TestUnicodePrePassIsLinear:
 
         assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
 
-    def test_a_megabyte_of_zero_width_spaces_stays_fast(self):
-        evil = "SELECT 1" + "\u200b" * 1_000_000
+    def test_zero_width_spaces_scale_linearly_up_to_a_megabyte(self):
+        small = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 250_000))
+        large = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 1_000_000))
 
-        elapsed = _best_of(1, lambda: _scan_everything(evil))
+        assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
 
-        assert elapsed < 2.0, f"{elapsed:.1f} s"
+    def test_ordinary_sql_scales_linearly_up_to_a_megabyte(self):
+        line = "SELECT a, 'lit', \"q\" FROM t WHERE x = 1 /* c */ AND y = $$z$$ AND w = E'\\\\n' -- c\n"
+        small = _best_of(3, lambda: _scan_everything(line * 3_000))
+        large = _best_of(3, lambda: _scan_everything(line * 12_000))
 
-    def test_a_megabyte_of_ordinary_sql_stays_fast(self):
-        sql = "SELECT a, 'lit', \"q\" FROM t WHERE x = 1 /* c */ AND y = $$z$$ AND w = E'\\\\n' -- c\n" * 12_000
-
-        elapsed = _best_of(1, lambda: _scan_everything(sql))
-
-        assert elapsed < 3.0, f"{elapsed:.1f} s"
+        assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
