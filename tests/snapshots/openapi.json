@@ -4064,6 +4064,10 @@
             "title": "Active Users",
             "type": "integer"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "day": {
             "title": "Day",
             "type": "string"
@@ -4097,7 +4101,8 @@
           "prompts",
           "tokens",
           "skill_invocations",
-          "active_users"
+          "active_users",
+          "connector_calls"
         ],
         "title": "AdoptionDay",
         "type": "object"
@@ -4114,6 +4119,14 @@
           },
           "active_users": {
             "title": "Active Users",
+            "type": "integer"
+          },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
+          "connector_users": {
+            "title": "Connector Users",
             "type": "integer"
           },
           "cost_usd": {
@@ -4187,7 +4200,9 @@
           "distinct_skills",
           "tokens",
           "tool_calls",
-          "tool_errors"
+          "tool_errors",
+          "connector_calls",
+          "connector_users"
         ],
         "title": "AdoptionKpisResponse",
         "type": "object"
@@ -4290,6 +4305,10 @@
             "title": "Active Seconds",
             "type": "integer"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -4384,6 +4403,7 @@
           "sessions",
           "prompts",
           "tokens",
+          "connector_calls",
           "last_active",
           "cost_usd"
         ],
@@ -4422,6 +4442,10 @@
             "title": "Active Hours",
             "type": "number"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "day": {
             "title": "Day",
             "type": "string"
@@ -4459,7 +4483,8 @@
           "prompts",
           "tokens",
           "skill_invocations",
-          "tool_calls"
+          "tool_calls",
+          "connector_calls"
         ],
         "title": "AdoptionUserDay",
         "type": "object"
@@ -4476,6 +4501,10 @@
           },
           "active_seconds": {
             "title": "Active Seconds",
+            "type": "integer"
+          },
+          "connector_calls": {
+            "title": "Connector Calls",
             "type": "integer"
           },
           "cost_unpriced_sessions": {
@@ -4594,6 +4623,7 @@
           "tokens",
           "tool_calls",
           "tool_errors",
+          "connector_calls",
           "last_active",
           "distinct_tools",
           "distinct_skills",
