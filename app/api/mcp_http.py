@@ -332,6 +332,15 @@ async def _send_401(scope: Scope, send: Send, reason: str = "invalid_token") -> 
 # ── dynamic tool registration (Universal MCP — RFC #461 §7) ───────────────────
 
 
+def _caller_may_search_conversations() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {token}")
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -340,7 +349,7 @@ def _register_dynamic_tools() -> None:
         return
     _caller_id = lambda: _current_user_id.get() or None
     try:
-        install_passthrough(mcp, caller_id_fn=_caller_id)
+        install_passthrough(mcp, caller_id_fn=_caller_id, caller_may_search_fn=_caller_may_search_conversations)
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,

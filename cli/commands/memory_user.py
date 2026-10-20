@@ -244,7 +244,7 @@ def search_conversations(
         typer.echo(
             f"{_plain(turn.get('created_at'))[:16]}  {_plain(turn.get('conversation_id'))}  {title}  [{_plain(turn.get('role'))}]"
         )
-        typer.echo(f"    {_plain(turn.get('text'))[:300]}")
+        typer.echo(f"    {_plain(turn.get('text'))}")
     typer.echo(
         f"[server] searched {int(data.get('searched_turns') or 0)} turns in "
         f"{int(data.get('searched_conversations') or 0)} conversations"
