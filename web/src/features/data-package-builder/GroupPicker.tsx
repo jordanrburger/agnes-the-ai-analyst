@@ -1,5 +1,5 @@
 import { Checkbox, Label, ToggleGroup } from '@keboola/design'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ListSearch, StateView, TIER_LABEL, matchesAllTerms } from '../../patterns'
 import type { Group } from './api'
 import type { Requirement } from './draft'
@@ -24,6 +24,7 @@ export function GroupPicker({
   subject = 'this package',
 }: GroupPickerProps) {
   const [term, setTerm] = useState('')
+  const idPrefix = useId()
   if (groups.length === 0)
     return (
       <StateView
@@ -59,14 +60,14 @@ export function GroupPicker({
               >
                 <span className="tw:flex tw:items-center tw:gap-2">
                   <Checkbox
-                    id={`group-${group.id}`}
+                    id={`${idPrefix}-${group.id}`}
                     checked={Boolean(requirement)}
                     disabled={disabled}
                     onCheckedChange={(checked) =>
                       set(group.id, checked === true ? 'available' : null)
                     }
                   />
-                  <Label htmlFor={`group-${group.id}`}>
+                  <Label htmlFor={`${idPrefix}-${group.id}`}>
                     {group.name}{' '}
                     <span className="tw:text-xs tw:text-muted-foreground">
                       {group.member_count} {group.member_count === 1 ? 'member' : 'members'}

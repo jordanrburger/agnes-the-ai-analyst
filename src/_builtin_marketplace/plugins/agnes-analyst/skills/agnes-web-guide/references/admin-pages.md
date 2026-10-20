@@ -50,6 +50,9 @@ who receives it:
 
 ### Access
 
+- `/admin/access/resources` — Access by resource: every grantable thing with
+  the groups that hold it; open one to change a group's tier, revoke a grant
+  or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
   The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
   exactly does this user see?". Switching to the by-resource lens lists every
