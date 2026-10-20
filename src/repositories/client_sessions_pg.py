@@ -871,8 +871,8 @@ class ClientSessionsPgRepository:
     def purge_private_batches(self, client_session_id: str, since: date) -> int | None:
         with self._engine.begin() as conn:
             claimed = conn.execute(
-                sa.text("select pg_try_advisory_xact_lock(:ns, hashtext(:s))"),
-                {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE, "s": client_session_id},
+                sa.text("select pg_try_advisory_xact_lock(:ns, 0)"),
+                {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE},
             ).scalar()
             if not claimed:
                 return None

@@ -360,11 +360,12 @@ def mark_session_private(
     mark = repo.mark_private(session_id, user_id)
     batches = repo.purge_private_batches(session_id, mark.batches_since) if mark and mark.batches_since else 0
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
+    failed = [*(analysis.failed if analysis else ()), *(["telemetry_batches"] if batches is None else [])]
     log_safe(
         user_id=user_id,
         action="session.private",
         params={"session_id": session_id, "found": mark is not None},
-        result="denied" if mark is None else "error" if analysis and analysis.failed else "success",
+        result="denied" if mark is None else "error" if failed else "success",
         client_kind=client_kind_from_user(user),
     )
     if mark is None or analysis is None:
@@ -379,7 +380,7 @@ def mark_session_private(
             "facets": analysis.facets,
             "memory_signals": analysis.memory_signals,
         },
-        failed=list(analysis.failed),
+        failed=failed,
     )
 
 
