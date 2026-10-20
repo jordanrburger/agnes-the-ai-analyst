@@ -67,7 +67,8 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
 
     named = contradicted_item_ids(proposal)
     items_repo = memory_items_repo()
-    items = [i for i in (items_repo.get(n, reader=MemoryReader.organisation()) for n in named) if i is not None]
+    found = (items_repo.get(n, reader=MemoryReader.organisation()) for n in named)
+    items = [i for i in found if i is not None and i.get("status") == "active"]
     if not items:
         return None
     domains = item_domains([i["id"] for i in items])

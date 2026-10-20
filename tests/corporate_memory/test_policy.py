@@ -174,7 +174,6 @@ def test_a_contradiction_waits_for_a_person_unless_its_owner_meets_every_gate(ov
     assert policy_decision(_conflict(**overrides), config, conflict_owner=owner) == "review"
 
 
-def test_an_update_that_names_conflicting_items_needs_their_owner_too():
-    proposal = _proposal(payload={"domain_ids": ["md_finance"], "conflict_item_ids": ["mem_2"]})
-    assert policy_decision(proposal, AUTO) == "review"
-    assert policy_decision(proposal, AUTO, conflict_owner="u_owner") == "auto"
+def test_only_a_resolve_conflict_proposal_takes_the_owner_path():
+    proposal = _proposal(action="update", payload={"domain_ids": ["md_finance"], "conflict_item_ids": ["mem_2"]})
+    assert policy_decision(proposal, AUTO, conflict_owner="u_owner") == "review"

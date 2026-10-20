@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 AUTO_ACTIONS = frozenset({"create", "update"})
-OWNER_ACTIONS = AUTO_ACTIONS | {"resolve_conflict"}
+OWNER_ACTIONS = frozenset({"resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
