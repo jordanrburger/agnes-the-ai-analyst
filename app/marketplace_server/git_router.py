@@ -103,16 +103,20 @@ def _push_refused() -> Response:
 
 
 def is_push_request(request: Request, path: str) -> bool:
-    service = request.query_params.get("service") or ""
-    return "git-receive-pack" in service or path.rstrip("/").endswith("git-receive-pack")
+    services = request.query_params.getlist("service")
+    return any("git-receive-pack" in service for service in services) or path.rstrip("/").endswith("git-receive-pack")
 
 
 def _read_only(env: dict) -> dict:
+    try:
+        count = max(int(env.get("GIT_CONFIG_COUNT") or "0"), 0)
+    except ValueError:
+        count = 0
     return {
         **env,
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "http.receivepack",
-        "GIT_CONFIG_VALUE_0": "false",
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.receivepack",
+        f"GIT_CONFIG_VALUE_{count}": "false",
     }
 
 
