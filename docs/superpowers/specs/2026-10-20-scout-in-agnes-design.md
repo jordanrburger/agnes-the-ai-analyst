@@ -190,6 +190,12 @@ One row per repository, Postgres-only: `knowledge_repository_leases (user_id PK,
 - a laptop whose `scoutctl` predates leases keeps syncing after A2 deploys;
 - the first lease-aware client, a lease-aware `scoutctl repo sync` or an Agnes run, turns enforcement on for that repository;
 - `lease_enforced_at` is never cleared, so a client cannot turn enforcement off again by not asking.
+- **No race at the switch-over.** An unleased push and the first lease acquisition are serialized on one per-repository lock (a row lock on the repository's row, or a Postgres advisory lock keyed on it).
+  - The receive path takes the lock before it updates `refs/heads/main`, re-reads `lease_enforced_at` under it, and refuses with `409 repository_lease_not_held` if it is now set.
+  - Lease acquisition takes the same lock, so it waits for an unleased push already updating the ref.
+  - It sets `lease_enforced_at` in the same transaction that grants the lease.
+  - Either way, an unleased push lands wholly before the first lease or not at all.
+  - Because history is fast-forward only, a later holder that started from an older HEAD gets a refused non-fast-forward push, never a lost write. Every holder fetches HEAD after acquiring the lease (§4.1).
 
 **Who takes the lease on the laptop.** `scoutctl repo sync` itself acquires the lease as the laptop holder before it pushes, and releases it afterwards unless a local Scout Run on the same laptop already holds it. A manual sync therefore never needs lease credentials of its own, and the runners (R2) take the lease for the length of a run.
 
