@@ -1218,10 +1218,15 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/grants
 - /api/admin/grants/{grant_id}
 - /api/admin/grants/reconcile-everyone-scope
+- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only. All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. Otherwise `200 {created: [Grant], deleted: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. A write that loses a race to another change is undone and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
 
 ### `/api/admin/access-overview` — Access overview
 
-- /api/admin/access-overview
+- /api/admin/access-overview — each group carries `display_name`, the name to show: a Google-synced group's email with the instance's group prefix and domain stripped and the first letter capitalised, any other group's `name`.
+
+### `/api/admin/view-as` — Start a read-only view-as session (JSON)
+
+- /api/admin/view-as — `POST {user_id, next?, return_to?}` with the web CSRF token in `X-CSRF-Token`, admin only, from an interactive browser session (a PAT or service token gets `403 view_as_requires_interactive_session`). Same checks, ticket cookie and `view_as.start` audit row as the `POST /admin/view-as` form; returns `{redirect}`, the internal page to open. `400 view_as_self` / `view_as_inactive_user`, `404` for an unknown user. No CLI command or MCP tool by design.
 
 ### `/api/admin/resource-types` — Resource type registry
 

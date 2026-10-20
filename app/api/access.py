@@ -17,24 +17,24 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
-from app.services.user_shares import shares_owned_by
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
     record_agent_share_removed,
     release_store_review,
 )
+from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
@@ -335,6 +335,7 @@ def _mcp_tool_grants() -> dict:
 class AccessOverviewGroup(BaseModel):
     id: str
     name: str
+    display_name: str
     description: str | None = None
     is_system: bool
     created_by: str | None = None
@@ -435,6 +436,7 @@ def access_overview(
             {
                 "id": g["id"],
                 "name": g["name"],
+                "display_name": google_group_display_name(g["name"], _derive_origin(g)),
                 "description": g.get("description"),
                 "is_system": bool(g.get("is_system", False)),
                 "created_by": g.get("created_by"),
@@ -1442,13 +1444,7 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
     refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
 
 
-@router.post("/grants", response_model=GrantResponse, status_code=201)
-async def create_grant(
-    payload: CreateGrantRequest,
-    background_tasks: BackgroundTasks,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
+def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     if rt.value == "artifact":
         # Artifact sharing has ONE writer, the sharing API: it takes the
@@ -1505,7 +1501,6 @@ async def create_grant(
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
-    grants = resource_grants_repo()
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract
     # rather than leaking a ValueError from the repo layer.
@@ -1542,30 +1537,20 @@ async def create_grant(
     # gets a 409 instead of a row whose `group_id` is their own guess.
     if scope is not None and carrier_group_id() is None:
         raise HTTPException(status_code=409, detail="everyone_carrier_group_missing")
+    return rt, scope
+
+
+def _finish_create_grant(
+    rt: ResourceType,
+    payload: CreateGrantRequest,
+    scope: str | None,
+    grant_id: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    grants = resource_grants_repo()
     group_id = payload.group_id
-    try:
-        grant_id = grants.create(
-            # This page IS the source. Recorded rather than left NULL: "an
-            # admin did this here" and "nobody wrote down where this came
-            # from" are different facts, and only one of them is reassuring.
-            source=ACCESS_PAGE,
-            group_id=group_id,
-            resource_type=rt.value,
-            resource_id=payload.resource_id,
-            assigned_by=user.get("email"),
-            requirement=payload.requirement,
-            scope=scope,
-        )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Both backends must surface a duplicate as the same 409 — on
-        # Postgres the unique violation arrives as SQLAlchemy IntegrityError,
-        # which previously fell through to a 500 and made batch-granting
-        # clients (e.g. the /admin/linked-apps wizard) misreport an
-        # already-granted row as a failure (Devin Review on #1116).
-        raise HTTPException(
-            status_code=409,
-            detail="Grant already exists for this group/resource_type/resource_id",
-        )
     if payload.requirement == "required":
         # An everyone-scoped grant is deliberately NOT fanned out here: this
         # eager pass walks ONE group's members, and "every account" has no
@@ -1633,6 +1618,43 @@ async def create_grant(
         except Exception:
             logger.exception("access: grant %s created but its template share request could not be closed", grant_id)
         release_store_review(rt.value, payload.resource_id, background_tasks)
+    return fresh
+
+
+@router.post("/grants", response_model=GrantResponse, status_code=201)
+def create_grant(
+    payload: CreateGrantRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    rt, scope = _check_create_grant(payload, user)
+    grants = resource_grants_repo()
+    group_id = payload.group_id
+    try:
+        grant_id = grants.create(
+            # This page IS the source. Recorded rather than left NULL: "an
+            # admin did this here" and "nobody wrote down where this came
+            # from" are different facts, and only one of them is reassuring.
+            source=ACCESS_PAGE,
+            group_id=group_id,
+            resource_type=rt.value,
+            resource_id=payload.resource_id,
+            assigned_by=user.get("email"),
+            requirement=payload.requirement,
+            scope=scope,
+        )
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        # Both backends must surface a duplicate as the same 409 — on
+        # Postgres the unique violation arrives as SQLAlchemy IntegrityError,
+        # which previously fell through to a 500 and made batch-granting
+        # clients (e.g. the /admin/linked-apps wizard) misreport an
+        # already-granted row as a failure (Devin Review on #1116).
+        raise HTTPException(
+            status_code=409,
+            detail="Grant already exists for this group/resource_type/resource_id",
+        )
+    fresh = _finish_create_grant(rt, payload, scope, grant_id, user, conn, background_tasks)
     return _grant_to_response(fresh)
 
 
@@ -1796,14 +1818,8 @@ async def update_grant_requirement(
     return _grant_to_response(fresh)
 
 
-@router.delete("/grants/{grant_id}", status_code=204)
-async def delete_grant(
-    grant_id: str,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    grants = resource_grants_repo()
-    existing = grants.get(grant_id)
+def _check_delete_grant(grant_id: str, user: dict) -> dict:
+    existing = resource_grants_repo().get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
     _refuse_purchased_grant(existing, user, "grant_delete")
@@ -1836,8 +1852,10 @@ async def delete_grant(
     # load-bearing: deleting it cannot remove the plugin from anyone, because
     # the flag serves it regardless. Turning the plugin Optional again is the
     # one control that changes that, and it lives on /admin/marketplaces.
+    return existing
 
-    grants.delete(grant_id)
+
+def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
     # v24: re-grant of the same plugin must reset every user to the default
     # (subscribed). Drop matching subscriptions at the same time we drop the
@@ -1881,6 +1899,224 @@ async def delete_grant(
         record_agent_share_removed(
             existing["resource_id"], existing["group_id"], actor_id=user["id"], via="access_page"
         )
+
+
+@router.delete("/grants/{grant_id}", status_code=204)
+def delete_grant(
+    grant_id: str,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    existing = _check_delete_grant(grant_id, user)
+    resource_grants_repo().delete(grant_id)
+    _finish_delete_grant(grant_id, existing, user, conn)
+
+
+_BATCH_STATUS_ERRORS = {400: "invalid", 404: "not_found", 409: "conflict", 422: "invalid"}
+
+
+class GrantBatchItem(BaseModel):
+    op: Literal["create", "delete"]
+    grant_id: str | None = None
+    group_id: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
+    requirement: str | None = None
+    scope: str | None = None
+
+
+class GrantBatchRequest(BaseModel):
+    items: list[GrantBatchItem] = Field(min_length=1, max_length=500)
+
+
+class GrantBatchItemError(BaseModel):
+    index: int
+    status: int
+    error: str
+    message: str
+
+
+class GrantBatchResponse(BaseModel):
+    created: list[GrantResponse]
+    deleted: list[str]
+
+
+def _batch_item_error(index: int, exc: HTTPException) -> GrantBatchItemError:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        error = str(detail.get("error") or _BATCH_STATUS_ERRORS.get(exc.status_code, "invalid"))
+        message = str(detail.get("message") or error)
+    else:
+        message = str(detail)
+        error = message if message and " " not in message else _BATCH_STATUS_ERRORS.get(exc.status_code, "invalid")
+    return GrantBatchItemError(index=index, status=exc.status_code, error=error, message=message)
+
+
+def _refuse_batch(user: dict, errors: list[GrantBatchItemError], total: int) -> None:
+    log_safe(
+        user_id=user.get("id"),
+        action="resource_grant.batch_applied",
+        result="refused",
+        params={"items": total, "errors": len(errors)},
+    )
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "grant_batch_refused",
+            "message": "Nothing was changed: fix the listed items and send the batch again.",
+            "items": [e.model_dump() for e in errors],
+        },
+    )
+
+
+def _mcp_last_group_errors(
+    deletes: list[tuple[int, str, dict]],
+) -> list[GrantBatchItemError]:
+    from app.services.mcp_member_access import get_member_access, member_access_group_ids
+
+    by_source: dict[str, list[int]] = {}
+    for index, _grant_id, existing in deletes:
+        if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+            by_source.setdefault(existing["resource_id"], []).append(index)
+    errors = []
+    for source_id, indexes in by_source.items():
+        if get_member_access(source_id) is None:
+            continue
+        if len(indexes) >= len(member_access_group_ids(source_id)):
+            errors.extend(
+                GrantBatchItemError(
+                    index=i,
+                    status=409,
+                    error="member_access_last_group",
+                    message="The batch removes every group this MCP source is enabled for.",
+                )
+                for i in indexes
+            )
+    return errors
+
+
+@router.post("/grants:batch", response_model=GrantBatchResponse)
+def batch_grants(
+    payload: GrantBatchRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Create and revoke several grants in one all-or-nothing request.
+
+    Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
+    check it. When any item is refused nothing is written, and the ``422``
+    body lists each refused item with its index, status and error code. When
+    every item passes, all rows are written, then each one runs the same
+    follow-up work and writes the same audit row as its single-item route.
+    """
+    grants = resource_grants_repo()
+    errors: list[GrantBatchItemError] = []
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]] = []
+    deletes: list[tuple[int, str, dict]] = []
+    existing_keys = {(r["group_id"], r["resource_type"], r["resource_id"]) for r in grants.list_all()}
+    seen_keys: set[tuple[str, str, str]] = set()
+    seen_ids: set[str] = set()
+    for index, item in enumerate(payload.items):
+        try:
+            if item.op == "create":
+                if not (item.group_id and item.resource_type and item.resource_id):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "error": "invalid",
+                            "message": "create needs group_id, resource_type and resource_id",
+                        },
+                    )
+                request = CreateGrantRequest(
+                    group_id=item.group_id,
+                    resource_type=item.resource_type,
+                    resource_id=item.resource_id,
+                    requirement=item.requirement,
+                    scope=item.scope,
+                )
+                rt, scope = _check_create_grant(request, user)
+                holder = (carrier_group_id() if scope is not None else None) or request.group_id
+                key = (holder, rt.value, request.resource_id)
+                if key in seen_keys:
+                    raise HTTPException(status_code=409, detail="duplicate_in_batch")
+                seen_keys.add(key)
+                if key in existing_keys:
+                    raise HTTPException(status_code=409, detail="grant_exists")
+                creates.append((index, request, rt, scope))
+            else:
+                if not item.grant_id:
+                    raise HTTPException(
+                        status_code=422, detail={"error": "invalid", "message": "delete needs grant_id"}
+                    )
+                if item.grant_id in seen_ids:
+                    raise HTTPException(status_code=409, detail="duplicate_in_batch")
+                seen_ids.add(item.grant_id)
+                deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user)))
+        except HTTPException as exc:
+            errors.append(_batch_item_error(index, exc))
+    errors.extend(_mcp_last_group_errors(deletes))
+    if errors:
+        _refuse_batch(user, sorted(errors, key=lambda e: e.index), len(payload.items))
+
+    created_ids: list[str] = []
+    removed: list[dict] = []
+    try:
+        for _index, request, rt, scope in creates:
+            created_ids.append(
+                grants.create(
+                    source=ACCESS_PAGE,
+                    group_id=request.group_id,
+                    resource_type=rt.value,
+                    resource_id=request.resource_id,
+                    assigned_by=user.get("email"),
+                    requirement=request.requirement,
+                    scope=scope,
+                )
+            )
+        for _index, grant_id, existing in deletes:
+            grants.delete(grant_id)
+            removed.append(existing)
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        for grant_id in created_ids:
+            grants.delete(grant_id)
+        for row in removed:
+            grants.create(
+                source=row.get("source"),
+                group_id=row["group_id"],
+                resource_type=row["resource_type"],
+                resource_id=row["resource_id"],
+                assigned_by=row.get("assigned_by"),
+                requirement=row.get("requirement"),
+                scope=row.get("scope"),
+            )
+        log_safe(
+            user_id=user.get("id"),
+            action="resource_grant.batch_applied",
+            result="conflict",
+            params={"items": len(payload.items)},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "grant_batch_conflict",
+                "message": "Another change to these grants landed first. Nothing was changed; reload and try again.",
+            },
+        )
+
+    created = [
+        _grant_to_response(_finish_create_grant(rt, request, scope, grant_id, user, conn, background_tasks))
+        for (_index, request, rt, scope), grant_id in zip(creates, created_ids)
+    ]
+    for _index, grant_id, existing in deletes:
+        _finish_delete_grant(grant_id, existing, user, conn)
+    log_safe(
+        user_id=user.get("id"),
+        action="resource_grant.batch_applied",
+        result="success",
+        params={"created": len(created), "deleted": len(deletes)},
+    )
+    return GrantBatchResponse(created=created, deleted=[grant_id for _i, grant_id, _e in deletes])
 
 
 # ---------------------------------------------------------------------------

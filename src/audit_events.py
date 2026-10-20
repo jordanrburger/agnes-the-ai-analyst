@@ -1392,6 +1392,13 @@ CATALOG: dict[str, AuditEvent] = {
         "deferred conversion (recorded on a blocked or no-op run too, since "
         "'the conversion still cannot complete' is the trail an operator works from).",
     ),
+    "resource_grant.batch_applied": AuditEvent(
+        "resource_grant.batch_applied",
+        "mutation",
+        "An admin sent a batch of grant creations and revocations; result says whether it was applied, "
+        "refused (nothing written, params.errors items failed their checks) or lost a race (conflict). "
+        "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
+    ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
     ),
