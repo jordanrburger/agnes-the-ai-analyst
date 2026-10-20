@@ -7858,46 +7858,17 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .library-home__card-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin: 0 -8px;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.library-home__card-row {
+.library-home__card-list li {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: var(--ds-radius-md);
-  font-size: 14px;
-  color: var(--ds-text-primary);
-  text-decoration: none;
-  transition: background-color 150ms ease;
-}
-
-.library-home__card-row:hover {
-  background: var(--ds-state-hover);
-}
-
-.library-home__card-row:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: calc(var(--ds-focus-outline-offset) * -1);
-}
-
-.library-home__card-name {
-  flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-home__card-state {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ds-warn-ink);
+  max-width: 100%;
 }
 
 .library-home__card-link {

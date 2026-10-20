@@ -24,6 +24,7 @@ import {
 import { agentsState } from './AgentsUseIt'
 import {
   cardAttention,
+  connectionLogo,
   cardKind,
   connectionMark,
   EntryMark,
@@ -34,6 +35,7 @@ import {
 import { displayName, isOrganizationOwner } from './display'
 import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
 import { tabOfSection } from './state'
+import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
 
 const PICKS = 3
@@ -245,6 +247,14 @@ function kindName(entry: Entry): string {
   return KIND_NAME[tabOfSection(entry.section.key) ?? 'all'] ?? 'Item'
 }
 
+const CHIP_KIND: Partial<Record<LedgerColumn['view'], ResourceKind>> = {
+  data: 'data',
+  files: 'collection',
+  skills: 'skill',
+  connections: 'connection',
+  apps: 'app',
+}
+
 const TAB_NAME: Partial<Record<ViewId, string>> = {
   data: 'Data',
   files: 'Files',
@@ -279,27 +289,22 @@ function SummaryCard({
         <ul className="library-home__card-list">
           {c.items.map((item) => (
             <li key={item.entry?.key ?? item.name}>
-              <AppLink
-                href={
-                  item.entry
-                    ? `/library?sel=${encodeURIComponent(item.entry.key)}`
-                    : `/library?view=${c.view}`
+              <ResourceChip
+                kind={CHIP_KIND[c.view] ?? 'data'}
+                glyph={item.entry ? glyphOf(item.entry) : undefined}
+                logo={item.entry ? connectionLogo(item.entry) : undefined}
+                name={item.name}
+                size="sm"
+                neutral
+                state={item.ready === false ? 'warning' : 'ok'}
+                stateLabel={
+                  item.ready === false && item.entry
+                    ? cardAttention(item.entry) || undefined
+                    : undefined
                 }
-                className="library-home__card-row"
-                onClick={item.entry ? onOpenEntry(item.entry) : go(c.view)}
-              >
-                {item.entry
-                  ? (connectionMark(item.entry, 20) ?? (
-                      <KindTile kind={glyphOf(item.entry)} tone={toneOf(item.entry)} size={20} />
-                    ))
-                  : null}
-                <span className="library-home__card-name">{item.name}</span>
-                {item.ready === false && item.entry ? (
-                  <span className="library-home__card-state">
-                    {cardAttention(item.entry) || 'Sign in'}
-                  </span>
-                ) : null}
-              </AppLink>
+                href={item.entry ? `/library?sel=${encodeURIComponent(item.entry.key)}` : undefined}
+                onClick={item.entry ? onOpenEntry(item.entry) : undefined}
+              />
             </li>
           ))}
         </ul>
