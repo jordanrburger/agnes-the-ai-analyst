@@ -468,6 +468,7 @@ def test_up_resolves_bind_sources_via_dind(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "runner123")
+    monkeypatch.delenv("HOSTNAME", raising=False)
     fake.by_name["runner123"] = FakeSandboxContainer(
         "runner123",
         attrs={"Mounts": [{"Destination": str(tmp), "Source": "/var/lib/docker/volumes/proj_data/_data"}]},
