@@ -45,6 +45,7 @@ from src.repositories import (
 )
 from src.search.unified import unified_search
 from src.sharepoint_access import turn_marks
+from src.sharepoint_access.dependencies import SubjectKind
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -130,6 +131,10 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
     if result_type == "glossary":
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
+        if result.get("origin") == "personal":
+            return "/settings/memory"
+        if result.get("origin") == "agent":
+            return "/agents"
         return "/corporate-memory"
     if result_type == "decision":
         return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
@@ -444,6 +449,29 @@ async def knowledge_search(
             memory_hits = []
             memory_degraded = True
 
+    def _note_search() -> list[dict[str, Any]]:
+        from app.chat.session_memory import NOTE_ORIGIN_LABELS, searchable_notes
+        from src.corporate_memory.search import rank_notes
+        from src.source_access.session_origin import origin_for_credential
+
+        found = searchable_notes(
+            user, chat_session_id=chat_session_id, credential_origin=origin_for_credential(request, user)
+        )
+        return [
+            hit
+            for origin, notes in found.items()
+            for hit in rank_notes(notes, q, k=k, origin=origin, label=NOTE_ORIGIN_LABELS[origin])
+        ]
+
+    note_hits: list[dict[str, Any]] = []
+    if not check_runner:
+        try:
+            note_hits = await asyncio.to_thread(_note_search)
+        except Exception:
+            logger.exception("knowledge search: note leg unavailable, degrading to empty")
+    if note_hits:
+        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))[:k]
+
     decision_hits: list[dict[str, Any]] | None = None
     decision_degraded = False
     if not check_runner:
@@ -509,6 +537,14 @@ async def knowledge_search(
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
     turn_marks.note_search_hits(results)
+    turn_marks.note_subjects(
+        SubjectKind.AGENT_MEMORY,
+        (
+            str(hit["id"])
+            for hit in results
+            if hit.get("type") == "knowledge" and hit.get("origin") in ("personal", "agent")
+        ),
+    )
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -649,7 +685,6 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     "status_reason", "generated_at"}]}``, sorted by slug.
     """
     from src.repositories import knowledge_digests_repo
-
     from src.sharepoint_access.manifest import readable_digests
 
     granted = [

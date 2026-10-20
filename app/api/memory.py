@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
@@ -132,7 +132,16 @@ def build_agent_bundle(user, conn=None, *, now=None, delivery=None, ranked_only:
 
 @router.get("/bundle")
 async def get_bundle(
+    request: Request,
     domain: str | None = None,
+    include: Literal["personal"] | None = Query(
+        None,
+        description=(
+            "`personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share "
+            "of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own "
+            "sign-in or personal access token, never a chat session's token; `null` when it does not apply."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -155,13 +164,23 @@ async def get_bundle(
     bundle = build_agent_bundle(user, conn)
     turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
+    params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}
+    if include == "personal":
+        from app.auth.session_binding import request_chat_session_id
+        from app.chat.session_memory import personal_bundle
+        from src.source_access.session_origin import origin_for_credential
+
+        bundle = {
+            **bundle,
+            "personal": personal_bundle(
+                user,
+                chat_session_id=request_chat_session_id(request, user),
+                credential_origin=origin_for_credential(request, user),
+            ),
+        }
+        params["personal_count"] = (bundle["personal"] or {}).get("notes", 0)
     user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
-    )
+    log_safe(user_id=user_id, action="memory.bundle_download", resource="memory:bundle", params=params)
     return bundle
 
 

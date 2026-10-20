@@ -27,6 +27,8 @@ PREFIXES = (
 OWNER_READS = {
     ("GET", "/api/v1/agents/{agent_id}/memories"),
     ("GET", "/api/me/memory/notes"),
+    ("GET", "/api/knowledge/search"),
+    ("GET", "/api/memory/bundle"),
 }
 
 SHARED = "Every caller of the helper gets this."
@@ -81,7 +83,9 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         ("n_shared", f"agent:{NAMED_AGENT}", SHARED),
     ):
         owner_reader = (
-            MemoryReader.notebook_of_user("analyst1") if scope.startswith("user:") else MemoryReader.notebook_of_agent(NAMED_AGENT)
+            MemoryReader.notebook_of_user("analyst1")
+            if scope.startswith("user:")
+            else MemoryReader.notebook_of_agent(NAMED_AGENT)
         )
         notes.create(
             id=note_id,
@@ -231,7 +235,13 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     reached, owner_saw, governance_saw = set(), set(), False
     for method, path in _routes(client.app):
         for url in _urls(path, world):
-            params = {"q": "analyst keeps private"} if "search" in path else {}
+            params = (
+                {"q": "analyst keeps private"}
+                if "search" in path
+                else {"include": "personal"}
+                if path == "/api/memory/bundle"
+                else {}
+            )
             for viewer, headers in (("admin", world.admin), ("analyst", world.analyst), ("outsider", world.outsider)):
                 response = client.request(method, url, headers=headers, params=params)
                 reached.add((method, path))
@@ -243,8 +253,47 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
                 if viewer == "admin" and url.endswith(f"/agents/{NAMED_AGENT}/memories"):
                     governance_saw = SHARED in response.text
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
-    assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
+    assert owner_saw == OWNER_READS, (
+        f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
+    )
     assert governance_saw, "an admin no longer sees an agent's shared notes"
+
+
+def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_laptop_copy(isolation_world):
+    import sqlalchemy as sa
+
+    from app.auth.jwt import create_access_token
+    from src.corporate_memory.usage import ANALYST_SOURCE
+    from src.db_pg import get_engine
+
+    world = isolation_world
+    response = world.client.get(
+        "/api/knowledge/search",
+        headers=world.analyst,
+        params={"q": "personal private marker", "client_session_id": "laptop-1"},
+    )
+    assert response.status_code == 200, response.text
+    notes = [hit for hit in response.json()["results"] if hit.get("origin") in ("personal", "agent")]
+    assert "n_personal" in {hit["id"] for hit in notes}
+    assert {(hit["origin"], hit["origin_label"]) for hit in notes} == {("personal", "your note")}
+    assert {hit["id"] for hit in notes} <= {"n_personal", "mi_personal"}
+    with get_engine().connect() as conn:
+        recorded = conn.execute(
+            sa.text("SELECT count(*) FROM memory_item_usage WHERE source = :source AND thread_id = 'laptop-1'"),
+            {"source": ANALYST_SOURCE},
+        ).scalar()
+    assert recorded == 0
+
+    bundle = world.client.get("/api/memory/bundle", headers=world.analyst, params={"include": "personal"}).json()
+    assert SECRET in bundle["personal"]["text"] and "n_caller" not in bundle["personal"]["text"]
+    assert "personal" not in world.client.get("/api/memory/bundle", headers=world.analyst).json()
+    sandbox = create_access_token(
+        "analyst1", "analyst@test.com", extra_claims={"scope": "mcp-oauth", "chat_session_id": "t-secret"}
+    )
+    in_session = world.client.get(
+        "/api/memory/bundle", headers={"Authorization": f"Bearer {sandbox}"}, params={"include": "personal"}
+    )
+    assert in_session.status_code != 200 or in_session.json().get("personal") is None
 
 
 def _argument(name, world, conn):

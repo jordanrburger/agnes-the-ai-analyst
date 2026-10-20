@@ -63,6 +63,10 @@ Your notes are used in your conversations with your default agent and with agent
 
 Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent. Scheduled runs and conversations started through an agent's key do not receive them either.
 
+When the assistant searches what it knows, your own notes come back marked **your note**, and the agent's own notes **agent note**; your organisation's knowledge is marked **organisation**. Only you find your notes.
+
+`agnes pull` also copies your notes to your workspace, as `.claude/rules/agnes_memory.md`, so Claude Code on your computer reads them too. In a git repository it first makes git ignore that file. If the file is already tracked, or a `.gitignore` rule would let git commit it, the pull leaves the notes out and says why, rather than risk committing them.
+
 A conversation has one memory budget, shared by your organisation's knowledge, your notes and the agent's own notes. When you have more notes than fit, the newest are used; the rest stay saved and still count.
 
 ## Notes {{ brand }} takes from your conversations

@@ -327,3 +327,59 @@ def write_agent_notes(session: Any, session_dir: Path, owner: dict | None = None
             "agent notes were not written for session %s; spawn continues without them", getattr(session, "id", None)
         )
         return 0
+
+
+NOTE_ORIGIN_LABELS: Mapping[str, str] = {PERSONAL: "your note", AGENT: "agent note"}
+OWN_CREDENTIAL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat"})
+
+
+def _own_person_id(user: Any) -> str | None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.chat.user_memory import chat_user_memory_available, personal_mode
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return None
+    person_id = str(user["id"])
+    if not chat_user_memory_available() or personal_mode(person_id) == "off":
+        return None
+    return person_id
+
+
+def searchable_notes(
+    user: Any, *, chat_session_id: str | None, credential_origin: str | None
+) -> dict[str, list[dict]]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+        return {}
+    try:
+        if not chat_session_id:
+            person_id = _own_person_id(user) if credential_origin in OWN_CREDENTIAL_ORIGINS else None
+            return {PERSONAL: _personal_notes(person_id, None)} if person_id else {}
+        from src.repositories import chat_session_repo
+
+        session = chat_session_repo().get_session(str(chat_session_id))
+        if session is None or str(getattr(session, "user_email", "") or "") != str(user.get("email") or ""):
+            return {}
+        found: dict[str, list[dict]] = {}
+        notes_agent = personal_notes_agent(session, user)
+        if notes_agent is not None:
+            found[PERSONAL] = _personal_notes(str(notes_agent["owner_user_id"]), None)
+        agent_id = getattr(session, "agent_id", None)
+        agent = _agent_row(str(agent_id)) if agent_id else None
+        if agent is not None and _agent_notes_apply(session, agent):
+            found[AGENT] = _agent_notes(session, dict(agent))
+        return found
+    except Exception:
+        logger.exception("session memory: notes could not be searched")
+        return {}
+
+
+def personal_bundle(user: Any, *, chat_session_id: str | None, credential_origin: str | None) -> dict | None:
+    if chat_session_id or credential_origin not in OWN_CREDENTIAL_ORIGINS:
+        return None
+    person_id = _own_person_id(user)
+    if person_id is None:
+        return None
+    notes = within_share(_personal_notes(person_id, None), PERSONAL)
+    return {"notes": len(notes), "text": render_personal_notes(notes)}
