@@ -938,25 +938,26 @@ class ClientSessionsPgRepository:
             if purged:
                 since = max(since, purged.astimezone(UTC).date())
             window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
-            refs = [
-                session_ref(client, client_session_id)
-                for client in conn.execute(
-                    sa.text(
-                        "select client from client_sessions where client_session_id = :s and owner_user_id = :u for share"
-                    ),
-                    {"s": client_session_id, "u": user_id},
-                ).scalars()
-            ]
             deleted = conn.execute(
-                sa.text(f"delete from telemetry_batches where {window} and session_refs && cast(:refs as varchar[])"),
-                {"since": since, "after": purged, "refs": refs},
-            ).rowcount
-            deleted += conn.execute(
                 sa.text(
                     f"delete from telemetry_batches where {window} and session_refs is null "
                     "and owner_user_id = :u and position(:needle in body) > 0"
                 ),
                 {"since": since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
+            ).rowcount
+            refs = [
+                session_ref(client, client_session_id)
+                for client in conn.execute(
+                    sa.text(
+                        "select client from client_sessions where client_session_id = :s and owner_user_id = :u "
+                        "order by client for share"
+                    ),
+                    {"s": client_session_id, "u": user_id},
+                ).scalars()
+            ]
+            deleted += conn.execute(
+                sa.text(f"delete from telemetry_batches where {window} and session_refs && cast(:refs as varchar[])"),
+                {"since": since, "after": purged, "refs": refs},
             ).rowcount
             conn.execute(
                 sa.text(

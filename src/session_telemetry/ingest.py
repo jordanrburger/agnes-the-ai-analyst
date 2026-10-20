@@ -65,6 +65,7 @@ def ingest(
     keys = sorted({*by_session, *claims})
     stored = conflicts = private = 0
     refs: list[str] = []
+    unreferenced = False
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
@@ -89,6 +90,8 @@ def ingest(
                 private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
                 if repo.session_exists_in(conn, *key):
                     refs.append(session_ref(*key))
+                else:
+                    unreferenced = True
                 continue
             refs.append(session_ref(*key))
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
@@ -109,7 +112,7 @@ def ingest(
             stored += result.inserted + result.replaced
             if result.changed:
                 changed.append(result.session_id)
-        if not private:
+        if not private and not unreferenced:
             repo.insert_batch_in(
                 conn,
                 received_at=at,
