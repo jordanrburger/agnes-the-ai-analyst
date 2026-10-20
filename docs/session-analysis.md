@@ -867,10 +867,11 @@ failing conversations attached by link.
   counts toward both. Rows extracted before the column existed have no
   per-tool counts: one of them counts only when it used exactly one tool.
   An error whose tool cannot be named (`unknown`) is not clustered. A
-  `capability_gap` is keyed by `task_category` for now. When Conversation
-  Topics land (SA2-2/SA2-3), `cluster_subjects` in
-  `src/session_analysis/failure_issues.py` switches to the Topic, which is the
-  one place to change. The model's `failure_detail` is never part of the key:
+  `capability_gap` is keyed by the conversation's Conversation Topic id,
+  read through `session_conversation_paths`; one with no Topic is keyed
+  `unplaced`. The report names the Topic by its id, never by its name, which
+  the LLM wrote. Reports filed under the old `task_category` keys get no more
+  evidence: a recurring gap files a new report under its Topic. The model's `failure_detail` is never part of the key:
   it is free text worded differently in every conversation and would split
   every cluster. A tool or category name that is not a plain identifier
   (letters, digits, `_ . : -`, up to 80 characters) is not clustered, since
@@ -1232,6 +1233,30 @@ Category and Theme. `placement` is `placed`, `unplaced` (no Topic: the
 miscellaneous bucket, not yet assigned, or a retired Topic) or `probe`
 (never clustered). A Topic merged into another resolves to the survivor.
 `session_taxonomy_repo().placement_counts()` returns the three counts.
+
+Every reader of "what kind of work is this" goes through that view, not
+through the extracted `task_category`, which is still stored until the
+facet definitions change removes it:
+
+- `GET .../summary` returns `by_theme` and `by_category`. A conversation with
+  no Category (the miscellaneous bucket, not yet assigned, or a Topic whose
+  Category is not named yet) counts in one row with `null` ids, which the page
+  shows as "Unplaced". Probes are counted separately, as before.
+- The `category` filter on `GET .../facets`, on the sessions browser
+  (`/api/admin/sessions/list`, `/search`, `/kpis`) and on `agnes admin
+  sessions … --category` means Conversation Category, matched by id or by
+  name; `__unplaced__` selects the analysed conversations with none.
+- The audit's `unplaced` check counts the same conversations as the
+  Unplaced row: no Category, probes excluded.
+- The recurring-failure job keys a `capability_gap` by its Topic (above).
+
+Until the instance has a named Category, the taxonomy is not live: `summary`
+and `audit` answer `taxonomy: {available: false, reason}`, with the clustering
+gate's reason (clustering off, the embeddings extra missing) or "the first
+fit has not been named yet", and the page shows "Needs Conversation Topics"
+in place of the Themes and Categories tables and the Unplaced audit card. The
+`unplaced` check counts nothing then, so the review queue is not flooded with
+every conversation on an instance that has never clustered.
 
 ### Naming and placement
 

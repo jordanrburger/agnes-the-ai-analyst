@@ -276,7 +276,7 @@
     <div class="sa-charts" id="sa-charts"></div>
 
     <div class="sa-section-head">
-      <h2>Task categories</h2>
+      <h2>Categories</h2>
       <span class="hint">what the work is, what it costs, where it breaks — select a row to read its conversations</span>
     </div>
     <div class="sa-panel"><table class="sa-table" id="sa-categories"></table><div id="sa-cat-note"></div></div>
@@ -308,7 +308,7 @@
           <option value="any">Flagged by audit</option>
           <option value="low_confidence">Low confidence</option>
           <option value="contradiction">Self-contradicting</option>
-          <option value="uncategorised">Not placed</option>
+          <option value="unplaced">Unplaced</option>
           <option value="unlabelled">Missing label or summary</option>
         </select></div>
       <span class="sa-count" id="sa-conv-count"></span>
@@ -457,14 +457,14 @@
 
     $('sa-trend-hint').textContent = `last ${esc(d.days)} days · per day`;
     renderCharts(d.by_day);
-    renderCategories(d.by_category);
+    renderCategories(d.taxonomy && d.taxonomy.available ? d.by_category : null, d.taxonomy);
     renderCounts($('sa-failures'),  d.by_failure_type, 'failure_type',  'Failure type');
     renderCounts($('sa-sentiment'), d.by_sentiment,    'user_sentiment', 'Sentiment');
     renderSuccess($('sa-sources'),  d.by_source,       'source',        'Corpus');
     const dropped = [
-      populateFilter('f-category',  d.by_category,     'task_category'),
-      populateFilter('f-sentiment', d.by_sentiment,    'user_sentiment'),
-      populateFilter('f-failure',   d.by_failure_type, 'failure_type'),
+      populateFilter('f-category',  d.taxonomy && d.taxonomy.available ? d.by_category : [], catKey, catName),
+      populateFilter('f-sentiment', d.by_sentiment,    (r) => r.user_sentiment, (r) => r.user_sentiment),
+      populateFilter('f-failure',   d.by_failure_type, (r) => r.failure_type, (r) => r.failure_type),
     ].some(Boolean);
     // A selection the new corpus does not have was silently cleared, so the
     // rows on screen answer a question the controls no longer ask. Re-issue
@@ -472,11 +472,9 @@
     if (dropped) { convState.offset = 0; loadConversations(); }
   }
 
-  // Mirrors SessionFacetsPgRepository.UNCLASSIFIED. `task_category` is
-  // nullable, so the overview renders a row for the conversations with none;
-  // an empty string there reads as "no filter" all the way down and returned
-  // the whole corpus instead of that row's handful.
-  const UNCLASSIFIED = '__unclassified__';
+  const UNPLACED = '__unplaced__';
+  const catKey = (r) => r.category_id || UNPLACED;
+  const catName = (r) => r.category_name || 'Unplaced';
 
   let lastCategories = [];
 
@@ -494,11 +492,15 @@
   // and expensive, or rare and always failing.
   const catSort = { key: 'total', dir: 'desc' };
 
-  function renderCategories(rows) {
+  function renderCategories(rows, taxonomy) {
     lastCategories = rows;
     const el = $('sa-categories');
     const note = $('sa-cat-note');
     note.innerHTML = '';
+    if (taxonomy && !taxonomy.available) {
+      el.innerHTML = `<tr><td class="sa-empty">Needs Conversation Topics: ${esc(taxonomy.reason || 'the first fit has not been named yet')}</td></tr>`;
+      return;
+    }
     if (!rows || !rows.length) {
       el.innerHTML = `<tr><td class="sa-empty">No conversations analyzed yet</td></tr>`;
       return;
@@ -508,8 +510,8 @@
     // Every column sorts, so the operator picks the question.
     const sorted = rows.slice().sort((a, b) => {
       const k = catSort.key;
-      const av = k === 'task_category' ? String(a[k] || '') : (k === 'rate' ? pct(a.succeeded, a.total) : (a[k] || 0));
-      const bv = k === 'task_category' ? String(b[k] || '') : (k === 'rate' ? pct(b.succeeded, b.total) : (b[k] || 0));
+      const av = k === 'category_name' ? catName(a) : (k === 'rate' ? pct(a.succeeded, a.total) : (a[k] || 0));
+      const bv = k === 'category_name' ? catName(b) : (k === 'rate' ? pct(b.succeeded, b.total) : (b[k] || 0));
       const cmp = (typeof av === 'string') ? av.localeCompare(bv) : (av - bv);
       return catSort.dir === 'asc' ? cmp : -cmp;
     });
@@ -518,15 +520,15 @@
       `<th class="${cls || ''} sa-sortable" data-sort="${esc(k)}" role="button" tabindex="0"
            aria-label="Sort by ${esc(label)}">${esc(label)}${arrow(k)}</th>`;
     el.innerHTML =
-      `<thead><tr>${th('task_category', 'Category')}${th('total', 'Convos', 'num')}${th('rate', 'Success', 'num')}
+      `<thead><tr>${th('category_name', 'Category')}${th('total', 'Convos', 'num')}${th('rate', 'Success', 'num')}
         <th class="sa-meter-cell"></th>${th('tokens', 'Tokens', 'num')}${th('cost', 'Cost', 'num')}${th('tool_errors', 'Tool errors', 'num')}</tr></thead><tbody>` +
       sorted.map((r) => {
         const rate = pct(r.succeeded, r.total);
         const cls = rate >= 70 ? 'is-good' : (rate < 40 ? 'is-bad' : '');
         return `<tr class="sa-cat-row" tabindex="0" role="button"
-                    data-category="${esc(r.task_category || UNCLASSIFIED)}"
-                    aria-label="Show ${esc(r.total)} ${esc(r.task_category || 'unclassified')} conversations">
-          <td>${esc(r.task_category || 'unclassified')}</td>
+                    data-category="${esc(catKey(r))}"
+                    aria-label="Show ${esc(r.total)} ${esc(catName(r))} conversations">
+          <td>${esc(catName(r))}</td>
           <td class="num">${esc(r.total)}</td>
           <td class="num">${esc(rate)}%</td>
           <td class="sa-meter-cell"><div class="sa-bar ${cls}"><i style="width:${esc(rate)}%"></i></div></td>
@@ -543,7 +545,7 @@
       const go = () => {
         const k = h.dataset.sort;
         if (catSort.key === k) catSort.dir = catSort.dir === 'asc' ? 'desc' : 'asc';
-        else { catSort.key = k; catSort.dir = k === 'task_category' ? 'asc' : 'desc'; }
+        else { catSort.key = k; catSort.dir = k === 'category_name' ? 'asc' : 'desc'; }
         renderCategories(lastCategories);
       };
       h.addEventListener('click', go);
@@ -567,15 +569,15 @@
   // options. Switching corpus rebuilds these AFTER the conversation request
   // has already gone out with the old value, so a dropped selection left the
   // control reading "All" while the rows below still showed the old filter.
-  function populateFilter(id, rows, key) {
+  function populateFilter(id, rows, valueOf, labelOf) {
     const el = $(id);
     if (!el || !rows) return false;
     const keep = el.value;
     el.innerHTML = '<option value="">All</option>' +
       rows.map((r) => {
-        const v = r[key] || (key === 'task_category' ? UNCLASSIFIED : '');
+        const v = valueOf(r);
         if (!v) return '';
-        return `<option value="${esc(v)}">${esc(r[key] || 'unclassified')} (${esc(r.total)})</option>`;
+        return `<option value="${esc(v)}">${esc(labelOf(r))} (${esc(r.total)})</option>`;
       }).join('');
     el.value = keep;
     // Assigning a value the <select> does not offer leaves it blank.
@@ -791,7 +793,8 @@
         ['failure detail', r.failure_detail], ['technical failure', r.is_technical_failure],
       ])) +
       sec('Task', dl([
-        ['category', r.task_category], ['outcome', r.outcome_type],
+        ['topic', r.topic_name], ['category', r.placement === 'probe' ? 'Probe & test' : catName(r)],
+        ['theme', r.theme_name], ['outcome', r.outcome_type],
         ['language', r.conversation_language], ['contains code', r.contains_code],
         ['improvement', r.improvement_suggestion],
       ])) +
@@ -927,7 +930,7 @@
 
   // Each card opens the rows behind ITS OWN count, using the same condition
   // the server counted with. A single unioned table cannot answer "which
-  // conversations are uncategorised" once a row also trips another check.
+  // conversations are unplaced" once a row also trips another check.
   function auditCard(label, value, hint, flagged, check) {
     const sel = check && auditState.flag === check;
     return `<div class="sa-audit-card ${flagged ? 'is-flagged' : ''} ${check ? 'is-clickable' : ''}
@@ -960,9 +963,11 @@
       auditCard('Self-contradicting', share(a.contradictions),
         `${a.contradictions} where the verdict fights the sentiment`,
         a.contradictions > 0, 'contradiction') +
-      auditCard('Not placed', share(a.uncategorised),
-        `${a.uncategorised} in "other" or no category — the vocabulary may not fit`,
-        a.uncategorised > 0, 'uncategorised') +
+      auditCard('Unplaced', a.taxonomy.available ? share(a.unplaced) : '—',
+        a.taxonomy.available
+          ? `${a.unplaced} not in any Conversation Category yet`
+          : `Needs Conversation Topics: ${a.taxonomy.reason || 'the first fit has not been named yet'}`,
+        a.unplaced > 0, 'unplaced') +
       auditCard('Missing label or summary', share(a.unlabelled),
         `${a.unlabelled} the extractor left unnamed`, a.unlabelled > 0, 'unlabelled') +
       // Not a defect, so it is not selectable and never styled as a problem —
@@ -1029,7 +1034,7 @@
     const FLAG_LABEL = {
       low_confidence: ['low confidence', 'warn'],
       contradiction: ['contradiction', 'bad'],
-      uncategorised: ['not placed', 'warn'],
+      unplaced: ['unplaced', 'warn'],
       unlabelled: ['no label', 'warn'],
     };
     const reasons = (r) => (r.flags || [])
@@ -1039,7 +1044,7 @@
       <th>Outcome</th><th>Flags</th></tr></thead><tbody>` +
       rows.map((r) => `<tr>
         <td>${esc(r.task_label || r.thread_id)}<div class="sa-mono">${esc(r.source)} / ${esc(r.thread_id)}</div></td>
-        <td>${esc(r.task_category || '—')}</td>
+        <td>${esc(r.placement === 'probe' ? 'Probe & test' : catName(r))}</td>
         <td class="num">${r.task_success_confidence != null ? esc(r.task_success_confidence) : '—'}</td>
         <td>${r.task_succeeded ? chip('success', 'ok') : chip('fail', 'bad')}</td>
         <td><div class="sa-chips">${reasons(r)}</div></td>
@@ -1362,7 +1367,7 @@
       table.className = 'tp-drill-table';
       const thead = document.createElement('thead');
       const hr = document.createElement('tr');
-      ['Conversation', 'Category', 'Succeeded', 'Distance', ''].forEach((label) => {
+      ['Conversation', 'Succeeded', 'Distance', ''].forEach((label) => {
         const th = document.createElement('th');
         th.textContent = label;
         hr.appendChild(th);
@@ -1376,7 +1381,6 @@
       rows.forEach((row, idx) => {
         const tr = document.createElement('tr');
         tr.appendChild(td(row.task_label || row.task_summary || (row.source + ' · ' + row.thread_id)));
-        tr.appendChild(td(row.task_category || 'unclassified'));
         tr.appendChild(td(row.task_succeeded === true ? 'yes' : (row.task_succeeded === false ? 'no' : '—')));
         tr.appendChild(td(row.distance != null ? Number(row.distance).toFixed(3) : '—', 'num'));
         const flagTd = document.createElement('td');

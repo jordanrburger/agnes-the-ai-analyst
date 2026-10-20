@@ -13,7 +13,8 @@ import {
   formatAbsolute,
 } from '../../patterns'
 import {
-  UNCLASSIFIED,
+  UNPLACED,
+  UNPLACED_LABEL,
   type CategoryRow,
   type Corpus,
   type FailureTypeRow,
@@ -21,6 +22,8 @@ import {
   type SessionAnalysisApi,
   type SourceRow,
   type Summary,
+  type TaxonomyAvailability,
+  type ThemeRow,
   type ToolUsageRow,
 } from './api'
 import { fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
@@ -101,8 +104,16 @@ export const CATEGORY_ORDERINGS = [
 
 export type CategoryOrdering = (typeof CATEGORY_ORDERINGS)[number]['value']
 
-function rateOf(row: CategoryRow): number {
+function rateOf(row: ThemeRow): number {
   return pct(row.succeeded, row.total)
+}
+
+function categoryName(row: CategoryRow): string {
+  return row.category_name ?? UNPLACED_LABEL
+}
+
+function themeName(row: ThemeRow): string {
+  return row.theme_name ?? UNPLACED_LABEL
 }
 
 function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): CategoryRow[] {
@@ -113,7 +124,7 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
     tokens: (a, b) => b.tokens - a.tokens,
     cost: (a, b) => b.cost - a.cost,
     tool_errors: (a, b) => b.tool_errors - a.tool_errors,
-    name: (a, b) => humanize(a.task_category).localeCompare(humanize(b.task_category)),
+    name: (a, b) => categoryName(a).localeCompare(categoryName(b)),
   }
   return rows.slice().sort(by[ordering])
 }
@@ -128,7 +139,8 @@ function SuccessBadge({ rate }: { rate: number }) {
 }
 
 const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
-  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
+  { id: 'category', header: 'Category', cell: categoryName },
+  { id: 'theme', header: 'Theme', cell: (row) => (row.category_id ? themeName(row) : '—') },
   { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
   { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
   { id: 'tokens', header: 'Tokens', cell: (row) => fmtTokens(row.tokens) },
@@ -141,22 +153,60 @@ const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
 ]
 
 export function categoryKey(row: CategoryRow): string {
-  return row.task_category || UNCLASSIFIED
+  return row.category_id ?? UNPLACED
+}
+
+function NeedsTopics({ taxonomy }: { taxonomy: TaxonomyAvailability }) {
+  return (
+    <StateView
+      state="empty"
+      message={`Needs Conversation Topics: ${taxonomy.reason ?? 'the first fit has not been named yet'}.`}
+    />
+  )
+}
+
+export function ThemesTable({
+  rows,
+  taxonomy,
+}: {
+  rows: ThemeRow[]
+  taxonomy: TaxonomyAvailability
+}) {
+  if (!taxonomy.available) return <NeedsTopics taxonomy={taxonomy} />
+  const total = rows.reduce((sum, row) => sum + row.total, 0)
+  return (
+    <IndexBody<ThemeRow>
+      columns={[
+        { id: 'theme', header: 'Theme', cell: themeName },
+        { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
+        { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, total)}%` },
+        { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
+      ]}
+      rows={rows}
+      rowKey={(row) => row.theme_id ?? UNPLACED}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading themes…', empty: 'No conversations analyzed yet.' }}
+    />
+  )
 }
 
 export function CategoriesTable({
   rows,
+  taxonomy,
   term,
   ordering,
   onOpen,
 }: {
   rows: CategoryRow[]
+  taxonomy: TaxonomyAvailability
   term: string
   ordering: CategoryOrdering
   onOpen: (category: string) => void
 }) {
+  if (!taxonomy.available) return <NeedsTopics taxonomy={taxonomy} />
   const shown = sortCategories(
-    rows.filter((row) => matchesAllTerms(humanize(row.task_category), term)),
+    rows.filter((row) => matchesAllTerms([categoryName(row), themeName(row)].join(' '), term)),
     ordering,
   )
   return (
@@ -178,18 +228,20 @@ export function CategoriesTable({
 
 export function categoryActions({
   rows,
+  taxonomy,
   term,
   setTerm,
   ordering,
   setOrdering,
 }: {
   rows: CategoryRow[]
+  taxonomy: TaxonomyAvailability
   term: string
   setTerm: (term: string) => void
   ordering: CategoryOrdering
   setOrdering: (ordering: CategoryOrdering) => void
 }): ReactNode {
-  if (rows.length === 0) return undefined
+  if (rows.length === 0 || !taxonomy.available) return undefined
   return (
     <>
       <ListSearch
@@ -285,7 +337,7 @@ export function SourceTable({ rows }: { rows: SourceRow[] }) {
     <IndexBody<SourceRow>
       columns={SOURCE_COLUMNS}
       rows={rows}
-      rowKey={(row) => row.source ?? UNCLASSIFIED}
+      rowKey={(row) => row.source ?? UNPLACED}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading corpora…', empty: 'No data yet.' }}

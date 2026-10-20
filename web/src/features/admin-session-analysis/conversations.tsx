@@ -15,12 +15,13 @@ import {
 } from '../../patterns'
 import {
   PAGE_SIZE,
-  UNCLASSIFIED,
+  UNPLACED,
+  UNPLACED_LABEL,
   type FacetRow,
   type SessionAnalysisApi,
   type Summary,
 } from './api'
-import { fmtN, humanize } from './format'
+import { fmtN, humanize, placementLabel } from './format'
 import {
   conversationQuery,
   filterKey,
@@ -35,15 +36,12 @@ export const QUALITY_LABELS: Record<Quality, string> = {
   any: 'Flagged by audit',
   low_confidence: 'Low confidence',
   contradiction: 'Self-contradicting',
-  uncategorised: 'Not placed',
+  unplaced: 'Unplaced',
   unlabelled: 'Missing label or summary',
 }
 
 const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
 
-function categoryLabel(raw: string): string {
-  return raw === UNCLASSIFIED ? 'unclassified' : raw
-}
 
 function reverse<K extends string>(labels: Record<K, string>, label: string): K | undefined {
   return (Object.keys(labels) as K[]).find((key) => labels[key] === label)
@@ -66,13 +64,20 @@ export function useConversationFilters(
   setSearch: (patch: SaSearch) => void,
 ): ConversationFilters {
   const menu = useFacetMenu()
+  const categoryNames = new Map<string, string>([[UNPLACED, UNPLACED_LABEL]])
+  for (const row of summary?.by_category ?? [])
+    if (row.category_id && row.category_name) categoryNames.set(row.category_id, row.category_name)
+  const categoryLabel = (id: string) => categoryNames.get(id) ?? id
   const facets: Facet<FacetRow>[] = [
     {
       key: 'category',
       label: 'Category',
       single: true,
-      values: (row) => [row.task_category || 'unclassified'],
-      options: (summary?.by_category ?? []).map((row) => row.task_category || 'unclassified'),
+      values: (row) => (row.placement === 'probe' ? [] : [row.category_id ?? UNPLACED]),
+      options: summary?.taxonomy.available
+        ? (summary.by_category ?? []).map((row) => row.category_id ?? UNPLACED)
+        : [],
+      display: categoryLabel,
     },
     {
       key: 'outcome',
@@ -107,7 +112,7 @@ export function useConversationFilters(
     },
   ]
   const labels: Record<FilterKey, (value: string) => string> = {
-    category: categoryLabel,
+    category: (value) => value,
     outcome: (value) => OUTCOME_LABELS[value as Outcome],
     sentiment: (value) => value,
     failure: (value) => value,
@@ -128,7 +133,7 @@ export function useConversationFilters(
     const outcome = pick('outcome')
     const quality = pick('quality')
     setSearch({
-      category: category === 'unclassified' ? UNCLASSIFIED : category,
+      category,
       outcome: outcome ? reverse(OUTCOME_LABELS, outcome) : undefined,
       sentiment: pick('sentiment'),
       failure: pick('failure'),
@@ -239,7 +244,7 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
       header: 'Signals',
       cell: (row) => <span className="tw:flex tw:flex-wrap tw:gap-1">{signalChips(row)}</span>,
     },
-    { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
+    { id: 'category', header: 'Category', cell: placementLabel },
     { id: 'turns', header: 'Turns', cell: (row) => fmtN(row.turn_count) },
     { id: 'source', header: 'Corpus', cell: (row) => row.source },
   ]

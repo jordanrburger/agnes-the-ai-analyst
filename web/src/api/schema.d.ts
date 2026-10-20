@@ -39245,12 +39245,18 @@ export interface components {
         };
         /** CategoryRow */
         CategoryRow: {
+            /** Category Id */
+            category_id: string | null;
+            /** Category Name */
+            category_name: string | null;
             /** Cost */
             cost: number;
             /** Succeeded */
             succeeded: number;
-            /** Task Category */
-            task_category: string | null;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Theme Name */
+            theme_name: string | null;
             /** Tokens */
             tokens: number;
             /** Tool Errors */
@@ -45420,6 +45426,10 @@ export interface components {
              * @default true
              */
             assistant_responded_after_last_tool: boolean;
+            /** Category Id */
+            category_id?: string | null;
+            /** Category Name */
+            category_name?: string | null;
             /**
              * Contains Code
              * @default false
@@ -45459,7 +45469,7 @@ export interface components {
              * Flags
              * @default []
              */
-            flags: ("low_confidence" | "contradiction" | "uncategorised" | "unlabelled")[];
+            flags: ("low_confidence" | "contradiction" | "unplaced" | "unlabelled")[];
             /**
              * Follow Up Question
              * @default false
@@ -45501,14 +45511,14 @@ export interface components {
             model?: string | null;
             /** Outcome Type */
             outcome_type?: string | null;
+            /** Placement */
+            placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
             /** Source */
             source: string;
             /** Success Signal Source */
             success_signal_source?: string | null;
-            /** Task Category */
-            task_category?: string | null;
             /**
              * Task Completed
              * @default false
@@ -45525,6 +45535,10 @@ export interface components {
             task_success_confidence?: number | null;
             /** Task Summary */
             task_summary?: string | null;
+            /** Theme Id */
+            theme_id?: string | null;
+            /** Theme Name */
+            theme_name?: string | null;
             /** Thread Id */
             thread_id: string;
             /** Tool Call Count */
@@ -45540,6 +45554,10 @@ export interface components {
             tool_error_count: number;
             /** Tools Used */
             tools_used?: string[] | null;
+            /** Topic Id */
+            topic_id?: string | null;
+            /** Topic Name */
+            topic_name?: string | null;
             /** Total Cost */
             total_cost?: number | null;
             /** Total Tokens */
@@ -57949,12 +57967,13 @@ export interface components {
             low_confidence: number;
             /** Low Confidence Below */
             low_confidence_below: number;
+            taxonomy: components["schemas"]["TaxonomyAvailability"];
             /** Total */
             total: number;
-            /** Uncategorised */
-            uncategorised: number;
             /** Unlabelled */
             unlabelled: number;
+            /** Unplaced */
+            unplaced: number;
             /** Verdict Only */
             verdict_only: number;
         };
@@ -57995,6 +58014,8 @@ export interface components {
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /** By Theme */
+            by_theme: components["schemas"]["ThemeRow"][];
             /** Days */
             days: number;
             /** Enabled */
@@ -58003,6 +58024,7 @@ export interface components {
             probes: number;
             /** Succeeded */
             succeeded: number;
+            taxonomy: components["schemas"]["TaxonomyAvailability"];
             /** Technical Failures */
             technical_failures: number;
             /** Total */
@@ -58249,6 +58271,8 @@ export interface components {
         SessionOutcome: {
             /** Category */
             category?: string | null;
+            /** Category Id */
+            category_id?: string | null;
             /** Confidence */
             confidence?: number | null;
             /** Decided By */
@@ -60788,6 +60812,13 @@ export interface components {
             /** Tried */
             tried: string;
         };
+        /** TaxonomyAvailability */
+        TaxonomyAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
             /** Chat Id */
@@ -60878,6 +60909,23 @@ export interface components {
             ok: boolean;
             /** Tool Count */
             tool_count?: number | null;
+        };
+        /** ThemeRow */
+        ThemeRow: {
+            /** Cost */
+            cost: number;
+            /** Succeeded */
+            succeeded: number;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Theme Name */
+            theme_name: string | null;
+            /** Tokens */
+            tokens: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Total */
+            total: number;
         };
         /** ThreadListOut */
         ThreadListOut: {
@@ -61313,8 +61361,6 @@ export interface components {
             distance?: number | null;
             /** Source */
             source: string;
-            /** Task Category */
-            task_category?: string | null;
             /** Task Label */
             task_label?: string | null;
             /** Task Succeeded */
@@ -81456,6 +81502,7 @@ export interface operations {
         parameters: {
             query?: {
                 source?: string | null;
+                /** @description Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none. */
                 category?: string | null;
                 succeeded?: boolean | null;
                 /** @description One of the SENTIMENTS vocabulary. */
@@ -82046,7 +82093,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
                 tag?: string | null;
@@ -82110,7 +82157,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only. */
                 tag?: string | null;
@@ -82177,7 +82224,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict before searching. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category before searching. Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
                 tag?: string | null;

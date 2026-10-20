@@ -34,6 +34,7 @@ import {
 import { fmtN, plural } from './format'
 import {
   CategoriesTable,
+  ThemesTable,
   categoryActions,
   FailureTable,
   headlineTiles,
@@ -264,11 +265,18 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       body: <TrendTiles summary={summary} />,
     },
     {
+      id: 'themes',
+      title: 'Themes',
+      meta: 'The broadest grouping of what the work is, discovered from this instance\'s conversations.',
+      body: <ThemesTable rows={summary.by_theme} taxonomy={summary.taxonomy} />,
+    },
+    {
       id: 'categories',
-      title: 'Task categories',
+      title: 'Categories',
       meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
       actions: categoryActions({
         rows: summary.by_category,
+        taxonomy: summary.taxonomy,
         term: ctx.categoryTerm,
         setTerm: ctx.setCategoryTerm,
         ordering: ctx.ordering,
@@ -277,6 +285,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       body: (
         <CategoriesTable
           rows={summary.by_category}
+          taxonomy={summary.taxonomy}
           term={ctx.categoryTerm}
           ordering={ctx.ordering}
           onOpen={(category) =>
@@ -293,7 +302,7 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
           }
         />
       ),
-      footer: toolErrorFooter(summary.by_category),
+      footer: summary.taxonomy.available ? toolErrorFooter(summary.by_category) : undefined,
     },
     {
       id: 'failures',

@@ -18107,15 +18107,7 @@
       },
       "CategoryRow": {
         "properties": {
-          "cost": {
-            "title": "Cost",
-            "type": "number"
-          },
-          "succeeded": {
-            "title": "Succeeded",
-            "type": "integer"
-          },
-          "task_category": {
+          "category_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -18124,7 +18116,48 @@
                 "type": "null"
               }
             ],
-            "title": "Task Category"
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "tokens": {
             "title": "Tokens",
@@ -18140,12 +18173,15 @@
           }
         },
         "required": [
-          "task_category",
           "total",
           "succeeded",
           "tokens",
           "cost",
-          "tool_errors"
+          "tool_errors",
+          "theme_id",
+          "theme_name",
+          "category_id",
+          "category_name"
         ],
         "title": "CategoryRow",
         "type": "object"
@@ -36559,6 +36595,28 @@
             "title": "Assistant Responded After Last Tool",
             "type": "boolean"
           },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
           "contains_code": {
             "default": false,
             "title": "Contains Code",
@@ -36694,7 +36752,7 @@
               "enum": [
                 "low_confidence",
                 "contradiction",
-                "uncategorised",
+                "unplaced",
                 "unlabelled"
               ],
               "type": "string"
@@ -36816,6 +36874,17 @@
             ],
             "title": "Outcome Type"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
           "prompt_version": {
             "anyOf": [
               {
@@ -36841,17 +36910,6 @@
               }
             ],
             "title": "Success Signal Source"
-          },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
           },
           "task_completed": {
             "default": false,
@@ -36895,6 +36953,28 @@
               }
             ],
             "title": "Task Summary"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "thread_id": {
             "title": "Thread Id",
@@ -36943,6 +37023,28 @@
               }
             ],
             "title": "Tools Used"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
           },
           "total_cost": {
             "anyOf": [
@@ -72239,16 +72341,19 @@
             "title": "Low Confidence Below",
             "type": "number"
           },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
           },
-          "uncategorised": {
-            "title": "Uncategorised",
-            "type": "integer"
-          },
           "unlabelled": {
             "title": "Unlabelled",
+            "type": "integer"
+          },
+          "unplaced": {
+            "title": "Unplaced",
             "type": "integer"
           },
           "verdict_only": {
@@ -72262,11 +72367,12 @@
           "total",
           "low_confidence",
           "contradictions",
-          "uncategorised",
+          "unplaced",
           "unlabelled",
           "verdict_only",
           "flagged",
-          "low_confidence_below"
+          "low_confidence_below",
+          "taxonomy"
         ],
         "title": "SessionAnalysisAudit",
         "type": "object"
@@ -72418,6 +72524,13 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_theme": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeRow"
+            },
+            "title": "By Theme",
+            "type": "array"
+          },
           "days": {
             "title": "Days",
             "type": "integer"
@@ -72433,6 +72546,9 @@
           "succeeded": {
             "title": "Succeeded",
             "type": "integer"
+          },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
           },
           "technical_failures": {
             "title": "Technical Failures",
@@ -72452,6 +72568,8 @@
           "technical_failures",
           "behavioral_failures",
           "probes",
+          "taxonomy",
+          "by_theme",
           "by_category",
           "by_failure_type",
           "by_sentiment",
@@ -73217,6 +73335,17 @@
               }
             ],
             "title": "Category"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
           },
           "confidence": {
             "anyOf": [
@@ -80970,6 +81099,31 @@
         "title": "TaskQuestion",
         "type": "object"
       },
+      "TaxonomyAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "TaxonomyAvailability",
+        "type": "object"
+      },
       "TelegramStatusResponse": {
         "properties": {
           "chat_id": {
@@ -81256,6 +81410,63 @@
           "message"
         ],
         "title": "TestResult",
+        "type": "object"
+      },
+      "ThemeRow": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "succeeded",
+          "tokens",
+          "cost",
+          "tool_errors",
+          "theme_id",
+          "theme_name"
+        ],
+        "title": "ThemeRow",
         "type": "object"
       },
       "ThreadListOut": {
@@ -82477,17 +82688,6 @@
           "source": {
             "title": "Source",
             "type": "string"
-          },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
           },
           "task_label": {
             "anyOf": [
@@ -116185,6 +116385,7 @@
             }
           },
           {
+            "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -116197,6 +116398,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
               "title": "Category"
             }
           },
@@ -116318,7 +116520,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+                  "pattern": "^(any|low_confidence|contradiction|unplaced|unlabelled)$",
                   "type": "string"
                 },
                 {
@@ -117312,7 +117514,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -117325,7 +117527,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -117560,7 +117762,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -117573,7 +117775,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -117838,7 +118040,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -117851,7 +118053,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },

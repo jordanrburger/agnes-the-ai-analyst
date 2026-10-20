@@ -1025,11 +1025,22 @@ and `/api/admin/telemetry/identities`.
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
+- [Session analysis](/admin/session-analysis): what people use {{ brand }}
+  for and how it went. Conversations are grouped into Conversation Themes and
+  Conversation Categories that {{ brand }} discovers from your own
+  conversations, shown as **Themes** and **Categories** on the page; select a
+  Category to read its conversations. Conversations that are not in a
+  Category yet are counted as **Unplaced**. Until the first grouping has been
+  named, the page shows **Needs Conversation Topics** with the reason (for
+  example that **Group conversations into topics** is off under
+  [Instance settings](/admin/server-config)). `agnes admin sessions list
+  --category` takes a Category's name or id.
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
   [Instance settings](/admin/server-config), {{ brand }} also files a report
   when the same tool keeps failing, or the assistant keeps being unable to do
-  something, across several people's conversations. Such a report is from
+  something in the same Conversation Topic, across several people's
+  conversations. Such a report is from
   `system:session-analysis`, links each conversation on
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
