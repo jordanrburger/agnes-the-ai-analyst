@@ -1071,6 +1071,10 @@ _Avoid_: Spend, bill, charge
 The cost of usage on a model Agnes has no price for. It is shown as unknown, never as zero, and a total that includes it is marked incomplete (`cost_complete: false`).
 _Avoid_: Free, zero-cost, unpriced estimate
 
+**Connector Activity**:
+The tool calls a person makes through a Claude connector, counted on the Adoption page. A call counts when it arrives from a public address or from a Claude web or desktop client; the in-product chat's own tool calls are not counted.
+_Avoid_: Connector usage, MCP traffic
+
 ## Usage Reporting
 
 What an instance reports about how it is used, when its operator turns reporting on.
