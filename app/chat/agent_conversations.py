@@ -119,6 +119,7 @@ def conversation_view(session: ChatSession) -> dict:
         "read_seq": session.thread_read_seq,
         "unread": session.thread_agent_post_seq > session.thread_read_seq,
         "segment_started_at": session.thread_segment_started_at,
+        "memory_off": bool(getattr(session, "memory_off", False) or False),
     }
 
 

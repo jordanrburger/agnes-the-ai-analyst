@@ -5859,7 +5859,13 @@ function _dropProvisionalPaint() {
   _resetTranscriptDom();
 }
 
+function _readerOwnsAgent(ref) {
+  const agent = _agentFromRef(ref);
+  return !!agent && agent.mine === true;
+}
+
 function _paintProvisional(agentRef) {
+  if (!_readerOwnsAgent(agentRef)) return false;
   const sessionId = _snapshots.hintFor(agentRef);
   const entry = sessionId ? _snapshots.get(sessionId) : null;
   const host = $("chat-messages");
@@ -5884,7 +5890,7 @@ function _paintProvisional(agentRef) {
 }
 
 function _prefetchAgent(agentId) {
-  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId) return;
+  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return;
   if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return;
   const known = _snapshots.hintFor(agentId);
   const cached = known ? _snapshots.get(known) : null;
@@ -9370,7 +9376,7 @@ async function _resolveAgentSession(agentRef) {
     try {
       const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentRef)}/conversation`);
       if (lean && lean.session_id && lean.agent_id) {
-        return { id: lean.session_id, agent_id: lean.agent_id, title: null, memory_off: false };
+        return { id: lean.session_id, agent_id: lean.agent_id, title: null, memory_off: lean.memory_off === true };
       }
     } catch (_err) {}
   }
@@ -9390,7 +9396,7 @@ async function openAgentConversation(agentRef, isStale) {
     return _openAgentLanding(agentRef, _agentConversationsOn(), isStale);
   }
   if (isStale && isStale()) return null;
-  if (_snapshots.enabled()) {
+  if (_snapshots.enabled() && _readerOwnsAgent(session.agent_id || agentRef)) {
     _mainSessionIds.add(session.id);
     _snapshots.setHint([agentRef, session.agent_id], session.id);
   }
