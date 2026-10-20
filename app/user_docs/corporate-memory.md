@@ -80,6 +80,15 @@ Memory items are checked again over time. Each item's checks are re-run every co
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
+## When a new statement contradicts memory
+
+Sometimes a conversation says that an item in corporate memory is wrong: not that something changed, but that it was never true. The improvement agent then proposes resolving the contradiction with the newer statement.
+
+- **When the newer statement comes from the knowledge's owner, it applies by itself.** The owner is a person with decision rights on the memory domain of every item it contradicts. The change still has to pass its checks, the same way any automatically approved proposal does, and only where your organization approves some proposals automatically. The proposal then records that owner as the person who decided it.
+- **Otherwise a person decides.** The owner gets a decision request, and so does the owner whose own statement failed its checks or could not apply automatically. The request shows both statements side by side, the newer one and what memory says now. When the items sit in no domain, in different domains, or in a domain nobody holds decision rights on, the admins get it instead. Knowledge kept for one group rather than the whole organisation gets no decision request, because a decision reaches everyone; it is decided in memory review. Choosing the newer statement changes memory; keeping what memory says now rejects the change. A reviewer can also decide the proposal on [Improvement](/admin/improvement/conflicts), and the decision request then closes by itself.
+
+Until someone decides, the contradicted item is **disputed**. Agents still receive it, but marked as disputed, so an answer does not present it as settled. It shows as Disputed on [Items you receive](/memory/items), in `agnes memory items list` and on the Corporate memory tab of [Improvement](/admin/improvement/items). It stops being disputed as soon as the contradiction is decided either way. See [Company decisions](/documentation/company-decisions) for how decision requests work.
+
 ## What you can't do
 
 There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for everyone, or for a group you are in, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
