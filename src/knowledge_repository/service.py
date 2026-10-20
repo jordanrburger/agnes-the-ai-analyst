@@ -61,19 +61,24 @@ def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
         raise RepositoryRefusal("repository_busy", 409, "A push to this repository is running; try again")
     try:
         size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
-        try:
-            disk_deleted = storage.erase(user_id)
-        except OSError as exc:
-            raise RepositoryRefusal(
-                "knowledge_repository_erase_failed", 500, "The repository could not be removed from disk; try again"
-            ) from exc
+        staged = storage.stage_erase(user_id)
         try:
             row_deleted = _repo().delete(user_id)
         except RequiresPostgresBackend:
             row_deleted = False
+        except Exception:
+            if staged is not None:
+                storage.restore(user_id, staged)
+            raise
+        try:
+            purged = storage.purge_erased(user_id)
+        except OSError as exc:
+            raise RepositoryRefusal(
+                "knowledge_repository_erase_failed", 500, "The repository could not be removed from disk; try again"
+            ) from exc
     finally:
         lock.release()
-    return {"erased": bool(row_deleted or disk_deleted), "size_bytes": size}
+    return {"erased": bool(row_deleted or staged is not None or purged), "size_bytes": size}
 
 
 def record_push(user_id: str, expected_head: str | None) -> dict[str, Any]:

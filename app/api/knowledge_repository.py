@@ -123,12 +123,12 @@ def create_own_repository(request: Request, user: dict = Depends(own_person)) ->
 def delete_own_repository(user: dict = Depends(own_person)) -> Response:
     """Delete your Personal Knowledge Repository for good. The copy on your own computer is not touched."""
     user_id = str(user["id"])
-    if service.own(user_id) is None:
-        raise HTTPException(status_code=404, detail=_NOT_FOUND)
     try:
         erased = service.erase_knowledge_repository(user_id)
     except service.RepositoryRefusal as exc:
         raise _refusal(exc) from exc
+    if not erased["erased"]:
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
     _audit(user_id, "knowledge_repository.deleted", {"size_bytes": erased["size_bytes"]})
     return Response(status_code=204)
 

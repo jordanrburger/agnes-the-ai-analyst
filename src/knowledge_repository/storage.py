@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -76,15 +77,25 @@ def init(user_id: str) -> Path:
     return path
 
 
-def erase(user_id: str) -> bool:
+def stage_erase(user_id: str) -> Path | None:
     path = repo_path(user_id)
-    found = path.exists()
-    if found:
-        path.rename(path.with_name(f".erase-{path.name}-{os.getpid()}"))
+    if not path.exists():
+        return None
+    staged = path.with_name(f".erase-{path.name}-{uuid.uuid4().hex}")
+    path.rename(staged)
+    return staged
+
+
+def restore(user_id: str, staged: Path) -> None:
+    staged.rename(repo_path(user_id))
+
+
+def purge_erased(user_id: str) -> bool:
+    path = repo_path(user_id)
     leftovers = sorted(path.parent.glob(f".erase-{path.name}-*"))
     for doomed in leftovers:
         shutil.rmtree(doomed)
-    return found or bool(leftovers)
+    return bool(leftovers)
 
 
 def head(user_id: str) -> str | None:
