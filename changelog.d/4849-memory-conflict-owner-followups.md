@@ -1,5 +1,5 @@
 ### Fixed
-- **A memory contradiction applies by itself only for a statement its domain owner wrote and
+- **A memory contradiction applies by itself only for a statement its Decision Owner wrote and
   confirmed.** Words another person typed, several people's turns, a document the assistant
   quoted, or a statement read out of a conversation without the owner confirming it now go to a
   decision request instead. The author is recorded on the proposal when it is created rather than
@@ -18,6 +18,6 @@
   domain detail, `agnes search` and the item returned when a proposal is decided.
 
 ### Internal
-- A memory change made through a decision request, and an automatic resolution by a domain owner's
+- A memory change made through a decision request, and an automatic resolution by a Decision Owner's
   statement, are recorded as `memory.proposal_decide` in the audit log.
 - `agnes pull`'s manifest computes the disputed items once instead of once per domain.
