@@ -186,12 +186,27 @@ def decision_payload(request: dict[str, Any], choice: str, payload: dict[str, An
     return {**payload, "statement": chosen}
 
 
+def _require_item_rights(request: dict[str, Any], owned: set[str] | None, conn: Connection) -> None:
+    from src.corporate_memory.conflict_owner import contradicted_item_ids, item_domains
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo
+
+    if owned is None:
+        return
+    proposal = improvement_proposals_repo().get(request["origin_ref"], reader=MemoryReader.organisation()) or {}
+    named = contradicted_item_ids(proposal)
+    domains = item_domains(named, conn=conn)
+    if not named or any(not domains.get(i) or not set(domains[i]) <= owned for i in named):
+        raise DecisionError("memory_conflict_not_a_curator", 403)
+
+
 def resolver(
     request: dict[str, Any], choice: str, actor_id: str, owned: set[str] | None
 ) -> Callable[[Connection, str], None]:
     from src.corporate_memory.review import ReviewError, decide
 
     def resolve(conn: Connection, decision_id: str) -> None:
+        _require_item_rights(request, owned, conn)
         try:
             decide(
                 request["origin_ref"],

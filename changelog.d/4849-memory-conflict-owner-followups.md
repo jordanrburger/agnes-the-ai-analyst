@@ -10,8 +10,12 @@
   the item into a domain it is not already in, always waits for a person.
 - **A disputed item no longer waits without anyone asked.** The decision request is filed when the
   proposal's checks run out of budget, fail, cannot run or go stale, and when a newer contradicting
-  statement joins an existing proposal; a proposal decided meanwhile, or one kept for admins, is
-  never filed.
+  statement joins an existing proposal, and right away when memory checks are switched off, since
+  then nothing can apply by itself; a proposal decided meanwhile, or one kept for admins, is never
+  filed.
+- **A memory conflict request is decided only by someone with decision rights on every
+  contradicted item's domain**, either way, also after the request was moved to another domain
+  (`403 memory_conflict_not_a_curator`).
 - **Deciding a memory conflict request with an empty chosen statement is refused**
   (`422 memory_conflict_statement_empty`) instead of recording the literal text "None".
 - **Disputed items show as disputed everywhere they are listed:** a memory domain's page and

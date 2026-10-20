@@ -27,6 +27,7 @@ from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
+from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
@@ -194,7 +195,9 @@ class _Run:
             self.stats["auto_applied"] += 1
             return
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
-        if proposal is not None and is_conflict(proposal) and conflict_owner(proposal) is None:
+        if proposal is None or not is_conflict(proposal):
+            return
+        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
             file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
