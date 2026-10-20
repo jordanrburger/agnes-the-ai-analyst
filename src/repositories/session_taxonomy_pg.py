@@ -495,17 +495,28 @@ class SessionTaxonomyPgRepository:
     ) -> dict[str, int] | None:
         n = SessionTaxonomyNode
         new_ids = {row["id"] for row in new_nodes}
-        touched = {node_id for move in moves for node_id in move if node_id is not None} | set(retirements)
+        touched = (
+            {node_id for move in moves for node_id in move if node_id is not None}
+            | set(retirements)
+            | {row["parent_id"] for row in new_nodes if row.get("parent_id")}
+        ) - new_ids
         with self._engine.begin() as conn:
-            conn.execute(
-                select(n.id).where(n.id.in_(sorted(touched - new_ids))).order_by(n.id).with_for_update()
-            ).all()
+            live = {
+                row.id
+                for row in conn.execute(
+                    select(n.id, n.status).where(n.id.in_(sorted(touched))).order_by(n.id).with_for_update()
+                )
+                if row.status in LIVE_STATUSES
+            }
             if not _run_is_active(conn, run_id):
                 return None
-            _insert_nodes(conn, run_id, now, new_nodes)
+            usable = live | new_ids
+            _insert_nodes(conn, run_id, now, [_with_usable_parent(row, usable) for row in new_nodes])
             counts = {"moved": 0, "retired_categories": 0, "retired_themes": 0}
             events: list[dict[str, Any]] = []
             for node_id, before, after in moves:
+                if after not in usable:
+                    continue
                 moved = conn.execute(
                     update(n.__table__)
                     .where(
@@ -592,6 +603,10 @@ def _live_for_update(conn: Connection, node_id: str) -> dict[str, Any]:
 def _update(conn: Connection, node_id: str, values: dict[str, Any]) -> None:
     n = SessionTaxonomyNode
     conn.execute(update(n.__table__).where(n.id == node_id).values(**values))
+
+
+def _with_usable_parent(row: dict[str, Any], usable: set[str]) -> dict[str, Any]:
+    return {**row, "parent_id": row["parent_id"] if row.get("parent_id") in usable else None}
 
 
 def _has_live_children(conn: Connection, node_id: str) -> bool:
