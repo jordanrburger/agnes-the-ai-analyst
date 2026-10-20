@@ -224,7 +224,8 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
 
     assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches_since is not None
     assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) == 5
-    assert repo.mark_private(session["client_session_id"], "u-anna").batches_since is None
+    again_mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again_mark.batches_since) == 0
     assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
     assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
     left = _tool_payloads(repo, session["id"])

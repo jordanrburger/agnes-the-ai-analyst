@@ -871,7 +871,7 @@ class ClientSessionsPgRepository:
                 ),
                 {"s": client_session_id, "u": user_id},
             ).scalar()
-            since = None if purged else min(row.first_received_at for row in sessions).astimezone(UTC).date()
+            since = (purged or min(row.first_received_at for row in sessions)).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
 
