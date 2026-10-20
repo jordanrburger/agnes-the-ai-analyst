@@ -205,7 +205,8 @@ def run(repo: str, checkout: Path, base: str, base_branch: str, dry_run: bool) -
             text = f"Resolved: this pull request's revisions now sit on main's head `{head}`."
         body = f"{text}\n\n{MARKER.format(head=state, sha=pr.head_sha)}{FOOTER}"
         if action == "skip":
-            print(f"#{pr.number}: already told about {head}")
+            if state != RESOLVED:
+                print(f"#{pr.number}: already told about {head}")
         elif dry_run:
             print(f"#{pr.number}: would {action}\n{body}\n")
         elif action == "edit" and posted is not None:
