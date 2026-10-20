@@ -6,7 +6,7 @@ def test_query_mode_doc_link_present(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     r = c.get(
-        "/admin/tables", headers={"Authorization": f"Bearer {token}"},
+        "/_legacy/admin/tables", headers={"Authorization": f"Bearer {token}"},
     )
     assert r.status_code == 200
     assert "query-modes" in r.text  # link to docs/admin/query-modes.md or rendered URL
@@ -17,5 +17,5 @@ def test_col_status_th_present_in_renderer(seeded_app):
     so the per-row badge slot exists."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers={"Authorization": f"Bearer {token}"})
+    r = c.get("/_legacy/admin/tables", headers={"Authorization": f"Bearer {token}"})
     assert 'col-status' in r.text

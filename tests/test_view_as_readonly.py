@@ -208,6 +208,32 @@ def test_entering_with_a_forged_csrf_token_is_refused(va):
     assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
+def test_json_entry_opens_the_view_as_the_target(va):
+    client = va["client"]
+    csrf = _mint_csrf(client)
+
+    r = client.post(
+        "/api/admin/view-as",
+        json={"user_id": ANALYST, "next": "/me/profile"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"redirect": "/me/profile"}
+    assert client.get("/api/me/profile").json()["account"]["email"] == ANALYST_EMAIL
+
+
+def test_json_entry_without_the_csrf_header_is_refused(va):
+    client = va["client"]
+    _mint_csrf(client)
+
+    r = client.post("/api/admin/view-as", json={"user_id": ANALYST})
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "csrf_check_failed"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+
 def test_exiting_without_a_csrf_token_is_refused_and_stays_in_view_as(va):
     client = va["client"]
     assert _enter(client).status_code == 303

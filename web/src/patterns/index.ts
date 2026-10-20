@@ -63,6 +63,21 @@ export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export {
+  ResourcePicker,
+  pickerKey,
+  type PickerItem,
+  type PickerKind,
+  type ResourcePickerProps,
+} from './ResourcePicker'
+export {
+  PersonPicker,
+  invitableEmail,
+  personLabel,
+  type PersonInvite,
+  type PersonOption,
+  type PersonPickerProps,
+} from './PersonPicker'
+export {
   DetailPage,
   type DetailHeader,
   type DetailPageProps,

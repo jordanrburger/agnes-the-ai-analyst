@@ -13,10 +13,26 @@ stubFetch()
 
 const PATH = '/api/memory/proposals/prop_1'
 
+const passedChecks = {
+  status: 'verified',
+  reason: null,
+  baseline_rate: 0.2,
+  candidate_rate: 0.9,
+  finished_at: null,
+}
+
+const inHeader = async () => {
+  const title = await screen.findByRole('heading', { level: 1 })
+  const header = title.closest<HTMLElement>('.page-header')
+  if (!header) throw new Error('no page header')
+  return within(header)
+}
+
 describe('/admin/improvement/proposals/$proposal_id', () => {
   it('approves an edited statement', async () => {
     renderAt('/admin/improvement/proposals/prop_1', {
-      [`GET ${PATH}`]: () => json({ ...proposal(), evidence: [], verification: null }),
+      [`GET ${PATH}`]: () =>
+        json({ ...proposal({ evaluation: passedChecks }), evidence: [], verification: null }),
       'GET /api/memory/checks': () => json({ checks: [] }),
       [`PATCH ${PATH}`]: () =>
         json({
@@ -25,7 +41,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
         }),
     })
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('button', { name: 'Approve' }))
+    await user.click((await inHeader()).getByRole('button', { name: 'Approve' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
     const statement = dialog.getByLabelText('Statement')
     await user.clear(statement)
@@ -38,6 +54,105 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
         domain_ids: ['md_finance'],
       }),
     )
+  })
+
+  const failedChecks = { ...passedChecks, status: 'unverified', reason: 'no_lift' }
+  const erroredChecks = { ...passedChecks, status: 'unverified', reason: 'error' }
+  const detail = (overrides: Record<string, unknown>) => ({
+    ...proposal(overrides),
+    evidence: [],
+    verification: null,
+  })
+  const open = (overrides: Record<string, unknown>, extra: Record<string, () => Response> = {}) =>
+    renderAt('/admin/improvement/proposals/prop_1', {
+      [`GET ${PATH}`]: () => json(detail(overrides)),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+      ...extra,
+    })
+
+  it('shows Approve and Reject beside each other, not behind the menu', async () => {
+    open({ evaluation: passedChecks })
+    const header = await inHeader()
+    expect(header.getByRole('button', { name: 'Approve' })).toBeVisible()
+    expect(header.getByRole('button', { name: 'Reject' })).toBeVisible()
+    await userEvent.setup().click(header.getByRole('button', { name: /More actions/ }))
+    expect(screen.queryByRole('menuitem', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Re-run checks' })).toBeInTheDocument()
+  })
+
+  it('rejects from the Next step note when the checks failed', async () => {
+    open(
+      { status: 'unverified', evaluation: failedChecks },
+      {
+        [`PATCH ${PATH}`]: () => json({ proposal: detail({ status: 'rejected' }), item: null }),
+      },
+    )
+    const user = userEvent.setup()
+    const heading = await screen.findByText('Next step: Reject, or edit and re-check')
+    const noteBox = heading.closest<HTMLElement>('.note')
+    if (!noteBox) throw new Error('no note')
+    const note = within(noteBox)
+    await user.click(note.getByRole('button', { name: 'Reject' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
+    await user.click(dialog.getByRole('button', { name: 'Reject' }))
+    await waitFor(async () =>
+      expect(await bodyOf('PATCH', PATH)).toMatchObject({ decision: 'reject' }),
+    )
+  })
+
+  it('re-runs the checks from the note and keeps it out of the menu', async () => {
+    open(
+      { status: 'unverified', evaluation: erroredChecks },
+      {
+        [`POST ${PATH}/evaluations`]: () => json({ proposal_id: 'prop_1', status: 'drafted' }, 202),
+      },
+    )
+    const user = userEvent.setup()
+    await screen.findByText('Next step: Run the checks again')
+    expect(screen.queryByRole('button', { name: /More actions/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Re-run checks' }))
+    await waitFor(() => expect(bodyOf('POST', `${PATH}/evaluations`)).resolves.toBeNull())
+  })
+
+  it('offers Edit and approve for an instruction-like statement and warns in the dialog', async () => {
+    open({
+      status: 'verified',
+      evaluation: passedChecks,
+      directive_findings: [{ pattern: 'always', excerpt: 'Always answer' }],
+    })
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Edit and approve' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
+    expect(dialog.getByRole('button', { name: 'Approve anyway' })).toBeInTheDocument()
+  })
+
+  it('shows no decide controls to a viewer who cannot decide', async () => {
+    open({ evaluation: failedChecks, status: 'unverified', can_decide: false })
+    await screen.findByText('Next step: Reject, or edit and re-check')
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(screen.getByText(/You cannot decide this proposal/)).toBeInTheDocument()
+  })
+
+  it('shows no actions once decided', async () => {
+    open({ status: 'applied', decided_at: '2026-10-11T09:00:00Z' })
+    await screen.findByText('Applied')
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Next step/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/You cannot decide/)).not.toBeInTheDocument()
+  })
+
+  it('explains a decision someone else made first', async () => {
+    open(
+      { evaluation: passedChecks },
+      { [`PATCH ${PATH}`]: () => json({ detail: { error: 'proposal_not_open' } }, 409) },
+    )
+    const user = userEvent.setup()
+    await user.click((await inHeader()).getByRole('button', { name: 'Reject' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
+    await user.click(dialog.getByRole('button', { name: 'Reject' }))
+    expect(await screen.findByText(/Someone decided this proposal already/)).toBeInTheDocument()
   })
 
   it('links the conversation only when the server gave a link, and renders the quote as Markdown', async () => {

@@ -3635,6 +3635,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/grants:batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Grants
+         * @description Create and revoke several grants in one all-or-nothing request.
+         *
+         *     Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
+         *     check it, except that an MCP source's last-group rule is checked against the
+         *     groups left after the whole batch. When any item is refused nothing is
+         *     written, and the ``422`` body lists each refused item with its index,
+         *     status and error code. When every item passes, all rows are written in one
+         *     transaction, then each item runs the same follow-up work and writes the
+         *     same audit row as its single-item route. A grant whose follow-up work
+         *     failed is listed in ``follow_up_failed``; its row is written.
+         */
+        post: operations["batch_grants_api_admin_grants_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/alias-provenance/rebuild": {
         parameters: {
             query?: never;
@@ -13114,6 +13143,31 @@ export interface paths {
          *     applied during ``set_datasource_secret``.
          */
         post: operations["validate_gws_credentials_api_admin_validate_gws_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/view-as": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * View As Enter Json
+         * @description Begin a read-only view-as session for ``user_id`` from the React admin pages.
+         *
+         *     The JSON twin of ``POST /admin/view-as``: the same gate, the same
+         *     ``view_as.start`` audit row and the same ticket cookie, with the web CSRF
+         *     token taken from the ``X-CSRF-Token`` header. Returns the page to open;
+         *     the browser navigates there itself.
+         */
+        post: operations["view_as_enter_json_api_admin_view_as_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22968,7 +23022,12 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
+         *     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
+         *     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
+         *     same filters. Each row's
+         *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -33744,6 +33803,8 @@ export interface components {
             created_by?: string | null;
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name: string;
             /** Grant Count */
             grant_count: number;
             /** Id */
@@ -46525,6 +46586,43 @@ export interface components {
              */
             state: "gone";
         };
+        /** GrantBatchItem */
+        GrantBatchItem: {
+            /** Grant Id */
+            grant_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "create" | "delete";
+            /** Requirement */
+            requirement?: string | null;
+            /** Resource Id */
+            resource_id?: string | null;
+            /** Resource Type */
+            resource_type?: string | null;
+            /** Scope */
+            scope?: string | null;
+        };
+        /** GrantBatchRequest */
+        GrantBatchRequest: {
+            /** Items */
+            items: components["schemas"]["GrantBatchItem"][];
+        };
+        /** GrantBatchResponse */
+        GrantBatchResponse: {
+            /** Created */
+            created: components["schemas"]["GrantResponse"][];
+            /** Deleted */
+            deleted: string[];
+            /**
+             * Follow Up Failed
+             * @default []
+             */
+            follow_up_failed: string[];
+        };
         /** GrantResponse */
         GrantResponse: {
             /** Assigned At */
@@ -50950,8 +51048,20 @@ export interface components {
         };
         /** MemoryProposalListResponse */
         MemoryProposalListResponse: {
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to get the next page; null on the last page.
+             */
+            next_cursor?: string | null;
             /** Proposals */
             proposals: components["schemas"]["MemoryProposalSummaryOut"][];
+            /**
+             * Status Counts
+             * @description How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.
+             */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** MemoryProposalOut */
         MemoryProposalOut: {
@@ -50964,6 +51074,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51051,6 +51167,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -53680,6 +53802,46 @@ export interface components {
             /** Refresh On Open */
             refresh_on_open?: boolean | null;
         };
+        /** PolicyBuilderColumn */
+        PolicyBuilderColumn: {
+            /** Distinct */
+            distinct?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Pii
+             * @default false
+             */
+            pii: boolean;
+            /**
+             * Samples
+             * @default []
+             */
+            samples: string[];
+            /** Type */
+            type: string;
+        };
+        /** PolicyBuilderColumnsResponse */
+        PolicyBuilderColumnsResponse: {
+            /** Columns */
+            columns: components["schemas"]["PolicyBuilderColumn"][];
+            /** Columns Error */
+            columns_error?: string | null;
+            /** Eligible */
+            eligible: boolean;
+            /**
+             * Mapping Tables
+             * @default []
+             */
+            mapping_tables: string[];
+            /**
+             * Profiling
+             * @default false
+             */
+            profiling: boolean;
+            /** Schema Available */
+            schema_available: boolean;
+        };
         /**
          * PolicyCompileRequest
          * @description Body for ``POST /registry/{table_id}/policy/compile`` (plan Task 3)
@@ -53704,6 +53866,35 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** PolicyCompileResponse */
+        PolicyCompileResponse: {
+            /** Sql */
+            sql: string;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+        };
+        /** PolicyGroupPreview */
+        PolicyGroupPreview: {
+            /** Error */
+            error?: string | null;
+            /** Group */
+            group: string;
+            /** Rows Visible */
+            rows_visible?: number | null;
+        };
+        /** PolicyPreviewColumn */
+        PolicyPreviewColumn: {
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /** Name */
+            name: string;
+        };
         /**
          * PolicyPreviewGroupsRequest
          * @description Body for ``POST /registry/{table_id}/policy/preview-groups`` (review
@@ -53714,6 +53905,15 @@ export interface components {
         PolicyPreviewGroupsRequest: {
             /** Sql */
             sql?: string | null;
+        };
+        /** PolicyPreviewGroupsResponse */
+        PolicyPreviewGroupsResponse: {
+            /** Groups */
+            groups: components["schemas"]["PolicyGroupPreview"][];
+            /** Mapping Warning */
+            mapping_warning?: string | null;
+            /** Rows Total */
+            rows_total?: number | null;
         };
         /**
          * PolicyPreviewMatrixRequest
@@ -53765,6 +53965,62 @@ export interface components {
             /** Sql */
             sql?: string | null;
         };
+        /** PolicyPreviewResponse */
+        PolicyPreviewResponse: {
+            /** Base Sample Comparable */
+            base_sample_comparable: boolean;
+            /** Base Sample Rows */
+            base_sample_rows: {
+                [key: string]: unknown;
+            }[];
+            /** Columns */
+            columns: components["schemas"]["PolicyPreviewColumn"][];
+            /** Mapping Warning */
+            mapping_warning?: string | null;
+            /** Rows Total */
+            rows_total?: number | null;
+            /** Rows Visible */
+            rows_visible?: number | null;
+            /** Sample Rows */
+            sample_rows: {
+                [key: string]: unknown;
+            }[];
+            transpiled?: components["schemas"]["PolicyTranspiled"] | null;
+        };
+        /** PolicyRevision */
+        PolicyRevision: {
+            /** Cleared */
+            cleared: boolean;
+            /** Id */
+            id: string | number;
+            /**
+             * Policy Mapping
+             * @default false
+             */
+            policy_mapping: boolean;
+            /** Policy Note */
+            policy_note?: string | null;
+            /** Policy Sql */
+            policy_sql?: string | null;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+            /** Saved By */
+            saved_by?: string | null;
+        };
+        /** PolicyRevisionsResponse */
+        PolicyRevisionsResponse: {
+            /** Count */
+            count: number;
+            /** Limit */
+            limit: number;
+            /** Revisions */
+            revisions: components["schemas"]["PolicyRevision"][];
+            /** Table Id */
+            table_id: string;
+        };
         /** PolicyRule */
         PolicyRule: {
             /** Argument */
@@ -53787,6 +54043,13 @@ export interface components {
             tool: string;
             /** Tool Id */
             tool_id: string;
+        };
+        /** PolicyTranspiled */
+        PolicyTranspiled: {
+            /** Dialect */
+            dialect: string;
+            /** Relation Sql */
+            relation_sql: string;
         };
         /**
          * PreferredLanguage
@@ -62535,6 +62798,26 @@ export interface components {
              */
             writing_style?: string | null;
         };
+        /** ViewAsStartRequest */
+        ViewAsStartRequest: {
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /**
+             * Return To
+             * @default
+             */
+            return_to: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** ViewAsStartResponse */
+        ViewAsStartResponse: {
+            /** Redirect */
+            redirect: string;
+        };
         /** VisibilityUpdate */
         VisibilityUpdate: {
             /**
@@ -70224,6 +70507,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_grants_api_admin_grants_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantBatchResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -77944,7 +78276,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyBuilderColumnsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -77995,7 +78327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyCompileResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -78046,7 +78378,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyPreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -78097,7 +78429,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyPreviewGroupsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -78197,7 +78529,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyRevisionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -88480,6 +88812,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidateGwsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_as_enter_json_api_admin_view_as_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ViewAsStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewAsStartResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -109266,8 +109647,10 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
+                cursor?: string | null;
+                q?: string | null;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };

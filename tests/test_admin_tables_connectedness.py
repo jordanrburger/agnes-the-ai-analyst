@@ -133,7 +133,7 @@ class TestOneConnectednessSignal:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "bigquery", "bigquery": {"project": "p"}}})
         _inject_ctx(monkeypatch, connected_sources=["keboola"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         edit = _kb_edit_section(html)
         assert "Keboola is not connected" not in edit
@@ -151,7 +151,7 @@ class TestOneConnectednessSignal:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "keboola", "keboola": {}}})
         _inject_ctx(monkeypatch, connected_sources=["keboola"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         assert "Keboola is not connected" not in _kb_edit_section(html)
         assert 'onclick="discoverKeboolaBuckets(' in html
@@ -164,7 +164,7 @@ class TestOneConnectednessSignal:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "bigquery", "bigquery": {"project": "p"}}})
         _inject_ctx(monkeypatch, connected_sources=["bigquery"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         edit = _kb_edit_section(html)
         assert "Keboola is not connected" in edit
@@ -181,7 +181,7 @@ class TestOneConnectednessSignal:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "bigquery", "bigquery": {"project": "p"}}})
         _inject_ctx(monkeypatch, connected_sources=["bigquery"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         edit = _kb_edit_section(html)
         assert "/admin/data-sources" in edit
@@ -222,7 +222,7 @@ class TestOneConnectednessSignal:
         """
         _inject_ctx(monkeypatch, connected_sources=["keboola"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         assert "data-connected-sources=" in html
         assert "var CONNECTED_SOURCES = " in html
@@ -240,7 +240,7 @@ class TestOneConnectednessSignal:
         """
         _inject_ctx(monkeypatch, connected_sources=["bigquery", "databricks"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
         assert "data-connected-source-types=" in html
         assert "var CONNECTED_SOURCE_TYPES = " in html
@@ -308,7 +308,7 @@ class TestPerProjectDiscover:
         Keboola-only clone of the field. The EDIT modal's own picker is
         unchanged."""
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert 'id="rtfConnectionPicker"' in html
         assert 'id="rtfConnectionPickerField"' in html
         assert 'id="editKbProjectSelect"' in html
@@ -318,7 +318,7 @@ class TestPerProjectDiscover:
 
     def test_project_picker_populated_from_registry_endpoint(self, seeded_app):
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         # Edit modal: unchanged.
         assert "function _populateKbProjectPicker(" in html
         assert "_populateKbProjectPicker('editKb', table.connection_id" in html
@@ -342,7 +342,7 @@ class TestPerProjectDiscover:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "keboola", "keboola": {}}})
         _inject_ctx(monkeypatch, connected_sources=["keboola"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "function _kbTablesForBucket(" in html
         start = html.index("function discoverKeboolaTables")
         end = html.index("function ", start + len("function discoverKeboolaTables"))
@@ -357,7 +357,7 @@ class TestPerProjectDiscover:
         _set_data_source_type(monkeypatch, {"data_source": {"type": "keboola", "keboola": {}}})
         _inject_ctx(monkeypatch, connected_sources=["keboola"])
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "function _kbErrorMessage(" in html
         assert "_kbErrorMessage(d, connId)" in html
 
@@ -368,7 +368,7 @@ class TestPerProjectDiscover:
         the scalar names something else would silently query the wrong
         project (the exact bug a naive guard-flip would have reintroduced)."""
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "Instance-level Keboola (legacy)" in html
 
 
@@ -390,7 +390,7 @@ class TestSnowflakePerProjectDiscover:
 
     def test_connection_picker_is_generic_and_covers_snowflake(self, seeded_app):
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert 'id="rtfConnectionPicker"' in html
         assert 'id="rtfConnectionPickerField"' in html
         js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")

@@ -13,7 +13,12 @@ import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
-type DataSourcesSearch = { q?: string; source?: string; add?: string | number }
+type DataSourcesSearch = {
+  q?: string
+  source?: string
+  add?: string | number
+  from?: 'package-builder'
+}
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 
@@ -21,7 +26,9 @@ function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const q = text(raw.q)
   const source = text(raw.source)
   const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  const from = raw.from === 'package-builder' ? raw.from : undefined
   return {
+    ...(from ? { from } : {}),
     ...(q ? { q } : {}),
     ...(source ? { source } : {}),
     ...(add !== undefined ? { add } : {}),
@@ -46,6 +53,7 @@ function AdminDataSourcesRoute() {
   }, [overview.error])
 
   const canAdd = overview.data?.can_store_secrets ?? false
+  const fromPackageBuilder = search.from === 'package-builder'
   const selected = search.source
     ? overview.data?.sources.find((s) => s.id === search.source && !s.derived)
     : undefined
@@ -72,6 +80,14 @@ function AdminDataSourcesRoute() {
             <strong>Vault key not configured.</strong> Set <code>AGNES_VAULT_KEY</code> on the
             server and restart it to add data sources here — storage tokens are stored in the
             encrypted server vault.
+          </Note>
+        ) : fromPackageBuilder ? (
+          <Note
+            tone="neutral"
+            heading="You were building a data package."
+            action={{ label: 'Back to the package', href: '/admin/data-packages/new' }}
+          >
+            Register the tables you need here, then add them to your package in the package builder.
           </Note>
         ) : undefined
       }
@@ -131,6 +147,7 @@ function AdminDataSourcesRoute() {
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
           brand={bootstrap.instance.brand || 'Agnes'}
           uploadsShared={overview.data?.admin_uploads_shared ?? false}
+          fromPackageBuilder={fromPackageBuilder}
         />
       )}
     </IndexPage>

@@ -45,7 +45,11 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean; canChat?: boolean } = {},
+  options: {
+    isAdmin?: boolean
+    canChat?: boolean
+    memoryReview?: { curator: boolean; metric_owner: boolean }
+  } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -67,6 +71,7 @@ export function renderAt(
       can_chat: options.canChat,
     },
     csrf_token: 'csrf-test',
+    memory_review: options.memoryReview,
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
     routes: [
@@ -127,6 +132,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     semantic: null,
     evaluation: null,
     retargeted_from: null,
+    can_decide: true,
     ...overrides,
   }
 }

@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink, dayAndClock } from '../../patterns'
+import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { useCanOpenAccess } from './access'
 import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -271,21 +272,27 @@ export function CheckBadge({
 }) {
   const state = checkState(proposal)
   return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={state.detail}>
-      <span>
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:inline-flex tw:items-center tw:gap-1">
         <Badge variant="pill" color={state.color}>
           {state.label}
         </Badge>
+        {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}
     </span>
   )
 }
 
+export type NextStepAction =
+  | { kind: 'link'; label: string; href: string }
+  | { kind: 'requeue' | 'reject' | 'approve'; label: string }
+
 export interface NextStep {
   label: string
   detail: string
   href?: string
+  action?: NextStepAction
 }
 
 export function nextStep(
@@ -300,6 +307,7 @@ export function nextStep(
     | 'check_wait'
   >,
   domains: readonly Domain[],
+  canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
@@ -313,10 +321,20 @@ export function nextStep(
           'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
       }
     const names = known.map((id) => domainLabel(domains, id)).join(', ')
+    if (!canOpenAccess)
+      return {
+        label: `Ask an admin to share ${domainLabel(domains, first)}`,
+        detail: `Ask an admin to share ${names} with a group on Access, or only admins receive this.`,
+      }
     return {
       label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
+      action: {
+        kind: 'link',
+        label: `Share ${domainLabel(domains, first)}`,
+        href: accessPath(first),
+      },
     }
   }
   if (proposal.directive_findings.length > 0)
@@ -324,6 +342,7 @@ export function nextStep(
       label: 'Rewrite it as a statement',
       detail:
         'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
+      action: { kind: 'approve', label: 'Edit and approve' },
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
@@ -333,6 +352,7 @@ export function nextStep(
       label: 'Reject, or edit and re-check',
       detail:
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
+      action: { kind: 'reject', label: 'Reject' },
     }
   if (check.label === "Couldn't check") {
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
@@ -344,6 +364,7 @@ export function nextStep(
       return {
         label: 'Run the checks again',
         detail: `${checkText(check)}. Run the checks again from the proposal page, or decide without them.`,
+        action: { kind: 'requeue', label: 'Re-run checks' },
       }
     return {
       label: 'Decide without checks',
@@ -355,6 +376,7 @@ export function nextStep(
       label: 'Confirm it belongs in memory',
       detail:
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
+      action: { kind: 'approve', label: 'Approve' },
     }
   if (check.label === 'Checking' || check.label === 'Not checked yet')
     return {
@@ -366,7 +388,60 @@ export function nextStep(
   return {
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
+    action: { kind: 'approve', label: 'Approve' },
   }
+}
+
+export type DecisionWarningCode =
+  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+
+export interface DecisionWarning {
+  code: DecisionWarningCode
+  text: string
+}
+
+export function decisionWarnings(
+  proposal: Pick<
+    ProposalSummary,
+    'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
+  >,
+): DecisionWarning[] {
+  const warnings: DecisionWarning[] = []
+  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
+  if (proposal.directive_findings.length > 0)
+    warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
+  const shared = proposal.shared_with
+  if (
+    proposal.target_kind === 'memory' &&
+    shared.kind === 'admins_only' &&
+    shared.unshared_domains.length > 0
+  )
+    warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
+  return warnings
+}
+
+function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarning[] {
+  const check = checkState(proposal)
+  if (check.failed)
+    return [
+      {
+        code: 'check_failed',
+        text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+      },
+    ]
+  if (check.label === "Couldn't check")
+    return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
+  if (check.label === 'Checking' || check.label === 'Not checked yet')
+    return [{ code: 'check_pending', text: 'The checks have not finished yet.' }]
+  return []
+}
+
+export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {
+  check_failed: (n) => `${n} failed their checks`,
+  check_incomplete: (n) => `${n} could not be checked`,
+  check_pending: (n) => `${n} have not finished checking`,
+  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  admins_only: (n) => `${n} will reach only admins`,
 }
 
 export function NextStepCell({
@@ -376,15 +451,14 @@ export function NextStepCell({
   proposal: Parameters<typeof nextStep>[0]
   domains: readonly Domain[]
 }) {
-  const step = nextStep(proposal, domains)
+  const step = nextStep(proposal, domains, useCanOpenAccess())
   if (!step) return null
-  if (step.href)
-    return (
-      <AppLink href={step.href} title={step.detail}>
-        {step.label}
-      </AppLink>
-    )
-  return <span title={step.detail}>{step.label}</span>
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {step.href ? <AppLink href={step.href}>{step.label}</AppLink> : <span>{step.label}</span>}
+      <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
+    </span>
+  )
 }
 
 export const JOB_LABELS: Record<string, string> = {
