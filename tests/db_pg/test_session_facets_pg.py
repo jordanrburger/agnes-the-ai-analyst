@@ -1,10 +1,3 @@
-"""Contract test for the PG-only session_facets repository.
-
-PG-first ratchet (A3): brand-new app-state table, no DuckDB half to
-parametrize against. Runs at Alembic head, because the aggregates read the
-``session_conversation_paths`` view.
-"""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta

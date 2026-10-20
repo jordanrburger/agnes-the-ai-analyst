@@ -72,7 +72,10 @@ export function useConversationFilters(
       key: 'category',
       label: 'Category',
       single: true,
-      values: (row) => (row.placement === 'probe' ? [] : [row.category_id ?? UNPLACED]),
+      values: (row) =>
+        !summary?.taxonomy.available || row.placement === 'probe'
+          ? []
+          : [row.category_id ?? UNPLACED],
       options: summary?.taxonomy.available
         ? (summary.by_category ?? []).map((row) => row.category_id ?? UNPLACED)
         : [],
