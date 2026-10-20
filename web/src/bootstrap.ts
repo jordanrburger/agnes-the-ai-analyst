@@ -23,6 +23,7 @@ export const BootstrapSchema = z.object({
     brand: z.string(),
     brand_short: z.string().optional(),
     support: z.array(z.object({ text: z.string(), href: z.string().nullable() })).optional(),
+    has_logo: z.boolean().optional(),
   }),
   route: z.string(),
   routes: z.array(
