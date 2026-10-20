@@ -1,0 +1,3 @@
+{
+  "tests/db_pg/test_chat_channels_pg.py": "bug"
+}
