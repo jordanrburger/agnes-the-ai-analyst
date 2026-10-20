@@ -72,6 +72,8 @@ def ingest(
             wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
             for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
                 identities[identity] = repo.upsert_identity_in(conn, identity, at)
+        for client_session_id in sorted({key[1] for key, _ in ordered}):
+            repo.lock_private_mark_in(conn, client_session_id)
         for key, group in ordered:
             claim = claims.get(key) or _no_claim(key)
             identity_id, assigned = identities.get(claim.identity, (None, None)) if claim.identity else (None, None)

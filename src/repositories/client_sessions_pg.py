@@ -911,6 +911,9 @@ class ClientSessionsPgRepository:
             )
             return deleted
 
+    def lock_private_mark_in(self, conn: Connection, client_session_id: str) -> None:
+        _lock_private_mark(conn, client_session_id)
+
     def is_private_for_conflict_in(
         self, conn: Connection, client: str, client_session_id: str, sender_user_id: str | None
     ) -> bool:

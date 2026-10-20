@@ -4,7 +4,7 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
-from app.worker.registry import job_max_attempts
+from app.worker.registry import Deferred, job_max_attempts
 from src.repositories import RequiresPostgresBackend, client_sessions_repo, jobs_repo
 
 KIND = "private-session-batch-purge"
@@ -23,11 +23,10 @@ def _payload(client_session_id: str, user_id: str, since: date, session_ids: Seq
     }
 
 
-def _enqueue(payload: dict, run_after: datetime | None = None) -> bool:
+def _enqueue(payload: dict) -> bool:
     row = jobs_repo().enqueue(
         KIND,
         payload,
-        run_after=run_after,
         max_attempts=job_max_attempts(KIND),
         require_sql=_NOT_QUEUED,
         require_params={"purge_kind": KIND, "purge_payload": json.dumps(payload)},
@@ -40,7 +39,7 @@ def enqueue_batch_purge(client_session_id: str, user_id: str, since: date, sessi
     return _enqueue(_payload(client_session_id, user_id, since, session_ids))
 
 
-def run_private_batch_purge(payload: dict) -> dict:
+def run_private_batch_purge(payload: dict) -> dict | Deferred:
     client_session_id = payload.get("client_session_id")
     user_id = payload.get("user_id")
     since = payload.get("since")
@@ -54,9 +53,5 @@ def run_private_batch_purge(payload: dict) -> dict:
     except RequiresPostgresBackend:
         return {"skipped": "requires_postgres_backend"}
     if deleted is None:
-        _enqueue(
-            _payload(str(client_session_id), str(user_id), date.fromisoformat(str(since)), session_ids),
-            run_after=datetime.now(UTC) + BUSY_RETRY,
-        )
-        return {"deferred": "purge_slot_busy"}
+        return Deferred(run_after=datetime.now(UTC) + BUSY_RETRY)
     return {"deleted": deleted}

@@ -285,6 +285,7 @@ def test_the_session_key(client_session_id, expected):
 
 def test_a_private_mark_queues_one_batch_purge_that_the_worker_runs(pg_factories):
     from app.worker.kinds_private_batch_purge import KIND, enqueue_batch_purge, run_private_batch_purge
+    from app.worker.registry import Deferred
     from src.repositories import client_sessions_repo
 
     sid = _ingest(pg_factories, "claude_rich", PERSON)
@@ -295,11 +296,8 @@ def test_a_private_mark_queues_one_batch_purge_that_the_worker_runs(pg_factories
     [(payload,)] = _all(pg_factories, "select payload_json from jobs where kind = :k", k=KIND)
 
     with pg_factories.begin() as conn:
-        conn.execute(sa.text("update jobs set status = 'running' where kind = :k"), {"k": KIND})
-    with pg_factories.begin() as conn:
         conn.execute(sa.text("select pg_advisory_xact_lock(7301302, 0)"))
-        assert run_private_batch_purge(json.loads(payload)) == {"deferred": "purge_slot_busy"}
-    assert sorted(_all(pg_factories, "select status from jobs where kind = :k", k=KIND)) == [("queued",), ("running",)]
+        assert isinstance(run_private_batch_purge(json.loads(payload)), Deferred)
 
     assert run_private_batch_purge(json.loads(payload))["deleted"] > 0
     assert _all(pg_factories, "select count(*) from telemetry_batches") == [(0,)]

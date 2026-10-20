@@ -111,8 +111,8 @@ messages, the agent's replies, and what each tool was given and returned,
 shell commands included) and the summaries derived from it, and from then on
 keeps what the session sends without that content. The rest stays: the session
 is listed with its token counts, cost, models, timing, and which tools, skills
-and subagents it used, so usage reports still add up. The raw copies of what the session sent are deleted in the background a
-few minutes later. If the server cannot be reached at that moment, the next
+and subagents it used, so usage reports still add up. The raw copies of what the session sent are deleted in the background,
+not at once: how soon depends on how busy the server is. If the server cannot be reached at that moment, the next
 `agnes push` does it. Marking it at the start is still the safest: what was sent in the
 seconds before you marked it stayed on the server until then.
 
