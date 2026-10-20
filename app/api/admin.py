@@ -3618,7 +3618,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 5,
             "hint": (
                 "How long erasing a private session's raw telemetry waits for a row another operation "
-                "holds before giving up; the CLI retries on its next push. Read on every purge."
+                "holds before giving up; the background job then runs again a minute later. Read on every purge."
             ),
         },
     },

@@ -1074,7 +1074,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "How long erasing a private session's raw telemetry waits for a row another operation "
-        "holds before giving up; the CLI retries on its next push.",
+        "holds before giving up; the background job then runs again a minute later.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",

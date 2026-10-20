@@ -958,7 +958,7 @@ class ClientSessionsPgRepository:
 
     def _purge_private_batches_holding_slot(
         self, conn: Connection, client_session_id: str, user_id: str, since: date
-    ) -> int:
+    ) -> int | None:
         timeout = _purge_lock_timeout()
         with conn.begin():
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
@@ -982,21 +982,25 @@ class ClientSessionsPgRepository:
             ).rowcount
         with conn.begin():
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
-            refs = list(
-                conn.execute(
-                    sa.text(
-                        "select id from client_sessions where client_session_id = :s and owner_user_id = :u "
-                        "order by client for share nowait"
-                    ),
-                    {"s": client_session_id, "u": user_id},
-                ).scalars()
-            )
-            deleted += conn.execute(
+            refs = self._owned_session_row_ids(conn, client_session_id, user_id, lock=False)
+            candidates = conn.execute(
                 sa.text(
-                    "delete from telemetry_batches where received_on >= :since "
+                    "select received_on, id from telemetry_batches where received_on >= :since "
                     "and session_refs && cast(:refs as varchar[])"
                 ),
                 {"since": since, "refs": refs},
+            ).all()
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
+                return None
+            deleted += conn.execute(
+                sa.text(
+                    "delete from telemetry_batches t using unnest(cast(:days as date[]), cast(:ids as bigint[])) "
+                    "as c(day, id) where t.received_on = c.day and t.id = c.id "
+                    "and t.session_refs && cast(:refs as varchar[])"
+                ),
+                {"days": [row.received_on for row in candidates], "ids": [row.id for row in candidates], "refs": refs},
             ).rowcount
             conn.execute(
                 sa.text(
@@ -1006,6 +1010,17 @@ class ClientSessionsPgRepository:
                 {"s": client_session_id, "u": user_id, "watermark": watermark},
             )
         return deleted
+
+    def _owned_session_row_ids(self, conn: Connection, client_session_id: str, user_id: str, *, lock: bool) -> list:
+        return list(
+            conn.execute(
+                sa.text(
+                    "select id from client_sessions where client_session_id = :s and owner_user_id = :u "
+                    "order by client" + (" for share nowait" if lock else "")
+                ),
+                {"s": client_session_id, "u": user_id},
+            ).scalars()
+        )
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(

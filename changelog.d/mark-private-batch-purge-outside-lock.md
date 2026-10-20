@@ -10,7 +10,9 @@
   deletes the raw OTLP batches stored with a reference to exactly that session
   of that user, instead of every recent batch whose body merely contained the
   session id as text, so a user can no longer delete other people's raw
-  telemetry by marking a very short session id private. Batches stored before
+  telemetry by marking a very short session id private. A raw batch is one
+  unit, so a batch a shared collector sent for several people's sessions is
+  deleted, or not stored, whole when one of them is private. Batches stored before
   this release carry no session references; for those the old text match still
   runs, limited to the marking user's own batches, until the 7-day raw-batch
   retention removes them. Records in a form the server does not recognise
