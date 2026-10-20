@@ -12,10 +12,12 @@ def _last_update() -> dict | None:
     from cli.upgrade_status import read_status
 
     status = read_status()
-    if not isinstance(status.get("last_attempt_ts"), (int, float)):
+    try:
+        attempted_at = datetime.fromtimestamp(status["last_attempt_ts"]).astimezone().isoformat(timespec="seconds")
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
     return {
-        "attempted_at": datetime.fromtimestamp(status["last_attempt_ts"]).astimezone().isoformat(timespec="seconds"),
+        "attempted_at": attempted_at,
         "outcome": status.get("last_outcome"),
         "consecutive_failures": status.get("consecutive_failures", 0),
         "failure_reason": status.get("last_failure_reason"),
@@ -26,11 +28,11 @@ def _last_update() -> dict | None:
 
 def _report() -> dict:
     from cli.commands.self_upgrade import _invalidate_update_cache, _is_editable_install
-    from cli.config import get_server_url
+    from cli.config import resolve_server_url
     from cli.profile import active_profile, is_default
     from cli.update_check import _installed_version, check
 
-    server_url = get_server_url()
+    server_url = resolve_server_url()
     info = None
     if server_url:
         _invalidate_update_cache()

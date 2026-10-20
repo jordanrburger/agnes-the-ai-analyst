@@ -326,12 +326,6 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
-# Commands that must not touch the network from the root callback. The
-# statusline runs on every status-bar refresh, and `agnes statusline
-# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
-# 3 s timeout, paid whenever its cache lapses, would stall the bar or
-# the session start. The detached SessionStart `agnes update` already covers
-# version drift.
 _NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
@@ -440,8 +434,7 @@ def _notice_outdated_once(info) -> None:
 
 def _maybe_warn_outdated() -> None:
     """On CLI version drift, kick a detached background `agnes update` — no
-    prompt, no blocking. Detection is best-effort and cached by
-    `update_check`. Suppressed when `AGNES_NO_UPDATE_CHECK` is set (we're
+    prompt, no blocking. Suppressed when `AGNES_NO_UPDATE_CHECK` is set (we're
     already inside an update tree) or when the current command is itself an
     update-family command (the root callback runs before dispatch). A single
     `update.lock` guarantees only one update actually runs. Never raises."""

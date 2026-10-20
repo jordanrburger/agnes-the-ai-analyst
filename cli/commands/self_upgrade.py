@@ -820,12 +820,6 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     _OFFLINE    — --force NOT specified, server probe failed (no opinion)
     None        — CLI is genuinely current, nothing to do
     """
-    # Always invalidate the cache — an explicit `agnes self-upgrade` is
-    # the user asking "is there a newer version RIGHT NOW", not "use the
-    # cached answer". The cache exists to keep the implicit warning
-    # loop in the root callback (`agnes <anything>`) from re-probing
-    # `/cli/latest` on every invocation; it has no place gating the
-    # explicit upgrade command.
     _invalidate_update_cache()
     server_url = get_server_url()
     info = check(server_url, bypass_disabled=True)

@@ -342,6 +342,8 @@ automatically when a Claude Code session starts or ends in that folder:
 - **Outside Claude Code too,** any `agnes` command checks at most once an
   hour whether the server has a newer CLI. If it does, the CLI updates itself
   in the background and the new version takes effect from your next command.
+  On a CLI profile other than `default`, it only tells you once that a new
+  version is available; run `agnes self-upgrade` to install it.
 - **Also at session start,** {{ brand }} checks how the last update went. If
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
