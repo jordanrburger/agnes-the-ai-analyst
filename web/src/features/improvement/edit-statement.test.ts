@@ -74,6 +74,7 @@ describe('statementEditBody', () => {
     expect(statementEditBody(proposal, { title: proposal.title, statement: 'New.' })).toEqual({
       statement: 'New.',
       expected_statement: proposal.statement,
+      discard_original: false,
     })
   })
 })
