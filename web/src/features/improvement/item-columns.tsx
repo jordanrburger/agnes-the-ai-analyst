@@ -1,6 +1,6 @@
 import { StatusLabel, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
+import { DISPUTED_LABEL, domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'
@@ -11,8 +11,6 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
   { id: 'active', label: 'Active' },
   { id: 'retired', label: 'Retired' },
 ]
-
-export const DISPUTED_LABEL = 'Disputed'
 
 export function itemSearchText(row: Item): string[] {
   return [row.title, row.statement]

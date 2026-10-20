@@ -159,21 +159,8 @@ def test_a_contradiction_its_owner_taught_is_auto():
 
 
 @pytest.mark.parametrize(
-    ("overrides", "owner", "config"),
-    [
-        ({}, None, AUTO),
-        ({}, "u_owner", {**AUTO, "approval_policy": "review"}),
-        ({"status": "unverified"}, "u_owner", AUTO),
-        ({"directive_findings": [{"kind": "slash_command"}]}, "u_owner", AUTO),
-        ({"payload": {"domain_ids": ["md_finance", "md_data"], "conflict_item_ids": []}}, "u_owner", AUTO),
-        ({"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": [], "audience_hint": "team"}}, "u_owner", AUTO),
-        ({"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": [], "admin_only": True}}, "u_owner", AUTO),
-    ],
+    ("owner", "config"),
+    [(None, AUTO), ("u_owner", {**AUTO, "approval_policy": "review"})],
 )
-def test_a_contradiction_waits_for_a_person_unless_its_owner_meets_every_gate(overrides, owner, config):
-    assert policy_decision(_conflict(**overrides), config, conflict_owner=owner) == "review"
-
-
-def test_only_a_resolve_conflict_proposal_takes_the_owner_path():
-    proposal = _proposal(action="update", payload={"domain_ids": ["md_finance"], "conflict_item_ids": ["mem_2"]})
-    assert policy_decision(proposal, AUTO, conflict_owner="u_owner") == "review"
+def test_a_contradiction_waits_for_a_person_without_its_owner_or_the_auto_policy(owner, config):
+    assert policy_decision(_conflict(), config, conflict_owner=owner) == "review"

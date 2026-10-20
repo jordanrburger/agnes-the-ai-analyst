@@ -42,6 +42,12 @@ function isConflict(request: DecisionRequest): boolean {
 function conflictFields(request: DecisionRequest): FormSection['fields'] {
   if (!isConflict(request)) return []
   return [
+    ...request.readings.map((reading, index) => ({
+      kind: 'readonly' as const,
+      name: `reading_${index}`,
+      label: String(reading.label ?? ''),
+      value: String(reading.statement ?? ''),
+    })),
     {
       kind: 'select',
       name: 'memory_conflict_choice',
@@ -49,9 +55,9 @@ function conflictFields(request: DecisionRequest): FormSection['fields'] {
       required: true,
       options: [
         { value: 'new', label: 'The newer statement' },
-        { value: 'current', label: 'What it says now' },
+        { value: 'current', label: 'What corporate memory says now' },
       ],
-      help: 'The newer statement replaces the item in corporate memory; keeping what it says now rejects the change. Either way the item stops being disputed.',
+      help: 'The newer statement replaces the item in corporate memory; keeping what corporate memory says now rejects the change. Either way the item stops being disputed.',
     },
   ]
 }
@@ -137,7 +143,7 @@ function DecideRequestRoute() {
         required: true,
         options: [
           { value: RECORD, label: 'A new decision' },
-          ...(data.active.length > 0
+          ...(data.active.length > 0 && !isConflict(data.request)
             ? [{ value: LINK, label: 'A decision that already exists' }]
             : []),
         ],

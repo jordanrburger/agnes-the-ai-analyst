@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
+from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
@@ -548,16 +549,19 @@ def _close(
     settled = _settle(
         evaluation, proposal_id, verdict.status, verdict.reason, rates, total + _drafting_cost(evaluation)
     )
-    if settled and verdict.status == STATUS_VERIFIED:
-        _auto_apply(proposal_id)
+    if settled:
+        applied = _auto_apply(proposal_id) if verdict.status == STATUS_VERIFIED else None
+        if applied is None:
+            file_for_proposal(proposal_id)
     return FINISHED
 
 
-def _auto_apply(proposal_id: str) -> None:
+def _auto_apply(proposal_id: str) -> dict | None:
     try:
-        auto_apply_if_allowed(proposal_id)
+        return auto_apply_if_allowed(proposal_id)
     except Exception:
         logger.exception("memory checks: auto-apply of verified proposal %s failed; it waits for review", proposal_id)
+        return None
 
 
 def _parallel_attempts(config: Mapping) -> int:

@@ -107,6 +107,17 @@ export function requestStatusBadge(row: Pick<DecisionRequest, 'status' | 'pendin
 }
 
 const ERROR_TEXT: Record<string, string> = {
+  memory_conflict_choice_required: 'Choose what corporate memory keeps.',
+  memory_conflict_needs_new_decision:
+    'A conflict in corporate memory is answered with a new decision, not by linking one.',
+  memory_conflict_decided_by_self:
+    'Decide this request yourself: a conflict in corporate memory cannot be recorded for someone else.',
+  memory_conflict_proposal_not_open:
+    'The change to corporate memory was already decided elsewhere. Reload the request.',
+  memory_conflict_target_not_active:
+    'The memory item is no longer active, so the change cannot be applied. Reload the request.',
+  memory_conflict_not_a_curator:
+    'The change touches a memory domain you do not decide for, so an admin has to decide it.',
   request_not_found: 'This request does not exist or you cannot see it.',
   not_open: 'This request is no longer open.',
   not_a_draft: 'This request is not a draft any more.',

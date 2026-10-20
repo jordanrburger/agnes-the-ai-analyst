@@ -290,6 +290,8 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
     choice = payload.get("memory_conflict_choice")
     memory_conflicts.check_choice(request, choice)
     link_id = payload.get("link_decision_id")
+    if link_id and choice is not None:
+        raise DecisionError("memory_conflict_needs_new_decision", 422)
     if link_id:
         linked = company_decisions_repo().get(link_id)
         if linked is None or not service.can_see_row(caller.user, linked, person_credential=True):

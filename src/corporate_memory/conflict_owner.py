@@ -22,28 +22,31 @@ def is_conflict(proposal: dict[str, Any]) -> bool:
     return (proposal.get("target_kind") or "memory") == "memory" and bool(contradicted_item_ids(proposal))
 
 
-def statement_authors(proposal: dict[str, Any]) -> list[str]:
-    authors = (
-        row.get("user_id")
-        for row in proposal.get("evidence") or []
-        if row.get("evidence_kind") == SIGNAL_EVIDENCE
-        and row.get("withdrawn_at") is None
-        and row.get("confirmed_by_user") is not False
+def statement_author(proposal: dict[str, Any]) -> str | None:
+    first = next(
+        (row for row in proposal.get("evidence") or [] if row.get("evidence_kind") == SIGNAL_EVIDENCE), None
     )
-    return list(dict.fromkeys(a for a in authors if a))
+    if first is None or first.get("withdrawn_at") is not None or first.get("confirmed_by_user") is False:
+        return None
+    return first.get("user_id") or None
 
 
-def owners_of(domain_sets: Sequence[Sequence[str]]) -> set[str]:
-    from src.company_decisions.routing import domain_owner_ids
+def owns_all(user_id: str, domain_sets: Sequence[Sequence[str]]) -> bool:
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, users_repo
+    from src.service_accounts import is_person
 
-    domains = {d for ds in domain_sets for d in ds}
     if not domain_sets or any(not ds for ds in domain_sets):
-        return set()
-    owners: set[str] | None = None
-    for domain_id in sorted(domains):
-        held = set(domain_owner_ids(domain_id))
-        owners = held if owners is None else owners & held
-    return owners or set()
+        return False
+    user = users_repo().get_by_id(user_id)
+    if user is None or not is_person(user) or user.get("active", True) is False:
+        return False
+    granted = set(
+        resource_grants_repo().list_resource_ids_for_user(
+            user_id, ResourceType.DECISION_DOMAIN.value, include_everyone=False
+        )
+    )
+    return all(set(ds) <= granted for ds in domain_sets)
 
 
 def item_domains(item_ids: Sequence[str], *, conn: Connection | None = None) -> dict[str, list[str]]:
@@ -59,10 +62,10 @@ def item_domains(item_ids: Sequence[str], *, conn: Connection | None = None) -> 
 def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) -> str | None:
     if not is_conflict(proposal):
         return None
-    authors = statement_authors(proposal)
-    if not authors:
+    author = statement_author(proposal)
+    if author is None:
         return None
     named = contradicted_item_ids(proposal)
     domains = item_domains(named, conn=conn)
-    owners = owners_of([domains.get(item_id, []) for item_id in named])
-    return next((author for author in authors if author in owners), None)
+    proposed = list((proposal.get("payload") or {}).get("domain_ids") or [])
+    return author if owns_all(author, [*(domains.get(i, []) for i in named), proposed]) else None

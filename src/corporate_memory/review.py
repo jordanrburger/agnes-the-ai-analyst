@@ -183,7 +183,7 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
-    conn: Connection | None = None,
+    within: Connection | None = None,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -195,7 +195,7 @@ def decide(
     semantic = None
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
-    with _within(conn) as conn:
+    with _within(within) as conn:
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)

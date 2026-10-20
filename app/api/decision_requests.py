@@ -313,7 +313,12 @@ def decide_decision_request(
     payload = body.model_dump(exclude_none=True)
     row, decision = _run(service.decide_request, caller, request_id, payload)
     action = "decision_request.link" if body.link_decision_id else "decision_request.decide"
-    _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"])
+    conflict = (
+        {"memory_conflict_choice": body.memory_conflict_choice, "proposal_id": row["origin_ref"]}
+        if body.memory_conflict_choice
+        else {}
+    )
+    _audit(user, action, row, decision_id=decision["id"], decision_status=decision["status"], **conflict)
     return DecisionRequestDecidedOut(
         request=_out(caller, row), decision_id=decision["id"], decision_status=decision["status"]
     )

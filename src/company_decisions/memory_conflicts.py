@@ -55,7 +55,7 @@ def _context(count: int) -> str:
     return (
         f"A newer statement contradicts {count} {noun} in corporate memory. Until this is decided, agents "
         f"receive the contradicted {noun} marked as disputed. Decide which statement holds: choosing the newer "
-        "statement changes corporate memory, keeping the current one rejects the change."
+        "statement changes corporate memory, keeping what corporate memory says now rejects the change."
     )
 
 
@@ -139,7 +139,7 @@ def resolver(
                 actor_id=actor_id,
                 note=f"Decided through decision request {request['id']} ({decision_id}).",
                 curated=owned,
-                conn=conn,
+                within=conn,
             )
         except ReviewError as exc:
             raise DecisionError(f"memory_conflict_{exc.code}", exc.status) from exc

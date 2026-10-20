@@ -9,6 +9,8 @@ from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
+from src.company_decisions.memory_conflicts import file_for_proposal
+from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     Decision,
@@ -19,7 +21,6 @@ from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
-from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
@@ -245,7 +246,7 @@ class _Run:
         self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
         self._after_write(proposal["id"])
-        if decision.action == "resolve_conflict" or decision.conflict_item_ids:
+        if is_conflict(proposal) and conflict_owner(proposal) is None:
             file_for_proposal(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:

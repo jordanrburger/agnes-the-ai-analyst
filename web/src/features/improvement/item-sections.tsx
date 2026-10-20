@@ -4,6 +4,7 @@ import {
   FactList,
   FactStrip,
   IndexBody,
+  Note,
   StateView,
   type Column,
   type DetailHeader,
@@ -18,8 +19,21 @@ import { DomainCell } from './DomainCell'
 import { ITEM_VERIFICATION_LABELS, label } from './format'
 import { ReachCell } from './ReachCell'
 import { StatementBody } from './StatementBody'
-import { ITEMS_PATH, proposalPath } from './paths'
+import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
+
+export function itemNotes(item: ItemDetail) {
+  if (!item.disputed) return null
+  return (
+    <Note
+      tone="warn"
+      heading="A newer statement contradicts this item"
+      actions={[{ label: 'Open the conflict', href: CONFLICTS_PATH }]}
+    >
+      Agents receive it marked as disputed until someone decides which statement holds.
+    </Note>
+  )
+}
 
 export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader {
   const menu: OverflowMenuItem[] =
@@ -35,14 +49,6 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
     facts: [
       { label: 'Revision', value: String(item.revision) },
       { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
-      ...(item.disputed
-        ? [
-            {
-              label: 'Disputed',
-              value: 'A newer statement contradicts it and waits for a decision',
-            },
-          ]
-        : []),
       { label: 'Updated', value: <Timestamp value={item.updated_at} /> },
     ],
     menu: menu.length ? menu : undefined,

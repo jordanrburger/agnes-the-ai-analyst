@@ -21,7 +21,7 @@ def _admin_ids() -> list[str]:
     return sorted({r["id"] for r in admin_recipients()})
 
 
-def domain_owner_ids(domain_id: str) -> list[str]:
+def _domain_owner_ids(domain_id: str) -> list[str]:
     from src.repositories import resource_grants_repo, user_group_members_repo
     from src.service_accounts import is_person
 
@@ -38,7 +38,7 @@ def domain_owner_ids(domain_id: str) -> list[str]:
 
 def owners_for(domain_id: str | None) -> RoutingResult:
     if domain_id is not None:
-        owners = domain_owner_ids(domain_id)
+        owners = _domain_owner_ids(domain_id)
         if owners:
             return RoutingResult(user_ids=owners, source=SOURCE_DECISION_DOMAIN, unowned=False)
     return RoutingResult(user_ids=_admin_ids(), source=SOURCE_ADMINS, unowned=True)

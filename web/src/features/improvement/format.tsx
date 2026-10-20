@@ -149,6 +149,8 @@ export interface CheckState {
   passed: boolean
 }
 
+export const DISPUTED_LABEL = 'Disputed'
+
 export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
   verified: 'Verified',
   unverified: 'Not verified',

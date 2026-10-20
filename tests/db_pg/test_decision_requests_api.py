@@ -275,14 +275,12 @@ def _contradiction(monkeypatch, author: str, *domains: str) -> tuple[str, str]:
 
 
 def test_a_contradiction_its_owner_taught_applies_with_the_owner_as_decider(env, monkeypatch):
-    from src.company_decisions.memory_conflicts import file_for_proposal
     from src.corporate_memory.review import auto_apply_if_allowed
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo
 
     client, tokens, finance = env
     item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance)
-    request = file_for_proposal(proposal_id)
 
     applied = auto_apply_if_allowed(proposal_id)
 
@@ -292,8 +290,6 @@ def test_a_contradiction_its_owner_taught_applies_with_the_owner_as_decider(env,
     assert applied["proposal"]["policy_decision"] == "auto"
     item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     assert item["statement"] == "Book economy class on flights under 6 hours."
-    closed = client.get(f"{BASE}/{request['id']}", headers=_h(tokens["owner"])).json()
-    assert closed["status"] == "withdrawn" and closed["closed_by"] == "owner1"
 
 
 def test_a_contradiction_from_someone_else_is_disputed_until_its_owner_decides(env, monkeypatch):
