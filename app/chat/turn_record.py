@@ -41,12 +41,18 @@ def _corporate_memory_subjects(session: Any) -> list[str]:
 
 
 def _note_subjects(session: Any) -> list[str]:
-    if not getattr(session, "agent_id", None):
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
         return []
-    from app.chat.session_memory import selection_for
+    from app.chat import agent_profile
+    from app.chat.session_memory import personal_notes_unbudgeted
+    from src.repositories import agents_repo
 
-    selection = selection_for(session)
-    return [str(note["id"]) for note in [*(selection.personal or []), *selection.agent]]
+    agent_row = agents_repo().get_by_id(agent_id)
+    if not agent_row:
+        return []
+    memories = agent_profile.active_memories_for_readers(agent_row, agent_profile.memory_reader_ids(session))
+    return [str(note["id"]) for note in [*memories, *personal_notes_unbudgeted(session)]]
 
 
 def _push_not_tracked(session: Any) -> bool:

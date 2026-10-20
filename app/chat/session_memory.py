@@ -260,6 +260,13 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     )
 
 
+def personal_notes_unbudgeted(session: Any, owner: dict | None = None) -> list[dict]:
+    notes_agent = personal_notes_agent(session, _person(session, owner))
+    if notes_agent is None:
+        return []
+    return _personal_notes(str(notes_agent["owner_user_id"]), None)
+
+
 def selection_for(session: Any, owner: dict | None = None) -> SessionMemory:
     return select_session_memory(session, _person(session, owner))
 
