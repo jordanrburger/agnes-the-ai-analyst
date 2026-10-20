@@ -336,6 +336,16 @@ def name_collides(name: str, taken: Iterable[str]) -> bool:
     return is_generic(name) or any(normalise_name(other) == wanted for other in taken)
 
 
+def disambiguate(name: str, taken: Iterable[str]) -> str:
+    used = {normalise_name(other) for other in taken}
+    if normalise_name(name) not in used:
+        return name
+    suffix = 2
+    while normalise_name(f"{name} ({suffix})") in used:
+        suffix += 1
+    return f"{name} ({suffix})"
+
+
 def _taxonomy_block(view: TaxonomyView) -> str:
     if not view.categories:
         return "The organization has no Conversation Categories yet."

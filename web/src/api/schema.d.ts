@@ -8492,6 +8492,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/taxonomy/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Taxonomy Health
+         * @description Per-node health of the conversation taxonomy over a trailing window.
+         *
+         *     One row per live Conversation Theme, Category or Topic at `level`: conversations and
+         *     distinct users, success rate, the behavioural share of failures and the failure-type mix,
+         *     memory signals per conversation by kind, and the share of conversations an attributed
+         *     memory item reached. A conversation counts toward the node its current path places it
+         *     in; probes and unplaced conversations count toward none.
+         */
+        get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/tools": {
         parameters: {
             query?: never;
@@ -21694,6 +21720,44 @@ export interface paths {
          *     data-source accounts (BigQuery) with their connection state.
          */
         get: operations["get_my_connections_api_me_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Past Conversations
+         * @description Search the asking person's own earlier web chat conversations by keyword (BM25).
+         *
+         *     Searched: the person's own plain web chats, the ones with their default agent. Never another
+         *     person's, never a shared conversation, a Slack, channel or agent-API conversation, a
+         *     conversation with any other agent, a conversation started without memory or archived, the
+         *     conversation the call comes from, or a conversation that became private by reading data as the
+         *     person, unless the call comes from one of their own private conversations. Only the person's
+         *     most recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result
+         *     is one turn, user or assistant, with its conversation id and time; long turns are shortened to
+         *     their first 1,500 characters.
+         *
+         *     The call must come from the person alone: their own session or personal access token, or their
+         *     own plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack
+         *     conversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own
+         *     token, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when
+         *     the person has no chat access. The search follows the person's memory settings:
+         *     `memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the
+         *     person chose Don't remember, and `memory_off_for_session` from a conversation started without
+         *     memory.
+         */
+        get: operations["search_past_conversations_api_me_conversations_search_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -41856,10 +41920,6 @@ export interface components {
             surface: string;
             /** Title */
             title?: string | null;
-            /** Ws Ticket */
-            ws_ticket: string;
-            /** Ws Url */
-            ws_url: string;
         } & {
             [key: string]: unknown;
         };
@@ -50909,6 +50969,12 @@ export interface components {
             audience?: string | null;
             /** Content */
             content?: string | null;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Id */
             id: string;
             /** Revision */
@@ -53439,6 +53505,51 @@ export interface components {
         PasswordUpdate: {
             /** Password */
             password: string;
+        };
+        /** PastConversationSearchOut */
+        PastConversationSearchOut: {
+            /** Hint */
+            hint?: string | null;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["PastTurnOut"][];
+            /**
+             * Scope
+             * @default your_web_chats
+             */
+            scope: string;
+            /** Searched Conversations */
+            searched_conversations: number;
+            /** Searched Turns */
+            searched_turns: number;
+            /**
+             * Source
+             * @default server
+             */
+            source: string;
+        };
+        /** PastTurnOut */
+        PastTurnOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Conversation Title */
+            conversation_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Message Id */
+            message_id: string;
+            /** Role */
+            role: string;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * PatchDataAppRequest
@@ -61066,6 +61177,71 @@ export interface components {
             state: string;
             /** Tried */
             tried: string;
+        };
+        /** TaxonomyHealth */
+        TaxonomyHealth: {
+            /** Days */
+            days: number;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "topic" | "category" | "theme";
+            /** Nodes */
+            nodes: components["schemas"]["TaxonomyNodeHealth"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** TaxonomyNodeHealth */
+        TaxonomyNodeHealth: {
+            /** Attributed Conversations */
+            attributed_conversations: number;
+            /** Attributed Share */
+            attributed_share: number | null;
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** Behavioral Share */
+            behavioral_share: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Failure Types */
+            failure_types: {
+                [key: string]: number;
+            };
+            /** Failures */
+            failures: number;
+            /** Knowledge Missing */
+            knowledge_missing: number;
+            /** Name */
+            name: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Signals */
+            signals: {
+                [key: string]: number;
+            };
+            /** Signals Per Conversation */
+            signals_per_conversation: {
+                [key: string]: number | null;
+            };
+            /** Status */
+            status: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Success Rate */
+            success_rate: number | null;
+            /** Users */
+            users: number;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -82094,6 +82270,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionAnalysisSummary"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get: {
+        parameters: {
+            query?: {
+                level?: "topic" | "category" | "theme";
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyHealth"];
                 };
             };
             /** @description Not authenticated */
@@ -106870,6 +107094,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyConnectionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_past_conversations_api_me_conversations_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for, at most 2,000 characters */
+                q: string;
+                /** @description How many turns to return, best match first */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastConversationSearchOut"];
                 };
             };
             /** @description Not authenticated */

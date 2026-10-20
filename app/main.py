@@ -652,6 +652,7 @@ from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
@@ -792,6 +793,7 @@ from app.api.mcp_streamable import _mcp_oauth_discovery_routes
 from app.api.mcp_streamable import mount_root_route as _mcp_streamable_mount_root_route
 from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.me import router as me_router
+from app.api.me_conversations import router as me_conversations_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.push_devices import router as push_devices_router
@@ -3819,6 +3821,7 @@ def create_app() -> FastAPI:
     app.include_router(push_devices_router)
     app.include_router(me_preferences_router)
     app.include_router(me_memory_router)
+    app.include_router(me_conversations_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3991,6 +3994,7 @@ def create_app() -> FastAPI:
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)

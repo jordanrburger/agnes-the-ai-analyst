@@ -37,6 +37,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
+    "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -1734,6 +1735,13 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/topics/refit": (
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
+    ),
+    "/api/admin/session-analysis/taxonomy/health": (
+        "admin-console read behind /admin/session-analysis: per-node health of "
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read planned in SA2-4 is where the CLI and the admin "
+        "MCP read tool will carry it"
     ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
