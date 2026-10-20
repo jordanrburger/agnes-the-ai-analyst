@@ -27,6 +27,10 @@ from scripts.bench_memory.run import (
 )
 
 
+KEYWORD_SEARCH_ARM = "a2"
+NOTES_ARMS = (*NOTEBOOK_ARMS, E2E_ARM)
+
+
 def _judged(rows: list[dict], key: str) -> list[dict]:
     return [r for r in rows if r.get(key) and (key == "j" or r[key]["label"] != "ERROR")]
 
@@ -239,6 +243,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     e2e = [r for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl") if r["item_id"] in item_ids]
     if e2e:
         result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
+    result["vs_keyword_search"] = vs_keyword_search(current_rows)
     result["harness_llm_cost"] = _harness_cost(settings, ledger)
     result["spend"] = measured_spend(settings, items)
     if settings.tier == "dev":
@@ -299,6 +304,38 @@ def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dic
         if arm in NOTEBOOK_ARMS
     }
     return {"run": previous.name, "arms": dev.deltas(before, now)}
+
+
+def vs_keyword_search(current_rows: dict[str, list[dict]]) -> dict[str, Any]:
+    from scripts.bench_memory import dev
+
+    search = {
+        r["question_id"]: r
+        for r in current_rows.get(KEYWORD_SEARCH_ARM, [])
+        if r["j"]["label"] != "ERROR" and not (r["dataset"] == "locomo" and r.get("abstention"))
+    }
+    result: dict[str, Any] = {}
+    for arm in NOTES_ARMS:
+        pairs: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for row in current_rows.get(arm, []):
+            baseline = search.get(row["question_id"])
+            if baseline is None or row["j"]["label"] == "ERROR":
+                continue
+            pairs[row["dataset"]].append((int(baseline["j"]["correct"]), int(row["j"]["correct"])))
+        for dataset, dataset_pairs in sorted(pairs.items()):
+            n = len(dataset_pairs)
+            notes = 100 * sum(after for _before, after in dataset_pairs) / n
+            keyword = 100 * sum(before for before, _after in dataset_pairs) / n
+            interval = dev._paired_interval(dataset_pairs)
+            result.setdefault(arm, {})[dataset] = {
+                "n": n,
+                "notes": round(notes, 1),
+                "keyword_search": round(keyword, 1),
+                "delta": round(notes - keyword, 1),
+                "ci95": interval,
+                "beyond_chance": not (interval[0] <= 0 <= interval[1]),
+            }
+    return result
 
 
 def _cell(score: dict | None, key: str = "j") -> str:
@@ -412,6 +449,27 @@ def markdown(result: dict[str, Any]) -> str:
                 f"(instance-side ${spend['instance_usd']:.2f}, harness-side ${spend['harness_usd']:.2f})."
             ),
         ]
+    against_search = result.get("vs_keyword_search")
+    if against_search:
+        lines += [
+            "",
+            f"## Notes against keyword search — {ARM_NAMES[KEYWORD_SEARCH_ARM]}",
+            "",
+            (
+                "Paired over the questions both setups answered, adversarial questions left out. A difference is "
+                "clearly bigger than chance only when its 95% paired bootstrap interval excludes zero."
+            ),
+            "",
+            "| Notes setup | Dataset | n | Notes | Keyword search | Difference (points) | 95% interval | Bigger than chance |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in against_search.items():
+            for dataset, d in datasets.items():
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {d['n']} | {d['notes']} | {d['keyword_search']} | "
+                    f"{d['delta']:+.1f} | {d['ci95'][0]:+.1f} to {d['ci95'][1]:+.1f} | "
+                    f"{'yes' if d['beyond_chance'] else 'no'} |"
+                )
     comparison = result.get("vs_previous")
     if comparison and comparison["arms"]:
         lines += [

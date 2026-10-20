@@ -10098,6 +10098,18 @@ CLI: `agnes memory notes list|add|suggest|remove`; `add` and `suggest` record th
 - /api/me/memory/notes
 - /api/me/memory/notes/{memory_id}
 
+### `GET /api/me/conversations/search` — Past Conversation Search
+
+Keyword search over the asking person's own earlier web chat conversations, for the assistant to use when their Memory Notes do not answer a question about an earlier chat (`app/api/me_conversations.py`). Reads the conversations Agnes already keeps (`chat_sessions` + `chat_messages`); no index or copy of the text is stored, and nothing is kept longer than the conversation itself.
+
+`GET /api/me/conversations/search?q=&k=` — `q` (1–2,000 characters, required), `k` (1–25, default 8) → `200 {source: "server", scope: "your_web_chats", query, results: [{conversation_id, conversation_title, message_id, role: "user" | "assistant", created_at, text, truncated, score}], searched_conversations, searched_turns, hint}`. Results are single turns ranked by BM25 over whole words, best first; a turn longer than 1,500 characters is cut to its start with `truncated: true`. `hint` is set when nothing matched.
+
+Scope is the asking person, resolved the way a passthrough read resolves its human (`resolve_passthrough_human`): their own session or PAT, or the person running an agent when the call comes from an agent run (never the agent's owner). A co-session token, a channel, an agent PAT, a data-app viewer and read-only view-as are refused with `403 {"code": "not_a_person"}`, so no admin path reaches another person's conversations. Searched: `surface = 'web'` conversations the person owns, or shared conversations they still take part in, that hold at least one message they typed; never a conversation started without memory, an ephemeral one, or the conversation the call comes from; a call from a conversation started without memory is refused with `403 {"code": "memory_off_for_session"}`. The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (`features.chat_user_memory` off or agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
+
+CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `past_conversations_search`.
+
+- /api/me/conversations/search
+
 ### `POST /api/v1/agents/{slug}/delegate` — @delegation between shared agents (Track C7 MVP)
 
 Server-side handoff: a live, user-driven agent turn (agent A) hands ONE sub-request off to another agent the CALLER may run (agent B, named by `{slug}`), mid-turn, and gets B's answer back into A's turn. `{input: message: str (required)}` → `200 {status: "ok"|"denied"|"degraded", reason: str | null, agent_slug, answer: str | null, message: str | null}` — a denial or degrade is a normal `200` body, never an HTTP error: the caller (agent A's own in-process delegation tool) is expected to read `status`/`reason` and continue the turn on its own judgment.

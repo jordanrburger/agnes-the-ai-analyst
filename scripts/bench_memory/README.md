@@ -88,6 +88,9 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 - the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
   other speaker;
 - A2's evidence recall at k.
+- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b1e2e`) paired with A2 over the questions
+  both answered (LoCoMo adversarial questions left out): both accuracies, the difference in points, its 95% paired
+  bootstrap interval, and whether the difference is clearly bigger than chance (the interval excludes zero).
 
 For the notebook arms, **why each wrong answer was wrong**:
 - **never written:** a capture-policy miss;

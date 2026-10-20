@@ -2264,6 +2264,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
+    "chat.past_conversations.search": AuditEvent(
+        "chat.past_conversations.search",
+        "read",
+        "A person, or the assistant on their behalf, searched the person's own earlier web chat conversations.",
+    ),
     "source_access.refused": AuditEvent(
         "source_access.refused",
         "read",

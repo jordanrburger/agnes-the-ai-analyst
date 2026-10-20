@@ -538,7 +538,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
-  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
+  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -909,10 +909,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 *Component · Python, Postgres FTS*
 
-Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
+Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, DuckDB full-text index maintenance, and Past Conversation Search: /api/me/conversations/search and the past_conversations_search tool rank the asking person's own web chat turns by BM25 over Postgres full-text matches, scoped to that person (the one running an agent, never its owner) and refused for view-as, shared and agent credentials. RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
+  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
   - → `apiDecisions` Company decisions API — Active decisions in the caller's audience as binding results [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
   - → `apiSharepointAccess` SharePoint read scope — Scopes chunk search and digest reads [in-process]

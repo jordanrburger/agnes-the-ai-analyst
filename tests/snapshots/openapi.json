@@ -58472,6 +58472,113 @@
         "title": "PasswordUpdate",
         "type": "object"
       },
+      "PastConversationSearchOut": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/PastTurnOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "scope": {
+            "default": "your_web_chats",
+            "title": "Scope",
+            "type": "string"
+          },
+          "searched_conversations": {
+            "title": "Searched Conversations",
+            "type": "integer"
+          },
+          "searched_turns": {
+            "title": "Searched Turns",
+            "type": "integer"
+          },
+          "source": {
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "results",
+          "searched_conversations",
+          "searched_turns"
+        ],
+        "title": "PastConversationSearchOut",
+        "type": "object"
+      },
+      "PastTurnOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "conversation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "message_id",
+          "role",
+          "created_at",
+          "text",
+          "truncated",
+          "score"
+        ],
+        "title": "PastTurnOut",
+        "type": "object"
+      },
       "PatchDataAppRequest": {
         "description": "Body of ``PATCH /{slug}``. All fields optional; an empty body is a\n400 ``nothing_to_update`` rather than a silent no-op (or, as before this\nmodel grew a second field, a silent description WIPE \u2014 ``description``\nused to default to ``\"\"``).",
         "properties": {
@@ -153238,6 +153345,89 @@
         "summary": "Get My Connections",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/conversations/search": {
+      "get": {
+        "description": "Search the asking person's own earlier web chat conversations by keyword (BM25).\n\nOnly conversations the person typed in are searched: their own web chats, and shared\nconversations they still take part in and wrote in. Never another person's, never a Slack,\nchannel or agent-API conversation, never a conversation started without memory, and never the\nconversation the call comes from. Each result is one turn, user or assistant, with its\nconversation id and time; long turns are shortened to their first 1,500 characters.\n\nThe search follows the person's memory settings: `memory_unavailable` while the instance has\npersonal memory off, `memory_off_for_user` when the person chose Don't remember, and\n`memory_off_for_session` from a conversation started without memory.",
+        "operationId": "search_past_conversations_api_me_conversations_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for, at most 2,000 characters",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for, at most 2,000 characters",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many turns to return, best match first",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "description": "How many turns to return, best match first",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PastConversationSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Past Conversations",
+        "tags": [
+          "me-conversations"
         ]
       }
     },
