@@ -229,7 +229,7 @@ class _Run:
             payload.update(_gap_route(decision, payload["entities"]))
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
-        author = authored_by(signal)
+        author = authored_by(signal, decision.statement)
         if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
             payload[STATEMENT_AUTHOR_KEY] = author
         if reopen is not None:

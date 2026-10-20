@@ -300,12 +300,17 @@ def update_decision_request(
 
 
 def _audit_memory_change(user: Any, row: dict[str, Any], choice: str, decision_id: str) -> None:
+    from sqlalchemy.exc import SQLAlchemyError
+
     from src.company_decisions.memory_conflicts import CHOICE_NEW
     from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo
+    from src.repositories import RequiresPostgresBackend, improvement_proposals_repo
 
     user_id, _email = identity_for_audit(user)
-    proposal = improvement_proposals_repo().get(row["origin_ref"], reader=MemoryReader.organisation()) or {}
+    try:
+        proposal = improvement_proposals_repo().get(row["origin_ref"], reader=MemoryReader.organisation()) or {}
+    except (SQLAlchemyError, RequiresPostgresBackend):
+        proposal = {}
     log_safe(
         user_id=user_id,
         action="memory.proposal_decide",

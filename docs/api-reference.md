@@ -1422,7 +1422,7 @@ a domain only through an approved proposal (`PATCH
 /api/memory/proposals/{proposal_id}` with `domain_ids`). The per-domain item
 routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 /api/admin/memory-domains/{domain_id}/items/{item_id}` were removed with the
-legacy store (#3838). `GET /api/admin/memory-domains/{domain_id}` lists the
+legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
 domain's active items as `{id, title, status, revision, disputed}`.
 
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)

@@ -1,14 +1,15 @@
 ### Fixed
-- **A memory contradiction applies by itself only for a statement its Decision Owner wrote and
-  confirmed.** Words another person typed, several people's turns, a document the assistant
-  quoted, or a statement read out of a conversation without the owner confirming it now go to a
-  decision request instead. The author is recorded on the proposal when it is created rather than
-  taken from whichever evidence row came first.
-- **An automatic contradiction resolution can no longer widen knowledge kept for one group to the
-  whole organisation.** A contradiction touching an item that does not reach the whole
-  organisation always waits for memory review.
+- **A memory contradiction applies by itself only for a statement its Decision Owner typed and
+  confirmed, word for word.** Words another person typed, several people's turns, a document the
+  assistant quoted, a lesson read out of a conversation, or a statement the improvement agent
+  reworded now go to a decision request instead. The author and the statement they typed are
+  recorded on the proposal when it is created, rather than taken from whichever evidence row came
+  first.
+- **An automatic contradiction resolution can no longer widen who receives an item.** A
+  contradiction touching an item that does not reach the whole organisation, or one that would move
+  the item into a domain it is not already in, always waits for a person.
 - **A disputed item no longer waits without anyone asked.** The decision request is filed when the
-  proposal's checks run out of budget, fail or cannot run, and when a newer contradicting
+  proposal's checks run out of budget, fail, cannot run or go stale, and when a newer contradicting
   statement joins an existing proposal; a proposal decided meanwhile, or one kept for admins, is
   never filed.
 - **Deciding a memory conflict request with an empty chosen statement is refused**

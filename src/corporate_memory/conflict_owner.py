@@ -45,16 +45,31 @@ def signal_author(signal: dict[str, Any]) -> str | None:
     return None
 
 
-def authored_by(signal: dict[str, Any]) -> dict[str, str] | None:
+def _typed(text: Any) -> str:
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    return normalise_statement(text)
+
+
+def authored_by(signal: dict[str, Any], statement: Any) -> dict[str, str] | None:
     author = signal_author(signal)
-    if author is None:
+    typed = _typed(signal.get("statement"))
+    if author is None or not typed or typed != _typed(statement):
         return None
-    return {"user_id": author, "source": str(signal.get("source") or ""), "thread_id": str(signal.get("thread_id") or "")}
+    return {
+        "user_id": author,
+        "source": str(signal.get("source") or ""),
+        "thread_id": str(signal.get("thread_id") or ""),
+        "statement": typed,
+    }
 
 
 def statement_author(proposal: dict[str, Any]) -> str | None:
-    stored = (proposal.get("payload") or {}).get(STATEMENT_AUTHOR_KEY)
+    payload = proposal.get("payload") or {}
+    stored = payload.get(STATEMENT_AUTHOR_KEY)
     if not isinstance(stored, dict) or not stored.get("user_id"):
+        return None
+    if not stored.get("statement") or stored["statement"] != _typed(payload.get("statement")):
         return None
     for row in proposal.get("evidence") or []:
         if (
@@ -131,4 +146,13 @@ def conflict_owner(proposal: dict[str, Any], *, conn: Connection | None = None) 
         return None
     domains = item_domains(named, conn=conn)
     proposed = _ids((proposal.get("payload") or {}).get("domain_ids"))
+    if not _keeps_domains(proposal, named, domains, proposed):
+        return None
     return author if owns_all(author, [*(domains.get(i, []) for i in named), proposed]) else None
+
+
+def _keeps_domains(
+    proposal: dict[str, Any], named: Sequence[str], domains: dict[str, list[str]], proposed: Sequence[str]
+) -> bool:
+    revised = [proposal["target_id"]] if proposal.get("target_id") else list(named)
+    return all(set(proposed) <= set(domains.get(i, [])) for i in revised)

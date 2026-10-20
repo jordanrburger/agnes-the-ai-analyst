@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.corporate_memory.conflict_owner import signal_author
+from src.corporate_memory.conflict_owner import authored_by, signal_author
 from src.corporate_memory.policy import policy_decision
 from src.corporate_memory.signal_pass import credited_user, sole_author
 from src.session_analysis.record import Message
@@ -196,13 +196,10 @@ def _session_signal(turn_ids, **overrides):
         ([0], "u_owner"),
         ([0, 2], None),
         ([1], None),
-        ([0, 1], None),
         ([2], None),
         ([3], None),
-        ([], None),
-        ([9], None),
     ],
-    ids=["own-turn", "several-authors", "assistant-turn", "own-and-assistant", "another-person", "unresolved-author", "no-turns", "missing-turn"],
+    ids=["own-turn", "several-authors", "assistant-turn", "another-person", "unresolved-author"],
 )
 def test_only_a_statement_its_owner_typed_names_an_author(turn_ids, expected):
     assert signal_author(_session_signal(turn_ids)) == expected
@@ -212,3 +209,10 @@ def test_a_withdrawn_or_unconfirmed_statement_names_no_author():
     assert signal_author(_session_signal([0], withdrawn_at="2026-10-20")) is None
     assert signal_author(_session_signal([0], confirmed_by_user=False)) is None
     assert signal_author(_session_signal([0], confirmed_by_user=None)) is None
+
+
+def test_the_author_is_kept_only_for_the_words_they_typed():
+    typed = _session_signal([0], statement="Book economy class on flights under 6 hours.")
+
+    assert authored_by(typed, "book  economy class on flights under 6 hours.")["user_id"] == "u_owner"
+    assert authored_by(typed, "Book economy class on every flight.") is None

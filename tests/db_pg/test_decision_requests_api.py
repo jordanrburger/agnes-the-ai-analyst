@@ -245,7 +245,9 @@ def test_retiring_the_answering_decision_reopens_its_question(env):
 MEMORY_AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
 
 
-def _contradiction(monkeypatch, author: str, *domains: str, item_scope: str = "all") -> tuple[str, str]:
+def _contradiction(
+    monkeypatch, author: str, *domains: str, item_scope: str = "all", proposed_domain: str | None = None
+) -> tuple[str, str]:
     from src.corporate_memory import delivery, review
     from src.repositories import improvement_proposals_repo
 
@@ -273,9 +275,14 @@ def _contradiction(monkeypatch, author: str, *domains: str, item_scope: str = "a
         payload={
             **base,
             "statement": newer,
-            "domain_ids": [domains[0]],
+            "domain_ids": [proposed_domain or domains[0]],
             "conflict_aware": True,
-            "statement_author": {"user_id": author, "source": "chat", "thread_id": thread},
+            "statement_author": {
+                "user_id": author,
+                "source": "chat",
+                "thread_id": thread,
+                "statement": newer.lower(),
+            },
         },
         created_by="improvement-agent",
         evidence=[
@@ -325,6 +332,26 @@ def test_an_owner_contradicting_a_group_scoped_item_waits_for_memory_review(env,
     assert file_for_proposal(proposal_id) is None
     item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     assert (item["statement"], item["scope"]) == ("Book business class on any flight.", f"group:{readers['id']}")
+
+
+def test_an_owner_moving_an_item_into_another_domain_waits_for_a_person(env, monkeypatch):
+    from src.corporate_memory.conflict_owner import item_domains
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_domains_repo, memory_items_repo, resource_grants_repo, user_groups_repo
+
+    _client, _tokens, finance = env
+    legal = memory_domains_repo().create(
+        name="Legal", slug="legal", description=None, icon=None, color=None, created_by="admin1"
+    )
+    deciders = next(g for g in user_groups_repo().list_all() if g["name"] == "Finance deciders")
+    resource_grants_repo().create(deciders["id"], "decision_domain", legal, assigned_by="admin1")
+    item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance, proposed_domain=legal)
+
+    assert auto_apply_if_allowed(proposal_id) is None
+    item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
+    assert item["statement"] == "Book business class on any flight."
+    assert item_domains([item_id])[item_id] == [finance]
 
 
 def test_a_contradiction_from_someone_else_is_disputed_until_its_owner_decides(env, monkeypatch):
