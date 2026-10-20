@@ -656,7 +656,7 @@ class AuditPgRepository:
                 sa.text(
                     """SELECT CAST((timestamp AT TIME ZONE 'UTC') AS DATE) AS day, user_id, client_ip,
                               params ->> 'client' AS client,
-                              COUNT(*) AS calls
+                              COUNT(*) AS calls, MAX(timestamp) AS last_at
                          FROM audit_log
                         WHERE action = 'mcp.tool_call'
                           AND timestamp >= :since
@@ -666,7 +666,7 @@ class AuditPgRepository:
                 ),
                 {"since": since},
             ).fetchall()
-        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4])} for r in rows]
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: Any) -> "dict[str, Any]":
         """Mirror of the DuckDB sibling — same filter kwargs, same output

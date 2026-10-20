@@ -222,24 +222,48 @@ def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[dat
     return totals
 
 
-def _session_identities(cutoff: datetime) -> tuple[set[str], set[str]]:
-    rows = usage_repo().adoption_top_users(cutoff, limit=100000)
-    ids = {r["user_id"] for r in rows if r.get("user_id")}
-    usernames = {r["username"] for r in rows if r.get("username")}
-    return ids, usernames
+_ALL_ROWS = 2**62
 
 
-def _connector_only_users(by_user: dict[str, int], cutoff: datetime) -> list[dict]:
-    ids, usernames = _session_identities(cutoff)
+def _attribute_connector_calls(rows: list[dict], by_user: dict[str, int]) -> set[str]:
+    consumed: set[str] = set()
+    for r in sorted(rows, key=lambda row: row.get("user_id") is None):
+        uid = r.get("user_id") or r.get("resolved_user_id")
+        calls = by_user.get(uid, 0) if uid and uid not in consumed else 0
+        r["connector_calls"] = calls
+        if calls:
+            consumed.add(uid)
+    return consumed
+
+
+def _connector_only_users(by_user: dict[str, int], consumed: set[str], last_seen: dict[str, datetime]) -> list[dict]:
     known = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
     out = []
     for uid, calls in by_user.items():
-        user = known.get(uid)
-        username = _username_for_user(user) if user else ""
-        if uid in ids or (username and username in usernames):
+        if uid in consumed:
             continue
-        out.append({"user_id": uid, "username": username or None, "calls": calls})
+        user = known.get(uid)
+        out.append(
+            {
+                "user_id": uid,
+                "username": _username_for_user(user) if user else None,
+                "name": user.get("name") if user else None,
+                "email": user.get("email") if user else None,
+                "registered": user is not None,
+                "calls": calls,
+                "last_at": last_seen.get(uid),
+            }
+        )
     return out
+
+
+def _connector_last_seen(calls: list[dict]) -> dict[str, datetime]:
+    seen: dict[str, datetime] = {}
+    for row in calls:
+        at = row.get("last_at")
+        if at is not None and (row["user_id"] not in seen or at > seen[row["user_id"]]):
+            seen[row["user_id"]] = at
+    return seen
 
 
 def _hours(seconds: int) -> float:
@@ -289,6 +313,7 @@ def _enrich_with_users(rows: list[dict]) -> list[dict]:
             by_local[lp] = None if lp in by_local else u
     for r in rows:
         match = by_id.get(r.get("user_id")) or by_local.get(r.get("username") or "")
+        r["resolved_user_id"] = match.get("id") if match else None
         r["name"] = match.get("name") if match else None
         r["email"] = match.get("email") if match else None
         r["registered"] = match is not None
@@ -371,8 +396,11 @@ def adoption_kpis(
     window = _norm_window(window)
     cutoff = _cutoff(window)
     k = usage_repo().adoption_kpis(cutoff)
-    by_user = _connector_by_user(_connector_calls(cutoff))
-    connector_only = _connector_only_users(by_user, cutoff)
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(session_rows, by_user)
+    connector_only = [uid for uid in by_user if uid not in consumed]
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
@@ -441,33 +469,33 @@ def adoption_top_users(
     would put the two figures back out of step."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
-    by_user = _connector_by_user(_connector_calls(cutoff))
-    rows = usage_repo().adoption_top_users(cutoff, limit=max(limit, 500), q=q)
-    rows = _enrich_with_users(rows)
-    for r in rows:
-        r["connector_calls"] = by_user.get(r["user_id"], 0) if r.get("user_id") else 0
-    needle = (q or "").lower()
-    users_by_id = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
-    for extra in _connector_only_users(by_user, cutoff):
-        target = users_by_id.get(extra["user_id"]) or {}
-        email = target.get("email") or ""
-        if needle and needle not in (extra["username"] or "").lower() and needle not in email.lower():
-            continue
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(rows, by_user)
+    for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
         rows.append(
             {
                 "user_id": extra["user_id"],
                 "username": extra["username"],
-                "name": target.get("name"),
-                "email": email or None,
-                "registered": bool(target),
+                "name": extra["name"],
+                "email": extra["email"],
+                "registered": extra["registered"],
                 "active_seconds": 0,
                 "sessions": 0,
                 "prompts": 0,
                 "tokens": 0,
                 "connector_calls": extra["calls"],
-                "last_active": None,
+                "last_active": extra["last_at"].isoformat() if extra["last_at"] else None,
             }
         )
+    needle = (q or "").lower()
+    if needle:
+        rows = [
+            r
+            for r in rows
+            if any(needle in str(r.get(field) or "").lower() for field in ("username", "user_id", "email"))
+        ]
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
     # ONE priced read for the whole page. Per-row pricing meant three reads per

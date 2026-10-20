@@ -651,7 +651,7 @@ class AuditRepository:
         rows = self.conn.execute(
             """SELECT CAST(timestamp AS DATE) AS day, user_id, client_ip,
                       json_extract_string(params, '$.client') AS client,
-                      COUNT(*) AS calls
+                      COUNT(*) AS calls, MAX(timestamp) AS last_at
                  FROM audit_log
                 WHERE action = 'mcp.tool_call'
                   AND timestamp >= ?
@@ -660,7 +660,7 @@ class AuditRepository:
                 GROUP BY 1, 2, 3, 4""",
             [since],
         ).fetchall()
-        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4])} for r in rows]
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline
