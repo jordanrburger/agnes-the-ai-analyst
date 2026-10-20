@@ -1306,6 +1306,35 @@ the response cap is bounded instead (2,400 tokens per naming call, 8,000 per
 grouping call). The topics page still shows each cluster's provisional name;
 the API and page that show the taxonomy come in later slices.
 
+### Node health
+
+`session_taxonomy_repo().node_health(level=, since=, until=)` measures every
+live (active or dormant) node at one level over a window of conversation end
+times. It is served at `GET /api/admin/session-analysis/taxonomy/health`
+([API reference](api-reference.md)). The taxonomy tree read, Impact per
+node and Topic Findings are later slices built to read it. Design: spec §3.1.
+
+- **Membership at read time.** A conversation counts toward the Topic, and so
+  the Category and Theme, that its `session_conversation_paths` row names
+  now. Signals have no stored Topic: they reach a node through their
+  conversation, so a move or merge carries them along. Probes and unplaced
+  conversations count toward no node.
+- **Outcomes.** Conversations, distinct users, the success rate, failures,
+  and the behavioural share of failures: the failures whose
+  `is_technical_failure` is false. Also the count of each `failure_type`.
+- **Memory signals.** Per organisational kind (`user_taught`,
+  `user_corrected`, `source_gap`, `knowledge_missing`), counted and per
+  conversation, with `knowledge_missing` reported on its own. Only
+  session-analysis signals that are not withdrawn count. When a conversation
+  has a complete capture, only the signals of its latest complete prompt
+  version count, so a re-capture at a newer prompt version is not counted
+  twice; without one, all of its signals count. Open Knowledge Questions
+  applies the same rule. Personal signals never count.
+- **Attribution.** The share of conversations with a `memory_item_usage` row,
+  meaning a memory item was delivered or retrieved.
+- **Empty is not missing.** A node with nothing in the window is listed with
+  zero counts and `null` rates.
+
 ### Availability
 
 Reading or acting on topics can report one of five distinct reasons rather

@@ -115,6 +115,7 @@ function mount(extra: Partial<Parameters<typeof AgentPanel>[0]> = {}, runs = RUN
         schedules={[SCHEDULE]}
         schedulesLoading={false}
         client={client}
+        runStopping={{ enabled: false, offText: '' }}
         scheduleClient={{ runNow: vi.fn() } as unknown as AgentSchedulesApi}
         onSchedulesChanged={() => undefined}
         onClose={() => undefined}

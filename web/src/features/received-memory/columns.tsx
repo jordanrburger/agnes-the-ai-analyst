@@ -1,5 +1,5 @@
 import { ReadMore, RowActions, StatusLabel, type Column, type RowAction } from '../../patterns'
-import { DISPUTED_LABEL } from '../improvement/format'
+import { DISPUTED_LABEL } from '../memory-common/words'
 import type { ReceivedItem } from './api'
 
 export type ReceivedView = 'used' | 'dismissed'

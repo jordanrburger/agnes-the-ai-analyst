@@ -7,8 +7,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0368_telemetry_batch_session_ids"
-down_revision: str | Sequence[str] | None = "0367_private_batches_purged"
+revision: str = "0369_telemetry_batch_session_ids"
+down_revision: str | Sequence[str] | None = "0368_private_batches_purged"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
