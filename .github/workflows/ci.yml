@@ -111,7 +111,7 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft }}
           FULL_CI_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.retest.outputs.retest_full == 'true' }}
           MAIN_SHARDS: "10"
-          PG_SHARDS: "18"
+          PG_SHARDS: "10"
           GH_TOKEN: ${{ github.token }}
         run: |
           # A merge-queue push to `main` is the commit its `merge_group` run

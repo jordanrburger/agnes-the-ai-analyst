@@ -199,8 +199,8 @@ how to treat WARN findings, when to add a new check) is
 
 ### Test lanes — what to run locally, and what CI runs
 
-**Broad suites are CI's job, not yours.** The full suite is ~52 000 tests: 10
-`test-shard` and 18 `test-pg` parallel jobs in CI. The fast lane, once the
+**Broad suites are CI's job, not yours.** The full suite is ~65 000 tests: 10
+`test-shard` and 10 `test-pg` parallel jobs in CI. The fast lane, once the
 3-minute local gate, had grown past 37 000 tests by 2026-10 because new tests
 land without a recorded duration. Running either before every push — then
 again after each review round — is where a two-line fix turns into a two-hour
@@ -261,7 +261,7 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 | `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
 
-The full scope is 10 `test-shard` and 18 `test-pg` jobs (`MAIN_SHARDS` and `PG_SHARDS` in `ci.yml`'s `decide` job are the one place the counts live), both packed whole-file
+The full scope is 10 `test-shard` and 10 `test-pg` jobs (`MAIN_SHARDS` and `PG_SHARDS` in `ci.yml`'s `decide` job are the one place the counts live), both packed whole-file
 by `scripts/ci/shard_files.py` on `.test_durations` (largest unit first onto the
 least-loaded job), so stale durations shift load between shards instead of
 piling new tests onto the last one. A file heavier than a quarter of a shard's
