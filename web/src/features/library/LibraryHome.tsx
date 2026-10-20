@@ -580,33 +580,6 @@ export function LibraryHome({
           /
         </Kbd>
       </div>
-      {signIn.length > 0 && (
-        <section className="library-home__needs" aria-label="Needs your sign-in" style={rise(0)}>
-          <span className="library-home__attention-text">
-            <span className="library-home__dot" aria-hidden />
-            <span>
-              <strong>Connect your tools so agents can use them.</strong>{' '}
-              {signIn.length === 1
-                ? `${displayName(signIn[0]!)} is waiting for your sign-in.`
-                : `${signIn.length} are waiting for your sign-in.`}
-            </span>
-          </span>
-          <span className="library-home__actions">
-            {signIn.map((entry) => (
-              <Button
-                key={entry.key}
-                variant="secondary"
-                size="small"
-                aria-label={`Sign in to ${displayName(entry)}`}
-                onClick={() => onDetails(entry)}
-              >
-                {connectionMark(entry, 16)}
-                {displayName(entry)}
-              </Button>
-            ))}
-          </span>
-        </section>
-      )}
       <section className="library-home__hero" aria-label="Summary">
         <div className="library-home__lead" style={rise(1)}>
           <p className="library-home__eyebrow">{brand} Library</p>
@@ -649,7 +622,7 @@ export function LibraryHome({
           )}
           <span className="library-home__cta">
             <Button variant="secondary" asChild>
-              <AppLink href="/how-it-works">
+              <AppLink href="/documentation/finding-data">
                 Learn how agents use your data
                 <ArrowRightIcon aria-hidden size={16} />
               </AppLink>
@@ -667,6 +640,33 @@ export function LibraryHome({
           </div>
         )}
       </section>
+      {signIn.length > 0 && (
+        <section className="library-home__needs" aria-label="Needs your sign-in" style={rise(2)}>
+          <span className="library-home__attention-text">
+            <span className="library-home__dot" aria-hidden />
+            <span>
+              <strong>Connect your tools so agents can use them.</strong>{' '}
+              {signIn.length === 1
+                ? `${displayName(signIn[0]!)} is waiting for your sign-in.`
+                : `${signIn.length} are waiting for your sign-in.`}
+            </span>
+          </span>
+          <span className="library-home__actions">
+            {signIn.map((entry) => (
+              <Button
+                key={entry.key}
+                variant="secondary"
+                size="small"
+                aria-label={`Sign in to ${displayName(entry)}`}
+                onClick={() => onDetails(entry)}
+              >
+                {connectionMark(entry, 16)}
+                {displayName(entry)}
+              </Button>
+            ))}
+          </span>
+        </section>
+      )}
 
       {(popular.length > 0 || recent.length > 0) && (
         <div className="library-home__lower" style={rise(3)}>
