@@ -7612,6 +7612,17 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   min-width: 0;
 }
 
+@media (min-width: 1600px) {
+  .library-home__hero {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .library-home__visual {
+    justify-self: center;
+    max-width: 560px;
+  }
+}
+
 .library-orbit {
   position: relative;
   width: 100%;
