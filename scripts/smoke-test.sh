@@ -250,10 +250,17 @@ else
 fi
 
 if [ -n "$TOKEN" ]; then
-    HOME_BODY=$(curl -s "$HOST/home" \
+    HOME_BODY=$(curl -s "$HOST/_legacy/home" \
+      -H "Authorization: Bearer $TOKEN" \
+      -b "access_token=$TOKEN" 2>/dev/null || echo "")
+    HOME_SHELL=$(curl -s "$HOST/home" \
       -H "Authorization: Bearer $TOKEN" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "")
     HOME_OK="true"
+    if ! grep -qF 'id="agnes-spa"' <<< "$HOME_SHELL"; then
+        HOME_OK="false"
+        echo "  WARN /home does not serve the SPA shell"
+    fi
     # Connector FAMILY names, as they appear in the page's own copy —
     # not the bundled skills' frontmatter display names, which the thin
     # prompt no longer renders. Use a here-string instead of a pipe:
