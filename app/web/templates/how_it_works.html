@@ -15,7 +15,7 @@
    tab. All colour from --ds-* tokens; the terminal is the one dark surface.
    ═══════════════════════════════════════════════════════════════════ */
 
-.aic-flow { display: flex; flex-direction: column; gap: 24px; max-width: 860px; margin: 0 auto; }
+.aic-flow { display: flex; flex-direction: column; gap: 24px; max-width: 860px; }
 
 /* ── 1. Hero (borderless — whitespace, not chrome) ───────────────── */
 .aic-hero { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 32px; align-items: center; padding: 8px 0 4px; }
@@ -220,7 +220,7 @@
 .aic-checklist li { counter-increment: aic-ck; display: flex; align-items: flex-start; gap: 11px; font-size: 13.5px; color: var(--ds-text-primary); line-height: 1.45; }
 .aic-checklist li::before { content: counter(aic-ck); flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 
-.aic-code { font-family: var(--ds-font-mono, monospace); font-size: 12.5px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; }
+.aic-code { font-family: var(--ds-font-mono, monospace); font-size: 12.5px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
 .aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: 13px; color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
 
 /* ── CLI quick-install — one-click token → clipboard ─────────────── */
@@ -573,7 +573,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc a { white-space: nowrap; min-height: 32px; }
 }
 @media (max-width: 900px) {
-  .aic-hero, .aic-help-grid { grid-template-columns: 1fr; }
+  .aic-hero, .aic-help-grid { grid-template-columns: minmax(0, 1fr); }
   .aic-hero { gap: 24px; }
   .aic-art { order: 2; }           /* illustration sits below the copy */
   .hiw-pillars, .hiw-surfaces, .hiw-beats { grid-template-columns: 1fr; }

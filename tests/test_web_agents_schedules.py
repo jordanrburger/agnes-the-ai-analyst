@@ -271,8 +271,8 @@ class TestTheBadgeCountsSchedules:
         _schedule("s_quiet", "a1", "weekly-digest", schedule="daily 06:00")
 
         class FakeRuns:
-            def latest_for_trigger(self, kind, ref):
-                return None
+            def latest_for_triggers(self, kind, refs):
+                return {}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 # The window is all the noisy schedule's runs; the quiet one's
@@ -323,8 +323,8 @@ class TestTheBadgeCountsSchedules:
             def attention_span_by_schedule(self, owner):
                 return {}
 
-            def latest_for_trigger(self, kind, ref):
-                return None
+            def latest_for_triggers(self, kind, refs):
+                return {}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 return [
@@ -750,8 +750,8 @@ class TestEveryUnseenFailureIsFindable:
             def attention_span_by_schedule(self, owner):
                 return {}
 
-            def latest_for_trigger(self, kind, ref):
-                return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
+            def latest_for_triggers(self, kind, refs):
+                return {ref: dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS) for ref in refs}
 
             def list_attention_for_owner(self, owner, *, limit=50):
                 return [dict(TestEveryUnseenFailureIsFindable.OLDER_FAILURE)]
