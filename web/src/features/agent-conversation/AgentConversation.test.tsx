@@ -104,6 +104,17 @@ function mount() {
 const open = (detail: unknown) =>
   act(() => {
     window.dispatchEvent(new CustomEvent(CONVERSATION_EVENT, { detail }))
+    ;(window as { __agnesPaintedChat?: string }).__agnesPaintedChat = (
+      detail as { sessionId?: string } | null
+    )?.sessionId
+    if (window.parent !== window)
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-context', agent: shown, schedules: [] },
+          origin: window.location.origin,
+          source: window.parent as unknown as MessageEventSource,
+        }),
+      )
   })
 
 describe('AgentConversation', () => {

@@ -2,7 +2,11 @@ import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { TopicItem } from '../agent-conversation/model'
+import type { AgentIndexRow } from './model'
 import {
+  AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
   LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
@@ -34,6 +38,7 @@ export function ConversationPane({
   agentName,
   sessionId,
   sessionIsTopic = false,
+  context,
   question,
   fullScreen,
   panelOpen,
@@ -51,6 +56,11 @@ export function ConversationPane({
   agentName: string
   sessionId?: string
   sessionIsTopic?: boolean
+  context?: {
+    agent: AgentIndexRow
+    schedules: ScheduleRow[]
+    topics?: { managed: boolean; items: TopicItem[] | null | undefined }
+  }
   question?: string
   fullScreen: boolean
   panelOpen: boolean
@@ -72,6 +82,26 @@ export function ConversationPane({
   const ignore = useCallback(() => undefined, [])
   const frameWindow = useRef<MessageEventSource | null>(null)
   const shown = useRef(`${agentId}:${sessionId ?? ''}`)
+
+  const contextRef = useRef(context)
+  contextRef.current = context
+  const sendContext = useCallback((target: MessageEventSource | null) => {
+    const current = contextRef.current
+    if (!current) return
+    ;(target as Window | null)?.postMessage(
+      {
+        type: AGENT_CONTEXT_MESSAGE,
+        agent: current.agent,
+        schedules: current.schedules,
+        topicsManaged: current.topics?.managed === true,
+        topics: current.topics?.items,
+      },
+      window.location.origin,
+    )
+  }, [])
+  useEffect(() => {
+    sendContext(frameWindow.current)
+  }, [context?.agent, context?.schedules, context?.topics?.items, sendContext])
 
   useEffect(() => {
     const next = `${agentId}:${sessionId ?? ''}`
@@ -141,6 +171,7 @@ export function ConversationPane({
     (message: Record<string, unknown>, source: MessageEventSource | null) => {
       if (message.type === PANEL_READY_MESSAGE) {
         frameWindow.current = source
+        sendContext(source)
         tell(source, panelOpen)
         ;(source as Window | null)?.postMessage(
           { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
@@ -180,6 +211,7 @@ export function ConversationPane({
       onSession,
       onShare,
       panelOpen,
+      sendContext,
       showRun,
       tell,
     ],

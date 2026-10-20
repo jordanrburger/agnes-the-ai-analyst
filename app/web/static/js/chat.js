@@ -8286,7 +8286,7 @@ function _rcButton(label, className, onClick) {
   return b;
 }
 
-function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScroll, landOn }) {
+function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScroll, landOn, whenReady = () => Promise.resolve() }) {
   const state = {
     detail: null,
     landedFor: null,
@@ -8626,7 +8626,9 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     }
     stop();
     state.detail = detail;
-    load();
+    whenReady().then(() => {
+      if (state.detail === detail) load();
+    });
     schedulePoll();
   }
 
@@ -8771,6 +8773,7 @@ const _runCards = _createRunCards({
   getComposer: () => document.getElementById("chat-input"),
   giveUpScroll: () => scrollToLatestMessage(),
   landOn: (card) => _landOnRunCard(card),
+  whenReady: () => _whenPainted(),
 });
 
 function _landOnRunCard(card) {
@@ -8983,6 +8986,8 @@ async function _syncAgentConversation(chatId) {
   await _agentsLoaded;
   if (stale()) return;
   if (!_sessionsCache.some(s => s.id === chatId)) {
+    await _whenPainted(chatId);
+    if (stale()) return;
     await _ensureSessionAgent(chatId);
     if (stale()) return;
     if (!_sessionsCache.some(s => s.id === chatId) && _agentTopicsOn()) {
@@ -9010,6 +9015,8 @@ async function _syncAgentConversation(chatId) {
   }
   const base = { agentId: agent.id, agentSlug: agent.slug || agent.id, topic: null };
   if (_isTopicMeta(_sessionsCache.find(s => s.id === chatId))) {
+    await _whenPainted(chatId);
+    if (stale()) return;
     const view = await _fetchThread(chatId);
     if (stale()) return;
     if (!view || view.kind !== "topic" || view.agent_id !== agent.id) {
@@ -9036,6 +9043,8 @@ async function _syncAgentConversation(chatId) {
     _publishAgentConversation({ ...base, sessionId: chatId, readOnly: false, liveSessionId: chatId });
     return;
   }
+  await _whenPainted(chatId);
+  if (stale()) return;
   let data;
   try {
     data = await api(`/api/chat/agents/${encodeURIComponent(_agentPostKey(agent))}/conversations`);
@@ -9096,6 +9105,7 @@ async function openAgentConversation(agentRef, isStale) {
     return session.id;
   }
   await _releaseEmptyCurrentSession();
+  if (isStale && isStale()) return null;
   _agentConversationRowsFor(session.id, session.agent_id, {
     title: session.title || null,
     memory_off: session.memory_off === true,
@@ -9103,10 +9113,12 @@ async function openAgentConversation(agentRef, isStale) {
   _agentConvHint = { agentId: session.agent_id, sessionId: session.id };
   setThreadTitle(null);
   openSession(session.id);
-  try {
-    await loadSidebar();
-  } catch (err) {
-    console.warn("chat: sidebar refresh failed after opening agent conversation", err);
+  if (document.documentElement.dataset.embedded !== "pane") {
+    try {
+      await loadSidebar();
+    } catch (err) {
+      console.warn("chat: sidebar refresh failed after opening agent conversation", err);
+    }
   }
   return session.id;
 }
@@ -9164,6 +9176,19 @@ async function _openAgentLanding(agentRef, main, isStale) {
   _endAgentLoad();
   if (!(agent && agent.greeting)) showCapabilities();
   return null;
+}
+
+function _openEmbeddedAgentEarly() {
+  if (document.documentElement.dataset.embedded !== "pane") return null;
+  if (_initialSessionId || currentChatId || _initialRestorePromise) return null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.get("agent") || params.get("artifact")) return null;
+  const agentRef = _takeAgentSlugFromUrl();
+  if (!agentRef) return null;
+  hideCapabilities();
+  _pendingMemoryOff = false;
+  const seq = ++_agentSwitchSeq;
+  return _openAgentConversationOrFail(agentRef, () => seq !== _agentSwitchSeq);
 }
 
 function _landingStartsMainConversation() {
@@ -10252,6 +10277,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // file chips: the session-files module puts them back on the answers. Here,
   // not in openSession, because a reconcile and a `full_refresh` redraw the
   // transcript through this same function.
+  window.__agnesPaintedChat = chatId;
   document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
   if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
   // TEAG-126: what the reload's OWN persisted tail says the last user turn
@@ -10593,6 +10619,20 @@ function _awaitingSubmitAnswer(chatId) {
   return _pendingSubmitsFor(chatId).some(([, p]) => !p.unsent);
 }
 
+let _paintGate = { chatId: null, promise: Promise.resolve() };
+
+function _beginPaintGate(chatId) {
+  let release = () => {};
+  const promise = new Promise((resolve) => { release = resolve; });
+  _paintGate = { chatId, promise };
+  setTimeout(release, 8000);
+  return release;
+}
+
+function _whenPainted(chatId) {
+  return chatId === undefined || _paintGate.chatId === chatId ? _paintGate.promise : Promise.resolve();
+}
+
 /** Open (or resume) a chat session.
  *
  * For an existing ``chatId`` we POST ``/sessions/{id}/ticket`` to mint a
@@ -10670,6 +10710,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // open as a fresh conversation re-showed the empty-state hero one tick
   // after the first message replaced it.
   const _switchingSession = currentChatId !== chatId;
+  const releasePaintGate = _switchingSession ? _beginPaintGate(chatId) : () => {};
   // Which conversation a page opened from the citation panel's foot comes
   // Back to. Set here rather than read at click time so it follows the
   // session, including on the reconnects below that are NOT a switch.
@@ -10700,7 +10741,13 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
   // before the session existed.
-  prewarmSession(chatId);
+  if (_switchingSession) {
+    _whenPainted(chatId).then(() => {
+      if (currentChatId === chatId) prewarmSession(chatId);
+    });
+  } else {
+    prewarmSession(chatId);
+  }
   markActiveSidebar(chatId);
   // The session-files drawer keeps per-conversation state — the count badge,
   // the rendered rows (whose download links carry a chat id), and the
@@ -10778,7 +10825,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // session has no messages yet — otherwise the chat-main area is a
   // blank rectangle and the user has no visual guidance about what
   // they can ask.
-  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });
+  let hydrated;
+  try {
+    hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });
+  } finally {
+    releasePaintGate();
+  }
   if (openGen !== _openGeneration) return;   // superseded while fetching
   // The history is on the page (or, for a fresh row, the empty landing): the
   // end of `chat_open` / `chat_new` once it paints. A failed load is no
@@ -21607,7 +21659,9 @@ if (_recoveredDraftAttachments.length) {
     // The history pass reuses this listing only while it is in flight: once
     // settled it is a snapshot, and a later redraw (a reconnect) must see the
     // files written since.
-    const listing = fetchSessionFiles(chatId, { quiet: true });
+    const listing = (detail.switching ? _whenPainted(chatId) : Promise.resolve()).then(() =>
+      currentChatId === chatId ? fetchSessionFiles(chatId, { quiet: true }) : { files: [], truncated: false, supported: true, ok: false }
+    );
     const entry = { chatId, listing };
     _openListing = entry;
     const { files, truncated, supported, ok } = await listing;
@@ -22109,6 +22163,7 @@ if (_recoveredDraftAttachments.length) {
     _paintHistoryLoading();
   }
   _restoreInitialSessionEarly();
+  const _embeddedAgentOpen = _openEmbeddedAgentEarly();
   // Rail pre-conversation Dashboard (no-op on topnav): greeting fix-up +
   // suggested-next-actions wiring, handed submitUserMessage/openSession so
   // every suggestion starts (or resumes) a conversation through the exact
@@ -22159,6 +22214,10 @@ if (_recoveredDraftAttachments.length) {
   // dashboard renders its suggestions without the personalized resume row
   // (partial data), and boot continues (deep links + onboarding still work).
   let _sidebarOk = true;
+  if (_embeddedAgentOpen) {
+    await _embeddedAgentOpen;
+    await _whenPainted();
+  }
   try {
     await loadSidebar();
   } catch (_) {
@@ -22205,7 +22264,7 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
-  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug)) _publishAgentConversation(null);
+  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
       hideCapabilities();
