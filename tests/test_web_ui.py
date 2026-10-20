@@ -222,6 +222,7 @@ class TestAdminRoleGuards:
     def test_admin_can_access_admin_tables(self, web_client, admin_cookie):
         resp = web_client.get("/admin/tables", cookies=admin_cookie)
         assert resp.status_code == 200
+        assert 'id="agnes-spa"' in resp.text
 
     def test_analyst_cannot_access_admin_groups_page(self, web_client, analyst_cookie):
         """Grants moved onto the group detail page's Access tab; /admin/groups

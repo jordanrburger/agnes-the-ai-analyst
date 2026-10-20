@@ -292,7 +292,7 @@ class TestAdminNavActiveState:
         def _auth(t: str) -> dict:
             return {"Authorization": f"Bearer {t}"}
 
-        for path, expected in (("/admin/users", "People"), ("/admin/groups", "Access"), ("/admin/tables", "Data")):
+        for path, expected in (("/admin/users", "People"), ("/admin/groups", "Access"), ("/_legacy/admin/tables", "Data")):
             resp = c.get(path, headers=_auth(token))
             assert resp.status_code == 200, resp.text
             assert _active_labels(_rail_admin_menu(resp.text)) == [expected], path

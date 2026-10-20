@@ -125,6 +125,12 @@ def test_install_legacy_path_redirects_to_setup(client):
     assert "/setup" in resp.headers["location"]
 
 
+def test_first_time_setup_serves_spa_shell_on_empty_instance(client):
+    resp = client.get("/first-time-setup", follow_redirects=False)
+    assert resp.status_code == 200
+    assert 'id="agnes-spa"' in resp.text
+
+
 def test_first_time_setup_renders_all_wizard_fields(client):
     """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
     still renders every field end-to-end through the real Jinja/route stack
@@ -137,7 +143,7 @@ def test_first_time_setup_renders_all_wizard_fields(client):
     was lost when the login-card wrapper divs were removed and that the page
     is genuinely on base_ds (footer copyright + nav header), not base_login.
     """
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
     text = resp.text
     # Every wizard field marker survives the wrapper-div removal.
@@ -173,7 +179,7 @@ def test_first_time_setup_has_no_csv_dead_end(client):
     First Sync" with no upload UI. It is replaced by the same honest-guidance
     pattern already shipped on `/admin/data-sources`: files enter through the
     Library, not a connector."""
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
     text = resp.text
     # The dead-end tile is gone from both the native select and the custom
@@ -194,5 +200,5 @@ def test_first_time_setup_ignores_seeded_system_identities(client):
 
     ensure_memory_curator_user()
     ensure_memory_check_runner_user()
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
