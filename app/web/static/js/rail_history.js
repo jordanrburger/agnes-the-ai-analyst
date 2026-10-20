@@ -1043,7 +1043,8 @@
   // never flashes open on load.
   railSectionsSync();
 
-  if (window.railAgents) window.railAgents.reload();
+  const afterEmbeddedPaint = window.agnesAfterEmbeddedPaint || ((run) => run());
+  if (window.railAgents) afterEmbeddedPaint(() => window.railAgents.reload());
 
   if (document.body.classList.contains("chat-page-body")) return;
 
@@ -1310,7 +1311,7 @@
     if (retryBtn) retryBtn.addEventListener("click", load);
   }
 
-  load();
+  afterEmbeddedPaint(load);
 
   // See the note at the top of this file: the one hook another page needs to
   // keep this feed honest. Merged into whatever the rail already published
