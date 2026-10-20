@@ -254,6 +254,20 @@ def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
     assert _conversation(repo, stored["id"]) == [] and _raw_batches(pg_engine_with_schema) == 0
 
 
+def test_a_private_session_sent_under_another_account_keeps_no_raw_batch(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    results = _all("codex_basic")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) > 0
+
+    jane = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
+    again = [ingest(s, b, token_user=jane, token_id=None, received_at=T0) for s, b in batches("codex_basic")]
+
+    assert sum(r.conflicts for r in again) >= 1 and _raw_batches(pg_engine_with_schema) == 0
+
+
 def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_schema, sessions_repo_bound):
     results = _all("codex_multi")
     session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))

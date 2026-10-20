@@ -876,6 +876,12 @@ class ClientSessionsPgRepository:
             ).scalar()
             if not claimed:
                 return None
+            owners = conn.execute(
+                sa.text("select owner_user_id from client_sessions where client_session_id = :s"),
+                {"s": client_session_id},
+            ).scalars()
+            if any(owner != user_id for owner in owners):
+                return 0
             purged = conn.execute(
                 sa.text(
                     "select batches_purged_at from private_client_sessions "
@@ -901,6 +907,10 @@ class ClientSessionsPgRepository:
                 {"s": client_session_id, "u": user_id},
             )
             return deleted
+
+    def is_private_in(self, conn: Connection, client_session_id: str) -> bool:
+        _lock_private_mark(conn, client_session_id)
+        return bool(_private_markers(conn, client_session_id))
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
