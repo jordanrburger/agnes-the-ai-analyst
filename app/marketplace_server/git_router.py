@@ -94,6 +94,28 @@ def _server_error() -> Response:
     )
 
 
+def _push_refused() -> Response:
+    return Response(
+        content=b"the marketplace repository is read-only\n",
+        status_code=403,
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+def is_push_request(request: Request, path: str) -> bool:
+    service = request.query_params.get("service") or ""
+    return "git-receive-pack" in service or path.rstrip("/").endswith("git-receive-pack")
+
+
+def _read_only(env: dict) -> dict:
+    return {
+        **env,
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.receivepack",
+        "GIT_CONFIG_VALUE_0": "false",
+    }
+
+
 def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
     """Build the CGI/1.1 environment `git http-backend` expects.
 
@@ -319,6 +341,7 @@ async def _marketplace_git(path: str, request: Request):
     token = token_from_basic_auth(request.headers.get("authorization"))
     if not token:
         return _unauthorized()
+    is_push = is_push_request(request, path)
 
     # resolve_token_to_user / ensure_repo_for_user route through the
     # repository factory and ignore ``conn``; on Postgres pass None so the
@@ -354,6 +377,8 @@ async def _marketplace_git(path: str, request: Request):
 
         if isinstance(user, PRINCIPAL_TYPES):
             return None, None
+        if is_push:
+            return user, None
         try:
             repo_path = git_backend.ensure_repo_for_user(conn, user)
         except Exception:
@@ -379,23 +404,28 @@ async def _marketplace_git(path: str, request: Request):
 
     if user is None:
         return _unauthorized()
+
+    user_id = user.get("id") if isinstance(user, dict) else None
+    if is_push:
+        log_safe(
+            user_id=user_id,
+            action="marketplace.git_push",
+            resource=f"marketplace.git:{user_id or 'unknown'}",
+            result="denied",
+        )
+        return _push_refused()
     if repo_path is None:
         return _server_error()
 
-    # Log AFTER the PAT Basic-auth resolution above so user_id is real —
-    # never before. Classified fetch vs push by the git smart-HTTP endpoint
-    # name, not by HTTP method: both info/refs and git-upload-pack
-    # negotiation (fetch) can arrive as GET or POST.
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
     log_safe(
-        user_id=user.get("id") if isinstance(user, dict) else None,
-        action=action,
-        resource=f"marketplace.git:{user.get('id') if isinstance(user, dict) else 'unknown'}",
+        user_id=user_id,
+        action="marketplace.git_fetch",
+        resource=f"marketplace.git:{user_id or 'unknown'}",
     )
 
     body = await request.body()
     remote_user = user.get("email") or user.get("id")
-    env = _build_cgi_env(request, path, repo_path, remote_user, len(body))
+    env = _read_only(_build_cgi_env(request, path, repo_path, remote_user, len(body)))
 
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)
