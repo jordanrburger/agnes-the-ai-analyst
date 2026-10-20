@@ -46434,6 +46434,47 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "LocalOnlyPathsRequest": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "title": "LocalOnlyPathsRequest",
+        "type": "object"
+      },
+      "LocalOnlyPathsResponse": {
+        "description": "The saved list, and the files a server commit removed from the repository's main branch because they now fall under it. Older commits still hold them; only erasing and re-linking the repository removes them from history.",
+        "properties": {
+          "local_only_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Local Only Paths",
+            "type": "array"
+          },
+          "removed_from_head": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed From Head",
+            "type": "array"
+          }
+        },
+        "required": [
+          "local_only_paths",
+          "removed_from_head"
+        ],
+        "title": "LocalOnlyPathsResponse",
+        "type": "object"
+      },
       "LockedGroupOut": {
         "properties": {
           "group_id": {
@@ -65634,6 +65675,176 @@
           "body"
         ],
         "title": "ReplyCreate",
+        "type": "object"
+      },
+      "RepositoryMetadata": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "indexed_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexed Sha"
+          },
+          "last_push_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Push At"
+          },
+          "size_bytes": {
+            "default": 0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "RepositoryMetadata",
+        "type": "object"
+      },
+      "RepositoryMetadataList": {
+        "description": "Counts and sizes of every Personal Knowledge Repository on the instance. Never a path or a file.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "repositories": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryMetadata"
+            },
+            "title": "Repositories",
+            "type": "array"
+          },
+          "total_size_bytes": {
+            "title": "Total Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total_size_bytes",
+          "repositories"
+        ],
+        "title": "RepositoryMetadataList",
+        "type": "object"
+      },
+      "RepositoryStatus": {
+        "description": "Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.",
+        "properties": {
+          "always_local_paths": {
+            "default": [
+              ".scout-logs/",
+              ".scout-cache/",
+              ".claude/",
+              ".venv/",
+              ".obsidian/",
+              ".pytest_cache/",
+              ".mcp.json",
+              ".env*",
+              ".scout-state/"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Always Local Paths",
+            "type": "array"
+          },
+          "can_create": {
+            "title": "Can Create",
+            "type": "boolean"
+          },
+          "clone_url": {
+            "title": "Clone Url",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Sha"
+          },
+          "last_push_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Push At"
+          },
+          "local_only_paths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Local Only Paths",
+            "type": "array"
+          },
+          "size_bytes": {
+            "default": 0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "exists",
+          "can_create",
+          "clone_url"
+        ],
+        "title": "RepositoryStatus",
         "type": "object"
       },
       "RequiredGroupRow": {
@@ -104669,6 +104880,62 @@
         ]
       }
     },
+    "/api/admin/knowledge-repositories": {
+      "get": {
+        "description": "Every Personal Knowledge Repository on the instance with its size and last push. Admins never read a repository's content or its paths.",
+        "operationId": "list_repositories_api_admin_knowledge_repositories_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryMetadataList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Repositories",
+        "tags": [
+          "admin-knowledge-repository"
+        ]
+      }
+    },
     "/api/admin/mcp-catalog": {
       "get": {
         "description": "The one-click catalog merged with live connection state.",
@@ -127817,6 +128084,64 @@
         "summary": "User Effective Access",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/admin/users/{user_id}/knowledge-repository": {
+      "delete": {
+        "description": "Erase one person's Personal Knowledge Repository for good, for offboarding or a data-subject request. Erasing never reads it.",
+        "operationId": "erase_repository_api_admin_users__user_id__knowledge_repository_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Erase Repository",
+        "tags": [
+          "admin-knowledge-repository"
         ]
       }
     },
@@ -154967,6 +155292,229 @@
         "summary": "Get Home Stats",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository": {
+      "delete": {
+        "description": "Delete your Personal Knowledge Repository for good. The copy on your own computer is not touched.",
+        "operationId": "delete_own_repository_api_me_knowledge_repository_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Own Repository",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "get": {
+        "description": "Your own Personal Knowledge Repository: its clone address, size, last push and Local-Only Paths, or whether you may create one.",
+        "operationId": "get_own_repository_api_me_knowledge_repository_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Own Repository",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "post": {
+        "description": "Create your Personal Knowledge Repository, an empty git repository only you can fetch and push, seeded with the instance's default Local-Only Paths.",
+        "operationId": "create_own_repository_api_me_knowledge_repository_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Own Repository",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/local-only-paths": {
+      "put": {
+        "description": "Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.",
+        "operationId": "set_local_only_paths_api_me_knowledge_repository_local_only_paths_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalOnlyPathsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalOnlyPathsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Local Only Paths",
+        "tags": [
+          "knowledge-repository"
         ]
       }
     },
@@ -188598,6 +189146,78 @@
         "tags": [
           "web"
         ]
+      }
+    },
+    "/knowledge-repository.git/{path}": {
+      "get": {
+        "operationId": "knowledge_repository_git_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": " Knowledge Repository Git"
+      },
+      "post": {
+        "operationId": "knowledge_repository_git_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": " Knowledge Repository Git"
       }
     },
     "/library": {

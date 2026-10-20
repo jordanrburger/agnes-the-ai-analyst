@@ -4552,6 +4552,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/knowledge-repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Repositories
+         * @description Every Personal Knowledge Repository on the instance with its size and last push. Admins never read a repository's content or its paths.
+         */
+        get: operations["list_repositories_api_admin_knowledge_repositories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-catalog": {
         parameters: {
             query?: never;
@@ -12876,6 +12896,26 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/knowledge-repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Erase Repository
+         * @description Erase one person's Personal Knowledge Repository for good, for offboarding or a data-subject request. Erasing never reads it.
+         */
+        delete: operations["erase_repository_api_admin_users__user_id__knowledge_repository_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -21878,6 +21918,54 @@ export interface paths {
          */
         get: operations["get_home_stats_api_me_home_stats_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Own Repository
+         * @description Your own Personal Knowledge Repository: its clone address, size, last push and Local-Only Paths, or whether you may create one.
+         */
+        get: operations["get_own_repository_api_me_knowledge_repository_get"];
+        put?: never;
+        /**
+         * Create Own Repository
+         * @description Create your Personal Knowledge Repository, an empty git repository only you can fetch and push, seeded with the instance's default Local-Only Paths.
+         */
+        post: operations["create_own_repository_api_me_knowledge_repository_post"];
+        /**
+         * Delete Own Repository
+         * @description Delete your Personal Knowledge Repository for good. The copy on your own computer is not touched.
+         */
+        delete: operations["delete_own_repository_api_me_knowledge_repository_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/local-only-paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Local Only Paths
+         * @description Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.
+         */
+        put: operations["set_local_only_paths_api_me_knowledge_repository_local_only_paths_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -32422,6 +32510,24 @@ export interface paths {
         get: operations["install_redirect_install_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/knowledge-repository.git/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge Repository Git */
+        get: operations["knowledge_repository_git_get"];
+        put?: never;
+        /** Knowledge Repository Git */
+        post: operations["knowledge_repository_git_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -49284,6 +49390,21 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** LocalOnlyPathsRequest */
+        LocalOnlyPathsRequest: {
+            /** Paths */
+            paths: string[];
+        };
+        /**
+         * LocalOnlyPathsResponse
+         * @description The saved list, and the files a server commit removed from the repository's main branch because they now fall under it. Older commits still hold them; only erasing and re-linking the repository removes them from history.
+         */
+        LocalOnlyPathsResponse: {
+            /** Local Only Paths */
+            local_only_paths: string[];
+            /** Removed From Head */
+            removed_from_head: string[];
+        };
         /** LockedGroupOut */
         LockedGroupOut: {
             /** Group Id */
@@ -55905,6 +56026,77 @@ export interface components {
              * @description People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).
              */
             mentions?: string[] | null;
+        };
+        /** RepositoryMetadata */
+        RepositoryMetadata: {
+            /** Created At */
+            created_at?: string | null;
+            /** Indexed Sha */
+            indexed_sha?: string | null;
+            /** Last Push At */
+            last_push_at?: string | null;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * RepositoryMetadataList
+         * @description Counts and sizes of every Personal Knowledge Repository on the instance. Never a path or a file.
+         */
+        RepositoryMetadataList: {
+            /** Count */
+            count: number;
+            /** Repositories */
+            repositories: components["schemas"]["RepositoryMetadata"][];
+            /** Total Size Bytes */
+            total_size_bytes: number;
+        };
+        /**
+         * RepositoryStatus
+         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.
+         */
+        RepositoryStatus: {
+            /**
+             * Always Local Paths
+             * @default [
+             *       ".scout-logs/",
+             *       ".scout-cache/",
+             *       ".claude/",
+             *       ".venv/",
+             *       ".obsidian/",
+             *       ".pytest_cache/",
+             *       ".mcp.json",
+             *       ".env*",
+             *       ".scout-state/"
+             *     ]
+             */
+            always_local_paths: string[];
+            /** Can Create */
+            can_create: boolean;
+            /** Clone Url */
+            clone_url: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Exists */
+            exists: boolean;
+            /** Head Sha */
+            head_sha?: string | null;
+            /** Last Push At */
+            last_push_at?: string | null;
+            /**
+             * Local Only Paths
+             * @default []
+             */
+            local_only_paths: string[];
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
         };
         /** RequiredGroupRow */
         RequiredGroupRow: {
@@ -73188,6 +73380,51 @@ export interface operations {
             };
         };
     };
+    list_repositories_api_admin_knowledge_repositories_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryMetadataList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_catalog_api_admin_mcp_catalog_get: {
         parameters: {
             query?: never;
@@ -88581,6 +88818,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EffectiveAccessResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_repository_api_admin_users__user_id__knowledge_repository_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -107116,6 +107398,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeStatsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_own_repository_api_me_knowledge_repository_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_own_repository_api_me_knowledge_repository_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_own_repository_api_me_knowledge_repository_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_local_only_paths_api_me_knowledge_repository_local_only_paths_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalOnlyPathsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalOnlyPathsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -129926,6 +130390,68 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+        };
+    };
+    knowledge_repository_git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_repository_git_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

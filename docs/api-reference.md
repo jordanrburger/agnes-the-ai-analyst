@@ -1200,6 +1200,7 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
+- /api/admin/users/{user_id}/knowledge-repository
 - /api/admin/users/{user_id}/memory
 - /api/admin/users/{user_id}/memory/summary
 - /api/admin/users/{user_id}/revoke-sessions
@@ -8231,6 +8232,50 @@ sharepoint-refresh`.
 - /api/me/stats/summary
 - /api/me/stats/sync
 - /api/me/stats/tokens
+
+### `/api/me/knowledge-repository` — Personal Knowledge Repository
+
+A person's own git copy of their Scout vault, hosted by Agnes for them alone,
+behind the `knowledge_repository` switch (Postgres only). Every route resolves
+the caller's own repository from their own credential: there is no user id in
+the path, so nobody can address another person's. Agent tokens, chat-sandbox
+and connector tokens, service accounts and view-as answer `404`, as does an
+admin for anyone's repository but their own. Creating one needs membership of
+`knowledge_repository.include_groups`.
+
+- `GET /api/me/knowledge-repository` — clone address, size, last push, head,
+  Local-Only Paths; `exists: false` with `can_create` when there is none.
+- `POST /api/me/knowledge-repository` — create it (`201`); `403
+  knowledge_repository_not_available` outside the rollout groups, `409
+  knowledge_repository_exists`.
+- `DELETE /api/me/knowledge-repository` — delete it for good (`204`).
+- `PUT /api/me/knowledge-repository/local-only-paths` — body `{"paths": [...]}`;
+  replaces the list (`422 invalid_local_only_path`). Files already on `main`
+  that the new list covers are removed from `main` in a server commit and listed
+  in `removed_from_head`; older commits still hold them.
+
+The repository itself is `GET|POST /knowledge-repository.git/{path}`, git
+smart-HTTP with the person's own token as the Basic-auth password. A push is
+refused, with nothing written, when it is not a fast-forward of `main` alone
+(`repository_ref_refused`), touches a Local-Only Path (`local_only_path_pushed`
+with the path's top folder; the machine plumbing in `always_local_paths` plus
+the paths the person added, matched ignoring case), carries a secret file such as `.env*`,
+`.mcp.json`, `*.pem` or `id_rsa*` (`secret_file_pushed`), or passes
+`max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
+the code as the `[remote rejected]` reason.
+
+- /api/me/knowledge-repository
+- /api/me/knowledge-repository/local-only-paths
+
+### `/api/admin/knowledge-repositories` — Personal Knowledge Repository counts
+
+Admins see counts and sizes and can erase one; they never read a repository's
+content or its paths (the second content exemption from the Admin
+short-circuit, [`docs/RBAC.md`](RBAC.md)). `GET` lists owner, size, created
+and last push; `DELETE /api/admin/users/{user_id}/knowledge-repository` erases
+one person's repository without reading it.
+
+- /api/admin/knowledge-repositories
 
 ### `/api/me/phone-numbers` and `/api/me/phone-calls` — Phone Enrolment and phone-call history
 
