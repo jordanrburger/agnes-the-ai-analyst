@@ -194,7 +194,7 @@ def _edit(node: str, verb: str, body: dict | None, as_json: bool) -> None:
 @taxonomy_app.command("rename")
 def taxonomy_rename(
     node: str = typer.Argument(..., help="Node id, or a unique prefix."),
-    name: str = typer.Argument(..., help="The new name. Renaming pins it against the naming job."),
+    name: str = typer.Argument(..., help="The new name. Renaming pins it, so later regroupings keep it."),
     description: Optional[str] = typer.Option(None, "--description", help="A new description, 1-2 sentences."),
     as_json: bool = typer.Option(False, "--json"),
 ):

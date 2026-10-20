@@ -8587,7 +8587,7 @@ export interface paths {
         put?: never;
         /**
          * Rename Node
-         * @description Rename a node and pin the name, so the naming job never renames it again.
+         * @description Rename a node and pin the name, so later regroupings keep it.
          */
         post: operations["rename_node_api_admin_session_analysis_taxonomy_nodes__node_id__rename_post"];
         delete?: never;

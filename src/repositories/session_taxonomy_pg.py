@@ -456,7 +456,7 @@ class SessionTaxonomyPgRepository:
             for node_id, values in updates:
                 conn.execute(
                     update(n.__table__)
-                    .where(n.id == node_id, n.status.in_(LIVE_STATUSES))
+                    .where(n.id == node_id, n.status.in_(LIVE_STATUSES), n.name_pinned.is_(False))
                     .values(updated_at=now, **values)
                 )
             _record(conn, now, actor_user_id, events, run_id=run_id)

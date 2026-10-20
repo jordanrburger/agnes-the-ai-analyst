@@ -225,7 +225,7 @@ def _edit(action: str, user: dict, node_id: str, params: dict[str, Any], call: A
 
 @router.post("/nodes/{node_id}/rename", response_model=TaxonomyEditResult)
 def rename_node(node_id: str, body: RenameRequest, user: dict = Depends(require_admin)) -> dict:
-    """Rename a node and pin the name, so the naming job never renames it again."""
+    """Rename a node and pin the name, so later regroupings keep it."""
     repo = session_taxonomy_repo()
     return _edit(
         "session_analysis.taxonomy.rename",
