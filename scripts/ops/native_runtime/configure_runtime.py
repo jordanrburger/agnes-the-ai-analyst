@@ -4,6 +4,8 @@ import argparse
 import json
 import math
 import re
+import sys
+from pathlib import Path
 
 
 def runtime_patch(sandbox_tag, count, memory, cpus, egress_mode="none", reserve_memory_bytes=0, provider="docker"):
@@ -42,7 +44,151 @@ def verify_settings(patch, overlay):
     return {"runtime_settings_verified": True, "sandbox_count": patch["chat"]["docker_max_total_sandboxes"]}
 
 
+def configuration(
+    release,
+    tag,
+    mode,
+    *,
+    instance,
+    boot_hold_units,
+    sandbox_count,
+    sandbox_memory_bytes,
+    sandbox_cpus,
+    host_memory_bytes,
+    host_cpus,
+    reserve_memory_bytes,
+    reserve_cpus,
+    host_file_sha256,
+    dedicated_host,
+    owned_container_names,
+    maintenance_memory_bytes,
+    maintenance_cpus,
+    capture_root="/opt/agnes/native-rollouts",
+):
+    if any(
+        not re.fullmatch(r"[0-9a-f]{64}", host_file_sha256.get(name, ""))
+        for name in ("docker-compose.host-mount.yml", "docker-compose.kai-agent.yml")
+    ):
+        raise ValueError("Reviewed generated compose hashes are required")
+    if dedicated_host is not True:
+        raise ValueError("Global Docker holds require explicit dedicated-host acknowledgement")
+    if not all(math.isfinite(value) and value > 0 for value in (maintenance_memory_bytes, maintenance_cpus)):
+        raise ValueError("Explicit positive maintenance resource caps are required")
+    if not isinstance(owned_container_names, list) or any(
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name) for name in owned_container_names
+    ):
+        raise ValueError("Owned containers require exact reviewed names")
+    if (
+        not Path(capture_root).is_absolute()
+        or ".." in Path(capture_root).parts
+        or Path(capture_root).is_relative_to("/data")
+    ):
+        raise ValueError("Capture root must be an absolute trusted host directory")
+    if mode not in {"kai", "native"}:
+        raise ValueError("Expected kai or native rollout mode")
+    if not re.fullmatch(r"native-runtime-[0-9]+-[0-9]+", tag):
+        raise ValueError("Expected a native runtime release variant tag")
+    image = release["application_image"]
+    if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image):
+        raise ValueError("An immutable application variant is required")
+    if release.get("base_application_image") == image or not release.get("base_application_image"):
+        raise ValueError("Expected a published bundled application variant")
+    if not re.fullmatch(r"agnes-chat-sandbox:native-[0-9a-f]{64}", release["sandbox_tag"]):
+        raise ValueError("Expected a verified sandbox tag")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", instance):
+        raise ValueError("An explicit instance identity is required")
+    if not isinstance(boot_hold_units, list) or any(
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.(?:service|timer)", unit) for unit in boot_hold_units
+    ):
+        raise ValueError("Boot holds require explicit systemd unit names")
+    resources = (sandbox_memory_bytes, sandbox_cpus, host_memory_bytes, host_cpus, reserve_memory_bytes, reserve_cpus)
+    if (
+        type(sandbox_count) is not int
+        or sandbox_count < 1
+        or not all(not isinstance(value, bool) and math.isfinite(value) and value > 0 for value in resources)
+    ):
+        raise ValueError("Explicit positive sandbox and host resources are required")
+    return {
+        "format": 1,
+        "host_file_sha256": host_file_sha256,
+        "dedicated_host": dedicated_host,
+        "owned_container_names": owned_container_names,
+        "maintenance_memory_bytes": maintenance_memory_bytes,
+        "maintenance_cpus": maintenance_cpus,
+        "capture_root": capture_root,
+        "instance": instance,
+        "mode": mode,
+        "image_tag": tag + "@" + image.split("@", 1)[1],
+        "application_image": image,
+        "application_revision": release["application_revision"],
+        "sandbox_tag": release["sandbox_tag"],
+        "sandbox_config_digest": release["sandbox_config_digest"],
+        "sandbox_archive_sha256": release["sandbox_archive_sha256"],
+        "sandbox_count": sandbox_count,
+        "sandbox_memory_bytes": sandbox_memory_bytes,
+        "sandbox_cpus": sandbox_cpus,
+        "host_memory_bytes": host_memory_bytes,
+        "host_cpus": host_cpus,
+        "reserve_memory_bytes": reserve_memory_bytes,
+        "reserve_cpus": reserve_cpus,
+        "retired_container_names": [],
+        "boot_hold_units": boot_hold_units,
+    }
+
+
+def descriptor_main(arguments):
+    parser = argparse.ArgumentParser(description="Generate a portable release-bound migration descriptor")
+    parser.add_argument("--instance", required=True)
+    parser.add_argument("--boot-hold-unit", action="append", default=[])
+    parser.add_argument("--release", type=Path, required=True)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--mode", choices=["kai", "native"], required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--sandbox-count", type=int, required=True)
+    parser.add_argument("--sandbox-memory-bytes", type=int, required=True)
+    parser.add_argument("--sandbox-cpus", type=float, required=True)
+    parser.add_argument("--host-memory-bytes", type=int, required=True)
+    parser.add_argument("--host-cpus", type=int, required=True)
+    parser.add_argument("--reserve-memory-bytes", type=int, required=True)
+    parser.add_argument("--reserve-cpus", type=float, required=True)
+    parser.add_argument("--host-file-sha256", type=Path, required=True)
+    parser.add_argument("--dedicated-host", action="store_true", required=True)
+    parser.add_argument("--owned-container", action="append", default=[])
+    parser.add_argument("--maintenance-memory-bytes", type=int, required=True)
+    parser.add_argument("--maintenance-cpus", type=float, required=True)
+    parser.add_argument("--capture-root", default="/opt/agnes/native-rollouts")
+    args = parser.parse_args(arguments)
+    result = configuration(
+        json.loads(args.release.read_text()),
+        args.tag,
+        args.mode,
+        instance=args.instance,
+        boot_hold_units=args.boot_hold_unit,
+        sandbox_count=args.sandbox_count,
+        sandbox_memory_bytes=args.sandbox_memory_bytes,
+        sandbox_cpus=args.sandbox_cpus,
+        host_memory_bytes=args.host_memory_bytes,
+        host_cpus=args.host_cpus,
+        reserve_memory_bytes=args.reserve_memory_bytes,
+        reserve_cpus=args.reserve_cpus,
+        host_file_sha256=json.loads(args.host_file_sha256.read_text()),
+        dedicated_host=args.dedicated_host,
+        owned_container_names=args.owned_container,
+        maintenance_memory_bytes=args.maintenance_memory_bytes,
+        maintenance_cpus=args.maintenance_cpus,
+        capture_root=args.capture_root,
+    )
+    with args.output.open("x") as stream:
+        json.dump(result, stream, indent=2)
+        stream.write("\n")
+    print(json.dumps(result))
+
+
 def main():
+    if sys.argv[1:2] == ["descriptor"]:
+        descriptor_main(sys.argv[2:])
+        return
+
     parser = argparse.ArgumentParser(
         description="Emit a runtime YAML patch for agnes admin config apply, or verify its persisted settings"
     )

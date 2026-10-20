@@ -9,6 +9,16 @@ and operator approval; these helpers contain no cloud API dependency.
 
 ## Descriptor and configuration
 
+Generate the descriptor locally from the same pinned release's hostpack, using
+`configure_runtime.py descriptor --help` for its required inputs. Supply the
+instance name, release manifest, tag, reviewed host Compose hashes, allocation
+limits, reserves and maintenance caps explicitly. `--boot-hold-unit` is repeatable
+and has no cloud-specific default; the deployment operator supplies any startup
+unit that could restart writers. The generated JSON is reviewed and retained in
+the private deployment repository. This command only writes a new descriptor; it
+does not apply settings or contact a host. The existing invocation without
+`descriptor` still emits the admin configuration patch shown below.
+
 The descriptor binds an explicit `instance`, `application_image` digest,
 `sandbox_tag`, `sandbox_count`, `sandbox_memory_bytes`, `sandbox_cpus`,
 `reserve_memory_bytes`, `reserve_cpus`, and `mode` (`native` for cutover). `hostname` defaults

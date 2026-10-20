@@ -6,7 +6,7 @@ import pytest
 TOOLS = Path(__file__).resolve().parents[1] / "scripts/ops/native_runtime"
 sys.path.insert(0, str(TOOLS))
 from assemble_exports import assemble
-from configure_runtime import runtime_patch, verify_settings
+from configure_runtime import configuration, runtime_patch, verify_settings
 from migrate_workspaces import atomic_json, validate_exports
 from workspace_export import ExportRefused, export_workspace, verify_archive
 
@@ -417,3 +417,48 @@ def test_stopped_capture_refreshes_expired_evidence_without_changing_release_or_
             "immutable-config",
             "fresh-report",
         )
+
+
+def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
+    image = "registry.example.com/agnes@sha256:" + "a" * 64
+    release = {
+        "application_image": image,
+        "base_application_image": image.replace("a" * 64, "b" * 64),
+        "application_revision": "c" * 40,
+        "sandbox_tag": "agnes-chat-sandbox:native-" + "c" * 64,
+        "sandbox_config_digest": "sha256:" + "d" * 64,
+        "sandbox_archive_sha256": "e" * 64,
+    }
+    resources = {
+        "instance": "example-instance",
+        "sandbox_count": 7,
+        "sandbox_memory_bytes": 2 * 1024**3,
+        "sandbox_cpus": 1.0,
+        "host_memory_bytes": 32 * 1024**3,
+        "host_cpus": 8,
+        "reserve_memory_bytes": 5 * 1024**3,
+        "reserve_cpus": 2,
+        "host_file_sha256": {"docker-compose.host-mount.yml": "a" * 64, "docker-compose.kai-agent.yml": "b" * 64},
+        "dedicated_host": True,
+        "owned_container_names": [],
+        "maintenance_memory_bytes": 1024**3,
+        "maintenance_cpus": 1,
+        "boot_hold_units": ["example-bootstrap.service"],
+    }
+    result = configuration(release, "native-runtime-123-1", "native", **resources)
+    assert result["image_tag"] == "native-runtime-123-1@sha256:" + "a" * 64
+    assert result["mode"] == "native"
+    assert result["instance"] == resources["instance"]
+    assert result["boot_hold_units"] == resources["boot_hold_units"]
+    assert result["sandbox_count"] == 7
+    for changed in ({"base_application_image": image}, {"application_image": "registry.example.com/agnes:latest"}):
+        with pytest.raises(ValueError):
+            configuration({**release, **changed}, "native-runtime-123-1", "native", **resources)
+    for changed in (
+        {"sandbox_cpus": float("nan")},
+        {"sandbox_memory_bytes": 0},
+        {"dedicated_host": False},
+        {"capture_root": "/data/../capture"},
+    ):
+        with pytest.raises(ValueError):
+            configuration(release, "native-runtime-123-1", "native", **{**resources, **changed})
