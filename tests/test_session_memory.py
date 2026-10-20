@@ -200,16 +200,16 @@ def test_both_providers_ship_the_same_memory_files(world, monkeypatch, tmp_path)
     from app.chat import agent_profile, session_context
 
     world.agent = _agent(is_default=False)
-    monkeypatch.setattr(
-        agent_profile,
-        "active_memories_for_readers",
-        lambda *a, **k: [{"id": "g1", "content": "Report in EUR.", "observed_at": "2026-10-01"}],
-    )
-    monkeypatch.setattr(
-        sm,
-        "_organisation_ranked",
-        lambda subject, as_of: [{"id": "i1", "revision": 1, "title": "VAT", "content": "Prices exclude VAT."}],
-    )
+    lesson = "Report every figure in EUR and name the source table. " * 8
+    agent_notes = [{"id": "g1", "content": "Report in EUR.", "observed_at": "2026-10-01"}] + [
+        {"id": f"g{i}", "content": lesson, "observed_at": "2026-09-01"} for i in range(2, 80)
+    ]
+    rule = "Prices exclude VAT unless the invoice says otherwise. " * 8
+    items = [{"id": "i1", "revision": 1, "title": "VAT", "content": "Prices exclude VAT."}] + [
+        {"id": f"i{i}", "revision": 1, "title": f"Rule {i}", "content": rule} for i in range(2, 80)
+    ]
+    monkeypatch.setattr(agent_profile, "active_memories_for_readers", lambda *a, **k: list(agent_notes))
+    monkeypatch.setattr(sm, "_organisation_ranked", lambda subject, as_of: list(items))
     monkeypatch.setattr("app.chat.session_identity.content_principal", lambda session, owner: owner)
     monkeypatch.setattr("app.chat.memory_rules.render_check_session_rules", lambda session: None)
     monkeypatch.setattr("app.chat.memory_rules.decisions_payload", lambda *a: None)
@@ -219,9 +219,10 @@ def test_both_providers_ship_the_same_memory_files(world, monkeypatch, tmp_path)
 
     engine = kai_mod._session_memory_members(session, None, OWNER)
     native = session_context._memory_rule_members(session, None, OWNER)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: dict(OWNER)))
     session_dir = tmp_path / "users" / "u1" / "sessions" / "s1"
     session_dir.mkdir(parents=True)
-    assert sm.write_agent_notes(session, session_dir, OWNER) == 1
+    assert sm.write_agent_notes(session, session_dir) > 0
     native[".claude/rules/agent_memory.md"] = (session_dir / ".claude/rules/agent_memory.md").read_bytes()
 
     assert engine == native

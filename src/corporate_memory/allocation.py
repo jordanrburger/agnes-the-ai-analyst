@@ -3,7 +3,9 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 ORGANISATION = "organisation"
 PERSONAL = "personal"
@@ -64,7 +66,9 @@ def tokens_for(text: str) -> int:
     return -(-len(text) // 4)
 
 
-def greedy[T](ranked: Sequence[T], cost: Callable[[T], int], limit: int) -> list[T]:
+def greedy(  # noqa: UP047
+    ranked: Sequence[T], cost: Callable[[T], int], limit: int
+) -> list[T]:
     chosen: list[T] = []
     remaining = limit
     for entry in ranked:
@@ -79,11 +83,15 @@ def quota(budget: RulesBudget, scope: str) -> int:
     return int(budget.total * budget.share(scope))
 
 
-def _spent[T](entries: Sequence[T], cost: Callable[[T], int]) -> int:
+def _spent(  # noqa: UP047
+    entries: Sequence[T], cost: Callable[[T], int]
+) -> int:
     return sum(cost(entry) for entry in entries)
 
 
-def allocate[T](budget: RulesBudget, ranked: Mapping[str, Sequence[T]], cost: Callable[[T], int]) -> dict[str, list[T]]:
+def allocate(  # noqa: UP047
+    budget: RulesBudget, ranked: Mapping[str, Sequence[T]], cost: Callable[[T], int]
+) -> dict[str, list[T]]:
     lists = {scope: list(ranked.get(scope) or ()) for scope in SCOPES}
     limits = {scope: quota(budget, scope) for scope in SCOPES}
     picks = {scope: greedy(lists[scope], cost, limits[scope]) for scope in SCOPES}
