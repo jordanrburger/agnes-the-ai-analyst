@@ -154,7 +154,7 @@ The laptop vault stays the full repository and the person's source of truth. The
 - **Pull (Agnes → laptop).** For each mirror commit made in Agnes, the laptop applies its diff onto the laptop branch as a new commit and records the pair. Cloud commits never touch Local-Only Paths, because the cloud never saw them and the server refuses them, so the replay is a plain apply.
 - **History starts at link time.** The first sync pushes one snapshot commit of the filtered HEAD. Earlier history is never pushed: it holds every past version of every Local-Only Path. It is also 1.3 GB in the reference vault.
 
-Which commits Scout writes, when it syncs and how it resolves a conflicting replay are Scout-repo work (slice SC1). Agnes promises only the remote, its checks, the lease and fast-forward-only history.
+Which commits Scout writes, when it syncs and how it resolves a conflicting replay are Scout-repo work (slice R1). Agnes promises only the remote, its checks, the lease and fast-forward-only history.
 
 **Conflicts.** The lease (§5) means two Scout Runs never write at once. A person can still edit a note by hand in Obsidian while a cloud run holds the lease. Those edits are commits on the laptop. At the next laptop sync they are rebased onto the replayed cloud commits; that is the only place a merge happens. Brain files and daily files use Scout's existing three-way merge. An unresolved file gets Scout's `.proposed-merge` sidecar and is not pushed until resolved.
 
@@ -167,7 +167,7 @@ Which commits Scout writes, when it syncs and how it resolves a conflicting repl
 - **Always local, not editable:** `.scout-logs/`, `.scout-cache/`, `.scout-state/` except the files a hosted run needs (`schedule.yaml`, `id-map.json`), `.claude/`, `.venv/`, `.obsidian/`, `.mcp.json`.
 - **Who sets the list.** The person edits it: `PUT /api/me/knowledge-repository/local-only-paths`, `agnes knowledge-repo local-only add|remove|list`. Scout reads it from Agnes before every sync, so the server's list is the one both sides enforce.
 - **Adding a path that is already in the mirror** removes it from HEAD in a server-made commit. It stays in mirror history. The response says so and offers to erase and re-link the repository, which is the only way to drop it from history.
-- **Known gap: mixed files.** A daily action-items file carries a `🐾 Personal` section beside work items. Local-Only is per file, so that section reaches Agnes, where only the person reads it. Moving personal items into their own file, which then defaults to Local-Only, is a Scout-side follow-up (SC1b). Until it lands, the user docs page says so.
+- **Known gap: mixed files.** A daily action-items file carries a `🐾 Personal` section beside work items. Local-Only is per file, so that section reaches Agnes, where only the person reads it. Moving personal items into their own file, which then defaults to Local-Only, is a Scout-side follow-up (R1b). Until it lands, the user docs page says so.
 
 **Consequence for cloud runs.** A Scout Run in Agnes never sees Local-Only content. A cloud briefing has no personal section. Personal items stay a laptop-run concern.
 
@@ -241,7 +241,7 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
   - **Where it lands.** Slice A3 sweeps every such route.
 - **Past-chat search** (PR #5014) already excludes private sessions unless the caller's own session is private to the same person. Repository-touched chats are therefore findable only from the person's own private sessions, the same boundary as here.
 - **Memory written in a marked session counts as repository-derived.** A note the CoS writes with `memory_write_mode: auto` in a session that read the repository carries provenance `{source: personal_knowledge_repository, via: session}`. It follows every §12 rule: personal delivery only, never rescoped to `agent:<A>`.
-- **The person's own laptop telemetry.** `agnes telemetry enable` captures Claude Code content from every folder, including `~/Scout`, and admins read it. Scout's link step writes a vault-level `.claude/settings.json` that turns OTLP content capture off for the vault. The user docs page says this. That is Scout-side (SC1).
+- **The person's own laptop telemetry.** `agnes telemetry enable` captures Claude Code content from every folder, including `~/Scout`, and admins read it. Scout's link step writes a vault-level `.claude/settings.json` that turns OTLP content capture off for the vault. The user docs page says this. That is Scout-side (R1).
 
 **Accepted, stated plainly:**
 
@@ -324,7 +324,7 @@ There is no separate Scout agent (ruling 2). An instance on `kai-agent` runs no 
 - It carries **no Scout code**. The engine runs from the installed plugin's `plugin/engine` on `PYTHONPATH`, so the engine version is the plugin version and Agnes never vendors Scout.
 - Operators map it in `chat.docker_images` and allow it in `agents.execution.allowed_templates`, as they do any template. On-prem gets the same image.
 
-**Hosted mode inside Scout.** In Agnes, the session itself is the run: no nested `claude -p`, no `run-scout.sh`. Scout ships a hosted entry command, `/scout-run <mode>` (SC3). It does the runner's job inside the session:
+**Hosted mode inside Scout.** In Agnes, the session itself is the run: no nested `claude -p`, no `run-scout.sh`. Scout ships a hosted entry command, `/scout-run <mode>` (R3). It does the runner's job inside the session:
 
 1. A shallow clone of the repository through the relay's `/git` prefix (§8.4).
 2. `scoutctl` pre-session steps.
@@ -365,7 +365,7 @@ The job timeout is 30 minutes today. Scout medians fit (15–21 min). The p90s (
 - **The job's timeout** is the profile value when set, clamped to the ceiling. Otherwise it is today's default, with its existing source (`AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S` in `app/worker/kinds.py`). `max_run_minutes` is a per-agent value, not a second source for the instance default, and no new environment variable is added. `max_run_minutes` joins the profile's fields (`PROFILE_FIELDS`).
 - **The lease** is renewed on the run's heartbeat, so a long run keeps it, and a killed run loses it at the TTL.
 - **Recommended for Scout:** a ceiling of 60 minutes and `agent_job_durable_runs` on, so a deploy does not silently kill a run.
-- **Scout-side:** split the long modes into schedule rows of at most one phase each. Dreaming's feedback, KB deep work and wishlist become separate rows; research takes one target per run. Each row then fits 60 minutes (SC3).
+- **Scout-side:** split the long modes into schedule rows of at most one phase each. Dreaming's feedback, KB deep work and wishlist become separate rows; research takes one target per run. Each row then fits 60 minutes (R3).
 - **A run that hits the limit** ends with its End Reason. Its pushed phases stay, and the next run continues from the repository.
 
 ### 8.6 Egress
@@ -386,7 +386,7 @@ The job timeout is 30 minutes today. Scout medians fit (15–21 min). The p90s (
   - `token_budget_monthly` refuses with `429 budget_exhausted`;
   - `run_budget_usd` refuses with `429 run_budget_exhausted`;
   - the priced `llm_calls` ledger records every call.
-- **Scout's own gate.** Scout's daily budget gate, in hosted mode, reads Agnes spend (`agent_usage`) instead of its local ledger (SC3).
+- **Scout's own gate.** Scout's daily budget gate, in hosted mode, reads Agnes spend (`agent_usage`) instead of its local ledger (R3).
 - **Model.** A slot's `model:` must be the CoS's pinned model or on its utility allowlist; otherwise `403 model_not_allowed`. The admin chooses the CoS model for the rollout group.
 - **No personal login.** No claude.ai token or `CLAUDE_CODE_OAUTH_TOKEN` is stored in Agnes or used by a hosted run.
 
@@ -417,7 +417,7 @@ The job timeout is 30 minutes today. Scout medians fit (15–21 min). The p90s (
 | on | `knowledge_repository` on, `scout_runtime` off | The CoS plus repository search in the person's own conversations. Scout runs only on the laptop. A laptop briefing is the CoS brief (posted as above) |
 | on | both on | The full design: Scout Runs on the CoS in Agnes, slots split between laptop and Agnes as the person chooses |
 
-**A person who has no Scout** never sees any of this. A person whose Scout is not linked keeps today's laptop Scout and, where `chief_of_staff` is on, a CoS that knows nothing of it, so they get two morning briefs. Agnes cannot see an unlinked vault. Scout offers linking when it finds an Agnes login on the laptop (SC1). Linking the vault (`scoutctl repo link`) is what makes Scout the CoS's engine.
+**A person who has no Scout** never sees any of this. A person whose Scout is not linked keeps today's laptop Scout and, where `chief_of_staff` is on, a CoS that knows nothing of it, so they get two morning briefs. Agnes cannot see an unlinked vault. Scout offers linking when it finds an Agnes login on the laptop (R1). Linking the vault (`scoutctl repo link`) is what makes Scout the CoS's engine.
 
 ## 9. Connector mapping
 
@@ -428,7 +428,7 @@ Scout's phases name tools by short name, for example `slack_search_public_and_pr
 - The agent tool listing (`agent_tools`, `GET /api/v1/agents/{id}/tools`) returns, per passthrough tool, its MCP Source's **catalog id** (`slack`, `gmail`, `google-calendar`, `google-drive`, `linear`, `github`), its **upstream tool name** and its exposed name. A field that is missing today is added.
 - Exposed names of catalog sources stay stable across releases.
 
-**Scout side (slice SC3):** a mapping file `connectors.agnes.yaml` in the plugin, per Scout connector:
+**Scout side (slice R3):** a mapping file `connectors.agnes.yaml` in the plugin, per Scout connector:
 
 | Scout connector | Agnes catalog id | Notes |
 |---|---|---|
@@ -449,7 +449,7 @@ Hosted detection reads the tool listing instead of `claude mcp list`. Hosted bra
 |---|---|---|
 | **Morning briefing** | CS1, the 08:00 brief | The Scout briefing is the CoS brief; no second brief (§8.3). Delivered into the owner's CoS conversation with `post_to_conversation`, plus the autonomous-agent Slack ping |
 | **Consolidation** | CS5, wider watching | Scheduled consolidation is the polling form of CS5. When CS5's event wakes exist, an event may start a consolidation instead of waiting for the next slot (later, not in this design) |
-| **Dreaming** | none | Scout's own self-improvement over the repository. Feedback comes from reactions on its CoS conversation messages in place of Slack DM reactions (SC3). It never writes CoS memory directly; distilled facts go through §12 |
+| **Dreaming** | none | Scout's own self-improvement over the repository. Feedback comes from reactions on its CoS conversation messages in place of Slack DM reactions (R3). It never writes CoS memory directly; distilled facts go through §12 |
 | **Research** | CS6, helpers | A research run is the natural CS6 helper: web egress and no personal connections. Until CS6 exists, it runs as a schedule row on the CoS |
 | **Work** (`/scout-work`) | the owner's live conversation with their CoS | The person's own Private Session: repository search, approvals on mutating tools, the lease taken on the first write |
 | — | CS2, CS3: CoS-to-CoS threads | Repository content excluded (§11) |
@@ -485,7 +485,7 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
 **What lifts the deny, later and not here.** All three are needed:
 
-1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (SC4).
+1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (Scout card SC2, #453).
 2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: no one by default, then a group, the person's reports, everyone in the company. The index stores the field (§7).
 3. **A read-boundary design.** A CoS answer built from repository content must land somewhere the other owner can read, without exposing the rest of the answering session. For example, a disclosed excerpt is a separate, audited object, not a transcript, and the cos-seat run that publishes it never had the repository in its context.
 
@@ -601,24 +601,24 @@ To be added in the slices that build them, with `python3 scripts/c4.py generate`
 
 ## 15. Build order
 
-Each slice is one PR in the repository named, behind its switch, with its own changelog fragment, user docs page changes and C4 update where it applies. Tests are the basic coverage of a new feature plus the named exceptions. The isolation sweep and the reader guard fall under *security property*; the lease fencing falls under *concurrency*. Agnes migrations go through the brain coordinator's one-at-a-time queue.
+Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout coordinator's own card names, used here only where a row is the same work. Each slice is one PR in the repository named, behind its switch, with its own changelog fragment, user docs page changes and C4 update where it applies. Tests are the basic coverage of a new feature plus the named exceptions. The isolation sweep and the reader guard fall under *security property*; the lease fencing falls under *concurrency*. Agnes migrations go through the brain coordinator's one-at-a-time queue.
 
 | # | Repo | Slice | Needs | Done when |
 |---|---|---|---|---|
-| P1 | Scout | **Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
+| P1 | Scout | **= Scout card SC1. Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
 | A1 | Agnes | **Repository hosting** (§3, §4.2, §6 reader, admin counts and erase, `RBAC.md` exemption, isolation sweep for the git route, user docs page `app/user_docs/` "Your Personal Knowledge Repository") | — | A person creates and pushes a repository. A second person, an admin, a paused admin, an agent PAT and view-as all get `404` on fetch. A push touching `knowledge-base/personal/` is refused `local_only_path_pushed`. `GET /api/admin/knowledge-repositories` shows counts and no paths |
-| SC1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1 | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
-| SC1b | Scout | Personal items move out of the daily file into a Local-Only file | SC1 | A daily file in the mirror has no personal section |
+| R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1 | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
+| R1b | Scout | Personal items move out of the daily file into a Local-Only file | R1 | A daily file in the mirror has no personal section |
 | A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, owner force-release | A1 | Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
-| SC2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, SC1 | A laptop run while Agnes holds the lease is skipped and recorded |
+| R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
 | A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
 | S2 | throwaway | **Spike** (in flight): one real Scout mode in a native sandbox; measures time, tools, connector gaps, git | — | Findings note in the shared notes folder; §8.2 updated if needed |
 | A4 | Agnes | **Runtime seams** (§8.2, §8.4, §8.5): the sandbox repository route, server-held lease for runs, `max_run_minutes` with its ceiling, `scout` sandbox template, marketplace `git-subdir` check | A2, A3, S2 | A CoS sandbox clones and pushes its owner's repository with no credential in the sandbox. A run of 45 minutes completes under a 60-minute ceiling. A run on someone else's agent cannot clone |
 | A5 | Agnes | **Linking and schedules from Scout** (§8.1, §8.3, §9): the link proposal (CoS settings plus remote slots, confirmed once in the browser), Schedule Proposals filed with the owner's PAT for their own CoS, `holds_repository_lease`, no double brief, laptop wrap-ups posted into the CoS conversation with the owner's PAT (§8.8), the switch dependency refusal, tool listing with catalog ids | A4, CS1 | `scoutctl repo link` prints a link. The owner confirms in the browser. The briefing runs in Agnes at 08:00 as the owner and posts into the CoS conversation, and the CoS sends no second brief |
-| SC3 | Scout | **Hosted mode**: `/scout-run <mode>`, hosted brain assembly, `connectors.agnes.yaml`, `runtime: remote` dispatch, budget gate on `agent_usage`, health merges Agnes runs, long modes split into rows | A5 | All Scout modes complete in Agnes within 60 minutes each. `scoutctl health` shows Agnes runs next to laptop runs |
+| R3 | Scout | **Hosted mode**: `/scout-run <mode>`, hosted brain assembly, `connectors.agnes.yaml`, `runtime: remote` dispatch, budget gate on `agent_usage`, health merges Agnes runs, long modes split into rows | A5 | All Scout modes complete in Agnes within 60 minutes each. `scoutctl health` shows Agnes runs next to laptop runs |
 | A6 | Agnes | **Disclosure rule** (§11): condition 7 for agent-to-agent origins (§6), the session mark, the `decide()` deny, cos-seat delivery as "on someone else's behalf", rescope refusal, cos task context without private transcripts; the brief split (excerpt built in a private run, only the owner's answer returns); the isolation sweep extended to CoS seats | CS2, CS3, CS4, CS7, A3 | Bob's CoS asks Alice's CoS something that only Alice's repository answers. Alice's CoS answers from her other sources, says it does not know, or briefs Alice. Bob's side receives only Alice's own answer. The decision row shows `deny / personal_knowledge_repository` whenever the mark is present |
 | A7 | Agnes | **Capture source and delivery** (§12): `RepositoryReader.capture`, extraction with the third-party refusal, backfill, withdrawal, the eligibility rule and private claim in `select_session_memory` / `_personal_notes`, the sub-share in `allocate` and `RulesBudget`, the rescope refusal, the sweep case | A3, M12 PR 1, M12 PR 4 | A pushed topic note yields at most five personal notes in that run, each citing path and commit, active or pending by the person's setting. Deleting the note retires them. A non-private session and an `agent:<A>` reader never receive one. None ever reaches an organisation proposal |
-| SC4 | Scout | **#453 `visibility: private` and `federation_scope:`**, through the Scout coordinator | — | Scout's autonomous surfaces skip private notes. The index stores both fields |
+| #453 | Scout | **= Scout card SC2 (#453):** `visibility: private` and `federation_scope:`, through the Scout coordinator | — | Scout's autonomous surfaces skip private notes. The index stores both fields |
 
 P1, A1 and S2 can start at once. A6 waits for the CoS pieces on `hack/workforce` to land on `main`.
 
@@ -643,7 +643,7 @@ These are the builder's calls, recorded so a reader can change them:
 
 ## 17. Open questions
 
-1. **The pilot instance.** Which instance pilots this, and does it run `chat.provider: docker` on Postgres? A4, A5 and SC3 cannot be checked anywhere until one does.
+1. **The pilot instance.** Which instance pilots this, and does it run `chat.provider: docker` on Postgres? A4, A5 and R3 cannot be checked anywhere until one does.
 2. **CS1 landing.** A5 and A6 assume CS1–CS4 and CS7 land on `main` roughly as specified. If CS1 changes shape (an `agents.role` marker against the binding), A5 hosts Scout Runs on whatever CS1 marks as the CoS. If CS1 does not land, A1–A4 still ship and Scout runs only on the laptop.
 3. **Condition 7 ownership.** It changes code CS2 touches. Agreement is needed with Matyáš on whether it lands in his CS2 PR or in A6 ahead of it.
 
