@@ -207,8 +207,9 @@ def disputed_item_ids() -> frozenset[str]:
     return improvement_proposals_repo().disputed_item_ids(reader=MemoryReader.organisation())
 
 
-def mark_disputed(items: Sequence[dict]) -> list[dict]:
-    disputed = disputed_item_ids() if items else frozenset()
+def mark_disputed(items: Sequence[dict], disputed: frozenset[str] | None = None) -> list[dict]:
+    if disputed is None:
+        disputed = disputed_item_ids() if items else frozenset()
     return [{**item, "disputed": item["id"] in disputed} for item in items]
 
 
@@ -255,10 +256,16 @@ def agent_bundle(
     }
 
 
-def domain_bundle_from(audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]) -> tuple[str, list[dict]]:
+def domain_bundle_from(
+    audience: DeliveryAudience,
+    domain: Mapping,
+    items: Sequence[Mapping],
+    disputed: frozenset[str] | None = None,
+) -> tuple[str, list[dict]]:
     domain_id = str(domain["id"])
     selected = mark_disputed(
-        sharepoint_readable(audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)])
+        sharepoint_readable(audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]),
+        disputed,
     )
     return render_domain_bundle(domain, selected), selected
 

@@ -1422,7 +1422,8 @@ a domain only through an approved proposal (`PATCH
 /api/memory/proposals/{proposal_id}` with `domain_ids`). The per-domain item
 routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 /api/admin/memory-domains/{domain_id}/items/{item_id}` were removed with the
-legacy store (#3838).
+legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
+domain's active items as `{id, title, status, revision, disputed}`.
 
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
@@ -1756,6 +1757,24 @@ every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
+`GET taxonomy/health?level=topic|category|theme&days=30` returns one
+row per live Conversation Topic, Category or Theme at `level` (default
+`topic`) over the trailing `days` (1–365, default 30), windowed on each
+conversation's end. Each row carries `conversations` and distinct `users`,
+`succeeded` and `success_rate`, `failures`, `behavioral_failures` and
+`behavioral_share` (failures not marked technical), `failure_types` (count
+per failure type), `signals` and `signals_per_conversation` per
+organisational signal kind (`user_taught`, `user_corrected`, `source_gap`,
+`knowledge_missing`), `knowledge_missing`, and `attributed_conversations` and
+`attributed_share` (conversations a memory item was delivered to or
+retrieved in). A conversation counts toward the node its row in
+`session_conversation_paths` places it under, resolved at read time, so a
+signal follows its conversation when Topics move or merge. Probes and
+unplaced conversations count toward no node. Signals are the session-analysis
+captures that are not withdrawn, limited to the latest complete prompt
+version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
+and `null` rates.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
@@ -1769,6 +1788,7 @@ no topics says why.
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
+- /api/admin/session-analysis/taxonomy/health
 
 ### `/api/admin/activity` — Activity feed
 
@@ -4597,6 +4617,20 @@ client-supplied. A 201 triggers a `BackgroundTasks` post of a `{"text": …}`
 summary to `issues.webhook_url` (env `AGNES_ISSUES_WEBHOOK_URL`) when one is
 configured; `webhook_delivered_at` on the row records whether it landed.
 
+`screenshot_file` attaches a file from a chat conversation's workspace as the
+report's screenshot, named as the conversation sees it (`uploads/<name>` for
+a file the user added, `outputs/<name>` for one the agent wrote). It is how
+the chat agent files a pasted screenshot without the image passing through
+the model. The conversation is the one the caller's token belongs to, and it
+must be the reporter's own: a call from outside a chat answers
+`400 not_in_a_chat`, a file the conversation does not hold (or a conversation
+that is not the reporter's) `404 chat_file_not_found`, and a malformed path
+`400 invalid_chat_file`. PNG, JPEG, WebP and GIF are accepted and stored as a
+PNG of at most 3 MiB (`413 screenshot_too_large`, `400 screenshot_not_image`).
+The file is read before the report is created, so a refused file files
+nothing, and the screenshot is on the row before the operator and support
+mirrors run.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
@@ -4718,7 +4752,10 @@ the same deferral, and the same deadline, as `expect_screenshot` on the
 report. With `attachment_count` of at least `1` the `body` may be empty: a
 comment can be only files. It is stored as `""`, and if none of its files
 reaches the tracker it is not sent at all. Blank text with no files announced
-is `400 missing_body`.
+is `400 missing_body`. `attachment_file` attaches one file from the caller's
+chat conversation to the comment in the same request, with the same rules and
+refusals as `screenshot_file` on the report and the comment upload's size cap
+(`413 upload_too_large`); it counts toward the five files a comment may carry.
 
 Once the support tracker has closed a report's replies
 (`external_replies_closed`, set only by `/api/support/changes` below), both
@@ -6053,8 +6090,8 @@ Asks for a company decision, sent to the people who decide for its domain. Same 
 - `GET /api/decision-requests/{request_id}` returns one request, or 404 when you cannot see it. A draft is visible only to its person.
 - `POST /api/decision-requests/{request_id}/confirmation` (the draft's person) opens a draft, or adds your vote to an open request for the same question. `DELETE /api/decision-requests/{request_id}` discards a draft.
 - `POST /api/decision-requests/{request_id}/votes` adds your vote to an open request you can see.
-- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains).
-- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
+- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains). A `memory_conflict` request is routed by the domains of the items it contradicts and cannot move (`409 memory_conflict_not_movable`).
+- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `422 memory_conflict_statement_empty` when the chosen statement is empty, `422 not_a_memory_conflict` for `memory_conflict_choice` on any other request, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review, `409 memory_conflict_proposal_not_open` and `409 memory_conflict_target_not_active` when memory moved on since the request was filed, and `memory_conflict_<code>` for any other memory review error raised while applying the choice). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
 - `POST /api/decision-requests/{request_id}/declination` (decision rights) and `/withdrawal` (the requester, or an admin) close an open request with a `note`.
 
 ### `/api/certification-requests` — Certification requests
@@ -8327,9 +8364,9 @@ the page is `/settings/profile`.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
-  `{id, title, content, status, revision, scope, audience}` (`audience` is the
-  deprecated name of `scope`, kept for one release). Empty while
-  `corporate_memory_v2` is off.
+  `{id, title, content, status, revision, scope, audience, disputed}` (`audience` is the
+  deprecated name of `scope`, kept for one release; `disputed` is true while an
+  open proposal contradicts the item). Empty while `corporate_memory_v2` is off.
 - /api/memory/impact
 - /api/memory/items
 - /api/memory/items/{item_id}
@@ -9616,6 +9653,8 @@ When an agent grant for a named group takes effect (an approved share request, a
 
 Owner-facing inspect/approve/archive/delete over an agent's private memory notebook — the management counterpart to the "remember" tool (`POST /api/v1/sessions/{id}/memories`, above). The notes are memory items in a person's scope (`user:<id>`, a default agent's notebook) or an agent's (`agent:<id>` for every caller, `agent:<id>/user:<caller>` for one caller). `GET` admits the owner, who sees every note of the notebook, and an admin, who sees only a named agent's shared notes (`agent:<id>`) and gets `404 agent_not_found` on someone else's default agent, exactly like any other non-owner; `PATCH`/`DELETE` require ownership (403 `agent_not_owned` for an admin on someone else's agent, 404 for anyone else). Every route 404s `agent_not_found` for a non-owner/non-admin caller, and `memory_not_found` for a memory id that doesn't exist or belongs to a different agent than the path. Postgres-only: on the DuckDB app-state backend every route answers `501 requires_postgres_backend`. `DELETE` erases the note for good, with its history and the personal signals linked to it.
 
+While an admin views as someone, a default agent's notebook answers `404` and a named agent's lists only its shared notes: a person's notes and a caller's notes are never shown to anyone else.
+
 **C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
@@ -10122,7 +10161,7 @@ Guards, enforced in every mode: empty/whitespace-only `content` → `422` — th
 
 ### `/api/me/memory/notes` — Memory Notes written from outside a chat
 
-The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (`features.chat_user_memory` off, agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`.
+The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (`features.chat_user_memory` off, agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`. An admin viewing as the person gets `403 view_as_not_allowed` on every route: the notes are the person's alone.
 
 `GET /api/me/memory/notes?status=` — `200 {data: [<memory row, the shape of GET /api/v1/agents/{agent_id}/memories plus client and client_session_id>], has_more: false, next_cursor: null}`. A person who never had a notebook gets an empty list.
 

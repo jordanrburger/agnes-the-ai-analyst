@@ -146,6 +146,8 @@
         "--ds-kind-skill-soft": "#e6f6f0",
         "--ds-kind-table": "#185a57",
         "--ds-kind-table-soft": "#e1f3f1",
+        "--ds-logo-plate-dark": "#141a30",
+        "--ds-logo-plate-light": "#ffffff",
         "--ds-map-accepted": "#7c3aed",
         "--ds-map-current": "#2563eb",
         "--ds-map-deferred": "#ea580c",

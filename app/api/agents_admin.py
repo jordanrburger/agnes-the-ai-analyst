@@ -84,6 +84,7 @@ from src.request_memo import memoized, prime, request_memo, request_memo_scope
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 from src.sharepoint_access.scope import read_scope_for_request
+from src.source_access.principal import is_view_as
 
 logger = logging.getLogger(__name__)
 
@@ -2644,9 +2645,10 @@ async def list_agent_memories(
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    if agent.get("is_default") and str(agent["owner_user_id"]) != str(user["id"]):
+    viewing_as = is_view_as(user)
+    if agent.get("is_default") and (viewing_as or str(agent["owner_user_id"]) != str(user["id"])):
         raise _err(404, "agent_not_found", "Agent not found")
-    reader = _notebook_reader(agent, user)
+    reader = MemoryReader.agent_shared(str(agent["id"])) if viewing_as else _notebook_reader(agent, user)
     rows = readable_agent_memories(
         [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
     )

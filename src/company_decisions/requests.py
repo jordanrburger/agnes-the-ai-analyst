@@ -18,6 +18,7 @@ from src.repositories.decision_requests_pg import (
     OPEN,
     ORIGIN_AGENT,
     ORIGIN_DECISION_REVIEW,
+    ORIGIN_MEMORY_CONFLICT,
     ORIGIN_OPEN_QUESTION,
     ORIGIN_PERSON,
     STATUSES,
@@ -257,6 +258,8 @@ def update_request(caller: Caller, request_id: str, fields: dict[str, Any]) -> d
             raise DecisionError("too_many_readings", 422)
         request = _state(repo.update_text, request_id, text)
     if "domain_id" in fields and fields["domain_id"] != request["domain_id"]:
+        if request["origin"] == ORIGIN_MEMORY_CONFLICT:
+            raise DecisionError("memory_conflict_not_movable", 409)
         target = _domain(fields["domain_id"])
         if not (owns(caller.owned, request["domain_id"]) and owns(caller.owned, target)):
             raise DecisionError("decision_rights_required", 403)

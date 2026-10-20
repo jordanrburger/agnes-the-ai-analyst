@@ -4,6 +4,7 @@
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
   "tests/db_pg/test_extraction_api_pg.py": "bug",
   "tests/db_pg/test_extraction_conditions_pg.py": "bug",
+  "tests/db_pg/test_issues_api_pg.py": "new_feature",
   "tests/db_pg/test_memory_isolation_sweep_pg.py": "security",
   "tests/db_pg/test_memory_review_api_pg.py": "security",
   "tests/db_pg/test_past_conversations_pg.py": "security",

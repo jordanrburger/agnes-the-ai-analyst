@@ -7211,6 +7211,7 @@ def register_foundation_tools(
         body: str | None = None,
         page_url: str | None = None,
         context: dict | None = None,
+        screenshot_file: str | None = None,
     ) -> dict:
         """Report a problem — a bug, a wrong answer, something missing, or something unclear.
 
@@ -7228,6 +7229,14 @@ def register_foundation_tools(
                 it as a link; name the object in ``context`` instead.
             context: Free-form JSON; string values are capped at 300 chars
                 server-side.
+            screenshot_file: In a chat, an image in this conversation's
+                workspace to attach as the report's screenshot, named as the
+                conversation sees it — ``uploads/<name>`` for one the user
+                added (a pasted screenshot), ``outputs/<name>`` for one you
+                made. PNG, JPEG, WebP or GIF up to 3 MiB; the server reads
+                the file itself, so never base64 it. Refused outside a chat
+                (``400 not_in_a_chat``) and for a file the conversation does
+                not hold (``404 chat_file_not_found``).
 
         Mirrors ``POST /api/issues`` and ``agnes issue report``.
 
@@ -7241,6 +7250,7 @@ def register_foundation_tools(
                 "body": body,
                 "page_url": page_url,
                 "context": context,
+                "screenshot_file": screenshot_file,
             }.items()
             if v is not None
         }
@@ -7299,19 +7309,27 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def issue_comment(issue_id: str, body: str) -> dict:
+    async def issue_comment(issue_id: str, body: str, attachment_file: str | None = None) -> dict:
         """Add a comment to an issue report you filed (or, as admin, any report).
 
         Args:
             issue_id: The issue id, or its number.
             body: The comment text (≤8000 chars).
+            attachment_file: In a chat, a file in this conversation's
+                workspace to attach to the comment, named as the conversation
+                sees it — ``uploads/<name>`` or ``outputs/<name>``. The server
+                reads the file itself, so never base64 it. Refused outside a
+                chat (``400 not_in_a_chat``).
 
         Mirrors ``POST /api/issues/{issue_id}/comments`` and ``agnes issue comment``.
         """
+        payload: dict[str, Any] = {"body": body}
+        if attachment_file is not None:
+            payload["attachment_file"] = attachment_file
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/issues/{_issue_ref(issue_id)}/comments",
-                json={"body": body},
+                json=payload,
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

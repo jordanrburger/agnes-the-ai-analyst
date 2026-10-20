@@ -1,6 +1,6 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { CheckIcon, ChevronDownIcon, PanelRightIcon } from '@keboola/design/icons'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { OverflowMenu, useNarrow, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -201,6 +201,31 @@ function pickConversation(detail: ConversationDetail, item: ConversationListItem
   else openSession(item.id, detail.agentId, item.archived)
 }
 
+function historyPainted(sessionId: string | null): boolean {
+  return (
+    window.parent === window ||
+    sessionId === null ||
+    (window as { __agnesPaintedChat?: string }).__agnesPaintedChat === sessionId
+  )
+}
+
+function useHistoryPainted(sessionId: string | null): boolean {
+  const [paintedId, setPaintedId] = useState<string | null>(null)
+  useEffect(() => {
+    const onRendered = (e: Event) => {
+      if ((e as CustomEvent<{ chatId?: string }>).detail?.chatId === sessionId)
+        setPaintedId(sessionId)
+    }
+    document.addEventListener('agnes:history-rendered', onRendered)
+    const fallback = window.setTimeout(() => setPaintedId(sessionId), 4000)
+    return () => {
+      document.removeEventListener('agnes:history-rendered', onRendered)
+      window.clearTimeout(fallback)
+    }
+  }, [sessionId])
+  return historyPainted(sessionId) || paintedId === sessionId
+}
+
 function pageDocument(): Document | null {
   try {
     return window.parent !== window ? window.parent.document : null
@@ -221,6 +246,7 @@ export function ConversationHeader({
   onDuplicate,
   onDelete,
   onTogglePanel,
+  parentTopics,
 }: {
   agent: AgentIndexRow
   brand: string
@@ -233,13 +259,16 @@ export function ConversationHeader({
   onDuplicate: () => void
   onDelete: () => void
   onTogglePanel?: () => void
+  parentTopics?: { items: TopicItem[] | null | undefined }
 }) {
   const recipient = isRecipient(agent)
   const owner = !recipient && agent.mine && agent.ownership.kind === 'mine'
   const phone = useNarrow()
+  const painted = useHistoryPainted(detail.sessionId)
   const list = useQuery({
     queryKey: [HISTORY_KEY, detail.agentId],
     queryFn: () => conversationApi.list(detail.agentId),
+    enabled: painted,
     retry: false,
   })
   const conversations: ConversationListItem[] = list.data?.items ?? []
@@ -254,13 +283,13 @@ export function ConversationHeader({
       detail.topic?.closed ?? null,
     ],
     queryFn: () => conversationApi.topics(detail.agentId),
-    enabled: withTopics,
+    enabled: withTopics && painted && !parentTopics,
     retry: false,
   })
   const doneQuery = useQuery({
     queryKey: [DONE_TOPICS_KEY, detail.agentId, detail.sessionId, detail.topic?.closed ?? null],
     queryFn: () => conversationApi.doneTopics(detail.agentId),
-    enabled: withTopics,
+    enabled: withTopics && painted,
     retry: false,
   })
   useEffect(() => {
@@ -277,11 +306,13 @@ export function ConversationHeader({
   }, [withTopics, queryClient, detail.agentId])
   const topics = !withTopics
     ? null
-    : topicsQuery.isSuccess
-      ? topicsQuery.data
-      : topicsQuery.isPending
-        ? undefined
-        : null
+    : parentTopics
+      ? parentTopics.items
+      : topicsQuery.isSuccess
+        ? topicsQuery.data
+        : topicsQuery.isPending
+          ? undefined
+          : null
   const hasHistory = conversations.length > 1
   const showSwitcher = (withTopics || hasHistory) && !listShown
   const topic = detail.topic
