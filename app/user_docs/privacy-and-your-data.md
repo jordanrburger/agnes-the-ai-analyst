@@ -112,9 +112,7 @@ shell commands included) and the summaries derived from it, and from then on
 keeps what the session sends without that content. The rest stays: the session
 is listed with its token counts, cost, models, timing, and which tools, skills
 and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, or is still erasing
-another private session, the next `agnes push` finishes the job. Raw
-telemetry batches the server could not erase are deleted by its own
-retention after seven days at the latest. Marking it at the start is still the safest: what was sent in the
+another private session, the next `agnes push` finishes the job. Marking it at the start is still the safest: what was sent in the
 seconds before you marked it stayed on the server until then.
 
 Marking a session private does not stop live telemetry from sending it: the

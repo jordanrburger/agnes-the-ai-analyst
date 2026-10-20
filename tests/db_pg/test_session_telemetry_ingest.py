@@ -254,24 +254,6 @@ def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
     assert _conversation(repo, stored["id"]) == [] and _raw_batches(pg_engine_with_schema) == 0
 
 
-def test_a_deferred_batch_purge_still_runs_after_the_session_row_is_gone(
-    repo, pg_engine_with_schema, sessions_repo_bound
-):
-    now = datetime.now(UTC)
-    results = [ingest(s, b, token_user=PERSON, token_id="tok-1", received_at=now) for s, b in batches("codex_basic")]
-    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
-    assert repo.mark_private(session["client_session_id"], "u-anna").batches_since is not None
-    with pg_engine_with_schema.begin() as conn:
-        conn.exec_driver_sql("truncate client_sessions, client_session_events")
-
-    again = repo.mark_private(session["client_session_id"], "u-anna")
-
-    assert again.batches_since is not None
-    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again.batches_since) > 0
-    assert _raw_batches(pg_engine_with_schema) == 0
-    assert repo.mark_private(session["client_session_id"], "u-anna").batches_since is None
-
-
 def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_schema, sessions_repo_bound):
     results = _all("codex_multi")
     session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))

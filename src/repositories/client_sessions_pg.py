@@ -220,16 +220,6 @@ def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
     )
 
 
-def _unpurged_since(conn: Connection, client_session_id: str, user_id: str) -> date | None:
-    from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS
-
-    purged = conn.execute(
-        sa.text("select batches_purged_at from private_client_sessions where client_session_id = :s and user_id = :u"),
-        {"s": client_session_id, "u": user_id},
-    ).scalar()
-    return None if purged else datetime.now(UTC).date() - timedelta(days=TELEMETRY_BATCH_RETENTION_DAYS)
-
-
 def _private_markers(conn: Connection, client_session_id: str) -> set[str]:
     return set(
         conn.execute(
@@ -836,15 +826,15 @@ class ClientSessionsPgRepository:
             ).all()
             if any(row.owner_user_id != user_id for row in sessions):
                 return None
-            inserted = conn.execute(
+            conn.execute(
                 sa.text(
                     "insert into private_client_sessions (client_session_id, user_id, marked_at) "
                     "values (:s, :u, :at) on conflict (client_session_id, user_id) do nothing"
                 ),
                 {"s": client_session_id, "u": user_id, "at": _utc(at)},
-            ).rowcount
+            )
             if not sessions:
-                return PrivateMark(0, 0, None if inserted else _unpurged_since(conn, client_session_id, user_id))
+                return PrivateMark(0, 0)
             stripped = 0
             for row in sessions:
                 events = conn.execute(
