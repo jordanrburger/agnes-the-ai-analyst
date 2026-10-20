@@ -526,7 +526,7 @@ A conversation the person started with memory off: it loads none of their Memory
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
 **Past Conversation Search**:
-The agent's keyword search over the words of a person's own earlier web chat conversations, used when their Memory Notes do not answer a question about an earlier chat. It reads only conversations the person typed in, for the person asking (the one running an agent, never its owner), returns the best-matching turns with when they were said, and keeps nothing of its own: a conversation is searchable for as long as it is kept. It follows User Memory: off where User Memory is off for the instance or the person, and in a Conversation without memory.
+The agent's keyword search over the words of a person's own earlier web chat conversations, used when their Memory Notes do not answer a question about an earlier chat. It reads only conversations the person typed in, and runs only where the person alone reads the answer: only in their own plain chat or with their own token, never in a shared conversation, a channel or a conversation with an agent. It returns the best-matching turns with when they were said, and keeps nothing of its own: a conversation is searchable for as long as it is kept and not archived. It follows User Memory: off where User Memory is off for the instance or the person, and in a Conversation without memory.
 _Avoid_: Chat history (the list of conversations), session search (the admin search over sessions), recall, memory (alone)
 
 **Standing Instruction**:

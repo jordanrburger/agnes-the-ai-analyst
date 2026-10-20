@@ -12,21 +12,31 @@ MAX_QUERY_TERMS = 32
 MAX_INDEXED_CHARS = 20_000
 CANDIDATE_CAP = 400
 
+TOKEN_JOINERS = ".@/:+~-?=&%#<>\\_"
+
 _SCOPE_SQL = """
 scope AS (
-    SELECT s.id, s.title
+    SELECT s.id, s.title, s.is_co_session,
+           (
+             SELECT min(p.joined_at) FROM chat_session_participants p
+             WHERE p.session_id = s.id AND lower(p.user_email) = lower(:email) AND p.left_at IS NULL
+           ) AS joined_at
     FROM chat_sessions s
     WHERE s.surface = 'web'
       AND s.ephemeral = FALSE
+      AND s.archived = FALSE
+      AND s.channel_thread_id IS NULL
+      AND s.profile IS NULL
       AND COALESCE(s.memory_off, FALSE) = FALSE
+      AND (s.private_since IS NULL OR CAST(:include_private AS BOOLEAN))
       AND (CAST(:exclude AS TEXT) IS NULL OR s.id <> CAST(:exclude AS TEXT))
       AND (
-        (s.is_co_session = FALSE AND s.user_email = :email)
+        (s.is_co_session = FALSE AND lower(s.user_email) = lower(:email))
         OR (
           s.is_co_session = TRUE
           AND EXISTS (
             SELECT 1 FROM chat_session_participants p
-            WHERE p.session_id = s.id AND p.user_email = :email AND p.left_at IS NULL
+            WHERE p.session_id = s.id AND lower(p.user_email) = lower(:email) AND p.left_at IS NULL
           )
         )
       )
@@ -34,15 +44,21 @@ scope AS (
         SELECT 1 FROM chat_messages u
         WHERE u.session_id = s.id
           AND u.role = 'user'
-          AND (u.sender_email = :email OR (u.sender_email IS NULL AND s.is_co_session = FALSE))
+          AND (lower(u.sender_email) = lower(:email) OR (u.sender_email IS NULL AND s.is_co_session = FALSE))
       )
 ),
 docs AS (
     SELECT m.id, m.session_id, m.role, m.created_at, left(m.content, :max_chars) AS content,
-           to_tsvector('simple', left(m.content, :max_chars)) AS vec
+           to_tsvector('simple', translate(left(m.content, :max_chars), :joiners, :blanks)) AS vec
     FROM chat_messages m
     JOIN scope ON scope.id = m.session_id
     WHERE m.role IN ('user', 'assistant') AND m.content <> ''
+      AND (
+        m.role = 'assistant'
+        OR lower(m.sender_email) = lower(:email)
+        OR (m.sender_email IS NULL AND scope.is_co_session = FALSE)
+      )
+      AND (scope.is_co_session = FALSE OR m.created_at >= scope.joined_at)
 )
 """
 
@@ -103,7 +119,13 @@ class PastConversationsPgRepository:
         self._engine = engine
 
     def search(
-        self, user_email: str, query: str, *, k: int, exclude_conversation_id: str | None = None
+        self,
+        user_email: str,
+        query: str,
+        *,
+        k: int,
+        exclude_conversation_id: str | None = None,
+        include_private: bool = False,
     ) -> PastConversationSearch:
         terms = query_terms(query)
         if not user_email or not terms:
@@ -111,6 +133,9 @@ class PastConversationsPgRepository:
         params: dict = {
             "email": user_email,
             "exclude": exclude_conversation_id or None,
+            "include_private": include_private,
+            "joiners": TOKEN_JOINERS,
+            "blanks": " " * len(TOKEN_JOINERS),
             "max_chars": MAX_INDEXED_CHARS,
             "cap": CANDIDATE_CAP,
         }

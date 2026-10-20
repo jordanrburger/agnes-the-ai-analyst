@@ -911,7 +911,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 *Component · Python, Postgres FTS*
 
-Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, DuckDB full-text index maintenance, and Past Conversation Search: /api/me/conversations/search and the past_conversations_search tool rank the asking person's own web chat turns by BM25 over Postgres full-text matches, scoped to that person (the one running an agent, never its owner) and refused for view-as, shared and agent credentials. RBAC is the caller's job; an empty grant set returns nothing, never everything.
+Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, DuckDB full-text index maintenance, and Past Conversation Search: /api/me/conversations/search and the past_conversations_search tool rank the asking person's own web chat turns by BM25 over Postgres full-text matches, scoped to that person and refused unless only that person reads the answer (only the person's own plain chat or token; view-as, shared conversations, channels, agent conversations and agent or connector credentials are refused). RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
 - Uses:
   - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]

@@ -1557,6 +1557,8 @@ ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
+PERSONAL_HISTORY_TOOL_NAMES: frozenset[str] = frozenset({"past_conversations_search"})
+
 DECISION_TOOL_NAMES: frozenset[str] = frozenset(
     {"decisions_list", "decision_get", "decision_requests_list", "decision_request_file"}
 )
@@ -1710,7 +1712,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         memory_available = False
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
-        hidden.add("past_conversations_search")
+        hidden |= PERSONAL_HISTORY_TOOL_NAMES
     try:
         from app.switches import switch_value
 
@@ -2259,11 +2261,14 @@ def register_foundation_tools(
         words before concluding it was never discussed.
 
         Only the asking person's own conversations are searched: their web chats, and shared
-        conversations they still take part in and wrote in. Never anyone else's, never Slack,
-        channels or agent-API runs, never a conversation started without memory, and never the
-        current conversation. A run of an agent searches the person running it, not the agent's
-        owner. A shared conversation, a channel, an agent token or viewing Agnes as someone else is
-        refused with ``not_a_person``, and a conversation started without memory with
+        conversations they still take part in and wrote in (only their own messages and the
+        replies since they joined). Never anyone else's, never Slack, channels or agent-API runs,
+        never a conversation started without memory or archived, never a private one unless this
+        conversation is private too, and never the current conversation. It works only in the
+        person's own plain chat or with their own token: from a shared conversation, a channel or
+        Slack thread, a conversation with any other agent, an agent or connector token or viewing
+        Agnes as someone else it is refused with ``not_a_person``, and a
+        conversation started without memory with
         ``memory_off_for_session``; ``memory_unavailable`` (personal memory is off on this instance) and
         ``memory_off_for_user`` (the person chose Don't remember) also mean it cannot be used. Do not retry any
         of these.
@@ -2282,7 +2287,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/me/conversations/search",
                 headers=headers_fn(),
-                params={"q": query, "k": k},
+                params={"q": query, "k": min(max(k, 1), 25)},
                 timeout=60,
             )
             _raise_for_status_with_detail(r)

@@ -289,6 +289,15 @@ def caller_may_remember(authorization: str) -> bool:
         return False
 
 
+def caller_may_search_conversations(authorization: str) -> bool:
+    try:
+        caller, _code, _claims = _resolve_caller(authorization)
+        return caller is not None and personal_mode(caller["user_id"]) != "off"
+    except Exception:
+        logger.exception("chat user memory: could not decide whether to list the conversation search; hiding it")
+        return False
+
+
 def remember_from_chat(
     authorization: str,
     *,

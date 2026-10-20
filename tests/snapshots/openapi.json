@@ -91219,7 +91219,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -154135,7 +154135,7 @@
     },
     "/api/me/conversations/search": {
       "get": {
-        "description": "Search the asking person's own earlier web chat conversations by keyword (BM25).\n\nOnly conversations the person typed in are searched: their own web chats, and shared\nconversations they still take part in and wrote in. Never another person's, never a Slack,\nchannel or agent-API conversation, never a conversation started without memory, and never the\nconversation the call comes from. Each result is one turn, user or assistant, with its\nconversation id and time; long turns are shortened to their first 1,500 characters.\n\nThe search follows the person's memory settings: `memory_unavailable` while the instance has\npersonal memory off, `memory_off_for_user` when the person chose Don't remember, and\n`memory_off_for_session` from a conversation started without memory.",
+        "description": "Search the asking person's own earlier web chat conversations by keyword (BM25).\n\nOnly conversations the person typed in are searched: their own web chats, and shared\nconversations they still take part in and wrote in, where only their own messages and the\nassistant's replies since they joined are searched. Never another person's, never a Slack,\nchannel or agent-API conversation, never a conversation started without memory or archived,\nnever the conversation the call comes from, and never a conversation that became\nprivate by reading data as the person, unless the call comes from one of their own private\nconversations. Each result is one turn, user or assistant, with its conversation id and time;\nlong turns are shortened to their first 1,500 characters.\n\nThe call must come from the person alone: their own session or personal access token, or their\nown plain chat (their default agent). Anything else is `not_a_person`: a shared conversation, a\nchannel or Slack thread, a conversation with any other agent, an agent's own token, a connector\ntoken, a data app or viewing Agnes as someone else. `chat_not_granted` when the person has no chat\naccess. The search follows the person's memory settings: `memory_unavailable`\nwhile the instance has personal memory off, `memory_off_for_user` when the person chose Don't\nremember, and `memory_off_for_session` from a conversation started without memory.",
         "operationId": "search_past_conversations_api_me_conversations_search_get",
         "parameters": [
           {
