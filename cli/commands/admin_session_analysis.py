@@ -40,8 +40,8 @@ def _fail(resp, what: str) -> None:
     raise typer.Exit(1)
 
 
-def _tree() -> dict:
-    resp = api_get(_ROOT)
+def _tree(days: int = 30) -> dict:
+    resp = api_get(_ROOT, params={"days": days})
     if resp.status_code != 200:
         _fail(resp, "read the taxonomy")
     return resp.json()
@@ -63,13 +63,19 @@ def _label(node: dict) -> str:
     status = "" if node.get("status") == "active" else f" [{node.get('status')}]"
     pinned = " (pinned)" if node.get("name_pinned") else ""
     name = _plain(node.get("name")) or "(unnamed)"
-    return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations"
+    health = node.get("health") or {}
+    rate = health.get("success_rate")
+    success = f", {rate:.0%} succeeded" if rate is not None else ""
+    return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations{success}"
 
 
 @taxonomy_app.command("list")
-def taxonomy_list(as_json: bool = typer.Option(False, "--json")):
+def taxonomy_list(
+    days: int = typer.Option(30, "--days", min=1, max=365, help="Window for each node's success rate."),
+    as_json: bool = typer.Option(False, "--json"),
+):
     """Show the taxonomy as a tree: Themes, their Categories, and their Topics."""
-    data = _tree()
+    data = _tree(days)
     if as_json:
         _echo_json(data)
         return
@@ -105,11 +111,12 @@ def taxonomy_list(as_json: bool = typer.Option(False, "--json")):
 def taxonomy_show(
     node: str = typer.Argument(..., help="Node id, or a unique prefix of a live node's id."),
     limit: int = typer.Option(20, "--limit", min=0, max=200, help="Member conversations to show."),
+    days: int = typer.Option(30, "--days", min=1, max=365, help="Window for the node's health."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show one node: its path, children and member conversations."""
+    """Show one node: its path, children, health and member conversations."""
     node_id = _resolve(node)
-    resp = api_get(f"{_ROOT}/nodes/{node_id}", params={"limit": limit})
+    resp = api_get(f"{_ROOT}/nodes/{node_id}", params={"limit": limit, "days": days})
     if resp.status_code != 200:
         _fail(resp, "read the node")
     data = resp.json()

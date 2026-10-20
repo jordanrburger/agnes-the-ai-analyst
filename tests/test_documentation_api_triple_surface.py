@@ -37,6 +37,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
+    "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -1731,6 +1732,14 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
     "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/health": (
+        "admin-console read behind /admin/session-analysis: per-node health of "
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read carries the same health to the CLI "
+        "(admin session-analysis taxonomy list) and the admin MCP read tool "
+        "(admin_session_taxonomy)"
+    ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
         "cross-owner inventory an admin opens when offboarding a person; the "

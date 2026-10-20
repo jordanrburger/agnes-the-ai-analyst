@@ -163,6 +163,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
     ),
+    "GET /api/admin/session-analysis/taxonomy/health": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
+    ),
     "GET /api/admin/sessions/views": (
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/session_saved_views_pg.py"

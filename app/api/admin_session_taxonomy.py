@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import unicodedata
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth
 from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_clustering_config
 from src.audit_helpers import log_safe
@@ -38,8 +39,8 @@ class TaxonomyNode(BaseModel):
     first_run_id: str | None
     last_run_id: str | None
     conversations: int = Field(default=0, description="Placed conversations in the active run under this node.")
-    health: dict[str, Any] | None = Field(
-        default=None, description="Per-node health over a recent window; null until the health query is available."
+    health: TaxonomyNodeHealth | None = Field(
+        default=None, description="Per-node health over the trailing `days` window; null for a retired or merged node."
     )
 
 
@@ -60,6 +61,7 @@ class TaxonomyPlacement(BaseModel):
 class TaxonomyTree(BaseModel):
     run: TaxonomyRun | None
     placement: TaxonomyPlacement
+    days: int
     nodes: list[TaxonomyNode]
 
 
@@ -74,6 +76,7 @@ class TaxonomyConversation(BaseModel):
 
 
 class TaxonomyNodeDetail(BaseModel):
+    days: int
     node: TaxonomyNode
     path: list[TaxonomyNode]
     children: list[TaxonomyNode]
@@ -146,6 +149,22 @@ def _detail(node_id: str) -> dict[str, Any]:
     return detail
 
 
+_DAYS = Query(default=30, ge=1, le=365, description="Window, in days, for each node's health.")
+
+
+def _with_health(nodes: list[dict[str, Any]], days: int) -> list[dict[str, Any]]:
+    until = datetime.now(UTC)
+    since = until - timedelta(days=days)
+    repo = session_taxonomy_repo()
+    levels = {node["level"] for node in nodes}
+    health = {
+        row["node_id"]: row
+        for level in sorted(levels)
+        for row in repo.node_health(level=level, since=since, until=until)
+    }
+    return [{**node, "health": health.get(node["id"])} for node in nodes]
+
+
 def _run_summary() -> dict[str, Any] | None:
     run = session_topics_repo().active_run()
     if run is None:
@@ -154,8 +173,8 @@ def _run_summary() -> dict[str, Any] | None:
 
 
 @router.get("", response_model=TaxonomyTree)
-def get_tree(_user: dict = Depends(require_admin)) -> dict:
-    """The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count.
+def get_tree(days: int = _DAYS, _user: dict = Depends(require_admin)) -> dict:
+    """The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
 
     `placement` counts the analysed conversations that have a Conversation
     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
@@ -163,13 +182,19 @@ def get_tree(_user: dict = Depends(require_admin)) -> dict:
     and test traffic (`probe`).
     """
     tree = session_taxonomy_repo().tree()
-    return {"run": _run_summary(), "placement": tree["placement"], "nodes": tree["nodes"]}
+    return {
+        "run": _run_summary(),
+        "placement": tree["placement"],
+        "days": days,
+        "nodes": _with_health(tree["nodes"], days),
+    }
 
 
 @router.get("/nodes/{node_id}", response_model=TaxonomyNodeDetail)
 def get_node(
     node_id: str,
     limit: int = Query(default=20, ge=0, le=200, description="How many member conversations to return."),
+    days: int = _DAYS,
     _user: dict = Depends(require_admin),
 ) -> dict:
     """One node with its path, its live child nodes and its member conversations, nearest the Topic centre first."""
@@ -178,7 +203,16 @@ def get_node(
     conversations, total = repo.node_conversations(node_id, limit=limit) if limit else ([], 0)
     if not limit:
         total = detail["node"]["conversations"]
-    return {**detail, "conversations": conversations, "conversations_total": total}
+    path, node, children = detail["path"], detail["node"], detail["children"]
+    healthy = _with_health([*path, node, *children], days)
+    return {
+        "days": days,
+        "node": healthy[len(path)],
+        "path": healthy[: len(path)],
+        "children": healthy[len(path) + 1 :],
+        "conversations": conversations,
+        "conversations_total": total,
+    }
 
 
 def _start(value: date | None) -> datetime | None:

@@ -48,7 +48,7 @@ def test_an_admin_reads_and_curates_the_taxonomy_and_every_edit_is_an_event(worl
     tree = client.get(ROOT, headers=admin).json()
     assert tree["placement"] == {"placed": 6, "unplaced": 0, "probe": 0}
     (category,) = _nodes(client, world["admin_token"], "category")
-    assert category["conversations"] == 6
+    assert category["conversations"] == 6 and category["health"]["conversations"] == 6
     topic = next(n for n in tree["nodes"] if n["level"] == "topic")
 
     detail = client.get(f"{ROOT}/nodes/{topic['id']}", params={"limit": 2}, headers=admin).json()

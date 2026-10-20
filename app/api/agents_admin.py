@@ -84,6 +84,7 @@ from src.request_memo import memoized, prime, request_memo, request_memo_scope
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 from src.sharepoint_access.scope import read_scope_for_request
+from src.source_access.principal import is_view_as
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +443,7 @@ def _serialize(
     with_toolset: bool = True,
     personal_modes: dict[str, str] | None = None,
     caller_is_admin: bool | None = None,
+    index_only: bool = False,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -547,10 +549,10 @@ def _serialize(
     # operational use to them either; they get an empty list, never a 404.
     owner_id_for_disclosure = row.get("owner_user_id")
     disclose = uid is not None and (uid == owner_id_for_disclosure or caller_admin())
-    policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
+    policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose and not index_only else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
-    if not disclose:
+    if not disclose or index_only:
         sharepoint_collections = []
     elif sharepoint_collections_by_agent is not None:
         sharepoint_collections = sharepoint_collections_by_agent.get(row["id"], [])
@@ -559,7 +561,7 @@ def _serialize(
     if sharepoint_collections:
         out["sharepoint_collections_in_scope"] = sharepoint_collections
     out["instructions_artifact"] = None
-    if disclose and uid is not None:
+    if disclose and uid is not None and not index_only:
         if artifact_bindings is None:
             from src.voice.instructions import bound_artifact_id
 
@@ -1096,9 +1098,9 @@ def list_agents(
     }
 
 
-def _agent_rows(user: dict, *, runnable: bool = False) -> list[dict[str, Any]]:
+def _agent_rows(user: dict, *, runnable: bool = False, index_only: bool = False) -> list[dict[str, Any]]:
     with request_memo():
-        return _agent_rows_in_request(user, runnable)
+        return _agent_rows_in_request(user, runnable, index_only)
 
 
 def _owned_and_granted_rows(uid: str) -> tuple[list[dict[str, Any]], set[str]]:
@@ -1168,7 +1170,7 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
         return data
 
 
-def _agent_rows_in_request(user: dict, runnable: bool) -> list[dict[str, Any]]:
+def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False) -> list[dict[str, Any]]:
     repo = agents_repo()
     uid = user["id"]
     rows, granted_for_caller = _owned_and_granted_rows(uid)
@@ -1210,8 +1212,12 @@ def _agent_rows_in_request(user: dict, runnable: bool) -> list[dict[str, Any]]:
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     caller_is_admin = is_user_admin(uid)
-    sharepoint_by_agent = agent_sharepoint_collections_for(
-        [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
+    sharepoint_by_agent = (
+        {}
+        if index_only
+        else agent_sharepoint_collections_for(
+            [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
+        )
     )
     personal_modes = _personal_modes(rows)
     data = [
@@ -1232,6 +1238,7 @@ def _agent_rows_in_request(user: dict, runnable: bool) -> list[dict[str, Any]]:
             sharepoint_collections_by_agent=sharepoint_by_agent,
             with_toolset=False,
             caller_is_admin=caller_is_admin,
+            index_only=index_only,
         )
         for r in rows
     ]
@@ -1382,11 +1389,11 @@ def agents_index(
     from app.api.chat import chat_is_available
     from app.auth.access import can_access
     from app.services.agent_activity import run_health_for_agents, run_states_for_owner
-    from app.services.agent_ingredients import knowledge_sources_for
+    from app.services.agent_ingredients import knowledge_source_names_for
     from app.switches import switch_value
 
-    rows = _agent_rows(user)
-    names = {str(k["id"]): str(k.get("name") or "") for k in knowledge_sources_for(user) if k.get("id")}
+    rows = _agent_rows(user, index_only=True)
+    names = knowledge_source_names_for(user)
     runs = run_states_for_owner(user["id"])
     health = run_health_for_agents([d["id"] for d in rows if d.get("mine")]) or {}
     chat_enabled = chat_is_available(request.app)
@@ -2638,9 +2645,10 @@ async def list_agent_memories(
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
     agent = _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    if agent.get("is_default") and str(agent["owner_user_id"]) != str(user["id"]):
+    viewing_as = is_view_as(user)
+    if agent.get("is_default") and (viewing_as or str(agent["owner_user_id"]) != str(user["id"])):
         raise _err(404, "agent_not_found", "Agent not found")
-    reader = _notebook_reader(agent, user)
+    reader = MemoryReader.agent_shared(str(agent["id"])) if viewing_as else _notebook_reader(agent, user)
     rows = readable_agent_memories(
         [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
     )

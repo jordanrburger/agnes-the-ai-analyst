@@ -389,6 +389,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "metric_get",
         "metrics_list",
         "notifications_list",
+        "past_conversations_search",
         "query",
         "schema",
         "semantic_model_get",
