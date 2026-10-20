@@ -11,7 +11,7 @@ Rules that apply to every workstream: no comments in code, no new env var or Ter
 | 1 | App tables into the data model | B (already works) | W4: remaining label gap in admin Tables UI + docs. Open question for Pavel stays open |
 | 2 | Deploy stays "starting" | A + D, B later | W1: ready to build |
 | 3 | Collaborator and data packages | C, decided | W2: ready to build |
-| 4 | Linked apps bypass authoring | C, decided: collaborator needs authoring | W3: ready to build |
+| 4 | Linked apps bypass authoring | C, decided: collaborator needs authoring | W3: deferred, not in this PR |
 | 5 | Library facet for App tables | A now | no work |
 | 6 | Query cache | D + C, then B | W6: phased, app queries only |
 | 7 | Before/after | — | #4706 and #4941 are merged. Nothing to build |
@@ -48,7 +48,7 @@ Steps:
 
 Test: one API test of the 403 and of the viewer-mode allowance.
 
-## W3. Linked apps and sharing (topic 4, option C) — decided
+## W3. Linked apps and sharing (topic 4, option C) — decided, deferred out of this PR
 
 Decision (2026-10-20): seeing and receiving an app never needs authoring. What needs it is being a contributor: a user or group may be added as a collaborator on a linked app only if the principal holds `data_app_authoring` (a group counts when the group holds it). Creating a linked app stays open to everyone, view-sharing stays open.
 
