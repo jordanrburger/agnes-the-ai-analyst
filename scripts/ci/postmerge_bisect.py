@@ -331,11 +331,8 @@ def bisect_payload(repo: str, result: dict, outcomes: dict[str, str], *, colour:
     sections = []
     for culprit in result["culprits"]:
         commit = link(f"https://github.com/{repo}/commit/{culprit['sha']}", culprit["short"])
-        pull = (
-            f" {link(f'https://github.com/{repo}/pull/{culprit["pr"]}', '#' + str(culprit['pr']))}"
-            if culprit["pr"]
-            else ""
-        )
+        pr_number = culprit["pr"]
+        pull = f" {link(f'https://github.com/{repo}/pull/{pr_number}', f'#{pr_number}')}" if pr_number else ""
         outcome = outcomes.get(culprit["short"], "")
         outcome_text = link(outcome, "revert PR") if outcome.startswith("https://") else escape(outcome)
         tests = "\n".join(f"• `{escape(t)}`" for t in culprit["tests"][:10])
