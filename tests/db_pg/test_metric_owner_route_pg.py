@@ -166,7 +166,7 @@ def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
         return response.json()
 
     first = listed(status="open", limit=2)
-    rest = listed(status="open", limit=2, offset=2)
+    rest = listed(status="open", limit=2, cursor=first["next_cursor"])
     assert (len(first["proposals"]), len(rest["proposals"])) == (2, 1)
     assert {p["id"] for p in first["proposals"] + rest["proposals"]} == visible
     assert sum(first["status_counts"].values()) == 3
