@@ -433,6 +433,7 @@ apiUsage -> coordination "One-shot chat tail tickets" "Redis"
 
 apiSessionTelemetry -> apiSessionPipeline "Usage projection and telemetry merge" "in-process"
 apiSessionTelemetry -> wkSessionAnalysis "Queues client-session-projection" "job queue"
+apiSessionTelemetry -> wkSessionAnalysis "Queues private-session-batch-purge" "job queue"
 apiSessionTelemetry -> stateDisk "Searches and purges session transcripts" "File"
 apiSessionTelemetry -> appState "client_sessions and usage rows" "SQL"
 apiSessionTelemetry -> apiProductEvents "Records product events" "in-process"

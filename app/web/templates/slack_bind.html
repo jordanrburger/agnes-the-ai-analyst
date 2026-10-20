@@ -2,7 +2,7 @@
 {% import "macros/_icon.html" as ico %}
 
 {% block content %}
-<div class="container">
+<div>
   {% if bind_status == "confirm" %}
     <h1>Link your Slack identity?</h1>
     <p>This links the Slack account that requested this code to your {{ instance_brand or 'Agnes' }} account

@@ -1669,5 +1669,5 @@ Jinja pages use the design-system page shell (see **Web UI** above):
 
 Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
 `base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the 1280px `.container`, not a
+pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
 pattern to copy for new pages.
