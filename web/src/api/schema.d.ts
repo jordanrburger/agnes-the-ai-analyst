@@ -8483,9 +8483,10 @@ export interface paths {
          * Get Tree
          * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count.
          *
-         *     `placement` counts the active run's conversations that have a Topic
-         *     (`placed`), have none (`unplaced`), or were set aside as probe and test
-         *     traffic (`probe`).
+         *     `placement` counts the analysed conversations that have a Conversation
+         *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
+         *     grouped, or in a Topic with no Category yet), or were set aside as probe
+         *     and test traffic (`probe`).
          */
         get: operations["get_tree_api_admin_session_analysis_taxonomy_get"];
         put?: never;
@@ -8607,7 +8608,7 @@ export interface paths {
         put?: never;
         /**
          * Retire Node
-         * @description Retire a node. Its children lose their parent: a retired Category's Topics are Unplaced until the next fit places them.
+         * @description Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again.
          */
         post: operations["retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post"];
         delete?: never;

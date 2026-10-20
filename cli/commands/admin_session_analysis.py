@@ -232,7 +232,7 @@ def taxonomy_retire(
 ):
     """Retire a node; its children lose their parent.
 
-    A retired Topic's conversations are Unplaced until the next fit places them.
+    Its conversations are Unplaced until a later regrouping places them again.
     """
     _edit(node, "retire", None, as_json)
 

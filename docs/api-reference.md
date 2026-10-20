@@ -1760,7 +1760,9 @@ The `taxonomy` routes (Session Analysis v2) read and curate the
 Conversation Taxonomy: durable Conversation Themes, Categories and Topics
 that survive refits. All are admin-only and Postgres-only (typed `501` on
 DuckDB). `GET taxonomy` returns `{run, placement, nodes}`: the active run,
-how many of its conversations are `placed`, `unplaced` or `probe`, and
+how many analysed conversations have a Conversation Category (`placed`),
+have none (`unplaced`, which includes a Topic with no Category yet) or are
+`probe`, and
 every active or dormant node with `level`, `parent_id`, `name`,
 `description`, `name_pinned`, `status`, `conversations` and `health`
 (`null` until the per-node health query ships). `GET
@@ -1784,9 +1786,9 @@ moves a Topic under an active Category or a Category under an active
 Theme. `POST .../merge` `{into_id}` merges two nodes at the same level: the
 node becomes `merged`, its live children move to the survivor, and its
 conversations resolve to the survivor. `POST .../retire` retires the node
-and clears its children's parent: a retired Topic's conversations are
-Unplaced until the next fit, and a retired Category's Topics are placed
-again by the next naming pass. `POST taxonomy/rebuilds` queues a
+and clears its children's parent, so the conversations under it are
+Unplaced until they are placed again: a retired Topic's by the next fit, a
+retired Category's Topics by the next naming pass. `POST taxonomy/rebuilds` queues a
 `session-taxonomy-name` job in rebuild mode that regroups the named,
 unpinned Topics into Categories and Themes with the current ones in view,
 keeps pinned nodes in place, and retires unpinned Categories and Themes it

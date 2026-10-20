@@ -776,8 +776,8 @@ A name an admin gave to part of the Conversation Taxonomy. Later regroupings kee
 _Avoid_: Locked, frozen, manual name
 
 **Unplaced conversation**:
-An analysed conversation with no Conversation Topic right now, because it fell outside every Topic or its Topic was retired. It is counted on its own line, never folded into a Theme.
-_Avoid_: Uncategorised (that is an old facet check), orphan, miscellaneous
+An analysed conversation with no Conversation Category right now: it fell outside every Topic, has not been grouped yet, or its Topic has no Category yet. Probe and test conversations are never Unplaced. It is counted on its own line, never folded into a Theme.
+_Avoid_: Uncategorised, unclassified, other, not placed, orphan, miscellaneous
 
 **Probe and test conversation**:
 A conversation that only checks the agent is there, such as a greeting or "reply with exactly…". It is recognised by a fixed rule, never sent for analysis or grouped, and counted on its own line.

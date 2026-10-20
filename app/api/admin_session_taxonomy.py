@@ -157,9 +157,10 @@ def _run_summary() -> dict[str, Any] | None:
 def get_tree(_user: dict = Depends(require_admin)) -> dict:
     """The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count.
 
-    `placement` counts the active run's conversations that have a Topic
-    (`placed`), have none (`unplaced`), or were set aside as probe and test
-    traffic (`probe`).
+    `placement` counts the analysed conversations that have a Conversation
+    Category (`placed`), have none (`unplaced`: outside every Topic, not yet
+    grouped, or in a Topic with no Category yet), or were set aside as probe
+    and test traffic (`probe`).
     """
     tree = session_taxonomy_repo().tree()
     return {"run": _run_summary(), "placement": tree["placement"], "nodes": tree["nodes"]}
@@ -266,7 +267,7 @@ def merge_node(node_id: str, body: MergeRequest, user: dict = Depends(require_ad
 
 @router.post("/nodes/{node_id}/retire", response_model=TaxonomyEditResult)
 def retire_node(node_id: str, user: dict = Depends(require_admin)) -> dict:
-    """Retire a node. Its children lose their parent: a retired Category's Topics are Unplaced until the next fit places them."""
+    """Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again."""
     repo = session_taxonomy_repo()
     return _edit(
         "session_analysis.taxonomy.retire",

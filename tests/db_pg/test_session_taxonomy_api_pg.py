@@ -100,6 +100,11 @@ def test_edits_refuse_a_wrong_level_and_merge_moves_children_to_the_survivor(wor
     survivor = client.get(f"{ROOT}/nodes/{second['id']}", headers=admin).json()
     assert survivor["node"]["conversations"] == 6
 
+    client.post(f"{ROOT}/nodes/{category['id']}/retire", headers=admin)
+    tree = client.get(ROOT, headers=admin).json()
+    assert tree["placement"] == {"placed": 0, "unplaced": 6, "probe": 0}
+    assert next(n for n in tree["nodes"] if n["id"] == second["id"])["parent_id"] is None
+
 
 class RegroupingLLM:
     model = "scripted-model"
@@ -152,6 +157,11 @@ def test_the_agent_tool_never_returns_one_persons_conversation_text(world, monke
     from tests.db_pg.test_session_taxonomy_naming_pg import GROUPS, _vec
 
     _seed(embedded=True, run_id="run-2", groups={**GROUPS, 3: ("refund requests", _vec(0.5, 0.5, 0.7))})
+    client, admin = world["client"], _auth(world["admin_token"])
+    raw = client.get(ROOT, headers=admin).json()["nodes"]
+    assert "refund requests" in {n["name"] for n in raw}
+    named = next(n for n in raw if n["level"] == "topic" and n["named_at"])
+    client.post(f"{ROOT}/nodes/{named['id']}/rename", json={"name": "Chasing invoices", "description": "D."}, headers=admin)
     app, real_client = world["client"].app, httpx.AsyncClient
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda *a, **k: real_client(transport=httpx.ASGITransport(app=app), base_url="http://t")
@@ -167,8 +177,11 @@ def test_the_agent_tool_never_returns_one_persons_conversation_text(world, monke
     tree = call(events_since="2000-01-01")
     unnamed = [n for n in tree["nodes"] if n["level"] == "topic" and n["name"] is None]
     assert len(unnamed) == 1 and "refund requests" not in repr(tree)
-    assert tree["events"] and all("name" not in (e["after"] or {}) for e in tree["events"])
+    payloads = [e[side] or {} for e in tree["events"] for side in ("before", "after")]
+    assert any(e["kind"] == "renamed" and e["actor_user_id"] == "admin1" for e in tree["events"])
+    assert payloads and not any({"name", "description"} & set(p) for p in payloads)
     topic = next(n for n in tree["nodes"] if n["level"] == "topic" and n["name"])
     detail = call(node_id=topic["id"])
     assert "conversations" not in detail and detail["conversations_total"] == 3
+    assert "late invoices" not in repr(detail) and "pipeline forecast" not in repr(detail)
     assert [n["level"] for n in detail["path"]] == ["theme", "category"]

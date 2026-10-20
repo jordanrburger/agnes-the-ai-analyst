@@ -68,7 +68,22 @@ _TAXONOMY_NODE_FIELDS = (
     "health",
 )
 _TAXONOMY_EVENT_FIELDS = ("id", "created_at", "kind", "node_id", "related_node_id", "run_id", "actor_user_id")
-_TAXONOMY_EVENT_PAYLOAD_DROP = frozenset({"name", "description"})
+_TAXONOMY_EVENT_PAYLOAD_KEYS = frozenset(
+    {
+        "status",
+        "parent_id",
+        "level",
+        "flags",
+        "placement_capped",
+        "merged_into_id",
+        "children_moved",
+        "children_unparented",
+        "absent_cold_refits",
+        "name_pinned",
+        "topic_id",
+        "cosine",
+    }
+)
 
 
 def _taxonomy_node_aggregate(node: dict) -> dict:
@@ -84,7 +99,7 @@ def _taxonomy_event_aggregate(event: dict) -> dict:
     for side in ("before", "after"):
         payload = event.get(side)
         out[side] = (
-            {k: v for k, v in payload.items() if k not in _TAXONOMY_EVENT_PAYLOAD_DROP}
+            {k: v for k, v in payload.items() if k in _TAXONOMY_EVENT_PAYLOAD_KEYS}
             if isinstance(payload, dict)
             else None
         )
@@ -5815,7 +5830,7 @@ def register_foundation_tools(
         active or dormant node with ``id``, ``level`` (theme, category,
         topic), ``parent_id``, ``name``, ``description``, ``status``,
         ``name_pinned``, ``conversations`` and ``health`` (null until the
-        health query is available). ``placement`` counts placed, unplaced and
+        health query is available). ``placement`` counts placed, unplaced (no Conversation Category) and
         probe conversations in the active run.
 
         With ``node_id`` returns that node with its ``path``, live
@@ -5826,11 +5841,10 @@ def register_foundation_tools(
         show``.
 
         ``events_since`` (``YYYY-MM-DD``) adds ``events``: taxonomy changes
-        on or after that day, newest first, carrying node names and parents
-        and statuses and the acting admin's id, never a name or description
-        (join ``node_id`` against the tree for current names). A node not yet
-        named by the model has a null ``name``: its provisional name is one
-        conversation's label.
+        on or after that day, newest first, carrying parent ids, statuses and
+        the acting admin's id, never a name or description (join ``node_id``
+        against the tree for current names). A node not yet named has a null
+        ``name``: until naming settles, its name is one conversation's label.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events]``
         (aggregates only). Requires an admin PAT and the Postgres app-state

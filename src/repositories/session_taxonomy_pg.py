@@ -177,7 +177,20 @@ class SessionTaxonomyPgRepository:
             counts = _conversation_counts(conn)
         for node in nodes:
             node["conversations"] = counts.get(node["id"], 0)
-        return {"nodes": nodes, "placement": self.placement_counts()}
+        return {"nodes": nodes, "placement": self.category_placement_counts()}
+
+    def category_placement_counts(self) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT CASE WHEN placement = 'probe' THEN 'probe' "
+                    "WHEN category_id IS NOT NULL THEN 'placed' ELSE 'unplaced' END AS bucket, count(*) AS n "
+                    "FROM session_conversation_paths GROUP BY 1"
+                )
+            ).all()
+        counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
+        counts.update({row.bucket: int(row.n) for row in rows})
+        return counts
 
     def node(self, node_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

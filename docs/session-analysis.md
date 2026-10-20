@@ -1331,8 +1331,13 @@ nodes it touches, and writes a taxonomy event with the admin as
   hop.
 - **Retire** clears its children's `parent_id`. A retired Topic drops out of
   matching and its conversations are Unplaced until the next fit creates a
-  Topic for them. A retired Category's Topics are placed again by the next
-  naming pass, because naming places parentless Topics.
+  Topic for them. A retired Category's Topics keep their conversations but
+  have no Category, so those conversations are Unplaced until the next
+  naming pass places the Topics again (naming places parentless Topics).
+- **Unplaced** in the tree's `placement` means no Conversation Category, the
+  same set the Audit check and the Categories table count. It is computed
+  from the paths view's `category_id`, not its `placement` column, which
+  only knows whether a conversation has a Topic.
 - **Rebuild** queues the naming job with `{"mode": "rebuild",
   "actor_user_id": ...}` under the fixed key `session-taxonomy-name:rebuild`.
   It sends the named, unpinned Topics of the active run to induction with the

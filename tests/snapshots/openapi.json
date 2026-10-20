@@ -117428,7 +117428,7 @@
     },
     "/api/admin/session-analysis/taxonomy": {
       "get": {
-        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count.\n\n`placement` counts the active run's conversations that have a Topic\n(`placed`), have none (`unplaced`), or were set aside as probe and test\ntraffic (`probe`).",
+        "description": "The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count.\n\n`placement` counts the analysed conversations that have a Conversation\nCategory (`placed`), have none (`unplaced`: outside every Topic, not yet\ngrouped, or in a Topic with no Category yet), or were set aside as probe\nand test traffic (`probe`).",
         "operationId": "get_tree_api_admin_session_analysis_taxonomy_get",
         "parameters": [
           {
@@ -117944,7 +117944,7 @@
     },
     "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": {
       "post": {
-        "description": "Retire a node. Its children lose their parent: a retired Category's Topics are Unplaced until the next fit places them.",
+        "description": "Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again.",
         "operationId": "retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post",
         "parameters": [
           {
