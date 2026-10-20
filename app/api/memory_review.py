@@ -159,7 +159,9 @@ class MemoryProposalSummaryOut(BaseModel):
     statement: str
     original_statement: str | None = Field(
         None,
-        description="The statement as first proposed, present once a reviewer has edited it. Admins only.",
+        description="The statement as first proposed, kept once a reviewer has changed it (by editing it or by "
+        "approving with a different one). Returned only by the detail answers an admin reads: never in a list, "
+        "to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
     )
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")

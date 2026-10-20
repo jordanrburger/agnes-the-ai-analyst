@@ -168,7 +168,12 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
 
 function originalFact(proposal: Proposal) {
   return proposal.original_statement
-    ? [{ label: 'Originally proposed', value: proposal.original_statement }]
+    ? [
+        {
+          label: 'Originally proposed',
+          value: <StatementBody statement={proposal.original_statement} />,
+        },
+      ]
     : []
 }
 

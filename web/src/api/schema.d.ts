@@ -51049,7 +51049,7 @@ export interface components {
             id: string;
             /**
              * Original Statement
-             * @description The statement as first proposed, present once a reviewer has edited it. Admins only.
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
              */
             original_statement?: string | null;
             /** Policy Decision */
@@ -51138,7 +51138,7 @@ export interface components {
             id: string;
             /**
              * Original Statement
-             * @description The statement as first proposed, present once a reviewer has edited it. Admins only.
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
              */
             original_statement?: string | null;
             /** Policy Decision */

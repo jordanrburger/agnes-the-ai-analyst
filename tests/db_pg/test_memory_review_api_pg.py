@@ -1709,3 +1709,46 @@ def test_the_domain_layer_refuses_discard_for_a_curator(api, requested_checks):
             curated={"md_finance"},
         )
     assert caught.value.status == 403
+
+
+def test_a_title_only_edit_does_not_record_an_original_statement(api, requested_checks):
+    proposal = api["propose"]()
+    response = api["client"].put(
+        _edit_url(proposal["id"]),
+        json={
+            "statement": "Bench means the is_bench flag.",
+            "expected_statement": "Bench means the is_bench flag.",
+            "title": "Renamed",
+        },
+        headers=api["admin"],
+    )
+    assert response.status_code == 200
+    assert response.json()["proposal"]["original_statement"] is None
+    later = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"])
+    assert later.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."
+    renamed = api["client"].put(
+        _edit_url(proposal["id"]),
+        json={"statement": NEW_STATEMENT, "expected_statement": NEW_STATEMENT, "title": "Renamed again"},
+        headers=api["admin"],
+    )
+    assert renamed.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."
+
+
+def test_an_approval_that_changes_the_statement_records_the_original_for_admins_only(api):
+    proposal = api["propose"]()
+    c = api["client"]
+    approved = c.patch(
+        f"/api/memory/proposals/{proposal['id']}",
+        json={"decision": "approve", "statement": "Reworded at approval."},
+        headers=api["admin"],
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."
+    assert "Bench means the is_bench flag." not in json.dumps(approved.json()["item"])
+    url = f"/api/memory/proposals/{proposal['id']}"
+    assert c.get(url, headers=api["curator"]).json()["original_statement"] is None
+    unchanged = api["propose"]()
+    kept = c.patch(
+        f"/api/memory/proposals/{unchanged['id']}", json={"decision": "approve"}, headers=api["admin"]
+    )
+    assert kept.json()["proposal"]["original_statement"] is None

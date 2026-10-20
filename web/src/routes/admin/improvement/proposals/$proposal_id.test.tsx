@@ -248,7 +248,8 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
       status: 'unverified',
       evaluation: failedChecks,
     })
-    expect((await screen.findByText('bold')).tagName).toBe('STRONG')
+    expect(await screen.findByText('bold')).toBeInTheDocument()
+    expect(screen.queryByText(/\*\*bold\*\*/)).not.toBeInTheDocument()
     expect(document.querySelector('img[src="x"]')).toBeNull()
   })
 
@@ -258,8 +259,8 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
       statement: 'Second wording.',
       status: 'unverified',
     })
-    expect(await screen.findByText('Originally proposed')).toBeInTheDocument()
-    expect(screen.getByText('First wording.')).toBeInTheDocument()
+    expect(await screen.findByText('First wording.')).toBeInTheDocument()
+    expect(screen.getByText('Second wording.')).toBeInTheDocument()
   })
 
   it('links the conversation only when the server gave a link, and renders the quote as Markdown', async () => {

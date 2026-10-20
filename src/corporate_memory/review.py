@@ -215,6 +215,8 @@ def decide(
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
                 payload["edited_fields"] = edited_fields(original, payload) if edits else []
+                if "statement" in payload["edited_fields"] and not original.get("original_statement"):
+                    payload["original_statement"] = original.get("statement")
             if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
@@ -314,10 +316,12 @@ def edit_statement(
         )
         if not payload["statement"]:
             raise ReviewError("empty_statement", 422)
-        payload.pop("original_statement", None)
-        if not discard_original:
-            payload["original_statement"] = original.get("original_statement") or original.get("statement")
         edited = edited_fields(original, payload)
+        payload.pop("original_statement", None)
+        if not discard_original and "statement" in edited:
+            payload["original_statement"] = original.get("original_statement") or original.get("statement")
+        elif not discard_original and original.get("original_statement"):
+            payload["original_statement"] = original["original_statement"]
         if not edited:
             raise ReviewError("nothing_to_edit", 422)
         findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
