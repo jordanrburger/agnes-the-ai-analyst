@@ -225,15 +225,35 @@ def _urls(path, world):
         yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
 
 
-def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world):
+def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):
+    from app.auth import view_as
+
     world = isolation_world
     client = world.client
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+    )
+    viewers = (
+        ("admin", world.admin),
+        ("analyst", world.analyst),
+        ("outsider", world.outsider),
+        ("admin viewing as the analyst", {}),
+    )
+    admin_cookie = {"access_token": world.admin["Authorization"].removeprefix("Bearer ")}
     reached, owner_saw, governance_saw = set(), set(), False
     for method, path in _routes(client.app):
         for url in _urls(path, world):
             params = {"q": "analyst keeps private"} if "search" in path else {}
-            for viewer, headers in (("admin", world.admin), ("analyst", world.analyst), ("outsider", world.outsider)):
-                response = client.request(method, url, headers=headers, params=params)
+            for viewer, headers in viewers:
+                with monkeypatch.context() as patch:
+                    viewing_as = viewer.startswith("admin viewing as")
+                    if viewing_as:
+                        patch.setattr(view_as, "active_ticket", lambda: ticket)
+                    client.cookies.clear()
+                    response = client.request(
+                        method, url, headers=headers, params=params, cookies=admin_cookie if viewing_as else None
+                    )
+                    client.cookies.clear()
                 reached.add((method, path))
                 if viewer == "analyst" and (method, path) in OWNER_READS:
                     if SECRET in response.text:
