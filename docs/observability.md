@@ -164,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -665,6 +665,19 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
   for an admin) reads the same ledger as an ordinary `agnes query` table.
+
+**Personal-memory calls.** A call made for a person's own memory — the
+personal signal pass, the note check before a captured note is saved, and
+the standing-instruction capture (`PERSONAL_PURPOSES` in
+`src/observability/llm_context.py`) — is recorded with an opaque
+`personal:<random>` `subject_id` and no `session_id` or `turn_id`, so neither
+the row nor its span points back to the conversation. Only that person sees
+these rows one by one: `llm-calls` and `agnes_llm_calls` leave out another
+person's personal-memory calls, admins included. Every aggregate still counts
+them, so `llm-cost` per user, per purpose and in total is unchanged; an admin
+sees what a person's memory costs and how much of it there is, never which
+conversation produced it. Migration `0367_llm_calls_personal_opaque` applies
+the same to rows recorded before.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501
