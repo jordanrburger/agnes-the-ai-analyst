@@ -550,7 +550,8 @@ one per line with its id and the date it was observed, with `&`, `<` and `>`
 written as entities, inside a fence the header names as saved data. A
 Private Conversation has the user as its only reader, origin `session`,
 `user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
-authoring profile, and was not started without memory; a conversation later
+authoring profile, and was not started without memory, and a delegated child is one only when every
+conversation above it is one, on agents the user owns; a conversation later
 shared or driven by someone else stops receiving the notes at its next spawn,
 and someone else's agent never receives them (its owner can read the
 conversations on it). The default agent's file also carries the recipe for

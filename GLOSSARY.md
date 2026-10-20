@@ -526,7 +526,7 @@ A conversation the person started with memory off: it loads none of their Memory
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
 **Private Conversation**:
-A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. Not a Conversation without memory, which loads no notes at all.
+A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent delegated to another is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
 _Avoid_: solo session, personal chat, private chat
 
 **Standing Instruction**:

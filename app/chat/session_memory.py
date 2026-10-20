@@ -95,19 +95,35 @@ def _person(session: Any, owner: dict | None) -> dict | None:
     return dict(row) if row else None
 
 
-def is_private_conversation(session: Any, person_id: str) -> bool:
+def _private_hop(session: Any, person_id: str) -> bool:
     from app.chat.agent_profile import memory_audience_is_public, memory_reader_ids
     from src.source_access.session_origin import effective_origin
 
+    agent_id = getattr(session, "agent_id", None)
     return bool(
-        session is not None
-        and not getattr(session, "is_co_session", False)
+        not getattr(session, "is_co_session", False)
         and not getattr(session, "memory_off", False)
         and not getattr(session, "channel_thread_id", None)
         and not memory_audience_is_public(session)
         and effective_origin(session) in PRIVATE_ORIGINS
         and memory_reader_ids(session) == [person_id]
+        and (not agent_id or personal_allowed_on(_agent_row(str(agent_id)), person_id))
     )
+
+
+def is_private_conversation(session: Any, person_id: str) -> bool:
+    from src.repositories import chat_session_repo
+    from src.standing_instructions.resolver import MAX_DELEGATION_HOPS
+
+    current = session
+    for _ in range(MAX_DELEGATION_HOPS + 1):
+        if current is None or not _private_hop(current, person_id):
+            return False
+        parent_id = getattr(current, "delegated_from", None)
+        if not parent_id:
+            return True
+        current = chat_session_repo().get_session(str(parent_id))
+    return False
 
 
 def personal_allowed_on(agent: Mapping | None, person_id: str) -> bool:

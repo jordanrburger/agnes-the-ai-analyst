@@ -110,6 +110,17 @@ def test_notes_reach_only_the_persons_private_conversations(world, session, owne
         assert ARCNAME not in sm.session_memory_members(session, owner)
 
 
+def test_a_delegated_child_gets_notes_only_when_every_parent_is_private_to_the_person(world, monkeypatch):
+    someone_elses = _agent(id="a9", owner_user_id="someone-else", is_default=False)
+    parents = {"own": _session(id="own"), "shared-agent": _session(id="shared-agent", agent_id="a9")}
+    monkeypatch.setattr(sm, "_agent_row", lambda agent_id: {"a1": world.agent, "a9": someone_elses}.get(agent_id))
+    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: SimpleNamespace(get_session=parents.get))
+
+    assert sm.personal_notes_agent(_session(delegated_from="own"), OWNER) == world.agent
+    assert sm.personal_notes_agent(_session(delegated_from="shared-agent"), OWNER) is None
+    assert sm.personal_notes_agent(_session(delegated_from="gone"), OWNER) is None
+
+
 @pytest.mark.parametrize("origin", ["session", "user_pat", "slack_dm"])
 def test_the_private_origins_receive_notes(world, origin):
     assert sm.personal_notes_agent(_session(origin=origin), OWNER) == world.agent

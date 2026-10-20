@@ -14,7 +14,11 @@
 - **Personal notes reach only Private Conversations**: a web chat, a Slack
   direct message or a call with your own key, with nobody else reading.
   Scheduled runs, conversations started through an agent's key, shared or
-  co-driven conversations and channel threads no longer receive them.
+  co-driven conversations and channel threads no longer receive them, and
+  neither does a conversation one agent delegated to another unless every
+  conversation above it is private to you on your own agents.
+- **On the embedded engine, an agent's notes no longer reach channel seats or
+  action-mode runs**, matching what the docker runtime already did.
 - **A note's date is the date its fact was stated or observed**, not the date
   it was saved, and an agent's notes now show their id and date in the same
   `- [id] (YYYY-MM-DD) text` form as personal notes.

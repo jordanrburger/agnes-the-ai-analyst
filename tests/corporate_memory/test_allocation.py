@@ -45,6 +45,7 @@ def test_one_scope_equals_one_greedy_pass():
         {"rules_budget_tokens": float("nan")},
         {"rules_budget_tokens": 1e12},
         {"rules_budget_tokens": True},
+        {"rules_budget_tokens": 10**400, "rules_share_agent": 10**400},
         {"rules_share_organisation": 0, "rules_share_personal": 0, "rules_share_agent": 0},
         {"rules_share_organisation": 0.9, "rules_share_personal": 0.9, "rules_share_agent": 0.9},
         {"rules_share_organisation": -1, "rules_share_personal": math.inf, "rules_share_agent": "x"},
