@@ -82,7 +82,7 @@ recent changes, and search
 across every area that can answer a question with a link to the right setting
 (`mode="history"` renders the full change history). `SettingsArea` is one area:
 its few essential settings on top as plain controls (choice cards, chips,
-segmented toggles, money and duration inputs, secrets, an SVG upload),
+segmented toggles, money and duration inputs, secrets, an image upload),
 connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an

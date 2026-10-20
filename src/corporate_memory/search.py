@@ -19,6 +19,7 @@ def _hit(item: Mapping, score: float) -> dict:
         "domain": None,
         "domain_ids": list(item.get("domain_ids") or []),
         "score": score,
+        **({"disputed": True} if item.get("disputed") else {}),
     }
 
 
@@ -39,4 +40,4 @@ def rank_items(items: Sequence[Mapping], query: str, *, k: int) -> list[dict]:
 def search_items(
     audience: DeliveryAudience, query: str, *, k: int, overlay: CandidateOverlay | None = None
 ) -> list[dict]:
-    return rank_items(select_items(audience, overlay=overlay), query, k=k)
+    return rank_items(select_items(audience, overlay=overlay, disputed=True), query, k=k)

@@ -18640,6 +18640,10 @@ export interface paths {
          * @description Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).
          *
          *     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
+         *     A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
+         *     newer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is
+         *     the chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider
+         *     themselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.
          */
         post: operations["decide_decision_request_api_decision_requests__request_id__decision_post"];
         delete?: never;
@@ -34988,6 +34992,8 @@ export interface components {
             active_hours: number;
             /** Active Users */
             active_users: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Day */
             day: string;
             /** Prompts */
@@ -35009,6 +35015,10 @@ export interface components {
             active_seconds: number;
             /** Active Users */
             active_users: number;
+            /** Connector Calls */
+            connector_calls: number;
+            /** Connector Users */
+            connector_users: number;
             /** Cost Usd */
             cost_usd: number | null;
             /** Distinct Skills */
@@ -35074,6 +35084,8 @@ export interface components {
             active_hours: number;
             /** Active Seconds */
             active_seconds: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Cost Usd */
             cost_usd: number | null;
             /** Email */
@@ -35109,6 +35121,8 @@ export interface components {
         AdoptionUserDay: {
             /** Active Hours */
             active_hours: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Day */
             day: string;
             /** Prompts */
@@ -35132,6 +35146,8 @@ export interface components {
             active_hours: number;
             /** Active Seconds */
             active_seconds: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Cost Unpriced Sessions */
             cost_unpriced_sessions: number;
             /** Cost Unpriced Tokens */
@@ -43660,6 +43676,8 @@ export interface components {
             decided_by_user_id?: string | null;
             /** Link Decision Id */
             link_decision_id?: string | null;
+            /** Memory Conflict Choice */
+            memory_conflict_choice?: ("new" | "current") | null;
             /** Rationale */
             rationale?: string | null;
             /** Review By */
@@ -50850,6 +50868,12 @@ export interface components {
              * @description Deprecated: the same value as scope; removed in the next release.
              */
             audience: string;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Entities */
@@ -50894,6 +50918,12 @@ export interface components {
              * @description Deprecated: the same value as scope; removed in the next release.
              */
             audience: string;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Entities */
@@ -55124,6 +55154,12 @@ export interface components {
             audience: string;
             /** Dismissed */
             dismissed: boolean;
+            /**
+             * Disputed
+             * @description A newer statement contradicts this item and a person has not decided which one holds yet.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Domain Names */

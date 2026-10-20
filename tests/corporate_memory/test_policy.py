@@ -148,3 +148,19 @@ def test_a_missing_key_means_review():
 )
 def test_an_agent_update_from_before_conflicts_were_separated_waits_for_a_person(proposal, config, expected):
     assert policy_decision(proposal, config) == expected
+
+
+def _conflict(**overrides):
+    return _proposal(**{"action": "resolve_conflict", "support_distinct_users": 1, **overrides})
+
+
+def test_a_contradiction_its_owner_taught_is_auto():
+    assert policy_decision(_conflict(), AUTO, conflict_owner="u_owner") == "auto"
+
+
+@pytest.mark.parametrize(
+    ("owner", "config"),
+    [(None, AUTO), ("u_owner", {**AUTO, "approval_policy": "review"})],
+)
+def test_a_contradiction_waits_for_a_person_without_its_owner_or_the_auto_policy(owner, config):
+    assert policy_decision(_conflict(), config, conflict_owner=owner) == "review"
