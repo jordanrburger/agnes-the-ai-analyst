@@ -179,8 +179,9 @@ Things to know when you use several instances:
 - **Start Claude Code in the workspace folder itself**, not in one of its
   subfolders: Claude Code reads the workspace's settings, and with them its
   automatic updates, only from the folder it was started in.
-- **Moved a workspace folder?** Run `agnes --profile <name> init --force` in
-  its new place. A workspace is tied to the folder it was set up in, so after
+- **Moved a workspace folder?** Run
+  `agnes --profile <name> init --force --server-url {{ server_url }}` in its
+  new place. A workspace is tied to the folder it was set up in, so after
   a move the CLI refuses to use it until you set it up again, and `--force`
   is needed because the folder still carries its finished setup. It
   regenerates `CLAUDE.md`, keeping a backup, and leaves `CLAUDE.local.md`
@@ -386,8 +387,8 @@ kept.
   Your workspace folder stays as it is: other folders read its data,
   unless the folder you are in is a workspace itself, and only sessions
   you run in it or in its git worktrees are uploaded. If you move it, run
-  `agnes init --force` in its new place; `agnes global status` shows which
-  folder it is and warns once it is gone.
+  `agnes init --force --server-url {{ server_url }}` in its new place;
+  `agnes global status` shows which folder it is and warns once it is gone.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

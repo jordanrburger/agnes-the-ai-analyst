@@ -45,8 +45,9 @@ own), and `agnes update` from the user-level hook refreshes that workspace.
 `agnes global status` shows its path, `missing` before `agnes init` has run,
 and `drifted` once the folder has been moved or deleted. A moved workspace
 still carries its completed setup, so plain `agnes init` refuses it; re-anchor
-it with `agnes init --force` in its current folder, which regenerates
-`CLAUDE.md` (keeping a backup) and leaves `CLAUDE.local.md` alone.
+it with `agnes init --force --server-url <server>` in its current folder (the
+`enable` and `status` output print it with your server filled in), which
+regenerates `CLAUDE.md` (keeping a backup) and leaves `CLAUDE.local.md` alone.
 
 Privacy: session transcripts are uploaded ONLY from the anchored analyst
 workspace and the git worktrees of its repository. Sessions in your other

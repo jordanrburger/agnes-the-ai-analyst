@@ -949,6 +949,13 @@ def _print_report(report: list[dict], *, as_json: bool, trailer: str | None = No
         typer.echo(trailer)
 
 
+def _reanchor_command() -> str:
+    from cli.config import resolve_server_url
+
+    prefix = "agnes" if _profile() == "default" else f"agnes --profile {_profile()}"
+    return f"{prefix} init --force --server-url {resolve_server_url() or '<server>'}"
+
+
 def _workspace_anchor_state() -> tuple[str, Path | None]:
     anchor = workspace_anchor()
     if anchor is None:
@@ -1033,7 +1040,8 @@ def enable(
     elif anchor_state == "drifted":
         typer.echo(
             f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — outside a workspace, "
-            "local-data MCP tools find nothing until `agnes init --force` runs in the workspace's current folder.",
+            f"local-data MCP tools find nothing until `{_reanchor_command()}` runs in the workspace's current "
+            "folder.",
             err=True,
         )
 
@@ -1093,7 +1101,7 @@ def enable(
         typer.echo(
             f"Your workspace at {anchor} stays as it is. Other folders read its local data unless they are a "
             "workspace themselves, and only sessions run in it or in its git worktrees are uploaded. If you "
-            "move it, run `agnes init --force` in its new place."
+            f"move it, run `{_reanchor_command()}` in its new place."
         )
     if failed:
         raise typer.Exit(1)
@@ -1375,7 +1383,8 @@ def status(
             "detail": {
                 "ok": str(anchor),
                 "missing": "no anchored workspace — run `agnes init` in your workspace folder",
-                "drifted": f"{anchor} is no longer an Agnes workspace — run `agnes init --force` in its current folder",
+                "drifted": f"{anchor} is no longer an Agnes workspace — run `{_reanchor_command()}` in its "
+                "current folder",
             }[anchor_state],
         }
     )
