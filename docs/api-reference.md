@@ -826,7 +826,7 @@ as it was stored). The confirmation belongs to this endpoint: other admin endpoi
 that write rendered content (the welcome template, the prompt endpoints) are separate
 and not gated by it.
 
-Three leaves that are not markup but reach a page in a way HTML escaping cannot fix are
+Four leaves that are not markup but reach a page in a way HTML escaping cannot fix are
 validated instead of confirmed, and only when the save CHANGES them (a stored value
 that predates the check never blocks an unrelated save), each answering 422:
 `instance.privacy_policy_url` (a link on the login page and in every footer, and the
@@ -835,13 +835,17 @@ target `/privacy` redirects to) must be an `http(s)` URL or a relative link, so
 unquoted inside shell commands, where a space splits it and a parenthesis lets zsh run
 code) may only hold ASCII letters, digits, `.`, `_` and `-`; a `theme.*` colour, font
 or radius value (written into a `<style>` declaration) may not contain `;`, quotes,
-`&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`. The
-retired `theme.font_url` reaches no declaration and is not checked.
+`&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`;
+`instance.favicon` (the `<link rel="icon">` of every page), when it is a `data:` URI,
+must be an `image/` type of at most 50 KB once decoded. The retired `theme.font_url`
+reaches no declaration and is not checked.
 
 `instance.logo_mark_svg`, one of the markup leaves above, is also validated when a
 save changes it: it must start with `<` and hold an `<svg` or `<img` tag (an XML
 declaration, a comment or a doctype may come first), so a web address or plain text
-answers 422 before any confirmation is asked for.
+answers 422 before any confirmation is asked for. The Instance settings page stores an
+uploaded SVG or PNG file as an `<img>` tag with an embedded image, so scripts in an uploaded
+file never run.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only

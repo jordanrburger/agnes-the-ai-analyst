@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { StateView } from '.'
 import {
+  UPLOAD_ITEMS,
   WORKSPACE_ITEMS,
   workspaceIndex,
   workspaceNav,
@@ -62,6 +63,16 @@ export const Review: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Review and save' }))
     const page = within(canvasElement.ownerDocument.body)
     await expect(await page.findByRole('dialog', { name: 'Review 1 change' })).toBeInTheDocument()
+  },
+}
+
+export const Uploads: Story = {
+  args: {
+    query: {
+      isPending: false,
+      isError: false,
+      data: { items: [...WORKSPACE_ITEMS, ...UPLOAD_ITEMS] },
+    },
   },
 }
 
