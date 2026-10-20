@@ -273,13 +273,46 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
         ("user_stated_self", "u1"),
         ("user_stated_self", "u1"),
     ]
-    assert passes == [("user_stated_self", 1), ("user_stated_self", 2)]
+    assert passes == [("user_stated_self", 2), ("user_stated_self", 1)]
     assert routed == ["u1"]
     ledger = repo.calls[0]["knowledge_signals"]
     assert ledger == off_ledger == [
         {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2], "outcome": "stored"},
-        {"kind": "user_taught", "turn_ids": [2], "outcome": "dropped:personal_audience"},
+        {"kind": "user_taught", "outcome": "dropped:personal_audience"},
     ]
+
+
+def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_first(memory_on, monkeypatch):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_taught", "subject": f"preference {n}", "turn_ids": [2]} for n in range(3)
+        ]
+        + [{"kind": "user_stated_self", "subject": f"user's role {n}", "turn_ids": [0]} for n in range(2)],
+    )
+    passes = []
+
+    def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
+        passes.append(ordinal)
+        return MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, f"note {ordinal}", "q q q", ref.turn_ids, "personal", (), (),
+            owner_user_id=owner_user_id,
+        )
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "run_personal_signal_pass", personal_pass)
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
+    extractor = Sequenced(facets_reply, personal_reply, personal_reply, personal_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert passes == [3, 4, 0]
+    assert [row["signal_ordinal"] for row in repo.personal] == [3, 4, 0]
+    assert repo.calls[0]["rows"] == []
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):

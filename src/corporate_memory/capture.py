@@ -34,6 +34,7 @@ from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION, ConversationRecord
 from src.session_analysis.signals import (
     EXCERPTABLE_KINDS,
+    MAX_PERSONAL_SIGNALS,
     PERSONAL_KIND,
     KnowledgeSignalRef,
     parse_knowledge_signals,
@@ -60,10 +61,9 @@ class CaptureStatus(StrEnum):
 
 
 def _entry(ref: KnowledgeSignalRef, outcome: str, *, personal: bool = False) -> dict[str, Any]:
-    entry = {**ref.to_dict(), "outcome": outcome}
     if personal:
-        del entry["subject"]
-    return entry
+        return {"kind": ref.kind, "outcome": outcome}
+    return {**ref.to_dict(), "outcome": outcome}
 
 
 @dataclass
@@ -192,7 +192,8 @@ def _dispatch(
             continue
         _place(dispatch, record, ref, ordinal, outcome, owner, agent)
     if not (dispatch.skipped or dispatch.failed):
-        for ref, ordinal in dispatch.offers:
+        direct_first = sorted(dispatch.offers, key=lambda offer: offer[0].kind != PERSONAL_KIND)
+        for ref, ordinal in direct_first[:MAX_PERSONAL_SIGNALS]:
             _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
     return dispatch
 

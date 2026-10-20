@@ -8495,9 +8495,7 @@ not), `kai` (active and withdrawn Kai-note signals), `captures` (the
 knowledge-signal references found in the window's conversations, `refs`, and
 the buckets that add up to it: `stored`, `questions`, `dropped` by reason,
 `pending`, `abandoned` and `untracked`, all counting references, plus
-`pending_conversations` and `abandoned_conversations`, and `notes`, the
-statements kept as people's personal notes or waiting for their review,
-counted apart from `refs` and null unless at least three people have one) and
+`pending_conversations` and `abandoned_conversations`) and
 `unbacked_evidence` (`count` of open memory proposals with live signal evidence no
 stored signal backs, and the oldest hundred as `proposals` with `id`,
 `subject` and `status`).

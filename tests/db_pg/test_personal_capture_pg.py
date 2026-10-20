@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -276,20 +276,3 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
     assert sorted(note["content"] for note in _pending(world)) == sorted(statements.values())
     assert capture_as("shared", None) == organisation_view
     assert len(_pending(world)) == 2
-    health = memory_signals_repo().capture_health(since=END - timedelta(days=1), reader=MemoryReader.organisation())
-    assert health["notes"] is None
-
-    from src.corporate_memory.signal_routing import content_hash
-
-    for owner in ("u2", "u3"):
-        row = {
-            "signal_ordinal": 0, "user_id": owner, "owner_user_id": owner, "signal_kind": "user_stated_self",
-            "subject": "s", "statement": f"{owner} leads a desk.", "evidence_quote": "q q q", "evidence_turn_ids": [0],
-            "audience_hint": "personal", "entities": [], "pii_findings": [], "model": "m",
-            "content_hash": content_hash(owner),
-        }
-        memory_signals_repo().record_personal_signals(
-            source="chat", thread_id=f"t-{owner}", conversation_end=END, prompt_version=SIGNALS_PROMPT_VERSION, rows=[row]
-        )
-    health = memory_signals_repo().capture_health(since=END - timedelta(days=1), reader=MemoryReader.organisation())
-    assert health["notes"] == 4

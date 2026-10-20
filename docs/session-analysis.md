@@ -616,9 +616,10 @@ holding both and a duplicate. Three more checks run in code rather than in the p
 `user_taught` or `user_corrected` signal is dropped unless its quote comes from
 a user turn; a statement is dropped when it carries a number of 10 or more that
 the excerpt does not contain (so an invented fee or range cannot be stored);
-and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is discarded
-rather than stored — it is a statement about one person, and this release has
-no hand-off to a personal-memory notebook for it yet. The remaining results
+and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is never
+stored as an organisation signal: it is a statement about one person, offered
+to that person's notebook when the conversation has an eligible owner (see the
+capture ledger below). The remaining results
 are stored in `memory_signals`, admin-only via
 `GET /api/memory/signals` or `agnes admin memory signals list`, which show only
 signals from the current signals prompt version. Storing a conversation's
@@ -637,7 +638,7 @@ completed capture — including one that found nothing — records the
 `conversation_end` it covered, so a slower capture of an older state of the
 same conversation can never write over it. A completed capture also keeps
 every knowledge-signal reference it was given (kind, subject and turn ids, never a quote
-or statement, never a `user_stated_self` reference, and no subject on a
+or statement, never a `user_stated_self` reference, and only the kind on a
 `personal_audience` drop) with its outcome:
 `stored`, or `dropped:<reason>` when the signal pass rejected the result
 (`empty_excerpt`, `empty_statement`, `statement_too_long`,
@@ -649,15 +650,15 @@ One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
 decides where each draft goes: organisation, organisation plus the named
 agent's lesson, an open question, the person's notebook, or nowhere. A personal
 draft never reaches the organisation. A lesson the signal pass marked
-`personal` is recorded as `dropped:personal_audience` without its subject, and
-in a private conversation with an eligible owner it is also offered to the
-person through the personal signal pass and their notebook's gates. The ledger
+`personal` is recorded as `dropped:personal_audience` with only its kind (no
+subject, no turn ids), and in a private conversation with an eligible owner it
+is also offered to the person through the personal signal pass and their
+notebook's gates. A conversation offers at most three statements to the
+person, its own `user_stated_self` references first. The ledger
 looks the same whether or not it became a note: what happens to a personal
 statement is recorded only in the person's own notebook signals, and
 `user_stated_self` references never enter the ledger. Personal passes run after
 every organisation reference, and not at all on a run that will be retried.
-Loop health counts the statements kept as people's notes or waiting for their
-review as one total (`notes`), withheld until at least three people have one.
 
 A run that skips or fails any excerptable knowledge signal (a spent deadline, a
 provider error, a capture that could not be stored) leaves the stored set untouched

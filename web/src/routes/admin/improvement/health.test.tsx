@@ -35,7 +35,6 @@ const PIPELINE = {
     refs: 3,
     stored: 2,
     questions: 0,
-    notes: 0,
     dropped: { quote_not_in_user_turn: 1 },
     pending: 0,
     abandoned: 0,

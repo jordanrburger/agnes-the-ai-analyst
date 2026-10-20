@@ -35,7 +35,6 @@ ORIGIN_AGENT_CAPTURE = "agent_capture"
 ORIGIN_AGENT_DECLINE = "agent_decline"
 ROUTED_ORIGINS = frozenset({ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE, ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE})
 KNOWLEDGE_MISSING_KIND = "knowledge_missing"
-MIN_NOTE_OWNERS = 3
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
@@ -793,11 +792,6 @@ class MemorySignalsPgRepository:
                 ),
                 params,
             ).all()
-            notes, note_owners = conn.execute(
-                sa.select(sa.func.count(), sa.func.count(sa.distinct(self._table.c.owner_user_id))).where(
-                    self._table.c.origin == ORIGIN_PERSONAL_CAPTURE, self._table.c.created_at >= since
-                )
-            ).one()
         refs = 0
         buckets = {"stored": 0, "questions": 0, "pending": 0, "abandoned": 0, "untracked": 0}
         dropped: dict[str, int] = {}
@@ -819,7 +813,6 @@ class MemorySignalsPgRepository:
             "refs": refs,
             **buckets,
             "dropped": dropped,
-            "notes": int(notes) if note_owners >= MIN_NOTE_OWNERS else None,
             "pending_conversations": int(by_status.get(CAPTURE_PENDING, 0)),
             "abandoned_conversations": int(by_status.get(CAPTURE_ABANDONED, 0)),
         }
