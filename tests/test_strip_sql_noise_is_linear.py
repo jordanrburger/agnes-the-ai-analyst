@@ -98,13 +98,13 @@ class TestUnicodePrePassIsLinear:
 
         assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
 
-    def test_zero_width_spaces_scale_linearly_up_to_a_megabyte(self):
-        small = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 250_000))
-        large = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 1_000_000))
+    def test_zero_width_spaces_scale_linearly_up_to_the_size_cap(self):
+        small = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 87_000))
+        large = _best_of(3, lambda: _scan_everything("SELECT 1" + "\u200b" * 348_000))
 
         assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
 
-    def test_ordinary_sql_scales_linearly_up_to_a_megabyte(self):
+    def test_ordinary_sql_scales_linearly_up_to_the_size_cap(self):
         line = "SELECT a, 'lit', \"q\" FROM t WHERE x = 1 /* c */ AND y = $$z$$ AND w = E'\\\\n' -- c\n"
         small = _best_of(3, lambda: _scan_everything(line * 3_000))
         large = _best_of(3, lambda: _scan_everything(line * 12_000))
