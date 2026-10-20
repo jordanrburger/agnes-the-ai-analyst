@@ -23682,6 +23682,16 @@
             "title": "Max Age Hours",
             "type": "integer"
           },
+          "membership_change_tracking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MembershipChangeTracking"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "membership_snapshots": {
             "additionalProperties": {
               "type": "integer"
@@ -23733,6 +23743,7 @@
           "site_groups",
           "sites",
           "membership_snapshots",
+          "membership_change_tracking",
           "unbound_sharepoint_files",
           "not_walked_scopes",
           "readiness"
@@ -41654,12 +41665,32 @@
             "title": "Items Delivered",
             "type": "integer"
           },
+          "proposals_applied": {
+            "description": "Decided proposals that were approved.",
+            "title": "Proposals Applied",
+            "type": "integer"
+          },
+          "proposals_checked": {
+            "description": "Proposals made in the window whose memory checks have finished.",
+            "title": "Proposals Checked",
+            "type": "integer"
+          },
           "proposals_created": {
             "title": "Proposals Created",
             "type": "integer"
           },
+          "proposals_decided": {
+            "description": "Proposals made in the window that someone has approved or rejected.",
+            "title": "Proposals Decided",
+            "type": "integer"
+          },
           "proposals_open": {
             "title": "Proposals Open",
+            "type": "integer"
+          },
+          "proposals_verified": {
+            "description": "Checked proposals whose checks showed a clear lift.",
+            "title": "Proposals Verified",
             "type": "integer"
           },
           "share_approved": {
@@ -41697,6 +41728,10 @@
           "corpus",
           "proposals_created",
           "proposals_open",
+          "proposals_decided",
+          "proposals_applied",
+          "proposals_checked",
+          "proposals_verified",
           "share_approved",
           "share_verified",
           "items_delivered",
@@ -49837,6 +49872,53 @@
         "title": "MemberResponse",
         "type": "object"
       },
+      "MembershipChangeTracking": {
+        "properties": {
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipTrackingResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "delayed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipTrackingSubscription"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "last_ok_at",
+          "resources",
+          "subscriptions"
+        ],
+        "title": "MembershipChangeTracking",
+        "type": "object"
+      },
       "MembershipRefreshStarted": {
         "properties": {
           "deduped": {
@@ -49860,6 +49942,101 @@
           "deduped"
         ],
         "title": "MembershipRefreshStarted",
+        "type": "object"
+      },
+      "MembershipTrackingResource": {
+        "properties": {
+          "consent_denied_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Denied Until"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "resource": {
+            "enum": [
+              "groups",
+              "users"
+            ],
+            "title": "Resource",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "delayed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "state",
+          "last_ok_at",
+          "last_error",
+          "consent_denied_until"
+        ],
+        "title": "MembershipTrackingResource",
+        "type": "object"
+      },
+      "MembershipTrackingSubscription": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "resource": {
+            "enum": [
+              "groups",
+              "users"
+            ],
+            "title": "Resource",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "expires_at"
+        ],
+        "title": "MembershipTrackingSubscription",
         "type": "object"
       },
       "MemoryActionRequest": {
@@ -50729,6 +50906,17 @@
             ],
             "title": "Conversation End"
           },
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Url"
+          },
           "evidence_kind": {
             "title": "Evidence Kind",
             "type": "string"
@@ -51533,6 +51721,18 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to get the next page; null on the last page.",
+            "title": "Next Cursor"
+          },
           "proposals": {
             "items": {
               "$ref": "#/components/schemas/MemoryProposalSummaryOut"
@@ -51544,7 +51744,7 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `offset`.",
+            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
             "title": "Status Counts",
             "type": "object"
           }
@@ -59344,6 +59544,11 @@
           "kai": {
             "$ref": "#/components/schemas/KaiOut"
           },
+          "proposals_open": {
+            "description": "Distinct memory proposals created in the window that are still open, each counted once.",
+            "title": "Proposals Open",
+            "type": "integer"
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
           },
@@ -59370,6 +59575,7 @@
           "check_budget_resets_at",
           "checks_waiting",
           "signals",
+          "proposals_open",
           "judgement",
           "embeddings",
           "kai",
@@ -117957,7 +118163,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access": {
       "get": {
-        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, and readiness for the `document` read model.",
+        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, Membership Change Tracking (`null` unless the `document` read model is on), and\nreadiness for the `document` read model.",
         "operationId": "connection_access_status_api_admin_sharepoint_connections__connection_id__access_get",
         "parameters": [
           {
@@ -118087,7 +118293,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
       "post": {
-        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.\nNothing is stored.",
+        "description": "Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta\nfeeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends\nthat feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff.",
         "operationId": "check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post",
         "parameters": [
           {
@@ -157596,7 +157802,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `offset`\npages through the list, and `status_counts` gives the true total per status. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -157638,14 +157844,36 @@
           },
           {
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 50000,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -183874,7 +184102,7 @@
     },
     "/api/webhooks/sharepoint/{connection_id}": {
       "post": {
-        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. Always ``200``/``202``/``413``;\nnever a status that reveals whether ``connection_id`` names a real\nSharePoint connection or a configured secret.",
+        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
         "operationId": "receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post",
         "parameters": [
           {

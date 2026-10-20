@@ -14,25 +14,25 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_
 from cli.query_hints import open_question_not_found_hint, volatile_count_lines
 
 memory_admin_app = typer.Typer(
-    help="Corporate memory admin operations (requires admin role)",
+    help="Review and maintain corporate memory (admin only).",
     no_args_is_help=True,
 )
 
-signals_app = typer.Typer(help="List memory signals recorded by session analysis", no_args_is_help=True)
+signals_app = typer.Typer(help="List memory signals recorded by session analysis.", no_args_is_help=True)
 memory_admin_app.add_typer(signals_app, name="signals")
 
-proposals_app = typer.Typer(help="Review memory proposals (rebuilt corporate memory)", no_args_is_help=True)
+proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
 memory_admin_app.add_typer(proposals_app, name="proposals")
 
-items_app = typer.Typer(help="Browse and retire memory items (rebuilt corporate memory)", no_args_is_help=True)
+items_app = typer.Typer(help="Browse and retire memory items.", no_args_is_help=True)
 memory_admin_app.add_typer(items_app, name="items")
 
 questions_app = typer.Typer(
-    help="Answer or dismiss open knowledge questions (rebuilt corporate memory)", no_args_is_help=True
+    help="Answer or dismiss open knowledge questions.", no_args_is_help=True
 )
 memory_admin_app.add_typer(questions_app, name="questions")
 
-checks_app = typer.Typer(help="List and re-run memory checks (rebuilt corporate memory)", no_args_is_help=True)
+checks_app = typer.Typer(help="List and re-run memory checks.", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
 
 
@@ -286,7 +286,10 @@ def proposals_promote(
     op: str | None = typer.Option(None, "--op", help="Semantic layer: append_caveat or replace_text"),
     text: str | None = typer.Option(None, "--text", help="Semantic layer: the proposed text"),
 ):
-    """Promote a source gap into a memory proposal in Review, or a semantic-layer proposal."""
+    """Promote a source gap into a memory or semantic-layer proposal.
+
+    Promote a source gap into a memory proposal in Review, or a semantic-layer proposal.
+    """
     if to not in ("memory", "semantic_model"):
         typer.echo(f"Unknown target {to!r} — expected memory or semantic_model", err=True)
         raise typer.Exit(2)
@@ -349,7 +352,10 @@ def items_usage(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show the conversations that received or retrieved a memory item, with their outcome."""
+    """Show the conversations that received or retrieved a memory item.
+
+    Show the conversations that received or retrieved a memory item, with their outcome.
+    """
     resp = api_get(f"/api/memory/items/{item_id}/usage", params={"limit": limit})
     if resp.status_code != 200:
         _fail(resp, "show memory item usage")
@@ -480,7 +486,10 @@ def questions_list(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List open knowledge questions, one row per group of paraphrases, most people first."""
+    """List open knowledge questions, grouped by paraphrase, most asked first.
+
+    List open knowledge questions, one row per group of paraphrases, most people first.
+    """
     params: dict = {"limit": limit, "include_decided": str(include_decided).lower()}
     resp = api_get("/api/memory/open-questions", params=params)
     if resp.status_code != 200:
@@ -495,7 +504,9 @@ def questions_list(
 
 @questions_app.command("show")
 def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json")):
-    """Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations.
+    """Show one open knowledge question with its history and conversations.
+
+    Show one open knowledge question: its history across prompt versions, Topics, paraphrases and conversations.
 
     Server-only: open knowledge questions are corporate memory app-state on the server, never pulled locally.
     """
@@ -537,7 +548,10 @@ def questions_show(question_id: str, as_json: bool = typer.Option(False, "--json
 
 @questions_app.command("answer")
 def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer")):
-    """Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run."""
+    """Answer an open knowledge question.
+
+    Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run.
+    """
     resp = api_post(f"/api/memory/open-questions/{question_id}/answer", json={"answer": answer})
     if resp.status_code != 200:
         _fail(resp, "answer open knowledge question")
@@ -573,7 +587,10 @@ def questions_merge(question_ids: list[str] = typer.Argument(..., help="Two or m
 
 @questions_app.command("split")
 def questions_split(question_id: str, undo: bool = typer.Option(False, "--undo", help="Let it group again")):
-    """Split an open knowledge question out of its group, or with --undo let it group with its paraphrases again."""
+    """Split an open knowledge question out of its group, or undo the split.
+
+    Split an open knowledge question out of its group, or with --undo let it group with its paraphrases again.
+    """
     path = f"/api/memory/open-questions/{question_id}/split"
     if undo:
         resp = api_delete(path)
@@ -612,7 +629,10 @@ def memory_pipeline(
     days: int = typer.Option(7, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show corporate memory's loop health: runs per stage, cost, signal volume and reviewer judgement."""
+    """Show the health of the corporate memory loop.
+
+    Show corporate memory's loop health: runs per stage, cost, signal volume and reviewer judgement.
+    """
     resp = api_get("/api/memory/pipeline", params={"days": days})
     if resp.status_code != 200:
         _fail(resp, "read the memory pipeline")
@@ -665,7 +685,10 @@ def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates."""
+    """Show how corporate memory affects chat conversations.
+
+    Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates.
+    """
     resp = api_get("/api/memory/impact", params={"days": days})
     if resp.status_code != 200:
         _fail(resp, "read memory impact")

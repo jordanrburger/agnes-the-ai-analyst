@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -3794,3 +3795,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

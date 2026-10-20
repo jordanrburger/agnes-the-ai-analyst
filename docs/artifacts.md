@@ -1024,8 +1024,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only

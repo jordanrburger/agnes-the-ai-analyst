@@ -90,3 +90,65 @@ describe('/admin/improvement/questions grouping', () => {
     )
   })
 })
+
+const PANEL_CHAT = { canChat: true }
+
+function chatPrompt(href: string): string {
+  const url = new URL(href, 'http://localhost')
+  expect(url.pathname).toBe('/chat')
+  return url.searchParams.get('q') ?? ''
+}
+
+describe('/admin/improvement/questions draft with Agnes', () => {
+  it('opens the chat prefilled with the quoted question and a link back', async () => {
+    renderAt(
+      '/admin/improvement/questions?open=q1',
+      { 'GET /api/memory/open-questions': () => json({ questions: [QUESTION] }) },
+      PANEL_CHAT,
+    )
+    const link = await screen.findByRole('link', { name: 'Draft with Agnes' })
+    const prompt = chatPrompt(link.getAttribute('href') ?? '')
+    expect(prompt).toContain('"Do trainee hours count toward utilization?"')
+    expect(prompt).toContain('questions?open=q1')
+    expect(screen.getByRole('button', { name: 'Answer' })).toBeInTheDocument()
+  })
+
+  it('is hidden when the person cannot chat', async () => {
+    renderAt('/admin/improvement/questions?open=q1', {
+      'GET /api/memory/open-questions': () => json({ questions: [QUESTION] }),
+    })
+    await screen.findByRole('button', { name: 'Answer' })
+    expect(screen.queryByRole('link', { name: 'Draft with Agnes' })).toBeNull()
+  })
+
+  it.each(['answered', 'dismissed', 'decided'])('is hidden on a %s question', async (status) => {
+    renderAt(
+      `/admin/improvement/questions?view=${status}&open=q1`,
+      { 'GET /api/memory/open-questions': () => json({ questions: [{ ...QUESTION, status }] }) },
+      PANEL_CHAT,
+    )
+    await screen.findByText('Wordings')
+    expect(screen.queryByRole('link', { name: 'Draft with Agnes' })).toBeNull()
+  })
+
+  it('shows the conversations the question came from', async () => {
+    const samples = [
+      { source: 'chat', thread_id: 't1', conversation_end: '2026-10-01T09:00:00Z' },
+      { source: 'slack', thread_id: 't2', conversation_end: null },
+    ]
+    renderAt('/admin/improvement/questions?open=q1', {
+      'GET /api/memory/open-questions': () => json({ questions: [{ ...QUESTION, samples }] }),
+    })
+    expect(await screen.findByText('Where it was asked')).toBeInTheDocument()
+    expect(screen.getByText('Chat conversation')).toBeInTheDocument()
+    expect(screen.getByText('Slack conversation')).toBeInTheDocument()
+  })
+
+  it('leaves the section out when there are no samples', async () => {
+    renderAt('/admin/improvement/questions?open=q1', {
+      'GET /api/memory/open-questions': () => json({ questions: [QUESTION] }),
+    })
+    await screen.findByRole('button', { name: 'Answer' })
+    expect(screen.queryByText('Where it was asked')).toBeNull()
+  })
+})

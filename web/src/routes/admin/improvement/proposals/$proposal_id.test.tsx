@@ -242,13 +242,13 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(screen.queryByRole('button', { name: 'Edit statement' })).not.toBeInTheDocument()
   })
 
-  it('shows the statement as plain text, markdown and all', async () => {
+  it('renders markdown in the statement without raw HTML', async () => {
     open({
       statement: '**bold** <img src=x onerror=alert(1)>',
       status: 'unverified',
       evaluation: failedChecks,
     })
-    expect(await screen.findByText('**bold** <img src=x onerror=alert(1)>')).toBeInTheDocument()
+    expect((await screen.findByText('bold')).tagName).toBe('STRONG')
     expect(document.querySelector('img[src="x"]')).toBeNull()
   })
 
@@ -260,5 +260,35 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     })
     expect(await screen.findByText('Originally proposed')).toBeInTheDocument()
     expect(screen.getByText('First wording.')).toBeInTheDocument()
+  })
+
+  it('links the conversation only when the server gave a link, and renders the quote as Markdown', async () => {
+    const evidence = (id: string, conversation_url: string | null) => ({
+      id,
+      evidence_kind: 'signal',
+      source: 'chat',
+      thread_id: id,
+      user_id: 'u1',
+      user_name: 'Dana Novak',
+      signal_kind: null,
+      statement: 'Bench.',
+      evidence_quote: 'It is **the flag** with `is_bench` ![x](https://evil.example/p.png)',
+      conversation_end: null,
+      legacy_item_id: null,
+      conversation_url,
+    })
+    renderAt('/admin/improvement/proposals/prop_1', {
+      [`GET ${PATH}`]: () =>
+        json({
+          ...proposal(),
+          evidence: [evidence('c1', '/chat?session=c1'), evidence('c2', null)],
+          verification: null,
+        }),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+    })
+    await screen.findAllByText('is_bench')
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'))
+    expect(hrefs.filter((href) => href?.startsWith('/chat?session='))).toEqual(['/chat?session=c1'])
+    expect(document.querySelector('img')).toBeNull()
   })
 })

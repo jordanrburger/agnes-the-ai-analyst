@@ -12,7 +12,7 @@ import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
-  FIRST_OFFSETS,
+  firstCursors,
   mergePages,
   statusTotal,
 } from '../../../features/improvement/proposalList'
@@ -20,10 +20,10 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  reviewRoles,
   proposalPath,
 } from '../../../features/improvement/paths'
 import {
-  proposalSearchText,
   proposalTitle,
   proposalColumns,
   proposalFacets,
@@ -88,11 +88,12 @@ function ReviewRoute() {
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
+  const roles = reviewRoles(bootstrap)
 
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', isAdmin, view],
-    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam),
-    initialPageParam: FIRST_OFFSETS,
+    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
+    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -156,7 +157,7 @@ function ReviewRoute() {
         placeholder: 'Search proposals',
         value: term,
         onChange: setTerm,
-        searchText: proposalSearchText,
+        server: true,
       }}
       facets={{
         label: 'Filter proposals',

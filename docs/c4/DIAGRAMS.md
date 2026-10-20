@@ -1261,6 +1261,7 @@ Components of `api` in the group Knowledge and memory.
 ```mermaid
 flowchart LR
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
+  e_entra["Microsoft Entra ID<br/>[Software System]"]
   e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component in Web SPA: React]"]
   e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
@@ -1308,6 +1309,7 @@ flowchart LR
     end
   end
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
+  e_entra -->|"Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
   e_apiSourceConnections -->|"Releases a removed SharePoint connection's collections and drops its access…"| e_apiSharepointAccess
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
@@ -1377,7 +1379,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
-  class e_sharepoint external
+  class e_sharepoint,e_entra external
   class e_coordination infra
 ```
 
@@ -2944,6 +2946,7 @@ flowchart LR
   e_wkSpFreshness -->|"Drive delta, item permissions and change subscriptions [Microsoft Graph]"| e_sharepoint
   e_wkSpFreshness -->|"Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings…"| e_wkSpPermissions
   e_wkSpFreshness -->|"Corpus ingest and purge of changed content, Graph transport [in-process]"| e_wkCrawler
+  e_wkSpFreshness -->|"Directory delta of groups and users (Membership Change Tracking), members of a…"| e_entra
   e_wkSpFreshness -->|"Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and…"| e_appState
   e_wkSpPermissions -->|"Publishes sp-readability-invalidate after a walk or membership refresh; holds…"| e_coordination
   e_wkSpFreshness -->|"Publishes sp-readability-invalidate after a permission delta, refresh or…"| e_coordination

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
-from src.artifacts import action_runs, actions
+from src.artifacts import action_inputs, action_runs, actions
 from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifacts_data_reader_pg import OWNER, READER, SERVICE, stack  # noqa: F401
 
@@ -157,6 +157,33 @@ def test_a_literal_brace_and_a_placeholder_render_without_evaluating_the_data():
     assert rendered == "{a} {y}"
 
 
+def test_an_input_renders_as_plain_text_in_the_task():
+    render = action_inputs.render_text
+    assert "33750419.88" in render(["value"], [[33750419.8849]], 1, False)
+    small = render(["r", "t", "s"], [[0.153, 0.0012, 0.000012]], 1, False)
+    assert all(v in small for v in ("0.153", "0.0012", "0.000012")) and "e-" not in small
+    table = render(["m", "v"], [["a", 1.5], ["b", 2]], 5, True)
+    assert table.count("m") == 1 and "a" in table and "1.5" in table and "2" in table
+    assert "2" in table and "5" in table and "{" not in table
+    empty = render(["v"], [], 0, False)
+    oversized = render(["v"], [], 3, True)
+    assert "3" in oversized and not any(ch.isdigit() for ch in empty) and oversized != empty
+    complete = render(["v"], [[1], [2]], 2, False)
+    capped = render(["v"], [[1], [2]], 2, True)
+    assert capped != complete and capped.startswith(complete)
+
+    wide = [f"column_{n}" for n in range(40)]
+    many = [[f"value_{r}_{n}" for n in range(40)] for r in range(400)]
+    frozen = action_inputs._freeze("a", "q", {"columns": wide, "rows": many}, "p")
+    assert frozen.truncated and 0 < frozen.shown_rows < 400
+    assert len(frozen.serialized.encode()) < action_inputs.MAX_INPUT_BYTES
+    assert str(frozen.shown_rows) in frozen.serialized and "400" in frozen.serialized
+    assert frozen.serialized.count("column_0 ") == 1
+
+    huge = action_inputs._freeze("a", "q", {"columns": ["v"], "rows": [["x" * 40000]]}, "p")
+    assert "1" in huge.serialized and "x" * 100 not in huge.serialized
+
+
 def test_publishing_seals_actions_inherits_them_and_refuses_a_query_that_is_gone(actions_env):
     env = actions_env
     version = _publish(env)
@@ -210,7 +237,7 @@ def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_se
     prepared = _prepared(env)
     run = prepared["run"]
     assert prepared["state"] == "prepared"
-    assert '"rows":[[1]]' in run["task"] and "{braces}" in run["task"]
+    assert '{"query"' not in run["task"] and "{braces}" in run["task"] and "{braces}" in run["task"]
 
     first = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
     second = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])

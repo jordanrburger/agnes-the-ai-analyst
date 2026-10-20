@@ -341,11 +341,10 @@ async def admin_debug(
     instead. The shape is intentionally narrow: just the counters the
     suite needs to assert on.
     """
-    # bq_bytes — process-local accumulator inside app/api/query.py.
     try:
-        from app.api.query import _per_session_bq_bytes
+        from app.api.query import session_bq_bytes
 
-        bq_bytes = int(_per_session_bq_bytes.get(chat_id, 0))
+        bq_bytes = session_bq_bytes(chat_id)
     except Exception:
         bq_bytes = 0
     # session_state — live-manager view, if attached

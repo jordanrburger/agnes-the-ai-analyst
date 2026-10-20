@@ -305,7 +305,7 @@ def test_handle_mcp_redirects_the_authorize_leg_and_proxies_the_rest():
     assert "redir @authorize https://{$DOMAIN:localhost}{uri} 308" in handle_mcp, (
         "the authorize leg must 308 to DOMAIN, carrying the query string ({uri}) through unchanged"
     )
-    assert "reverse_proxy app:8000" in handle_mcp
+    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handle_mcp
     for line in (
         "header_up X-Forwarded-Proto https",
         "header_up X-Forwarded-Host {host}",
@@ -343,7 +343,7 @@ def test_exactly_one_reverse_proxy_and_it_is_inside_handle_mcp():
     )
     start = block.index("handle @mcp {")
     handle_mcp = _brace_slice(block, start)
-    assert "reverse_proxy app:8000" in handle_mcp
+    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000}" in handle_mcp
 
 
 def test_alias_block_has_its_own_security_header_stanza():

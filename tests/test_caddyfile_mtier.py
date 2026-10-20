@@ -42,9 +42,61 @@ def test_handle_errors_serves_static_html_maintenance_page_not_hard_503():
     assert "respond 503 {" in text
 
 
+_ROOT = Path(__file__).resolve().parent.parent
+
+_GATEWAY_SURFACES = {
+    "/api/chat/*",
+    "/api/notifications/ws",
+    "/api/slack/*",
+    "/api/v1/chat-channel-threads/*/messages",
+    "/api/v1/agents/*/sessions",
+    "/api/v1/sessions/*",
+    "/api/v1/agents/*/responses",
+    "/api/v1/agents/*/delegate",
+    "/api/broker/anthropic",
+    "/api/broker/anthropic/*",
+    "/api/kai/*",
+    "/api/v1/agents/*/conversation",
+    "/api/artifacts/*/action-runs/*/approval",
+    "/api/admin/semantic-auto-draft-sweep",
+    "/admin/chat",
+    "/admin/chat/*",
+}
+
+
+def _gateway_paths(text: str) -> tuple[int, set[str]]:
+    at = text.index("@gateway path ")
+    line_end = text.index("\n", at)
+    return at, set(text[at + len("@gateway path ") : line_end].split())
+
+
+def test_main_caddyfile_routes_every_chat_manager_surface_to_the_gateway_first():
+    text = (_ROOT / "Caddyfile").read_text()
+    matcher_at, paths = _gateway_paths(text)
+    assert _GATEWAY_SURFACES <= paths, sorted(_GATEWAY_SURFACES - paths)
+    gateway_proxy = text.index("reverse_proxy @gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {", matcher_at)
+    catch_all = text.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {", gateway_proxy)
+    assert matcher_at < gateway_proxy < catch_all
+    assert "reverse_proxy app:8000" not in text
+    compose = (_ROOT / "docker-compose.yml").read_text()
+    assert "AGNES_GATEWAY_UPSTREAM=${AGNES_GATEWAY_UPSTREAM:-app:8000}" in compose
+    assert "AGNES_API_UPSTREAM=${AGNES_API_UPSTREAM:-app:8000}" in compose
+
+
+def test_every_shipped_caddy_site_follows_the_api_upstream():
+    apps = (_ROOT / "deploy" / "caddy" / "Caddyfile.apps-subdomain").read_text()
+    assert "reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {" in apps
+    assert "reverse_proxy app:8000" not in apps
+    _, mtier_paths = _gateway_paths((_ROOT / "deploy" / "caddy" / "Caddyfile.mtier").read_text())
+    _, main_paths = _gateway_paths((_ROOT / "Caddyfile").read_text())
+    assert mtier_paths == main_paths
+
+
 def test_gateway_and_api_reverse_proxy_rules_untouched():
     text = _text()
     assert "reverse_proxy @gateway gateway:8000" in text
+    gateway_block = text[text.index("reverse_proxy @gateway gateway:8000") :]
+    assert "flush_interval -1" in gateway_block[: gateway_block.index("\n\t}")]
     assert "reverse_proxy api1:8000 api2:8000" in text
     assert "lb_policy round_robin" in text
 

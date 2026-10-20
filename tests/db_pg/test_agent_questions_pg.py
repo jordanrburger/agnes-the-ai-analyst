@@ -498,3 +498,106 @@ def test_the_questions_of_a_task_are_capped(world, monkeypatch):
     with pytest.raises(TaskRefusal) as capped:
         _ask(next_run)
     assert capped.value.code == "question_limit_reached"
+
+
+def _close_with_engine_error(world, run_id):
+    from app.chat.agent_run_close import close_agent_run_for_job
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    job_id = f"job_{uuid.uuid4().hex[:12]}"
+    _run(world, "UPDATE agent_runs SET job_id = :j, status = 'running' WHERE id = :r", j=job_id, r=run_id)
+    error = TURN_FAILED_ERROR_PREFIX + '{"code": "engine_error", "message": "engine failed", "usage": {}}'
+    close_agent_run_for_job({"id": job_id, "kind": "agent_response", "payload_json": {}}, "failed", error=error)
+    return world.runs.get(run_id)
+
+
+def test_a_run_yielded_on_a_question_is_not_recorded_as_failed(world):
+    run_id, task = _hold(world)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "succeeded"
+    assert row["report_kind"] == "question"
+    assert row["error_code"] is None
+    assert _task_state(world, task["task_id"]) == "waiting_for_answer"
+
+
+def test_a_yielded_run_closed_by_recovery_is_a_question_and_keeps_earlier_failures(world):
+    earlier = f"run_{uuid.uuid4().hex[:12]}"
+    world.runs.open_run(
+        id=earlier,
+        agent_id=world.agent_id,
+        owner_user_id=OWNER_ID,
+        trigger_kind="schedule",
+        trigger_ref="sched-1",
+        prompt="p",
+        started_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    world.runs.close_run(earlier, "failed", error_code="engine_error")
+    run_id, _task = _hold(world)
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-1' WHERE id = :r", r=run_id)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    world.runs.close_run(run_id, "failed", error_code="job_failed", error_message="engine_error: gone")
+
+    row = world.runs.get(run_id)
+    assert row["status"] == "succeeded" and row["report_kind"] == "question" and row["error_code"] is None
+    assert world.runs.get(earlier)["acknowledged_at"] is None
+
+
+def test_a_failure_unrelated_to_the_yield_stays_failed_and_a_question_is_never_the_clearing_success(world):
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    failed = f"run_{uuid.uuid4().hex[:12]}"
+    world.runs.open_run(
+        id=failed,
+        agent_id=world.agent_id,
+        owner_user_id=OWNER_ID,
+        trigger_kind="schedule",
+        trigger_ref="sched-2",
+        prompt="p",
+        started_at=base,
+    )
+    world.runs.close_run(failed, "failed", error_code="engine_error")
+    run_id, _task = _hold(world)
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-2' WHERE id = :r", r=run_id)
+    assert _add_contact(world).status_code == 200
+    _ask(run_id)
+
+    world.runs.close_run(run_id, "failed", error_code="schema_validation_failed", error_message="bad shape")
+    assert world.runs.get(run_id)["status"] == "failed"
+    assert world.runs.get(run_id)["error_code"] == "schema_validation_failed"
+
+    other, _ = _hold(world, "customer:2", "Beta")
+    _run(world, "UPDATE agent_runs SET trigger_ref = 'sched-2' WHERE id = :r", r=other)
+    assert _add_contact(world).status_code == 200
+    _ask(other)
+    world.runs.close_run(other, "failed", error_code="engine_error")
+    assert world.runs.get(other)["report_kind"] == "question"
+    assert world.runs.next_success_id("sched-2", base) is None
+
+
+def test_a_run_that_delivered_its_result_is_not_recorded_as_failed(world):
+    from src.agent_tasks.commands import deliver_result
+
+    run_id, task = _hold(world)
+    deliver_result(run_id=run_id, content="Done.\n\n**Sources**\n- CRM")
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "succeeded"
+    assert row["report_kind"] == "findings"
+    assert row["error_code"] is None
+    assert _task_state(world, task["task_id"]) == "done"
+
+
+def test_a_run_that_did_not_yield_still_fails_on_an_engine_error(world):
+    run_id, _task = _hold(world)
+
+    row = _close_with_engine_error(world, run_id)
+
+    assert row["status"] == "failed"
+    assert row["error_code"] == "engine_error"
+    assert row["report_kind"] == "problem"

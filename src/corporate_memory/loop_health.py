@@ -76,6 +76,9 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "check_budget_too_small": budget["too_small"],
         "checks_waiting": len(check_queue()),
         "signals": signals.volume_since(since, reader=MemoryReader.organisation()),
+        "proposals_open": improvement_proposals_repo().impact_counts(
+            since=since, until=now, reader=MemoryReader.organisation()
+        )["open"],
         "judgement": improvement_proposals_repo().judgement_since(since, reader=MemoryReader.organisation()),
         "embeddings": _embeddings(),
         "kai": signals.external_counts(source=KAI_MEMORY_SOURCE, reader=MemoryReader.organisation()),

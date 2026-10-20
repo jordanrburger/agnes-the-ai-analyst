@@ -166,7 +166,7 @@ def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
         return response.json()
 
     first = listed(status="open", limit=2)
-    rest = listed(status="open", limit=2, offset=2)
+    rest = listed(status="open", limit=2, cursor=first["next_cursor"])
     assert (len(first["proposals"]), len(rest["proposals"])) == (2, 1)
     assert {p["id"] for p in first["proposals"] + rest["proposals"]} == visible
     assert sum(first["status_counts"].values()) == 3
@@ -210,7 +210,13 @@ def test_only_the_owner_of_the_metric_or_an_admin_reaches_its_finding_and_report
     for who in ("analyst", "owner_b"):
         assert c.get(page, headers=owners[who]).status_code == 403
     assert c.get(f"/admin/improvement/proposals/{narrowed}", headers=owners["owner_a"]).status_code == 403
-    assert c.get("/admin/improvement", headers=owners["owner_a"]).status_code == 200
+    shell = c.get("/admin/improvement", headers=owners["owner_a"])
+    assert shell.status_code == 200
+    assert '"memory_review":{"curator":false,"metric_owner":true}' in shell.text.replace(" ", "")
+    detail_shell = c.get(page, headers=owners["owner_a"])
+    assert '"metric_owner":true' in detail_shell.text.replace(" ", "")
+    admin_shell = c.get("/admin/improvement", headers=owners["admin"])
+    assert '"curator":true' in admin_shell.text.replace(" ", "")
     assert c.get("/admin/improvement", headers=owners["analyst"]).status_code == 403
     assert c.get("/api/metric-catalog/no/such/metric/waiting", headers=owners["admin"]).status_code == 404
     listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=owners["owner_b"])

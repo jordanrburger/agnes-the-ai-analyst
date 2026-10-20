@@ -172,9 +172,10 @@ describe('/admin/improvement', () => {
           const params = new URL(req.url).searchParams
           if (params.get('target_kind') === 'semantic_model')
             return json({ detail: { error: 'not_a_curator' } }, 403)
-          const offset = Number(params.get('offset') ?? 0)
+          const first = !params.get('cursor')
           return json({
-            proposals: offset === 0 ? applied(0, 100) : applied(100, 130),
+            proposals: first ? applied(0, 100) : applied(100, 130),
+            next_cursor: first ? 'c1' : null,
             status_counts: counts,
           })
         },
@@ -217,10 +218,95 @@ describe('/admin/improvement', () => {
               : { proposals: [], status_counts: {} },
           ),
       },
-      { isAdmin: false },
+      { isAdmin: false, memoryReview: { curator: false, metric_owner: true } },
     )
     expect(
       await screen.findByRole('button', { name: 'Approve m#metric:revenue/description' }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Conflicts' })).not.toBeInTheDocument()
+  })
+
+  it('does not ask a curator who owns no metric for semantic-layer findings', async () => {
+    const asked: string[] = []
+    renderAt(
+      '/admin/improvement',
+      {
+        'GET /api/memory/proposals': (req) => {
+          asked.push(new URL(req.url).searchParams.get('target_kind') ?? '')
+          return json({ proposals: [], status_counts: {} })
+        },
+      },
+      { isAdmin: false, memoryReview: { curator: true, metric_owner: false } },
+    )
+    await screen.findByText('Nothing is waiting for review.')
+    expect(new Set(asked)).toEqual(new Set(['memory']))
+  })
+
+  it('opens filtered to proposals whose checks could not run when the overview links here', async () => {
+    const evaluation = (reason: string) => ({
+      id: `ev_${reason}`,
+      status: 'unverified',
+      reason,
+      baseline_rate: null,
+      candidate_rate: null,
+      finished_at: '2026-10-10T10:00:00Z',
+    })
+    renderAt(
+      '/admin/improvement?f=%7B%22check%22%3A%5B%22Couldn%27t%20check%22%5D%7D',
+      {
+        'GET /api/memory/proposals': () =>
+          json({
+            proposals: [
+              proposal({
+                id: 'prop_error',
+                title: 'Errored run',
+                status: 'unverified',
+                evaluation: evaluation('error'),
+              }),
+              proposal({
+                id: 'prop_budget',
+                title: 'Spent budget',
+                status: 'unverified',
+                evaluation: evaluation('budget_exhausted'),
+              }),
+              proposal({
+                id: 'prop_nolift',
+                title: 'No lift',
+                status: 'unverified',
+                evaluation: evaluation('no_lift'),
+              }),
+              proposal({
+                id: 'prop_regression',
+                title: 'Regression',
+                status: 'unverified',
+                evaluation: evaluation('regression'),
+              }),
+              proposal({ id: 'prop_unchecked', title: 'Unchecked' }),
+            ],
+          }),
+      },
+      { isAdmin: false },
+    )
+    await screen.findByRole('link', { name: 'Errored run' })
+    expect(screen.getByRole('link', { name: 'Spent budget' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'No lift' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Regression' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Unchecked' })).not.toBeInTheDocument()
+  })
+
+  it('searches the whole history on the server instead of the loaded rows', async () => {
+    const asked: (string | null)[] = []
+    renderAt(
+      '/admin/improvement?q=churn',
+      {
+        'GET /api/memory/proposals': (req) => {
+          asked.push(new URL(req.url).searchParams.get('q'))
+          return json({ proposals: [proposal({ title: 'Churn rule' })], status_counts: {} })
+        },
+      },
+      { isAdmin: false },
+    )
+    await screen.findByRole('link', { name: 'Churn rule' })
+    expect(asked.every((q) => q === 'churn')).toBe(true)
   })
 })
