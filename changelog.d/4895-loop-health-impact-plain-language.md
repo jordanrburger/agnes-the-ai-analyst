@@ -1,2 +1,0 @@
-### Changed
-- Loop health and Impact use plain words and show the count behind every share. Jobs and cost purposes have readable names, "Last run" shows a time with the job's status, the cost table names its window, and Kai notes and the keywords-only memory search fallback are explained with a link to turn embeddings on. Impact shows "1 of 1 decided" instead of a bare percentage, and `GET /api/memory/impact` returns `proposals_decided`, `proposals_applied`, `proposals_checked` and `proposals_verified`.
