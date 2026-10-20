@@ -1,9 +1,10 @@
-import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { DecisionWarnings } from './DecisionWarnings'
 import { DomainPicker } from './DomainPicker'
 import { decisionWarnings } from './format'
+import { ProposalFields } from './ProposalFields'
 import type { DecisionBody, Domain, ProposalSummary, ShareTarget } from './types'
 
 const EVERYONE = 'all'
@@ -118,26 +119,13 @@ export function DecisionDialog({
         </FormGroup>
       ) : (
         <>
-          <FormGroup>
-            <Label htmlFor="imp-title">Title</Label>
-            <TextInput
-              id="imp-title"
-              value={draft.title}
-              maxLength={200}
-              disabled={busy}
-              onValueChange={(title) => set({ title })}
-            />
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor="imp-statement">Statement</Label>
-            <Textarea
-              id="imp-statement"
-              value={draft.statement}
-              onValueChange={(statement) => set({ statement })}
-              maxLength={4000}
-              disabled={busy}
-            />
-          </FormGroup>
+          <ProposalFields
+            title={draft.title}
+            statement={draft.statement}
+            disabled={busy}
+            onTitleChange={(title) => set({ title })}
+            onStatementChange={(statement) => set({ statement })}
+          />
           <FormGroup>
             <Label htmlFor="imp-scope">Scope</Label>
             <Select

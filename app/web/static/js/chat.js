@@ -8948,6 +8948,12 @@ async function _ensureSessionAgent(chatId) {
   }
 }
 
+function _isEmptyAgentSession(chatId, agentId) {
+  if (_agentConversationsOn()) return false;
+  const meta = _sessionsCache.find(s => s.id === chatId);
+  return !!meta && meta.agent_id === agentId && !meta.archived && meta.message_count === 0;
+}
+
 async function _syncAgentConversation(chatId) {
   const seq = ++_agentConvSeq;
   const stale = () => seq !== _agentConvSeq || chatId !== currentChatId;
@@ -9023,6 +9029,10 @@ async function _syncAgentConversation(chatId) {
   const hint = _agentConvHint;
   if (hint && hint.sessionId === chatId && hint.agentId === agent.id) {
     _agentConvHint = null;
+    _publishAgentConversation({ ...base, sessionId: chatId, readOnly: false, liveSessionId: chatId });
+    return;
+  }
+  if (_isEmptyAgentSession(chatId, agent.id)) {
     _publishAgentConversation({ ...base, sessionId: chatId, readOnly: false, liveSessionId: chatId });
     return;
   }
