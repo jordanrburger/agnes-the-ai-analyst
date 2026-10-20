@@ -1,0 +1,4 @@
+{
+  "tests/db_pg/test_audit_contract.py": "frozen_pair_contract",
+  "tests/test_adoption_connector_activity.py": "new_feature"
+}
