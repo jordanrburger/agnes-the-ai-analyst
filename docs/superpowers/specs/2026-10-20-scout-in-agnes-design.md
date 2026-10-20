@@ -160,7 +160,7 @@ Which commits Scout writes, when it syncs and how it resolves a conflicting repl
 
 ### 4.2 Local-Only Paths
 
-- **Default list** (Jordan's D6 ruling, Scout #486 §5.2), seeded when the repository is created (`knowledge_repository.default_local_only_paths`): **machine plumbing only**:
+- **Built-in list** (Jordan's D6 ruling, Scout #486 §5.2): **machine plumbing only**, a constant in code that no configuration can shorten:
   - `.scout-logs/`, `.scout-cache/`, `.claude/`, `.venv/`, `.obsidian/`, `.pytest_cache/`;
   - `.mcp.json`, `.env*`;
   - `.scout-state/**`, except `schedule.yaml`, `id-map.json` and `privacy-policy.json`.
@@ -168,7 +168,8 @@ Which commits Scout writes, when it syncs and how it resolves a conflicting repl
   No user content is on it. `knowledge-base/personal/`, `inbox.md`, `.scout-inbox/` and `Raw/` sync, and `knowledge-base/personal/**` and `.scout-inbox/**` default to private.
 - **Trading stays Local-Only.** Scout's link step adds a vault's trading and brokerage paths (`local_only_add` in its overlay), and Agnes stores them in the person's list. Trading is a local, unshipped Scout session type, so its paths are Scout's to know, not Agnes's.
 - **What "never leaves the laptop" means.** Local-Only is per path, not per note. A note that syncs but stays private to its owner is a different marking: `visibility: private`, whose meaning comes from the Scout #453 per-note privacy spec (§7). The two must not overlap.
-- **The plumbing entries are not editable**; the person may add paths, never remove those.
+- **Nobody can remove the plumbing entries.** The person may add paths, and an added path always wins, even over the three synced `.scout-state/` files.
+- **Extra seed paths.** `knowledge_repository.default_local_only_paths` is extra paths seeded into each new repository's list, on top of the built-in plumbing; it is empty by default. No admin edit can let `.env*` or `.scout-state/` through (as built in A1, #5058).
 - **Who sets the list.** The person edits it: `PUT /api/me/knowledge-repository/local-only-paths`, `agnes knowledge-repo local-only add|remove|list`. Scout reads it from Agnes before every sync, so the server's list is the one both sides enforce.
 - **Adding a path that is already in the mirror** removes it from HEAD in a server-made commit. It stays in mirror history. The response says so and offers to erase and re-link the repository, which is the only way to drop it from history.
 **Consequence for cloud runs.** A Scout Run in Agnes sees everything but plumbing and trading, private notes included. Cloud briefings keep their personal section. Its output may carry private content only to owner-only surfaces (§7).
@@ -622,7 +623,7 @@ The §11 rules need no switch of their own: they are on whenever `knowledge_repo
 | `knowledge_repository.max_repository_mb` | 500 |
 | `knowledge_repository.max_blob_mb` | 20 |
 | `knowledge_repository.lease_ttl_minutes` | 20 |
-| `knowledge_repository.default_local_only_paths` | the list in §4.2 |
+| `knowledge_repository.default_local_only_paths` | `[]`: extra seed paths on top of the built-in plumbing (§4.2) |
 | `knowledge_repository.capture_max_per_run` | 5 |
 | `agents.execution.max_run_minutes_ceiling` | 30 |
 
