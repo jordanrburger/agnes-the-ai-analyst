@@ -169,6 +169,7 @@ def test_owner_creates_and_pushes_and_admin_sees_only_counts(world):
     [
         ({"knowledge-base/personal/vet.md": "x"}, "refs/heads/main", b"local_only_path_pushed knowledge-base/"),
         ({"inbox.md": "x"}, "refs/heads/main", b"local_only_path_pushed inbox.md"),
+        ({"Knowledge-Base/Personal/vet.md": "x"}, "refs/heads/main", b"local_only_path_pushed Knowledge-Base/"),
         ({"notes/.env.local": "TOKEN=1"}, "refs/heads/main", b"secret_file_pushed"),
         ({"notes/a.md": "x"}, "refs/heads/other", b"repository_ref_refused"),
     ],

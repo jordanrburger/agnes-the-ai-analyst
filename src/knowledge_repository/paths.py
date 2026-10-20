@@ -53,19 +53,21 @@ def valid_entries(raw: Iterable[object]) -> list[str]:
 
 
 def _matches(path: str, entry: str) -> bool:
+    entry = entry.casefold()
     if entry.endswith("/"):
         return path.startswith(entry)
     return path == entry or path.startswith(entry + "/")
 
 
 def is_local_only(path: str, entries: Iterable[str]) -> bool:
-    if path in ALWAYS_SYNCED_STATE_FILES:
+    folded = path.casefold()
+    if folded in ALWAYS_SYNCED_STATE_FILES:
         return False
-    return any(_matches(path, entry) for entry in (*ALWAYS_LOCAL_PATHS, *entries))
+    return any(_matches(folded, entry) for entry in (*ALWAYS_LOCAL_PATHS, *entries))
 
 
 def is_secret_file(path: str) -> bool:
-    segments = path.split("/")
+    segments = path.casefold().split("/")
     name = segments[-1]
     return (
         ".scout-secrets" in segments[:-1]
