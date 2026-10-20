@@ -616,12 +616,7 @@ export function LibraryHome({
         </div>
         {orbit.length > 0 && (
           <div className="library-home__visual" style={rise(2)}>
-            <LibraryOrbit
-              items={orbit}
-              label={orbitLabel}
-              highlight={focusView}
-              orb={!branded}
-            />
+            <LibraryOrbit items={orbit} label={orbitLabel} highlight={focusView} orb={!branded} />
           </div>
         )}
       </section>
