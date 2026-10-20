@@ -543,13 +543,16 @@ export function AddSourcePanel({
     const problem = unnamedProblem(plan)
     if (problem) return problem
     const run = generation.current
-    const packages = await queryClient
-      .fetchQuery({
-        queryKey: ['admin-data-sources', 'packages'],
-        queryFn: client.packages,
-        staleTime: 0,
-      })
-      .catch(() => packagesQuery.data ?? [])
+    const packages =
+      plan.trays.length === 0
+        ? (packagesQuery.data ?? [])
+        : await queryClient
+            .fetchQuery({
+              queryKey: ['admin-data-sources', 'packages'],
+              queryFn: client.packages,
+              staleTime: 0,
+            })
+            .catch(() => packagesQuery.data ?? [])
     if (run !== generation.current) return null
     const outcome = await commitBundle(client, plan, packages, committed.current)
     if (run !== generation.current) return null
