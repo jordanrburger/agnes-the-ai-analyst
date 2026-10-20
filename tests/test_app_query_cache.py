@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import threading
-import time
 
 from app.api.app_query_cache import AppQueryCache, app_scope
 from app.auth.session_principal import DataAppViewerPrincipal
+from tests._wait import wait_until
 
 
 class _Result:
@@ -35,10 +35,13 @@ def test_concurrent_identical_queries_share_one_execution():
         return _Result([(1,)])
 
     results = []
-    threads = [threading.Thread(target=lambda: results.append(cache.run(("k",), 60, True, compute))) for _ in range(4)]
-    for t in threads:
+    threads = [
+        threading.Thread(target=lambda: results.append(cache.run(("k",), 60, True, compute))) for _ in range(4)
+    ]
+    threads[0].start()
+    wait_until(lambda: len(calls) == 1)
+    for t in threads[1:]:
         t.start()
-    time.sleep(0.2)
     gate.set()
     for t in threads:
         t.join()
