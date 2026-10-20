@@ -52,7 +52,6 @@ _DROP_LOCK_TIMEOUT = "5s"
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
-_QUERY_CANCELED = "57014"
 _PURGE_DELETE_CHUNK = 500
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
@@ -148,7 +147,7 @@ def _partition_lower(table: str, name: str) -> date | None:
 
 
 def _lock_unavailable(exc: sa.exc.DBAPIError) -> bool:
-    return getattr(exc.orig, "sqlstate", None) in (_LOCK_NOT_AVAILABLE, _QUERY_CANCELED)
+    return getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
 
 
 def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
