@@ -154,8 +154,18 @@ def attribution(item: dict) -> str:
     return f"_— {', '.join(parts)}_" if parts else ""
 
 
-def item_identity(item: dict) -> str:
-    return f"_Memory item {one_line(item.get('id'), limit=128)}, revision {one_line(item.get('revision'), limit=12)}_"
+DISPUTED_NOTE = (
+    " · disputed: a newer statement contradicts this item and a person has not decided yet, so do not "
+    "present it as settled"
+)
+
+
+def item_identity(item: Mapping) -> str:
+    disputed = DISPUTED_NOTE if item.get("disputed") else ""
+    return (
+        f"_Memory item {one_line(item.get('id'), limit=128)}, "
+        f"revision {one_line(item.get('revision'), limit=12)}{disputed}_"
+    )
 
 
 def _are_memory_items(items: list) -> bool:
