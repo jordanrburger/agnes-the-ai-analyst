@@ -33,6 +33,8 @@ from scripts.dev.renumber_migration import (
 MARKER = "<!-- migration-reparent-notice:{head}:{sha} -->"
 MARKER_RE = re.compile(r"<!-- migration-reparent-notice:(?P<head>[^:\s]+):(?P<sha>[0-9a-f]+) -->")
 PR_REF = "refs/agnes-notice/pr/{n}"
+BOT_LOGIN = "github-actions[bot]"
+RESOLVED = "resolved"
 FOOTER = "\n\n_Posted by the migration re-parent notice workflow._"
 
 
@@ -50,7 +52,11 @@ class Posted:
 
 
 def collision_notice(base: dict[str, Revision], branch: dict[str, Revision]) -> str | None:
-    clashes = sorted(rid for rid in branch if rid in base and branch[rid].fingerprint != base[rid].fingerprint)
+    clashes = sorted(
+        rid
+        for rid in branch
+        if rid in base and (branch[rid].fingerprint, branch[rid].parents) != (base[rid].fingerprint, base[rid].parents)
+    )
     if not clashes:
         return None
     names = ", ".join(f"`{rid}`" for rid in clashes)
@@ -95,6 +101,8 @@ def notice(base: dict[str, Revision], branch: dict[str, Revision], reserved: fro
 
 
 def decide(posted: Posted | None, head: str, sha: str) -> str:
+    if head == RESOLVED:
+        return "edit" if posted is not None and posted.head != RESOLVED else "skip"
     if posted is None or posted.sha != sha:
         return "post"
     if posted.head == head:
@@ -166,7 +174,7 @@ def latest_notice(repo: str, n: int) -> Posted | None:
     found: Posted | None = None
     for comment in (comment for page in pages for comment in page):
         match = MARKER_RE.search(comment.get("body") or "")
-        if match:
+        if match and (comment.get("user") or {}).get("login") == BOT_LOGIN:
             found = Posted(comment["id"], match["head"], match["sha"])
     return found
 
@@ -175,7 +183,7 @@ def run(repo: str, checkout: Path, base: str, base_branch: str, dry_run: bool) -
     base_revs = base_revisions(checkout, base)
     head = single_head(base_revs, base)
     base_blobs = version_blobs(checkout, base)
-    reserved = reserved_ids(checkout, base)
+    main_reserved = reserved_ids(checkout, base)
     prs = open_prs(repo, base_branch)
     fetched = fetch_heads(checkout, prs)
     for pr in prs:
@@ -185,15 +193,17 @@ def run(repo: str, checkout: Path, base: str, base_branch: str, dry_run: bool) -
         try:
             if version_blobs(checkout, ref) <= base_blobs:
                 continue
+            reserved = main_reserved | reserved_ids(checkout, ref)
             text = notice(base_revs, base_revisions(checkout, ref), reserved, pr.number)
         except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
             print(f"#{pr.number}: skipped, {exc}", file=sys.stderr)
             continue
-        if text is None:
-            continue
         posted = latest_notice(repo, pr.number)
-        action = decide(posted, head, pr.head_sha)
-        body = f"{text}\n\n{MARKER.format(head=head, sha=pr.head_sha)}{FOOTER}"
+        state = head if text is not None else RESOLVED
+        action = decide(posted, state, pr.head_sha)
+        if text is None:
+            text = f"Resolved: this pull request's revisions now sit on main's head `{head}`."
+        body = f"{text}\n\n{MARKER.format(head=state, sha=pr.head_sha)}{FOOTER}"
         if action == "skip":
             print(f"#{pr.number}: already told about {head}")
         elif dry_run:

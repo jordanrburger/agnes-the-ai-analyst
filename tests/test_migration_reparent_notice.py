@@ -48,3 +48,10 @@ def test_a_pr_already_on_mains_head_or_without_a_revision_gets_nothing():
 )
 def test_one_notice_per_push_is_edited_until_the_author_pushes(posted, action):
     assert decide(posted, "0003_theirs", "abc") == action
+
+
+@pytest.mark.parametrize(
+    ("posted", "action"), [(None, "skip"), (Posted(1, "0002_tables", "old"), "edit"), (Posted(1, "resolved", "abc"), "skip")]
+)
+def test_a_fixed_pr_marks_its_notice_resolved_once(posted, action):
+    assert decide(posted, "resolved", "abc") == action
