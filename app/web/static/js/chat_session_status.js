@@ -721,6 +721,23 @@
       if (e.origin === window.location.origin && e.data && e.data.type === "agnes:history-painted") releaseAfterPaint();
     });
     setTimeout(releaseAfterPaint, 2500);
+    const destination = () => {
+      const q = new URLSearchParams(window.location.search);
+      return window.location.pathname + "|" + q.get("open") + "|" + [...q.keys()].filter((k) => k !== "open" && k !== "session" && k !== "ask").join(",");
+    };
+    const original = destination();
+    const leftDestination = () => {
+      if (destination() !== original) releaseAfterPaint();
+    };
+    window.addEventListener("popstate", leftDestination);
+    for (const method of ["pushState", "replaceState"]) {
+      const native = window.history[method];
+      window.history[method] = function (...args) {
+        const result = native.apply(this, args);
+        leftDestination();
+        return result;
+      };
+    }
   }
   window.agnesAfterEmbeddedPaint = (run) => {
     if (released) run();

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useRouterState } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
 
 export const HISTORY_PAINTED_MESSAGE = 'agnes:history-painted'
 export const PAINT_GATE_TIMEOUT_MS = 2500
@@ -16,8 +17,21 @@ function openedByLink(): boolean {
   )
 }
 
+function destination(pathname: string, search: string): string {
+  const params = new URLSearchParams(search)
+  const rest = [...params.keys()].filter((k) => k !== 'open' && k !== 'session' && k !== 'ask')
+  return `${pathname}|${params.get('open')}|${rest.join(',')}`
+}
+
 export function usePaintGate(): boolean {
   const [open, setOpen] = useState(() => !openedByLink())
+  const original = useRef(destination(window.location.pathname, window.location.search))
+  const current = useRouterState({
+    select: (state) => destination(state.location.pathname, state.location.searchStr),
+  })
+  useEffect(() => {
+    if (current !== original.current) setOpen(true)
+  }, [current])
   useEffect(() => {
     if (open) return
     const release = () => setOpen(true)

@@ -10591,7 +10591,10 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // transcript through this same function.
   window.__agnesPaintedChat = chatId;
   if (window.parent !== window && document.documentElement.dataset.embedded === "pane") {
-    window.parent.postMessage({ type: "agnes:history-painted", chatId }, window.location.origin);
+    _afterNextPaint(() => {
+      if (gen !== _openGeneration || currentChatId !== chatId) return;
+      window.parent.postMessage({ type: "agnes:history-painted", chatId }, window.location.origin);
+    });
   }
   const afterTranscript = () => {
     $("chat-messages")?.removeAttribute("aria-busy");

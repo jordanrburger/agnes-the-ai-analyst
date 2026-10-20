@@ -33,6 +33,7 @@ import {
 
 const INDEX_KEY = ['agents-index'] as const
 const SCHEDULES_KEY = ['agent-schedules'] as const
+const CONTEXT_OVERDUE_MS = 4500
 
 function useSlot(id: string, active: boolean): HTMLElement | null {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
@@ -136,7 +137,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   useEffect(() => {
     setContextOverdue(false)
     if (!waitingForContext) return
-    const timer = window.setTimeout(() => setContextOverdue(true), 1500)
+    const timer = window.setTimeout(() => setContextOverdue(true), CONTEXT_OVERDUE_MS)
     return () => window.clearTimeout(timer)
   }, [waitingForContext, detail?.agentId])
   const agent = detail
