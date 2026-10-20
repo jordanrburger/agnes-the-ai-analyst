@@ -324,3 +324,21 @@ def test_notes_are_paired_against_keyword_search_on_the_questions_both_answered(
     assert locomo["ci95"][1] < 0
     level = report.vs_keyword_search({"a2": search, "b1": search})["b1"]["locomo"]
     assert level["delta"] == 0.0 and level["beyond_chance"] is False
+
+
+@pytest.mark.parametrize(("b2_partner_correct", "met"), [(False, False), (True, True)])
+def test_capture_bar_compares_b2_with_b1i_as_shares_of_the_whole_history(
+    tmp_path: Path, b2_partner_correct: bool, met: bool
+) -> None:
+    settings = _settings(tmp_path)
+    item = Item(dataset="locomo", item_id="conv-x", sessions=(), questions=(), owner="Ana", partner="Ben")
+    partner = "When did Ben paint?"
+    arms = {"a1": (True, True), "b1i": (True, False), "b2": (True, b2_partner_correct)}
+    for arm, (owner_correct, partner_correct) in arms.items():
+        rows = [_row("q1", "single-hop", owner_correct), _row("q2", "temporal", partner_correct, question=partner)]
+        _write(settings.run_dir / arm / "judged.jsonl", rows)
+    bar = report.build(settings, [item], None)["capture_bar"]
+    assert bar["share"]["b1i"] == 50.0
+    assert bar["share"]["met"] is True
+    assert bar["partner"]["met"] is met and bar["time"]["met"] is met
+    assert bar["met"] is met
