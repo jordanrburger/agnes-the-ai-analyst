@@ -367,9 +367,9 @@ RULES: tuple[Rule, ...] = (
         ),
         "This PR adds an Alembic revision and conflicts with main: another PR's migration landed on the same "
         "parent. git fetch origin && git merge origin/main; resolve any conflict outside migrations/ by hand. "
-        "If a file under migrations/versions/ itself conflicts (both PRs chose the same file name), keep main's "
-        "copy at that path (git checkout --theirs <path>) and restore yours under a new file name and revision id "
-        "(git show HEAD:<path> > <new path>, then edit its revision). Then run "
+        "If a file under migrations/versions/ itself conflicts, both PRs added a revision with the same id: stop, "
+        "git merge --abort, and tell the human you work for, since a database this branch's image migrated may "
+        "already carry that id and needs the manual repair in docs/migrations.md. Otherwise run "
         "python3 scripts/dev/renumber_migration.py, which re-parents and renumbers this branch's own "
         "revisions, rewrites migrations/HEAD and stages the result. Review the staged diff, commit (including any "
         "migrations/renumbered/*.json it wrote), push, and arm it again: gh pr merge {n} --merge --auto",
