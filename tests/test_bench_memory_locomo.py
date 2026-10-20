@@ -100,11 +100,14 @@ def test_capture_relay_hides_the_partner_from_the_personal_pass_and_refuses_what
 
     first, later = item.sessions
     turns = capture_turns(item, first)
-    assert len(turns) == 1 and turns[0].startswith("This is my conversation with Ben from 1:56 pm on 8 May, 2023.")
-    assert "I adopted a cat" in typed_text(turns[0])
+    assert len(turns) == 1
+    assert turns[0].split("\n\n")[0] == item.relay(first, instructed=False).split("\n\n")[0]
+    assert first.turns[0].text in typed_text(turns[0])
     assert capture_turns(item, later) == []
     reply = dataclasses.replace(later, turns=(*later.turns, Turn("Ana", "Mine too")))
-    assert "Later chat" in capture_turns(item, reply)[0] and "Later chat" not in typed_text(capture_turns(item, reply)[0])
+    partner_line = later.turns[0].text
+    relayed = capture_turns(item, reply)[0]
+    assert partner_line in relayed and partner_line not in typed_text(relayed)
     long = dataclasses.replace(first, turns=(Turn("Ana", "word " * 200),))
     with pytest.raises(CaptureRelayRefused):
         capture_turns(item, long)
