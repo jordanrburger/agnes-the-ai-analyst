@@ -86,8 +86,8 @@ def ingest(
             )
             group = by_session.get(key)
             if not group:
-                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,), stored_owner=False)
-                if resolved.user_id and repo.session_owner_in(conn, *key) == resolved.user_id:
+                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
+                if repo.session_owner_in(conn, *key):
                     refs.append(session_ref(*key))
                 continue
             refs.append(session_ref(*key))

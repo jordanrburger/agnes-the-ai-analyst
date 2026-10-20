@@ -430,18 +430,12 @@ class ClientSessionsPgRepository:
         client: str,
         client_session_id: str,
         user_ids: Sequence[str | None],
-        *,
-        stored_owner: bool = True,
     ) -> bool:
         _lock_private_mark(conn, client_session_id)
         markers = _private_markers(conn, client_session_id)
-        if not markers or not stored_owner:
-            return bool(markers & ({*user_ids} - {None}))
-        owners = conn.execute(
-            sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
-            {"c": client, "s": client_session_id},
-        ).scalars()
-        return bool(markers & ({*user_ids, *owners} - {None}))
+        if not markers:
+            return False
+        return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
         row = conn.execute(
