@@ -15,7 +15,6 @@ CHOICE_CURRENT = "current"
 CHOICES = (CHOICE_NEW, CHOICE_CURRENT)
 MAX_ITEM_READINGS = 4
 MAX_DECISION_STATEMENT = 2000
-ORGANISATION_SCOPE = "all"
 REQUESTED_VIA = "chat"
 
 
@@ -61,13 +60,8 @@ def _context(count: int) -> str:
     )
 
 
-def _organisation_wide(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> bool:
-    scopes = [(proposal.get("payload") or {}).get("scope"), *(i.get("scope") for i in items)]
-    return all((scope or ORGANISATION_SCOPE) == ORGANISATION_SCOPE for scope in scopes)
-
-
 def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
-    from src.corporate_memory.conflict_owner import contradicted_item_ids, item_domains
+    from src.corporate_memory.conflict_owner import contradicted_item_ids, item_domains, organisation_wide
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import decision_requests_repo, memory_items_repo
     from src.repositories.decision_requests_pg import ORIGIN_MEMORY_CONFLICT, new_request_id
@@ -76,7 +70,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     items_repo = memory_items_repo()
     found = (items_repo.get(n, reader=MemoryReader.organisation()) for n in named)
     items = [i for i in found if i is not None and i.get("status") == "active"]
-    if not items or not _organisation_wide(proposal, items):
+    if not items or not organisation_wide(proposal, items):
         return None
     domains = item_domains([i["id"] for i in items])
     domain_sets = [domains.get(i["id"], []) for i in items]
@@ -136,7 +130,7 @@ def check_choice(request: dict[str, Any], choice: str | None) -> None:
 
 
 def chosen_statement(request: dict[str, Any], choice: str) -> str:
-    from src.corporate_memory.conflict_owner import contradicted_item_ids
+    from src.corporate_memory.conflict_owner import contradicted_item_ids, organisation_wide
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo, memory_items_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
@@ -149,7 +143,7 @@ def chosen_statement(request: dict[str, Any], choice: str) -> str:
     target = items_repo.get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
     if target is None or target.get("status") != "active":
         raise DecisionError("memory_conflict_target_not_active", 409)
-    if not _organisation_wide(proposal, [i for i in items if i is not None]):
+    if not organisation_wide(proposal, [i for i in items if i is not None]):
         raise DecisionError("memory_conflict_not_organisation_wide", 409)
     payload = proposal.get("payload") or {}
     return str(payload.get("statement") if choice == CHOICE_NEW else target.get("statement") or "")

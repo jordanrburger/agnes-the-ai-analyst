@@ -245,7 +245,7 @@ def test_retiring_the_answering_decision_reopens_its_question(env):
 MEMORY_AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
 
 
-def _contradiction(monkeypatch, author: str, *domains: str) -> tuple[str, str]:
+def _contradiction(monkeypatch, author: str, *domains: str, item_scope: str = "all") -> tuple[str, str]:
     from src.corporate_memory import delivery, review
     from src.repositories import improvement_proposals_repo
 
@@ -256,18 +256,37 @@ def _contradiction(monkeypatch, author: str, *domains: str) -> tuple[str, str]:
     note = proposals.create(
         action="create",
         subject="Flights",
-        payload={**base, "statement": "Book business class on any flight.", "domain_ids": list(domains)},
+        payload={
+            **base,
+            "scope": item_scope,
+            "statement": "Book business class on any flight.",
+            "domain_ids": list(domains),
+        },
     )
     item_id = review.decide(note["id"], decision="approve", actor_id="admin1")["item"]["id"]
     newer = "Book economy class on flights under 6 hours."
+    thread = f"t-{author}"
     conflict = proposals.create(
         action="resolve_conflict",
         subject="Flights",
         target_id=item_id,
-        payload={**base, "statement": newer, "domain_ids": [domains[0]], "conflict_aware": True},
+        payload={
+            **base,
+            "statement": newer,
+            "domain_ids": [domains[0]],
+            "conflict_aware": True,
+            "statement_author": {"user_id": author, "source": "chat", "thread_id": thread},
+        },
         created_by="improvement-agent",
         evidence=[
-            {"evidence_kind": "signal", "source": "chat", "thread_id": f"t-{author}", "user_id": author, "statement": newer}
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": thread,
+                "user_id": author,
+                "statement": newer,
+                "confirmed_by_user": True,
+            }
         ],
         status="verified",
     )
@@ -290,6 +309,22 @@ def test_a_contradiction_its_owner_taught_applies_with_the_owner_as_decider(env,
     assert applied["proposal"]["policy_decision"] == "auto"
     item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     assert item["statement"] == "Book economy class on flights under 6 hours."
+
+
+def test_an_owner_contradicting_a_group_scoped_item_waits_for_memory_review(env, monkeypatch):
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo, user_groups_repo
+
+    client, tokens, finance = env
+    readers = next(g for g in user_groups_repo().list_all() if g["name"] == "Finance readers")
+    item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance, item_scope=f"group:{readers['id']}")
+
+    assert auto_apply_if_allowed(proposal_id) is None
+    assert file_for_proposal(proposal_id) is None
+    item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
+    assert (item["statement"], item["scope"]) == ("Book business class on any flight.", f"group:{readers['id']}")
 
 
 def test_a_contradiction_from_someone_else_is_disputed_until_its_owner_decides(env, monkeypatch):

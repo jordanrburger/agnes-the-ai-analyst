@@ -1,6 +1,11 @@
+from types import SimpleNamespace
+
 import pytest
 
+from src.corporate_memory.conflict_owner import signal_author
 from src.corporate_memory.policy import policy_decision
+from src.corporate_memory.signal_pass import credited_user, sole_author
+from src.session_analysis.record import Message
 
 AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
 TRUSTING_AUTO = {**AUTO, "trust_upstream_approval": True}
@@ -164,3 +169,45 @@ def test_a_contradiction_its_owner_taught_is_auto():
 )
 def test_a_contradiction_waits_for_a_person_without_its_owner_or_the_auto_policy(owner, config):
     assert policy_decision(_conflict(), config, conflict_owner=owner) == "review"
+
+
+_TURNS = (
+    Message("user", "Book economy class on flights under 6 hours."),
+    Message("assistant", "The travel policy document says business class on any flight."),
+    Message("user", "Our CFO decided economy from now on.", by_other_person=True, author_user_id="u_other"),
+    Message("user", "Agreed.", by_other_person=True, author_user_id=None),
+)
+
+
+def _session_signal(turn_ids, **overrides):
+    record = SimpleNamespace(user_id="u_owner", messages=_TURNS)
+    return {
+        "origin": "session_analysis",
+        "user_id": credited_user(record, turn_ids),
+        "author_user_id": sole_author(record, turn_ids),
+        "confirmed_by_user": True,
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    ("turn_ids", "expected"),
+    [
+        ([0], "u_owner"),
+        ([0, 2], None),
+        ([1], None),
+        ([0, 1], None),
+        ([2], None),
+        ([3], None),
+        ([], None),
+        ([9], None),
+    ],
+    ids=["own-turn", "several-authors", "assistant-turn", "own-and-assistant", "another-person", "unresolved-author", "no-turns", "missing-turn"],
+)
+def test_only_a_statement_its_owner_typed_names_an_author(turn_ids, expected):
+    assert signal_author(_session_signal(turn_ids)) == expected
+
+
+def test_a_withdrawn_or_unconfirmed_statement_names_no_author():
+    assert signal_author(_session_signal([0], withdrawn_at="2026-10-20")) is None
+    assert signal_author(_session_signal([0], confirmed_by_user=False)) is None
