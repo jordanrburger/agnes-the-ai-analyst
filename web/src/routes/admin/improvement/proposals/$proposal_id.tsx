@@ -5,11 +5,15 @@ import { toast } from '../../../../patterns/toast'
 import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
+import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
+import { statementEditMessage } from '../../../../features/improvement/edit-statement'
 import {
   errorCode,
+  PROPOSAL_EVALUATING,
   PROPOSAL_NOT_OPEN,
   PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
+  STATEMENT_CHANGED,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
 import { itemPath, proposalPath } from '../../../../features/improvement/paths'
@@ -26,13 +30,14 @@ import type {
   DecisionBody,
   PromoteBody,
   RetargetBody,
+  StatementEditBody,
 } from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'retarget' | 'promote' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
@@ -70,6 +75,18 @@ function ProposalRoute() {
       void refresh()
       return
     }
+    if (errorCode(error) === STATEMENT_CHANGED) {
+      toast('Someone edited this statement meanwhile. Showing the latest.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === PROPOSAL_EVALUATING) {
+      toast('The checks are running. Edit the statement when they finish.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
     toast(`${what}: ${errorCode(error)}`, 'error')
   }
 
@@ -97,6 +114,15 @@ function ProposalRoute() {
       return refresh()
     },
     onError: failed('Could not queue the checks'),
+  })
+  const editStatement = useMutation({
+    mutationFn: (body: StatementEditBody) => client.editStatement(proposal_id, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(statementEditMessage(result.checks), 'success')
+      void refresh()
+    },
+    onError: failed('Could not save the statement'),
   })
   const retarget = useMutation({
     mutationFn: (body: RetargetBody) => client.retarget(proposal_id, body),
@@ -126,6 +152,7 @@ function ProposalRoute() {
     requeue: () => {
       if (!requeue.isPending) requeue.mutate()
     },
+    edit: () => setDialog('edit'),
     retarget: () => setDialog('retarget'),
     promote: () => setDialog('promote'),
   }
@@ -158,6 +185,15 @@ function ProposalRoute() {
             onCancel={() => setDialog(null)}
             onApprove={(body) => decide.mutate(body)}
           />
+          {dialog === 'edit' && (
+            <EditStatementDialog
+              proposal={proposal.data}
+              busy={editStatement.isPending}
+              canDiscardOriginal={bootstrap.user.is_admin}
+              onCancel={() => setDialog(null)}
+              onSave={(body) => editStatement.mutate(body)}
+            />
+          )}
           {proposal.data.target_kind === 'source_gap' && (
             <PromoteDialog
               open={dialog === 'promote'}
