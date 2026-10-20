@@ -211,3 +211,4 @@ def test_only_a_statement_its_owner_typed_names_an_author(turn_ids, expected):
 def test_a_withdrawn_or_unconfirmed_statement_names_no_author():
     assert signal_author(_session_signal([0], withdrawn_at="2026-10-20")) is None
     assert signal_author(_session_signal([0], confirmed_by_user=False)) is None
+    assert signal_author(_session_signal([0], confirmed_by_user=None)) is None

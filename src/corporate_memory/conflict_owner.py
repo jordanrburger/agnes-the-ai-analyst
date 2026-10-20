@@ -31,7 +31,7 @@ def is_conflict(proposal: dict[str, Any]) -> bool:
 
 
 def _confirmed(row: dict[str, Any]) -> bool:
-    return row.get("confirmed_by_user") is not False
+    return row.get("confirmed_by_user") is True
 
 
 def signal_author(signal: dict[str, Any]) -> str | None:
