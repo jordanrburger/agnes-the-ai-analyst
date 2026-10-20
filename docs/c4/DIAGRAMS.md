@@ -2016,6 +2016,7 @@ flowchart LR
   e_apiUsage -->|"One-shot chat tail tickets [Redis]"| e_coordination
   e_apiSessionTelemetry -->|"Usage projection and telemetry merge [in-process]"| e_apiSessionPipeline
   e_apiSessionTelemetry -->|"Queues client-session-projection [job queue]"| e_wkSessionAnalysis
+  e_apiSessionTelemetry -->|"Queues private-session-batch-purge [job queue]"| e_wkSessionAnalysis
   e_apiSessionTelemetry -->|"Searches and purges session transcripts [File]"| e_stateDisk
   e_apiSessionTelemetry -->|"client_sessions and usage rows [SQL]"| e_appState
   e_apiSessionTelemetry -->|"Records product events [in-process]"| e_apiProductEvents
@@ -3068,6 +3069,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Runs the session collector on the scheduler's call [in-process]"| e_wkSessionCollector
   e_apiUsage -->|"Queues session-facets and session-topics-fit [job queue]"| e_wkSessionAnalysis
   e_apiSessionTelemetry -->|"Queues client-session-projection [job queue]"| e_wkSessionAnalysis
+  e_apiSessionTelemetry -->|"Queues private-session-batch-purge [job queue]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync

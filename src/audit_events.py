@@ -1984,7 +1984,8 @@ CATALOG: dict[str, AuditEvent] = {
         "decision_request.decide",
         "mutation",
         "A decision owner answered a decision request by recording a company decision, "
-        "pending when it names another decider.",
+        "pending when it names another decider. Answering a memory conflict request also changes corporate "
+        "memory: choosing the newer statement applies it, keeping the item rejects the proposal.",
     ),
     "decision_request.link": AuditEvent(
         "decision_request.link",
@@ -2377,7 +2378,9 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.proposal_decide": AuditEvent(
         "memory.proposal_decide",
         "mutation",
-        "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+        "A memory proposal was approved or rejected, by a reviewer, by a decision owner answering a memory "
+        "conflict request, or automatically by the approval policy for a contradiction its owner resolved; "
+        "an approval changed the item store.",
     ),
     "memory.proposal_statement_edited": AuditEvent(
         "memory.proposal_statement_edited",

@@ -2896,6 +2896,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-facets": "job.run",
     "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
+    "private-session-batch-purge": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither
     # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes

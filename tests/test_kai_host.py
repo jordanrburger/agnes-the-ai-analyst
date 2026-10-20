@@ -1286,32 +1286,36 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     and churn the whole sandbox tree over a tie-break."""
     import datetime as _dt
 
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
     seen = {}
     started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.UTC)
 
-    def _spy(user_email, **kwargs):
-        seen.update({"user_email": user_email, **kwargs})
-        return {}
+    def _spy(subject, conn=None, **kwargs):
+        seen.update(kwargs)
+        return {"approved": []}
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", _spy)
+    monkeypatch.setattr(memory_api, "build_agent_bundle", _spy)
 
     class _Session:
         user_email = "analyst@test.com"
         is_co_session = False
         started_at = started
 
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
-    assert _memory_rule_members(_Session()) == {}
-    assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
+    assert _session_memory_members(_Session()) == {}
+    assert seen["now"] == started
 
 
 def _stub_memory_render(monkeypatch) -> None:
-    import app.chat.memory_rules as memrules
+    import app.api.memory as memory_api
 
-    monkeypatch.setattr(memrules, "render_memory_rule_files", lambda *a, **k: {"km_rule.md": "rule"})
+    monkeypatch.setattr(
+        memory_api,
+        "build_agent_bundle",
+        lambda *a, **k: {"approved": [{"id": "rule", "revision": 1, "title": "Rule", "content": "rule"}]},
+    )
 
 
 def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env, monkeypatch):
@@ -1326,7 +1330,7 @@ def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, ka
     session = SimpleNamespace(
         id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
     )
-    assert kai_mod._memory_rule_members(session, None, None) == {}
+    assert kai_mod._session_memory_members(session, None, None) == {}
 
 
 def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env, monkeypatch):
@@ -1334,7 +1338,7 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     caller's granted memory" has no single answer for a session several people
     drive — they reach the library through the intersection-gated
     `knowledge_search` instead."""
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
     _stub_memory_render(monkeypatch)
 
@@ -1346,8 +1350,8 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     class _Co(_Solo):
         is_co_session = True
 
-    assert _memory_rule_members(_Solo()), "a solo session is the case that must work"
-    assert _memory_rule_members(_Co()) == {}
+    assert _session_memory_members(_Solo()), "a solo session is the case that must work"
+    assert _session_memory_members(_Co()) == {}
 
 
 @pytest.fixture(autouse=True)

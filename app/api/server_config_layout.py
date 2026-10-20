@@ -1068,6 +1068,15 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock and statement limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -2476,6 +2485,36 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "company_decisions.enabled": {
         "label": "Company decision log",

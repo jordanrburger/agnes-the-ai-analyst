@@ -462,7 +462,7 @@ One statement Agnes keeps between conversations, with a Memory Scope and immutab
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Disputed Memory Item**:
-An organizational Memory Item that an open Improvement Proposal says was never true, waiting for a person to decide which statement holds. It is still delivered, marked as disputed, so an answer does not present it as settled, and it stops being disputed once the proposal is decided either way. The proposal applies by itself only when the newer statement's author is a Decision Owner for every domain of the items it contradicts; otherwise their Decision Owners, or the admins, get a Decision Request with both statements.
+An organizational Memory Item that an open Improvement Proposal says was never true, waiting for a person to decide which statement holds. It is still delivered, marked as disputed, so an answer does not present it as settled, and it stops being disputed once the proposal is decided either way. The proposal applies by itself only when a Decision Owner for every domain of the items it contradicts wrote and confirmed the newer statement themselves and those items reach the whole organization; otherwise their Decision Owners, or the admins, get a Decision Request with both statements.
 _Avoid_: Contested, conflicted, Attribute Conflict (a different thing in the fact graph)
 
 **Memory Scope**:
@@ -518,12 +518,16 @@ A Memory Item in a person's or an agent's scope, such as a standing preference f
 _Avoid_: Memory (for one item), fact, preference, Decision (a Company Decision is the organization's, never one agent's note)
 
 **User Memory**:
-A person's own Memory Notes, as their private conversations with their default agent use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are and can erase them.
+A person's own Memory Notes, as their Private Conversations with their default agent and with the agents they own use them: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and still suggest a fact for everyone, and can start a single conversation without it. Only the person reads their notes; an admin sees how many there are and can erase them.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:
 A conversation the person started with memory off: it loads none of their Memory Notes, the agent proposes none, and it neither searches earlier conversations nor is found by a Past Conversation Search. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
+**Private Conversation**:
+A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent delegated to another is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
+_Avoid_: solo session, personal chat, private chat
 
 **Past Conversation Search**:
 The agent's keyword search over a person's own earlier plain web chats, used when their Memory Notes do not answer a question about an earlier chat. It runs only where the person alone reads the answer and follows User Memory, so it is off where User Memory is off and in a Conversation without memory.

@@ -185,7 +185,8 @@ def _settle(
 
 
 def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
-    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation))
+    if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation)):
+        file_for_proposal(proposal_id)
     return FINISHED
 
 
@@ -219,6 +220,8 @@ def _sweep_stale(now: datetime, owner: str) -> int:
         )
         if settled and checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
             improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+        elif settled:
+            file_for_proposal(proposal_id)
         swept += 1
     return swept
 

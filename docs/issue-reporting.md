@@ -416,6 +416,16 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
 `issue_resolve`.
 
+In a chat, `report_issue(screenshot_file=...)` and
+`issue_comment(attachment_file=...)` attach a file from the conversation's
+workspace — a screenshot the user pasted (`uploads/<name>`) or a chart the
+agent made (`outputs/<name>`). The server reads the file from the caller's own
+conversation (the one its token belongs to), so the image never passes through
+the model and no other user's file can be named. A screenshot in JPEG, WebP or
+GIF is stored as a PNG; the limits are the screenshot's 3 MiB and the comment
+upload's cap. Outside a chat the fields are refused (`400 not_in_a_chat`);
+`agnes issue report --screenshot <file>` attaches a local PNG instead.
+
 ## Mirroring reports to your team's chat
 
 Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
