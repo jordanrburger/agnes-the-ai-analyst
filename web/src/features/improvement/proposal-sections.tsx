@@ -23,6 +23,7 @@ import {
   WAITING_STATUSES,
   whyText,
 } from './format'
+import { StatementBody } from './StatementBody'
 import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item, Proposal } from './types'
@@ -158,19 +159,19 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
 }
 
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
-  const statement = proposal.statement || '–'
   return {
     id: 'statement',
     title: 'Statement',
     body: current ? (
       <FactList
+        layout="columns"
         facts={[
-          { label: 'Now', value: current.statement },
-          { label: 'Proposed', value: statement },
+          { label: 'Now', value: <StatementBody statement={current.statement} /> },
+          { label: 'Proposed', value: <StatementBody statement={proposal.statement} /> },
         ]}
       />
     ) : (
-      <p>{statement}</p>
+      <StatementBody statement={proposal.statement} />
     ),
     footer: current ? (
       <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
@@ -222,18 +223,18 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null },
+  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean },
 ): DetailSection[] {
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal),
-    evidenceSection(proposal),
+    evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
 }
 
-function evidenceSection(proposal: Proposal): DetailSection {
+function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
   const summary = proposal.evidence_summary
   if (proposal.evidence_withheld && summary) {
     const signals = Object.entries(summary.signal_kinds)
@@ -266,7 +267,9 @@ function evidenceSection(proposal: Proposal): DetailSection {
     id: 'evidence',
     title: 'Evidence',
     meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
-    body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
+    body: (
+      <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." isAdmin={isAdmin} />
+    ),
   }
 }
 
@@ -297,11 +300,7 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
               ? [
                   {
                     label: 'Decided by',
-                    value: (
-                      <span title={proposal.decided_by}>
-                        {proposal.decided_by_name ?? 'Unknown person'}
-                      </span>
-                    ),
+                    value: proposal.decided_by_name ?? 'Unknown person',
                   },
                 ]
               : []),

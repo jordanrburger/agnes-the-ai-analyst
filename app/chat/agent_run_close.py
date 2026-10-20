@@ -206,7 +206,7 @@ def close_agent_run_for_job(
             from app.services.agent_attention_notify import notify_for_job
 
             notify_for_job(job["id"])
-        elif closed and run_status == "succeeded":
+        if closed:
             from app.services.agent_attention_notify import resolve_after_success
 
             resolve_after_success(job["id"])

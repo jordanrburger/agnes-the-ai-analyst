@@ -45,13 +45,13 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
         assert decided.status_code == 200, decided.text
         return decided.json()["item"]["id"]
 
-    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None):
+    def propose(domains=("md_finance",), action="create", target_id=None, conflicts=(), hint=None, title=None):
         return proposals.create(
             action=action,
             subject="definition of bench",
             target_id=target_id,
             payload={
-                "title": "definition of bench",
+                "title": title or "definition of bench",
                 "statement": "Bench means the is_bench flag.",
                 "entities": [],
                 "scope": "all",
@@ -107,6 +107,79 @@ def test_evidence_and_a_decision_are_named_for_the_reviewer(api):
     after = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
     assert after["decided_by"] and after["decided_by_name"]
     assert after["decided_by_name"] != after["decided_by"]
+
+
+def _conversation_urls(api, proposal_id, headers):
+    detail = api["client"].get(f"/api/memory/proposals/{proposal_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    return {e["thread_id"]: e["conversation_url"] for e in detail.json()["evidence"]}
+
+
+def test_evidence_links_to_the_conversation_only_as_far_as_the_viewer_may_open_it(api, monkeypatch):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, improvement_proposals_repo, users_repo
+
+    users_repo().create(id="u1", email="dana@test.com", name="Dana Novak")
+    chats = chat_session_repo()
+    chats.create_session(user_email="dana@test.com", surface=Surface.API, session_id="chat_theirs")
+    chats.create_session(user_email="analyst@test.com", surface=Surface.API, session_id="chat_mine")
+    chats.create_session(user_email="dana@test.com", surface=Surface.API, session_id="chat_shared")
+
+    def row(source, thread_id, user_id, **extra):
+        return {
+            "evidence_kind": "signal",
+            "source": source,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "statement": f"Bench from {thread_id}.",
+            "evidence_quote": "bench",
+            **extra,
+        }
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="definition of bench",
+        target_id=None,
+        payload={
+            "title": "definition of bench",
+            "statement": "Bench means the is_bench flag.",
+            "entities": [],
+            "scope": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            row("chat", "chat_theirs", "u1"),
+            row("chat", "chat_mine", "analyst1"),
+            row("chat", "chat_shared", "analyst1"),
+            row("chat", "chat_deleted", "u1"),
+            row("keboola_kai_memory", "kai/ext1", "u1"),
+            row("memory_check", "eval1", None),
+        ],
+    )
+    as_admin = _conversation_urls(api, proposal["id"], api["admin"])
+    assert as_admin == {
+        "chat_theirs": "/admin/sessions/u1/chat-chat_theirs.jsonl",
+        "chat_mine": "/admin/sessions/analyst1/chat-chat_mine.jsonl",
+        "chat_shared": "/admin/sessions/u1/chat-chat_shared.jsonl",
+        "chat_deleted": None,
+        "kai/ext1": None,
+        "eval1": None,
+    }
+    as_curator = _conversation_urls(api, proposal["id"], api["curator"])
+    assert as_curator == {
+        "chat_theirs": None,
+        "chat_mine": "/chat?session=chat_mine",
+        "chat_shared": None,
+        "chat_deleted": None,
+        "kai/ext1": None,
+        "eval1": None,
+    }
+    monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+    export_off = _conversation_urls(api, proposal["id"], api["admin"])
+    assert export_off["chat_theirs"] is None
+    assert export_off["chat_shared"] is None
+    assert _conversation_urls(api, proposal["id"], api["curator"])["chat_mine"] == "/chat?session=chat_mine"
 
 
 def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
@@ -887,7 +960,7 @@ def test_status_open_lists_every_waiting_proposal_past_the_limit_and_no_decided_
     assert {r["id"] for r in rows} == {p["id"] for p in waiting}
 
 
-def test_every_decided_proposal_is_reachable_by_offset_past_the_limit_with_true_counts(api):
+def test_every_decided_proposal_is_reachable_by_cursor_past_the_limit_with_true_counts(api):
     import sqlalchemy as sa
     from src.repositories import improvement_proposals_repo
 
@@ -900,16 +973,46 @@ def test_every_decided_proposal_is_reachable_by_offset_past_the_limit_with_true_
             )
     c = api["client"]
 
-    def page(status, offset):
-        return c.get(f"/api/memory/proposals?status={status}&limit=200&offset={offset}", headers=api["admin"]).json()
+    def page(status, cursor=None):
+        params = {"status": status, "limit": 200, **({"cursor": cursor} if cursor else {})}
+        return c.get("/api/memory/proposals", params=params, headers=api["admin"]).json()
 
-    for status in ("applied", "rejected"):
-        first, rest = page(status, 0), page(status, 200)
-        assert (len(first["proposals"]), len(rest["proposals"])) == (200, 1)
-        assert {p["id"] for p in first["proposals"]}.isdisjoint(p["id"] for p in rest["proposals"])
+    for status, expected in (("applied", set(ids[:201])), ("rejected", set(ids[201:402]))):
+        first = page(status)
+        rest = page(status, first["next_cursor"])
+        assert (len(first["proposals"]), len(rest["proposals"]), rest["next_cursor"]) == (200, 1, None)
+        assert {p["id"] for p in first["proposals"] + rest["proposals"]} == expected
         assert first["status_counts"]["applied"] == 201 and first["status_counts"]["rejected"] == 201
         assert not any(p["can_decide"] for p in first["proposals"])
-    assert page("open", 0)["status_counts"]["drafted"] == 1
+    assert page("open")["status_counts"]["drafted"] == 1
+
+
+def test_a_proposal_created_between_pages_neither_repeats_nor_skips_a_row(api):
+    c = api["client"]
+    for _ in range(5):
+        api["propose"]()
+    first = c.get("/api/memory/proposals", params={"status": "open", "limit": 3}, headers=api["admin"]).json()
+    api["propose"]()
+    rest = c.get(
+        "/api/memory/proposals",
+        params={"status": "open", "limit": 3, "cursor": first["next_cursor"]},
+        headers=api["admin"],
+    ).json()
+    seen = [p["id"] for p in first["proposals"] + rest["proposals"]]
+    assert len(seen) == len(set(seen)) == 5
+
+
+def test_search_narrows_pages_and_counts_over_the_whole_history(api):
+    c = api["client"]
+    for _ in range(3):
+        api["propose"]()
+    needle = api["propose"](title="Quarterly churn_rate 100% rule")
+    for _ in range(3):
+        api["propose"]()
+    found = c.get("/api/memory/proposals", params={"q": "churn_rate 100%"}, headers=api["admin"]).json()
+    assert [p["id"] for p in found["proposals"]] == [needle["id"]]
+    assert sum(found["status_counts"].values()) == 1
+    assert c.get("/api/memory/proposals", params={"q": "churn%rate"}, headers=api["admin"]).json()["proposals"] == []
 
 
 def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):

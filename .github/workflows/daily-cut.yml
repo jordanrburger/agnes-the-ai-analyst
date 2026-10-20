@@ -80,7 +80,7 @@ jobs:
           STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" '
                     [ .[]
                       | select(.createdAt < $cutoff)
-                      | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+                      | select(.author.is_bot and (.author.login == "app/github-actions" or .author.login == "github-actions" or .author.login == "github-actions[bot]"))
                       | select(.headRefName | startswith("release-cut/v"))
                     ] | .[].number')
           if [ -z "$STALE" ]; then
@@ -96,7 +96,9 @@ jobs:
           done
 
           # Whatever is still open after the sweep is fresh and keeps the lock.
-          REMAINING=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number --jq 'length')
+          REMAINING=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number \
+                      | jq --argjson retired "$(printf '%s\n' "$STALE" | jq -s .)" \
+                          '[ .[] | select(.number as $n | $retired | index($n) | not) ] | length')
           echo "count=$REMAINING" >> "$GITHUB_OUTPUT"
 
       - name: Compute the cut

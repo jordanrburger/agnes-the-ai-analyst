@@ -58,6 +58,7 @@ export const BootstrapSchema = z.object({
       inbox: z.boolean().optional(),
     })
     .optional(),
+  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
 })

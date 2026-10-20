@@ -19,6 +19,7 @@ export type Check = Schemas['MemoryCheckOut']
 export type CheckDetail = Schemas['MemoryCheckDetailOut']
 export type Annotation = Schemas['SemanticAnnotationAdminOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
+export type OpenQuestionSample = Schemas['OpenQuestionSampleOut']
 export type OpenQuestionWording = Schemas['OpenQuestionWordingOut']
 export type Domain = Schemas['MemoryDomainOut']
 export type ShareTarget = Schemas['ShareTargetResponse']
@@ -39,7 +40,8 @@ export interface ProposalListParams {
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
-  offset?: number
+  cursor?: string
+  q?: string
 }
 
 export interface ItemListParams {

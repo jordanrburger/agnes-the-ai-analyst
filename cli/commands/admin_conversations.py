@@ -66,8 +66,9 @@ def export_conversations(
     out: Path | None = typer.Option(None, "--out", help="Write to file; else stdout."),
     as_json: bool = typer.Option(False, "--json", help="Write one JSON array instead of newline-delimited JSON."),
 ):
-    """Pull the evaluation-corpus export, following the server's cursor
-    until exhausted.
+    """Pull the conversation corpus export for evaluation.
+
+    Follows the server's cursor until exhausted.
 
     Content leaves the instance only under the content-export policy
     (`observability.content_export` in `config/instance.yaml`) — a disabled
