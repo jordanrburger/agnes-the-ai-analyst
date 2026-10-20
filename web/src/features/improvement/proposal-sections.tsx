@@ -165,8 +165,15 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
   )
 }
 
+function originalFact(proposal: Proposal) {
+  return proposal.original_statement
+    ? [{ label: 'Originally proposed', value: proposal.original_statement }]
+    : []
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
   const statement = proposal.statement || '–'
+  const original = proposal.original_statement
   return {
     id: 'statement',
     title: 'Statement',
@@ -175,8 +182,11 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
         facts={[
           { label: 'Now', value: current.statement },
           { label: 'Proposed', value: statement },
+          ...originalFact(proposal),
         ]}
       />
+    ) : original ? (
+      <FactList facts={[{ label: 'Statement', value: statement }, ...originalFact(proposal)]} />
     ) : (
       <p>{statement}</p>
     ),

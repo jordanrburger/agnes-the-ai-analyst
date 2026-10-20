@@ -251,4 +251,14 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(await screen.findByText('**bold** <img src=x onerror=alert(1)>')).toBeInTheDocument()
     expect(document.querySelector('img[src="x"]')).toBeNull()
   })
+
+  it('shows the first wording of an edited statement', async () => {
+    open({
+      original_statement: 'First wording.',
+      statement: 'Second wording.',
+      status: 'unverified',
+    })
+    expect(await screen.findByText('Originally proposed')).toBeInTheDocument()
+    expect(screen.getByText('First wording.')).toBeInTheDocument()
+  })
 })

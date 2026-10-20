@@ -154,6 +154,9 @@ class MemoryProposalSummaryOut(BaseModel):
     subject: str
     title: str
     statement: str
+    original_statement: str | None = Field(
+        None, description="The statement as first proposed, present once a reviewer has edited it."
+    )
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     audience_hint: str | None = None
@@ -530,6 +533,7 @@ def _summary(
         "subject": row["subject"],
         "title": str(payload.get("title") or row["subject"]),
         "statement": str(payload.get("statement") or ""),
+        "original_statement": payload.get("original_statement"),
         "scope": scope,
         "audience": scope,
         "audience_hint": payload.get("audience_hint"),

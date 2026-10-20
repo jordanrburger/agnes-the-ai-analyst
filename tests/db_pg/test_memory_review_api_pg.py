@@ -1473,3 +1473,18 @@ def test_impact_does_not_count_a_verdict_from_before_an_edit(api, requested_chec
     after = improvement_proposals_repo().impact_counts(since=since, until=until, reader=MemoryReader.organisation())
     assert after["verified"] == 0
     assert after["checked"] == 0
+
+
+def test_the_first_wording_is_kept_across_edits(api, requested_checks):
+    proposal = api["propose"]()
+    c = api["client"]
+    assert api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["original_statement"] is None
+    assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    second = c.put(
+        _edit_url(proposal["id"]),
+        json={"statement": "Third wording.", "expected_statement": NEW_STATEMENT},
+        headers=api["admin"],
+    )
+    assert second.status_code == 200
+    assert second.json()["proposal"]["statement"] == "Third wording."
+    assert second.json()["proposal"]["original_statement"] == "Bench means the is_bench flag."

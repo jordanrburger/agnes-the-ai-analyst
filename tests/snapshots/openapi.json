@@ -51728,6 +51728,18 @@
             "title": "Id",
             "type": "string"
           },
+          "original_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The statement as first proposed, present once a reviewer has edited it.",
+            "title": "Original Statement"
+          },
           "policy_decision": {
             "anyOf": [
               {
@@ -52011,6 +52023,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "original_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The statement as first proposed, present once a reviewer has edited it.",
+            "title": "Original Statement"
           },
           "policy_decision": {
             "anyOf": [

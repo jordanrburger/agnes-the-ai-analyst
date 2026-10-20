@@ -8690,7 +8690,7 @@ the current statement is not `expected_statement` (someone edited it first),
 `422 empty_statement` and `422 nothing_to_edit` when neither statement nor
 title differs. Evaluations from before the edit no longer count: `verification` and
 `evaluation` are `null` until the new run starts, and an approval before then
-is recorded `unverified`. Audited as `memory.proposal_statement_edited`; the
+is recorded `unverified`. The proposal then carries `original_statement`, the wording as first proposed. Audited as `memory.proposal_statement_edited`; the
 text itself is not logged.
 
 ### `/api/metrics` — Metric catalog (user-facing)

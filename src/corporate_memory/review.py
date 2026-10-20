@@ -304,6 +304,7 @@ def edit_statement(
         payload = merged_payload(original, {"statement": statement, "title": title})
         if not payload["statement"]:
             raise ReviewError("empty_statement", 422)
+        payload["original_statement"] = original.get("original_statement") or original.get("statement")
         edited = edited_fields(original, payload)
         if not edited:
             raise ReviewError("nothing_to_edit", 422)
