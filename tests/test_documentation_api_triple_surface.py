@@ -591,6 +591,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
+    "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
+        "admin session-analysis taxonomy show",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/events": (
+        "admin session-analysis taxonomy events",
+        "admin_session_taxonomy",
+    ),
 }
 
 
@@ -1717,6 +1726,11 @@ _EXEMPT: dict[str, str] = {
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
     ),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/move": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
         "cross-owner inventory an admin opens when offboarding a person; the "

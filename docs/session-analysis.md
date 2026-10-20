@@ -1299,7 +1299,51 @@ else the `ai:` block's. Calls go through `connectors/llm` and are recorded in
 Claude 5 models think adaptively with no request switch to turn it off, so
 the response cap is bounded instead (2,400 tokens per naming call, 8,000 per
 grouping call). The topics page still shows each cluster's provisional name;
-the API and page that show the taxonomy come in later slices.
+the page that shows the taxonomy comes in a later slice.
+
+### Taxonomy API, CLI and admin edits
+
+`app/api/admin_session_taxonomy.py` serves the taxonomy under
+`/api/admin/session-analysis/taxonomy` (all `require_admin`, Postgres-only):
+the tree, one node with its members, and the events, plus the four admin
+edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
+list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
+`admin_session_taxonomy` reads the tree, one node, or recent events. The
+writes have no MCP tool: curating the taxonomy is an admin's job, not an
+agent's. Request and response shapes are in
+[`api-reference.md`](api-reference.md).
+
+Each edit runs in one transaction in `session_taxonomy_pg.py`, locks the
+nodes it touches, and writes a taxonomy event with the admin as
+`actor_user_id`. The route also writes an audit row
+(`session_analysis.taxonomy.<verb>`).
+
+- **Rename** sets `name_pinned`, and the naming job skips pinned nodes. For a
+  Topic it also resets `named_centroid`, so drift is measured from the
+  admin's naming.
+- **Move** takes a Topic to an active Category or a Category to an active
+  Theme. A Topic that has a parent is never re-placed by naming.
+- **Merge** marks the node `merged` with `merged_into_id` and moves its live
+  children to the survivor. It also re-points nodes that were merged into it
+  earlier, so `session_conversation_paths` never has to follow more than one
+  hop.
+- **Retire** clears its children's `parent_id`. A retired Topic drops out of
+  matching and its conversations are Unplaced until the next fit creates a
+  Topic for them. A retired Category's Topics are placed again by the next
+  naming pass, because naming places parentless Topics.
+- **Rebuild** queues the naming job with `{"mode": "rebuild",
+  "actor_user_id": ...}` under the fixed key `session-taxonomy-name:rebuild`.
+  It sends the named, unpinned Topics of the active run to induction with the
+  current Categories and Themes in view. Reused ids keep their node and name,
+  and new keys create nodes. Topics move to their assigned Category, and
+  unpinned Categories and Themes left empty are retired. Every change is an
+  event naming the admin. A Category or Theme the model invents but assigns
+  nothing to is not created.
+- **Cold refit now** is `POST /topics/refit?cold=true` (`agnes admin
+  session-analysis taxonomy refit`). Naming follows the fit as usual.
+
+Node health on the tree is `null` until the per-node health query is
+available.
 
 ### Availability
 

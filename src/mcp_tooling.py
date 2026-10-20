@@ -1038,6 +1038,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "store_status": "Get Store Submission Status",
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
+    "admin_session_taxonomy": "Read The Conversation Taxonomy",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
