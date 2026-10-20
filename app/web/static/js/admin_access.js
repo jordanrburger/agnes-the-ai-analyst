@@ -4169,6 +4169,10 @@
     const byBtn = e.target.closest("[data-by]");
     if (byBtn) {
       const next = _normalizeBy(byBtn.dataset.by) || "group";
+      if (next === "resource") {
+        window.location.assign("/admin/access/resources");
+        return;
+      }
       if (next !== viewMode) {
         viewMode = next;
         // The view rides the URL, so a link can hand someone the direction

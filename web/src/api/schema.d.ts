@@ -149,8 +149,8 @@ export interface paths {
          *     this one.
          *
          *     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-         *     now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-         *     which is how /admin/tables' "Manage access" arrives.
+         *     now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+         *     /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
          */
         get: operations["admin_access_page_admin_access_get"];
         put?: never;
