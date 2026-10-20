@@ -296,7 +296,7 @@ Rules for the tools:
 - **What Agnes enforces itself.**
   - Repository content never reaches a non-private session (§6).
   - The autonomous-agent Slack ping that announces a CoS post carries a fixed title and a link, never text from a session that read the repository.
-- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is merged on Raven-Scout/Scout `main` as `d1325317` (20 Oct 2026); the build card "Build #453 per-note privacy (plan Tasks 1–11)" owns the implementation. Its §9 answers the indexer's questions.
+- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [`docs/superpowers/specs/2026-10-20-per-note-privacy-design.md`](https://github.com/Raven-Scout/Scout/blob/d1325317/docs/superpowers/specs/2026-10-20-per-note-privacy-design.md), merged on Raven-Scout/Scout `main` as `d1325317` (Raven-Scout/Scout#486). Every "#486 §…" in this document cites that merged version. Its §9 answers the indexer's questions. The build card "Build #453 per-note privacy (plan Tasks 1–11)" owns its implementation.
 - **v1 is `visibility` only.** Federation is Stage 2 of #486: `federation_scope` is parsed and stored as `federation_scope_declared`, passes through unchanged, and grants nothing. In v1 the label's `federation_scope` is always `none`, and its `federation_source` is always `reserved`.
 - **Lint.** Scout's lint blocks a private link or mention only in files classed shared: `drafts/**`, and any note with a declared `federation_scope`. Owner-only files link private notes freely. Cloud Scout Runs commit through Scout's own lint. Agnes itself never edits notes.
 - **Values.**
@@ -307,7 +307,7 @@ Rules for the tools:
 - **Folder defaults are data.** The indexer loads `.scout-state/privacy-policy.json` from the commit it indexes and applies the precedence of SC2 §5.4. It never encodes folder defaults of its own, and Scout never writes defaults into frontmatter.
 - **Labels.** The index stores SC2's per-file label next to each file: `visibility`, `federation_scope`, the `*_source` fields, `local_only` and `shared_file` (#486 §5.4). It diffs labels between commits, which is how it finds a note that turned private (§12).
 - **Conformance.** The indexer's tests run Scout's checksum-guarded `plugin/engine/tests/fixtures/contract/privacy-corpus.json`. That falls under the "non-obvious logic" test exception, and it makes the two classifiers provably the same.
-- **Principals, as Agnes resolves them.** Agreed with SC2 and written into #486 §12 (Stage 2, federation); still part of Jordan's D1 decision there:
+- **Principals, as Agnes resolves them.** As settled in #486 §12 (Stage 2, federation):
   - `person:<email>`, matched case-insensitively to an Agnes user;
   - `group:<group id>`, Agnes's group id, so renaming a group changes nothing, as Memory Scopes already do;
   - `org`, the instance's Everyone group.
@@ -509,7 +509,7 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
 **What lifts the deny, later and not here.** All three are needed:
 
-1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` reach only owner-only surfaces, never a shared one or any disclosure (Scout card SC2, [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486)).
+1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` reach only owner-only surfaces, never a shared one or any disclosure (Scout card SC2, the [merged spec](https://github.com/Raven-Scout/Scout/blob/d1325317/docs/superpowers/specs/2026-10-20-per-note-privacy-design.md)).
 2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: `none` by default, then named people or groups, or `org`. The index stores the field (§7).
 3. **A read-boundary design that meets the six host conditions in #486 §12.** Agnes must provide all six:
    1. no vault checkout or raw index in a peer-facing turn;
@@ -647,7 +647,7 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 |---|---|---|---|---|
 | P1 | Scout | **= Scout card SC1. Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
 | A1 | Agnes | **Repository hosting** (§3, §4.2, §6 reader, admin counts and erase, `RBAC.md` exemption, `agnes groups list --json` over the share targets if missing (§7), isolation sweep for the git route, user docs page `app/user_docs/` "Your Personal Knowledge Repository") | — | A person creates and pushes a repository. A second person, an admin, a paused admin, an agent PAT and view-as all get `404` on fetch. A push touching `knowledge-base/personal/` is refused `local_only_path_pushed`. `GET /api/admin/knowledge-repositories` shows counts and no paths |
-| R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1 | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
+| R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1; #453 build plan Task 11 (writes `.scout-state/privacy-policy.json` and the label manifest on each sync, refuses Local-Only paths) | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
 | A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, owner force-release | A1 | Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
 | R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
 | A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
