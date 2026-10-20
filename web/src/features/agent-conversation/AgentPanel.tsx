@@ -7,6 +7,7 @@ import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-lis
 import { AboutTab } from './AboutTab'
 import { FilesTab } from './FilesTab'
 import type { PanelTab } from './model'
+import type { RunStopping } from '../agents-list/runStop'
 import { RunsTab, useRunHistory } from './RunsTab'
 
 export function AgentPanel({
@@ -15,6 +16,7 @@ export function AgentPanel({
   schedules,
   schedulesLoading,
   client,
+  runStopping,
   scheduleClient,
   onSchedulesChanged,
   sessionId = null,
@@ -33,6 +35,7 @@ export function AgentPanel({
   schedules: ScheduleRow[]
   schedulesLoading: boolean
   client: AgentsListApi
+  runStopping: RunStopping
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   sessionId?: string | null
@@ -99,6 +102,7 @@ export function AgentPanel({
             schedules={schedules}
             schedulesLoading={schedulesLoading}
             client={client}
+            runStop={runStopping}
             scheduleClient={scheduleClient}
             onSchedulesChanged={onSchedulesChanged}
             selectedId={selectedRunId}

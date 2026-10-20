@@ -23,6 +23,7 @@ from src.initial_workspace import (
     initialize_workspace_from_template,
     read_sentinel_server_url,
 )
+from src.memory_rules import AGENT_NOTES_FILENAME
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +33,6 @@ logger = logging.getLogger(__name__)
 #: ``app/api/chat_uploads.py`` imports the name so the writer and the linker
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
-
-AGENT_MEMORY_FILENAME = "agent_memory.md"
 
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
@@ -833,7 +832,7 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
-        (ws / ".claude" / "rules" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
+        (ws / ".claude" / "rules" / AGENT_NOTES_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")

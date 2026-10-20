@@ -76,7 +76,6 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -100,6 +99,7 @@ from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
+from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
@@ -1192,8 +1192,6 @@ def _workspace_source() -> tuple[Path, bool]:
 #: `WorkdirManager` writes on a native sandbox (`app/chat/workdir.py`), which
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
-#: Where an agent's active memories land — kept for a profiled session too.
-_AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
 _STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
@@ -1313,11 +1311,12 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     by arcname — empty for a session with no (live) agent.
 
     The native providers deliver an agent by materializing it into the
-    session workdir (``ChatManager._spawn_live`` → ``build_profile`` /
-    ``materialize_memories`` → ``WorkdirManager._materialize_profile``),
-    which this provider never uploads — the engine reads THIS tarball
-    instead. So the same three artifacts are synthesized here, at the same
-    paths the native workdir carries them:
+    session workdir (``ChatManager._spawn_live`` → ``build_profile`` →
+    ``WorkdirManager._materialize_profile``), which this provider never
+    uploads — the engine reads THIS tarball instead. So the same two
+    artifacts are synthesized here, at the same paths the native workdir
+    carries them; the agent's notes come with the session's memory
+    (``_session_memory_members``):
 
     - ``CLAUDE.md`` — the persona + :data:`~app.chat.agent_profile.
       DATA_ACCESS_RAILS`, REPLACING the rendered Workspace Prompt exactly as
@@ -1330,8 +1329,6 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
       channel to the remember endpoint (no ``agnes-api`` broker scope, no
       ``$AGNES_SERVER`` env), so the curl recipe the native skill carries
       would only ever fail there.
-    - the in-budget active memories, rendered by the same helper the native
-      seam writes through (``agent_profile.render_memories``), persona or not.
 
     Deterministic for a given agent row + memory set, preserving the
     archive's byte-stability contract: a persona or memory edit is a
@@ -1370,13 +1367,6 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(
-            agent,
-            agent_profile.memory_reader_ids(session),
-            shared_only=agent_profile.memory_audience_is_public(session),
-        )
-        if memories:
-            members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
@@ -1431,96 +1421,58 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
         return {}
 
 
-def _memory_rule_members(
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _session_memory_members(
     session: Any,
     conn: Any = None,
     owner: dict[str, Any] | None = None,
 ) -> dict[str, bytes]:
-    """The corporate-memory rules for this session's tarball, keyed by arcname
-    — ``.claude/rules/km_*.md``, the directory Claude Code loads as project
-    rules.
+    """The session's memory for this tarball, keyed by arcname: the
+    organisation's ``.claude/rules/km_*.md``, the person's
+    ``agnes_memory.md`` and the agent's ``agent_memory.md``.
 
-    The native providers get these from the session workdir, which
-    ``ChatManager`` converges before spawn (``app/chat/workdir.py`` for the
-    user's own workspace, ``_narrow_session_memory_rules`` for a session whose
-    identity narrows). This provider mounts nothing — the tarball IS its
-    project scope — so without this the same admin-granted, *required* item
-    would reach a docker sandbox and not this one. That asymmetry is the bug
-    class #1552 was, and #2293 is the same bug one directory over: before it,
-    the item reached NEITHER chat surface.
-
-    Resolved for the session's EFFECTIVE identity, exactly as the marketplace
-    overlay beside it is (``app.chat.session_identity.content_principal``): a
-    plain solo session gets its user's own grants, while a scoped agent or a
-    co-session resolves through a restricted principal. An agent scoped to one
-    memory domain must not begin its turn holding every rule its caller can
-    reach — the tool seams would still refuse the wider authority at call
-    time, but the rules file IS the delivered content, and text its scope
-    exists to withhold has already been handed over by the time anything is
-    called. (Devin Review on #2552, against a first version that shipped the
-    caller's own set to every session kind.)
-
-    Fail-closed like ``_marketplace_components``: an identity that cannot be
-    resolved (deleted agent, unresolvable owner, a co-session with no live
-    participants) ships NO memory rules, never the un-narrowed caller's.
-
-    The clock is PINNED to the session's start for the same reason the prompt
-    render is: the approved tier is confidence×recency-ranked, and the engine
-    re-fetches this archive on every SDK respawn, so an unpinned rank could
-    reorder the rollup at a UTC date rollover and churn the whole sandbox tree
-    over it.
-
-    ``conn`` is the route's own request-scoped DuckDB connection (``None`` on
-    Postgres, where the repository factory resolves instead) — threaded like
-    ``_marketplace_components``'s rather than opening a second one mid-request.
-
-    Best-effort like every other overlay here — the renderer never raises, and
-    an empty bundle contributes nothing.
+    The three are one selection cut by one budget
+    (``app.chat.session_memory.select_session_memory``), the same one the
+    native workdir writes, so both providers ship the same bytes at the same
+    paths. Organisation items resolve for the session's effective identity
+    (``content_principal``) and fail closed when it cannot be resolved; a
+    co-session receives no organisation files and no personal notes. The
+    clock is pinned to the session's start, because the engine re-fetches
+    this archive on every SDK respawn.
     """
-    if session is None or getattr(session, "is_co_session", False):
-        # A co-drive session links no personal workspace on the native side by
-        # design, and "the caller's granted memory" has no single answer for a
-        # session several people drive. Kept OUT here too rather than shipping
-        # the participant intersection, so the two surfaces agree; they reach
-        # the library through the intersection-gated `knowledge_search`.
+    if session is None:
         return {}
-    user_email = getattr(session, "user_email", None)
-    if not user_email:
-        return {}
-
-    from app.chat.memory_rules import RULES_SUBDIR, render_check_session_rules, render_memory_rule_files
-    from app.chat.session_identity import content_principal, narrows_the_caller
-
-    check_files = render_check_session_rules(session)
-    if check_files is not None:
-        return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
-
-    principal = None
-    if getattr(session, "agent_id", None):
-        if owner is None:
-            # No identity to narrow AGAINST. Falling back to the session
-            # user's own grants here is the precise shape of the bug this
-            # branch exists to prevent, so ship nothing instead.
-            return {}
-        principal = content_principal(session, owner)
-        if not narrows_the_caller(principal, owner):
-            principal = None  # a passthrough agent of its own owner
-        elif principal is None:
-            return {}  # deleted agent / unresolvable owner — fail closed
-
-    files = render_memory_rule_files(
-        user_email,
-        principal=principal,
-        conn=conn,
-        now=getattr(session, "started_at", None),
+    from app.chat.memory_rules import (
+        RULES_SUBDIR,
+        decisions_payload,
+        record_session_decision_delivery,
+        record_session_memory_delivery,
+        render_check_session_rules,
     )
-    if files:
-        from app.chat.memory_rules import record_session_decision_delivery, record_session_memory_delivery
-        from src.memory_rules import DECISIONS_FILENAME
+    from app.chat.session_memory import organisation_rule_files, select_session_memory, session_memory_members
+    from src.memory_rules import DECISIONS_FILENAME
 
-        record_session_memory_delivery(session, owner=owner)
-        record_session_decision_delivery(session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME))
-    return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+    if not getattr(session, "is_co_session", False) and getattr(session, "user_email", None):
+        check_files = render_check_session_rules(session)
+        if check_files is not None:
+            return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
+    selection = select_session_memory(session, owner)
+    decisions = (
+        None
+        if selection.subject is None
+        else decisions_payload(selection.subject, session.user_email, getattr(session, "started_at", None))
+    )
+    members = session_memory_members(session, owner, decisions, selection=selection)
+    files = organisation_rule_files(selection, decisions)
+    if files:
+        record_session_memory_delivery(session, owner=owner, selection=selection)
+        record_session_decision_delivery(session, selection.subject, owner, rendered=files.get(DECISIONS_FILENAME))
+    return members
 
 
 def _data_overview_arcname() -> str:
@@ -1635,88 +1587,6 @@ def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, 
     }
 
 
-def _user_memory_arcname() -> str:
-    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
-
-    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
-
-
-def _chat_user_memory_available() -> bool:
-    from app.chat.user_memory import chat_user_memory_available
-
-    return chat_user_memory_available()
-
-
-def _agent_row(agent_id: str) -> dict[str, Any] | None:
-    from src.repositories import agents_repo
-
-    return agents_repo().get_by_id(agent_id)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
-def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, select_in_budget
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_notes_repo
-    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
-
-    owner = str(agent.get("owner_user_id") or "")
-    readers = memory_reader_ids(session)
-    if not agent.get("is_default") or readers != [owner]:
-        return []
-    notes = memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(owner))
-    notes = readable_agent_memories(reader_scopes(readers), notes)
-    as_of = getattr(session, "started_at", None)
-    if as_of is not None:
-        cutoff = _as_utc(as_of)
-        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
-    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return in_budget
-
-
-def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
-    from app.chat.user_memory import session_agent_in_scope
-
-    if not _chat_user_memory_available():
-        return None
-    agent_id = getattr(session, "agent_id", None)
-    if session is None or not agent_id:
-        return None
-    try:
-        agent = _agent_row(agent_id)
-    except Exception:
-        logger.exception("kai workspace: user memory agent lookup failed")
-        return None
-    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
-        return None
-    return agent
-
-
-def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
-    from app.chat.user_memory import memory_on_for
-
-    if not memory_on_for(session, agent):
-        return {}
-    from app.chat.user_memory import write_mode_of
-    from app.services.memory_auto_default_notify import notify_memory_auto_default
-
-    notify_memory_auto_default(agent)
-    try:
-        from app.chat.user_memory_rules import render_user_memory_rules
-
-        text = render_user_memory_rules(
-            _active_notes_in_budget(agent, session),
-            write_mode=write_mode_of(agent),
-        )
-    except Exception:
-        logger.exception("kai workspace: user memory rule file failed")
-        return {}
-    return {_user_memory_arcname(): text.encode("utf-8")}
-
-
 def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
@@ -1743,7 +1613,7 @@ def _uploads_dir_for(session: Any) -> Path | None:
     each other's work or contradicting each other about what the sandbox
     holds.
 
-    Skipped for a co-session, matching ``_memory_rule_members`` beside it and
+    Skipped for a co-session, matching ``_session_memory_members`` beside it and
     the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
     workspace entries at all, so a co-drive sandbox has never had the owner's
     uploads and must not start now.
@@ -2125,7 +1995,7 @@ def _build_workspace_archive_once(
     active memories.
 
     Every solo session also gets the caller's corporate memory as
-    ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
+    ``.claude/rules/km_*.md`` (:func:`_session_memory_members`) — the same files
     ``agnes pull`` writes on a laptop and ``WorkdirManager`` now converges into
     a native sandbox's workspace, so an item marked *required* is required on
     every surface (#2293).
@@ -2201,12 +2071,8 @@ def _build_workspace_archive_once(
         # overlay (B1): not the memories either. The session's agent is the
         # reader's default agent — editable, possibly populated — and the
         # pinned agent contributes instructions only, through the profile.
-        agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
-        agent_members.update(profile_members)
+        agent_members = dict(profile_members)
     overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
-    memory_agent = None if profile_members else _user_memory_agent(session, owner)
-    if memory_agent is not None:
-        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(
@@ -2281,18 +2147,16 @@ def _build_workspace_archive_once(
     # than shipped alongside: the native surface prunes that namespace on every
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
-    paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(AGENT_NOTES_PATH, None)
+    if _chat_user_memory_available():
+        paths.pop(USER_NOTES_PATH, None)
     paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
-    synthesized.update(_memory_rule_members(session, conn, owner))
+    synthesized.update(_session_memory_members(session, conn, owner))
     if not companion and not profile_members:
         synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)
-    if _chat_user_memory_available():
-        paths.pop(_user_memory_arcname(), None)
-    if memory_agent is not None:
-        synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources
@@ -2322,7 +2186,7 @@ def _build_workspace_archive_once(
 
         root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
         if _chat_user_memory_available():
-            root_members.pop(_user_memory_arcname(), None)
+            root_members.pop(USER_NOTES_PATH, None)
         budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
         if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
             logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
