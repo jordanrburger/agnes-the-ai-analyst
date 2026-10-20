@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime
 from typing import Any
@@ -8,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import Connection, Engine, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.db_transient import is_transient_db_error
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
 from src.session_analysis.fit import cosine_matrix
@@ -15,6 +17,7 @@ from src.session_analysis.naming import TOPIC_NAMES_PER_CATEGORY, TaxonomyView, 
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
 
 PLACEMENTS = ("placed", "unplaced", "probe")
+_REBUILD_ATTEMPTS = 5
 LIVE_STATUSES = ("active", "dormant")
 PARENT_LEVEL = {"topic": "category", "category": "theme"}
 _VECTOR_COLUMNS = ("centroid", "named_centroid")
@@ -462,11 +465,43 @@ class SessionTaxonomyPgRepository:
         moves: list[tuple[str, str | None, str]],
         retirements: list[str],
     ) -> dict[str, int] | None:
+        for attempt in range(1, _REBUILD_ATTEMPTS + 1):
+            try:
+                return self._apply_rebuild_once(
+                    run_id=run_id,
+                    now=now,
+                    actor_user_id=actor_user_id,
+                    new_nodes=new_nodes,
+                    created_events=created_events,
+                    moves=moves,
+                    retirements=retirements,
+                )
+            except Exception as exc:
+                if attempt >= _REBUILD_ATTEMPTS or not is_transient_db_error(exc):
+                    raise
+                time.sleep(min(0.02 * 2 ** (attempt - 1), 0.2))
+        return None
+
+    def _apply_rebuild_once(
+        self,
+        *,
+        run_id: str,
+        now: datetime,
+        actor_user_id: str | None,
+        new_nodes: list[dict[str, Any]],
+        created_events: list[dict[str, Any]],
+        moves: list[tuple[str, str | None, str]],
+        retirements: list[str],
+    ) -> dict[str, int] | None:
         n = SessionTaxonomyNode
+        new_ids = {row["id"] for row in new_nodes}
+        touched = {node_id for move in moves for node_id in move if node_id is not None} | set(retirements)
         with self._engine.begin() as conn:
+            conn.execute(
+                select(n.id).where(n.id.in_(sorted(touched - new_ids))).order_by(n.id).with_for_update()
+            ).all()
             if not _run_is_active(conn, run_id):
                 return None
-            conn.execute(select(n.id).where(n.status.in_(LIVE_STATUSES)).order_by(n.id).with_for_update()).all()
             _insert_nodes(conn, run_id, now, new_nodes)
             counts = {"moved": 0, "retired_categories": 0, "retired_themes": 0}
             events: list[dict[str, Any]] = []
