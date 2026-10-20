@@ -892,6 +892,14 @@ tr.is-expired,
   background: var(--ds-surface);
 }
 
+.page-header--plain .page-header__media[data-media='image'][data-logo-plate='light'] {
+  background: var(--ds-logo-plate-light);
+}
+
+.page-header--plain .page-header__media[data-media='image'][data-logo-plate='dark'] {
+  background: var(--ds-logo-plate-dark);
+}
+
 .page-header--plain .page-header__media[data-shape='logo'] img {
   width: 60%;
   height: 60%;
