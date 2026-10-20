@@ -144,7 +144,7 @@ export function useReportActionPage({
         ),
       },
     ]
-    if (earlierRun) {
+    if (earlierRun && earlierRun.action_id === actionId) {
       out.push({
         id: 'earlier-run',
         title: 'Earlier run',
@@ -283,6 +283,8 @@ export function useReportActionPage({
           The report changed: this action was opened from version {reportVersion}, and the report is
           now at version {headVersion}. Open the latest report and use the action there.
         </Note>
+      ) : runParam && runQuery.isError ? (
+        <Note tone="warn">This earlier run can&apos;t be loaded.</Note>
       ) : prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
         <Note tone="warn">{prepare.error.message}</Note>
       ) : null,
