@@ -18,13 +18,13 @@ This design builds Scout into Agnes. Every person in Agnes gets one Chief of Sta
 
 Three things change for that person:
 
-1. **Their notes live in Agnes too.** Agnes hosts a private copy of their Scout vault, called their **Personal Knowledge Repository**. Their laptop keeps the full vault and syncs with it. Some folders never leave the laptop: personal life, the inbox and trading by default.
+1. **Their notes live in Agnes too.** Agnes hosts a private copy of their Scout vault, called their **Personal Knowledge Repository**. Their laptop keeps the full vault and syncs with it. That includes personal notes, which are marked private and stay the person's alone. Only machine files and trading never leave the laptop.
 2. **Their Agnes conversations can use their notes.** In a conversation that is theirs alone, with their own agent, the agent can search and read their repository: "what did we agree with the vendor last week?" Nobody else's agent can, and neither can an admin.
 3. **Scout can run in Agnes when the laptop is closed.** The morning briefing can run in Agnes at 08:00 instead of on the laptop. It uses the person's Agnes connections and the Agnes budget, not their personal Claude login. Only one place writes the repository at a time.
 
 ## What stays private
 
-**The repository is the person's alone.** Only the person reads it. Their own agents read it only in conversations no one else can open. Agnes admins cannot read it: they see its size and when it last changed, and can erase it when a person leaves. The people who run the server machine can read its disk, as with any data on that machine.
+**The repository is the person's alone.** Only the person reads it. Their own agents read it only in conversations no one else can open. Agnes admins cannot read it: they see its size and when it last changed, and can erase it when a person leaves. The people who run the server machine can read its disk, as with any data on that machine. That now includes personal notes (family, health, home), because the whole vault syncs except machine files and trading (Jordan's ruling, 20 Oct).
 
 **Another person's agent learns nothing from the repository yet.** The Chief of Staff design says "open first": one CoS tells another anything, and rules come later. **For Scout content, this design says the opposite.** Nothing from the repository, and nothing learned from it, reaches another person's agent until two things exist:
 
@@ -78,7 +78,7 @@ Scout runs in Agnes are paid from the Agnes budget, through the same broker and 
 - The repository's home is a per-person git remote hosted by Agnes, modelled on `/data-apps.git`, owner-only for push and fetch, plus an owner-only index built from HEAD.
 - Admin exclusion is a reader-level design (§6). Admin is god-mode on every check, and a paused admin is still an admin, so a filter will not survive the isolation sweep.
 - Raw repository access is only for agents the person owns, in conversations that are theirs alone (the brain coordinator's M12 delivery rule).
-- Sync leaves `personal/`, the inbox and trading on the laptop by default (§4.2).
+- ~~Sync leaves `personal/`, the inbox and trading on the laptop by default.~~ **Superseded** by Jordan's D6 ruling in Scout #486 (20 Oct): the whole vault syncs except machine plumbing and trading, and `knowledge-base/personal/**` and `.scout-inbox/**` default to private (§4.2).
 
 **Project rules** (root `CLAUDE.md`): on-prem parity, no comments in code, configuration in `instance.yaml` read on every call, secrets in the vault, no new environment variables, Postgres-only app state (A3 ratchet), every rollout behind a switch that defaults off, REST × CLI × MCP coverage, glossary terms in the same PR, tests only as the named exceptions.
 
@@ -160,16 +160,18 @@ Which commits Scout writes, when it syncs and how it resolves a conflicting repl
 
 ### 4.2 Local-Only Paths
 
-- **Default list,** seeded when the repository is created (`knowledge_repository.default_local_only_paths`): `knowledge-base/personal/`, `inbox.md`, `.scout-inbox/`, `Raw/`.
-  - This is the generic Scout layout, because the default ships in the image to every instance.
-  - **Trading.** Scout's link step adds the trading paths of a vault that has them: `TRADING.md`, `run-trading.sh`, the trading project folder. Trading is a local, unshipped Scout session type, so its paths are Scout's to know, not Agnes's.
+- **Default list** (Jordan's D6 ruling, Scout #486 §5.2), seeded when the repository is created (`knowledge_repository.default_local_only_paths`): **machine plumbing only**:
+  - `.scout-logs/`, `.scout-cache/`, `.claude/`, `.venv/`, `.obsidian/`, `.pytest_cache/`;
+  - `.mcp.json`, `.env*`;
+  - `.scout-state/**`, except `schedule.yaml`, `id-map.json` and `privacy-policy.json`.
+
+  No user content is on it. `knowledge-base/personal/`, `inbox.md`, `.scout-inbox/` and `Raw/` sync, and `knowledge-base/personal/**` and `.scout-inbox/**` default to private.
+- **Trading stays Local-Only.** Scout's link step adds a vault's trading and brokerage paths (`local_only_add` in its overlay), and Agnes stores them in the person's list. Trading is a local, unshipped Scout session type, so its paths are Scout's to know, not Agnes's.
 - **What "never leaves the laptop" means.** Local-Only is per path, not per note. A note that syncs but stays private to its owner is a different marking: `visibility: private`, whose meaning comes from the Scout #453 per-note privacy spec (§7). The two must not overlap.
-- **Always local, not editable:** `.scout-logs/`, `.scout-cache/`, `.scout-state/` except the files a hosted run or the index needs (`schedule.yaml`, `id-map.json`, `privacy-policy.json`), `.claude/`, `.venv/`, `.obsidian/`, `.mcp.json`.
+- **The plumbing entries are not editable**; the person may add paths, never remove those.
 - **Who sets the list.** The person edits it: `PUT /api/me/knowledge-repository/local-only-paths`, `agnes knowledge-repo local-only add|remove|list`. Scout reads it from Agnes before every sync, so the server's list is the one both sides enforce.
 - **Adding a path that is already in the mirror** removes it from HEAD in a server-made commit. It stays in mirror history. The response says so and offers to erase and re-link the repository, which is the only way to drop it from history.
-- **Known gap: mixed files.** A daily action-items file carries a `🐾 Personal` section beside work items. Local-Only is per file, so that section reaches Agnes, where only the person reads it. Moving personal items into their own file, which then defaults to Local-Only, is a Scout-side follow-up (R1b). Until it lands, the user docs page says so.
-
-**Consequence for cloud runs.** A Scout Run in Agnes never sees Local-Only content. A cloud briefing has no personal section. Personal items stay a laptop-run concern.
+**Consequence for cloud runs.** A Scout Run in Agnes sees everything but plumbing and trading, private notes included. Cloud briefings keep their personal section. Its output may carry private content only to owner-only surfaces (§7).
 
 ## 5. Repository Writer Lease
 
@@ -213,7 +215,7 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
   **Why condition 7.** CS2 adds a `cos_thread` origin "handled like `schedule`". Its answer runs in an agent-task session whose starter is the owner, with no other live participant. Under conditions 1–6 alone, that session would qualify and could read the repository. Condition 7 closes this in `src/source_access/session_audience.py`, for passthrough reads as well as repository reads. A6 adds it, and Matyáš's CS2 PR names the new origins in the refused list.
 
   The first admitted read **claims** the session private in the same `UPDATE … RETURNING` the passthrough read uses, writing `source_access.session_private` with the reason `knowledge_repository`. A refused read answers `403 session_not_private` and marks nothing.
-- `RepositoryReader.capture(user_id)`: the capture source kind (§12). It sees the latest indexed tree minus `visibility: private` notes and minus daily action-item files.
+- `RepositoryReader.capture(user_id)`: the capture source kind (§12). It sees the latest indexed tree minus daily action-item files, private notes included (#486 §7.3), and passes each file's label along.
 - `RepositoryReader.metadata()`: counts only: size, last push, indexed SHA, lease holder kind. For `GET /api/admin/knowledge-repositories` and the person's own status.
 
 **There is no `admin` reader.** No route, job or MCP tool reads repository content any other way. `docs/RBAC.md` names this as the **second content exemption from the Admin short-circuit**, after personal memory, so nobody "fixes" it back.
@@ -284,17 +286,26 @@ Rules for the tools:
 - They are advertised only when the switch is on, the caller has a repository, and the session can become private (§6).
 - In any other session they are absent. A direct call answers `403 session_not_private`, and the description tells the model to ask in a conversation of the person's own.
 - Every hit is labelled *your repository*, per the command and search UX standard.
-- **Per-note privacy.** In unattended runs (`schedule` origin), notes whose label says `visibility: private` are left out of results; the person's interactive sessions get them.
-- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is a draft with Jordan's round-1 rulings (commit 83dcc31). Its §9 answers the indexer's questions.
+- **Per-note privacy: private means only the owner sees it** (Jordan's D5 ruling, #486 §4.2). Every reader of this index is the owner: their own private sessions, scheduled runs as the owner included. So private notes are in every result, unattended runs included, and those runs read and update them.
+- **Where private content may go.** Owner-only surfaces may carry it:
+  - the repository;
+  - the owner's Private Sessions and their own CoS conversation;
+  - the owner's personal memory.
+
+  Shared surfaces never do: Slack (even a DM to the owner), connector writes, connector or web query text, `drafts/`, Agnes shared conversations, team channels, group, org or agent memory, and other people's agents. The classes are data in Scout's `privacy.yaml → surfaces`, and Scout's own phase rules enforce them in its runs.
+- **What Agnes enforces itself.**
+  - Repository content never reaches a non-private session (§6).
+  - The autonomous-agent Slack ping that announces a CoS post carries a fixed title and a link, never text from a session that read the repository.
+- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is final (commit 24f2a07); its implementation plan still waits for Jordan's go. Its §9 answers the indexer's questions.
 - **v1 is `visibility` only.** Federation is Stage 2 of #486: `federation_scope` is parsed and stored as `federation_scope_declared`, passes through unchanged, and grants nothing. In v1 the label's `federation_scope` is always `none`, and its `federation_source` is always `reserved`.
-- **Lint applies to Agnes too.** Scout's lint is strict: a link into a private note blocks a commit unless the same line carries `%%privacy:allow <slug>%%`. Cloud Scout Runs commit through Scout's own lint, so they follow it. Agnes itself never edits notes.
+- **Lint.** Scout's lint blocks a private link or mention only in files classed shared: `drafts/**`, and any note with a declared `federation_scope`. Owner-only files link private notes freely. Cloud Scout Runs commit through Scout's own lint. Agnes itself never edits notes.
 - **Values.**
   - `visibility: normal | private`;
   - `federation_scope: none | org | [group:<…>, person:<…>, …]`.
 - **Unmarked notes:** an unmarked note is `normal` and `none`.
 - **Fail-closed parsing.** An unknown `visibility` counts as private; an unparseable `federation_scope` counts as none; broken frontmatter counts as private and none.
 - **Folder defaults are data.** The indexer loads `.scout-state/privacy-policy.json` from the commit it indexes and applies the precedence of SC2 §5.4. It never encodes folder defaults of its own, and Scout never writes defaults into frontmatter.
-- **Labels.** The index stores SC2's per-file label (§5.5: `visibility`, `federation_scope`, the `*_source` fields, `local_only`) next to each file. It diffs labels between commits, which is how it finds a note that turned private (§12).
+- **Labels.** The index stores SC2's per-file label next to each file: `visibility`, `federation_scope`, the `*_source` fields, `local_only` and `shared_file` (#486 §5.4). It diffs labels between commits, which is how it finds a note that turned private (§12).
 - **Conformance.** The indexer's tests run Scout's checksum-guarded `plugin/engine/tests/fixtures/contract/privacy-corpus.json`. That falls under the "non-obvious logic" test exception, and it makes the two classifiers provably the same.
 - **Principals, as Agnes resolves them.** Agreed with SC2 and written into #486 §12 (Stage 2, federation); still part of Jordan's D1 decision there:
   - `person:<email>`, matched case-insensitively to an Agnes user;
@@ -498,7 +509,7 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
 **What lifts the deny, later and not here.** All three are needed:
 
-1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (Scout card SC2, [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486)).
+1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` reach only owner-only surfaces, never a shared one or any disclosure (Scout card SC2, [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486)).
 2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: `none` by default, then named people or groups, or `org`. The index stores the field (§7).
 3. **A read-boundary design that meets the six host conditions in #486 §12.** Agnes must provide all six:
    1. no vault checkout or raw index in a peer-facing turn;
@@ -527,7 +538,9 @@ Reviewed with the brain coordinator on 20 Oct.
 **Input.**
 - `RepositoryReader.capture(user_id)` over the files changed between the last captured SHA and HEAD.
 - Only entity, topic, project and source notes.
-- Never daily action-item files, which mix sensitivity in one file. Never `visibility: private` notes. Local-Only Paths are absent by construction.
+- **Private notes included**, into the owner's personal scope only (#486 §7.3).
+- **Daily action-item files excluded.** They are transient and re-tiered every day, so a statement from them goes stale at once (my call).
+- Local-Only Paths are absent by construction.
 
 **How much.**
 - **Incremental capture** has a cap per index run, `knowledge_repository.capture_max_per_run` (default 5).
@@ -535,7 +548,8 @@ Reviewed with the brain coordinator on 20 Oct.
 
 **Candidates.**
 - **What a statement is.** One standalone statement about the person's own work, written in the house style of `remember`.
-- **Provenance:** `{source: personal_knowledge_repository, path, commit_sha}`.
+- **Provenance:** `{source: personal_knowledge_repository, path, commit_sha, visibility_at_capture}`.
+- **Private-sourced items are pinned to the owner.** An item whose source was private at capture time, or is private now, is never promoted out of the personal scope: not by M13, not by any later path. It is never used to answer another person's agent. Promotion refuses it with `422 private_source_note`.
 - **Destination: always `user:<owner>`.** The routing table sends this source kind to `personal_note` only. It never routes to `organisation`, `agent_lesson` or `open_question`.
 - **Fate: the person's own setting** (Jordan's U5 ruling, 15 Oct). It is one Ask/Auto setting, default Auto.
   - Each candidate alone gets a model check. It is pending on any failure, and active otherwise, with "Remembered: X" and Undo/Edit.
@@ -544,11 +558,12 @@ Reviewed with the brain coordinator on 20 Oct.
 
 **Withdrawal.** The index finds these by diffing SC2's per-file labels between commits (§7). A note is retired when a later push:
 - deletes the cited path;
-- marks it `visibility: private`;
 - moves it under a Local-Only Path;
 - or leaves its `commit_sha` unreachable from HEAD (after an erase and re-link). The index re-validates the path at HEAD: if the statement's source text is still there, the note's provenance moves to the HEAD commit; if not, the note is retired.
 
 This mirrors how Approved Upstream evidence is withdrawn when the upstream note is deleted.
+
+**A note that turns private** keeps its personal item: the label diff only sets the item's private flag, which pins it to the owner as above. If a label change, a promotion or a later Stage 2 federation path would show such an item to anyone but the owner, it is retired from *that path*. The owner's personal copy stays (#486 §7.3).
 
 **Delivery** (the M12 follow-up, built in slice A7, not in M12 itself):
 
@@ -633,7 +648,6 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 | P1 | Scout | **= Scout card SC1. Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
 | A1 | Agnes | **Repository hosting** (§3, §4.2, §6 reader, admin counts and erase, `RBAC.md` exemption, `agnes groups list --json` over the share targets if missing (§7), isolation sweep for the git route, user docs page `app/user_docs/` "Your Personal Knowledge Repository") | — | A person creates and pushes a repository. A second person, an admin, a paused admin, an agent PAT and view-as all get `404` on fetch. A push touching `knowledge-base/personal/` is refused `local_only_path_pushed`. `GET /api/admin/knowledge-repositories` shows counts and no paths |
 | R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1 | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
-| R1b | Scout | Personal items move out of the daily file into a Local-Only file | R1 | A daily file in the mirror has no personal section |
 | A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, owner force-release | A1 | Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
 | R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
 | A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
@@ -643,7 +657,7 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 | R3 | Scout | **Hosted mode**: `/scout-run <mode>`, hosted brain assembly, `connectors.agnes.yaml`, `runtime: remote` dispatch, budget gate on `agent_usage`, health merges Agnes runs, long modes split into rows | A5 | All Scout modes complete in Agnes within 60 minutes each. `scoutctl health` shows Agnes runs next to laptop runs |
 | A6 | Agnes | **Disclosure rule** (§11): condition 7 for agent-to-agent origins (§6), the session mark, the `decide()` deny, cos-seat delivery as "on someone else's behalf", rescope refusal, cos task context without private transcripts; the brief split (excerpt built in a private run, only the owner's answer returns); the isolation sweep extended to CoS seats | CS2, CS3, CS4, CS7, A3 | Bob's CoS asks Alice's CoS something that only Alice's repository answers. Alice's CoS answers from her other sources, says it does not know, or briefs Alice. Bob's side receives only Alice's own answer. The decision row shows `deny / personal_knowledge_repository` whenever the mark is present |
 | A7 | Agnes | **Capture source and delivery** (§12): `RepositoryReader.capture`, extraction with the third-party refusal, backfill, withdrawal, the eligibility rule and private claim in `select_session_memory` / `_personal_notes`, the sub-share in `allocate` and `RulesBudget`, the rescope refusal, the sweep case | A3, M12 PR 1, M12 PR 4 | A pushed topic note yields at most five personal notes in that run, each citing path and commit, active or pending by the person's setting. Deleting the note retires them. A non-private session and an `agent:<A>` reader never receive one. None ever reaches an organisation proposal |
-| #453 | Scout | **= Scout card SC2 (#453):** `visibility: private` and `federation_scope:`, through the Scout coordinator | — | Scout's autonomous surfaces skip private notes. The index stores both fields |
+| #453 | Scout | **= Scout card SC2 (#453):** `visibility: private` and `federation_scope:`, through the Scout coordinator | — | Scout's shared surfaces never carry private notes. The index stores the label |
 
 P1, A1 and S2 can start at once. A6 waits for the CoS pieces on `hack/workforce` to land on `main`.
 
@@ -664,7 +678,8 @@ These are the builder's calls, recorded so a reader can change them:
 11. **Admin transcripts.** Only repository-marked sessions are withheld from admin transcript surfaces, not every private session.
 12. **Linking.** A link proposal confirmed in the browser carries the CoS settings, because the execution-profile route keeps requiring a browser session.
 13. **Condition 7.** Agent-to-agent origins can never make a session private. The change is in `session_audience.py`, and CS2 names its origins in the refused list.
-14. **Default Local-Only list.** The shipped default is the generic Scout layout. Scout's link step adds trading paths where a vault has them.
+14. **Default Local-Only list.** Machine plumbing only, per D6. Scout's link step adds trading paths where a vault has them.
+15. **Capture skips daily files.** They are transient, even though D5 now admits private notes to capture.
 
 ## 17. Open questions
 
@@ -672,11 +687,7 @@ These are the builder's calls, recorded so a reader can change them:
 2. **CS1 landing.** A5 and A6 assume CS1–CS4 and CS7 land on `main` roughly as specified. If CS1 changes shape (an `agents.role` marker against the binding), A5 hosts Scout Runs on whatever CS1 marks as the CoS. If CS1 does not land, A1–A4 still ship and Scout runs only on the laptop.
 3. **Condition 7 ownership.** It changes code CS2 touches. Agreement is needed with Matyáš on whether it lands in his CS2 PR or in A6 ahead of it.
 
-4. **Pending rulings in #486 §13 that would change this spec.** Not in force; nothing is built on them until the coordinator confirms them.
-   - **D5, "private = only the owner sees it".** If ruled, the owner's own unattended runs read and update private notes, and only shared or third-party surfaces are blocked. That flips §7's rule leaving private notes out of unattended runs. It also reopens whether §12's capture may read private notes. Capture's output reaches only the owner, but it never reads them today. That one is Jordan's call.
-   - **D6, "the whole vault syncs".** If ruled, only machine plumbing stays Local-Only. `personal/`, the inbox, `.scout-inbox/` and `Raw/` would sync, with `personal/` private by default. That replaces §4.2's default list and supersedes the integration plan's default of keeping personal folders, the inbox and trading on the laptop, so it is Jordan's to confirm against that default. If D6 lands, the generic default list becomes plumbing-only, and the private reader of §6 plus `visibility` carry what Local-Only carried.
-
-5. **Principals a person can type.** Nobody writing frontmatter in Obsidian will type a 32-hex group id. Two options:
+4. **Principals a person can type.** Nobody writing frontmatter in Obsidian will type a 32-hex group id. Two options:
    - **Likely resolution:** the note carries a human handle, a group's name or an email. Scout's link and sync step resolves it against Agnes (`GET /api/sharing/groups`) into the effective policy in `.scout-state/privacy-policy.json`, as ids, and fails closed: a handle it cannot resolve admits nobody. The id stays the access key; the handle is only what the person types.
    - **The alternative:** Agnes gains a stable group handle, separate from the display name, that frontmatter may name directly.
 

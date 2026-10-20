@@ -538,7 +538,7 @@ A person's own git repository of notes about their work (people, projects, decis
 _Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
 
 **Local-Only Path** _(not built yet)_:
-A folder or file of a person's Scout vault that never reaches Agnes, such as personal life, the inbox or trading by default. The person chooses the list, and Agnes refuses any change that would bring one of them in.
+A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
 _Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
 
 **Repository Writer Lease** _(not built yet)_:
