@@ -1025,7 +1025,7 @@ def decide_memory_proposal(
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
         proposal=_proposal(result["proposal"], reviewer, withhold_evidence=result.get("decided_as") == "metric_owner"),
-        item=_item(item, frozenset(), DomainSharing.load()) if item else None,
+        item=_item(mark_disputed([item])[0], frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
     if result["proposal"]["target_kind"] == SEMANTIC_TARGET_KIND:

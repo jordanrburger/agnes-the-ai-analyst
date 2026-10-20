@@ -2535,19 +2535,13 @@ def _notebook_reader(agent: dict[str, Any], user: dict[str, Any]) -> MemoryReade
 
 
 def _in_budget_ids(agent: dict[str, Any], reader: MemoryReader) -> set:
-    """The set of memory ids that actually materialize into a fresh spawn
-    right now — see the C4 binding addition in the V1c Task 5 brief:
-    "active" alone doesn't mean "in effect" once the active set exceeds
-    `app.chat.agent_profile._MEMORY_BUDGET_CHARS`. Reuses the exact same
-    `select_in_budget` split `materialize_memories` uses at spawn time, so
-    this list can never drift from what actually lands in a session."""
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from app.chat.session_memory import within_share
+    from src.corporate_memory.allocation import AGENT, PERSONAL
 
     active_rows = memory_notes_repo().list_active(reader=reader)
     owners = sorted({str(r["owner_user_id"]) for r in active_rows if r.get("owner_user_id")})
     active_rows = readable_agent_memories(reader_scopes(owners), active_rows)
-    in_budget, _shadowed = select_in_budget(active_rows, _MEMORY_BUDGET_CHARS)
-    return {m["id"] for m in in_budget}
+    return {m["id"] for m in within_share(active_rows, PERSONAL if agent.get("is_default") else AGENT)}
 
 
 def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]:

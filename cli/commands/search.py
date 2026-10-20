@@ -170,7 +170,8 @@ def search(
                 f"[{r.get('score')}] doc  {r.get('filename')} #{r.get('ordinal')}{how}: {(r.get('text') or '')[:110]}"
             )
         elif t == "knowledge":
-            line = f"[{r.get('score')}] know {r.get('title')}: {(r.get('snippet') or '')[:110]}"
+            disputed = " (disputed: a newer statement contradicts it)" if r.get("disputed") else ""
+            line = f"[{r.get('score')}] know {r.get('title')}{disputed}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"

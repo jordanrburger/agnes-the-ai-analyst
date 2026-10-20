@@ -10,7 +10,13 @@ from typing import Any
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
 from src.company_decisions.memory_conflicts import file_for_proposal
-from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
+from src.corporate_memory.conflict_owner import (
+    RESOLVE_CONFLICT,
+    STATEMENT_AUTHOR_KEY,
+    authored_by,
+    conflict_owner,
+    is_conflict,
+)
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     Decision,
@@ -21,6 +27,7 @@ from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT
 from src.corporate_memory.personal_capture import route_pending_personal
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
+from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
@@ -186,6 +193,12 @@ class _Run:
     def _after_write(self, proposal_id: str) -> None:
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if proposal is None or not is_conflict(proposal):
+            return
+        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
+            file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         try:
@@ -219,6 +232,9 @@ class _Run:
             payload.update(_gap_route(decision, payload["entities"]))
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
+        author = authored_by(signal, decision.statement)
+        if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
+            payload[STATEMENT_AUTHOR_KEY] = author
         if reopen is not None:
             payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
             payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
@@ -246,8 +262,6 @@ class _Run:
         self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
         self._after_write(proposal["id"])
-        if is_conflict(proposal) and conflict_owner(proposal) is None:
-            file_for_proposal(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}

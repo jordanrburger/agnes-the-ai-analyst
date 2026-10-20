@@ -371,7 +371,8 @@ def default_agent_of(user_id: str) -> dict[str, Any] | None:
 
 
 def _notes_a_new_conversation_would_load(user_id: str) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+    from app.chat.session_memory import within_share
+    from src.corporate_memory.allocation import PERSONAL
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_notes_repo
     from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
@@ -379,8 +380,7 @@ def _notes_a_new_conversation_would_load(user_id: str) -> list[dict[str, Any]]:
     notes = readable_agent_memories(
         reader_scopes([user_id]), memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(user_id))
     )
-    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return list(in_budget)
+    return within_share(notes, PERSONAL)
 
 
 AUTO_NOTED_LIMIT = 10

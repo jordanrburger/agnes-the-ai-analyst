@@ -1,6 +1,7 @@
 import { StatusLabel, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { DISPUTED_LABEL, domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
+import { DISPUTED_LABEL } from '../memory-common/words'
+import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'

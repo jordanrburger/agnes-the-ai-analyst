@@ -2,7 +2,7 @@
 Task 5). The owner-facing inspect/approve/archive/delete surface over the
 per-agent memory notebook whose write side is the "remember" tool
 (`app/api/agent_memory.py`, Task 4) and whose read side is the pre-spawn
-materialization (`app.chat.agent_profile.materialize_memories`, Task 3).
+selection (`app.chat.session_memory`).
 
 Covers `app/api/agents_admin.py`'s three new routes. Auth/ownership mirrors
 every other `_load_agent`-gated route in that module: `require_session_token`
@@ -10,9 +10,8 @@ every other `_load_agent`-gated route in that module: `require_session_token`
 another owner's agent/memory is never leaked).
 
 **C4 (binding addition).** The management list must mark each *active*
-memory `in_budget: true/false`, computed via `app.chat.agent_profile.
-select_in_budget` against the same `_MEMORY_BUDGET_CHARS` cap
-`materialize_memories` uses at spawn time — so an owner who just approved a
+memory `in_budget: true/false`, computed against the agent's share of the
+memory budget a new session receives — so an owner who just approved a
 memory isn't misled into thinking it's live when it's actually shadowed
 behind enough newer active content.
 """
@@ -154,9 +153,19 @@ def test_list_memories_status_filter(owner_client, env):
 def test_list_memories_marks_in_budget_and_shadowed(owner_client, env, monkeypatch):
     """C4: seed active memories that together exceed a (monkeypatched, tiny)
     budget and assert the split between in-budget and shadowed rows."""
-    from app.chat import agent_profile
+    from src.corporate_memory.allocation import RulesBudget
 
-    monkeypatch.setattr(agent_profile, "_MEMORY_BUDGET_CHARS", 10)
+    monkeypatch.setattr(
+        "app.instance_config.get_memory_rules_budget",
+        lambda: RulesBudget.from_settings(
+            {
+                "rules_budget_tokens": 40,
+                "rules_share_organisation": 0,
+                "rules_share_personal": 0.5,
+                "rules_share_agent": 0.5,
+            }
+        ),
+    )
 
     # list_active/list_for_agent order newest-first (created_at DESC); create
     # in order oldest -> newest so the LAST created id is "newest" and wins
