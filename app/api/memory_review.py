@@ -34,6 +34,7 @@ from src.corporate_memory.check_summary import (
     verdict_text,
 )
 from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
+from src.corporate_memory.delivery import mark_disputed
 from app.chat.session_export import chat_transcript_exportable
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.retarget import retarget_to_memory
@@ -256,6 +257,10 @@ class MemoryItemOut(BaseModel):
     domain_ids: list[str]
     shared_with: MemorySharedWithOut
     proposal_id: str | None
+    disputed: bool = Field(
+        default=False,
+        description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+    )
     updated_at: str | None
 
 
@@ -794,7 +799,13 @@ def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) 
     scope = str(row.get("scope") or "all")
     shared = sharing.describe(scope, row.get("domain_ids") or []).as_dict()
     out = MemoryItemOut.model_validate(
-        {**_fields(MemoryItemOut, row, "updated_at"), "scope": scope, "audience": scope, "shared_with": shared}
+        {
+            **_fields(MemoryItemOut, row, "updated_at"),
+            "scope": scope,
+            "audience": scope,
+            "shared_with": shared,
+            "disputed": bool(row.get("disputed")),
+        }
     )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
@@ -1113,7 +1124,7 @@ def list_memory_items(
         rows = _curated_items(reviewer.curated, domain_id, status, limit)
     hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in rows])
     sharing = DomainSharing.load()
-    return MemoryItemListResponse(items=[_item(r, hidden, sharing) for r in rows])
+    return MemoryItemListResponse(items=[_item(r, hidden, sharing) for r in mark_disputed(rows)])
 
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)
@@ -1124,7 +1135,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     `evidence` is the evidence of the proposals behind those revisions, newest first, at most 50 rows; a curator
     never sees the evidence of a proposal an admin moved over from the semantic layer.
     """
-    row = _item_or_404(item_id)
+    row = mark_disputed([_item_or_404(item_id)])[0]
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
     revisions = [r for r in memory_items_repo().list_revisions(item_id, reader=MemoryReader.organisation()) if reviewer.sees(r["domain_ids"])]

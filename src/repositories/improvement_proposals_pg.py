@@ -999,6 +999,27 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def disputed_item_ids(self, *, reader: MemoryReader) -> frozenset[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        conflicts = proposals.c.payload["conflict_item_ids"]
+        stmt = sa.select(proposals.c.action, proposals.c.target_id, conflicts).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.status.in_(OPEN_STATUSES),
+            sa.or_(
+                proposals.c.action == "resolve_conflict",
+                sa.and_(sa.func.jsonb_typeof(conflicts) == "array", sa.func.jsonb_array_length(conflicts) > 0),
+            ),
+        )
+        disputed: set[str] = set()
+        with self._engine.connect() as conn:
+            for action, target_id, conflict_ids in conn.execute(stmt):
+                if action == "resolve_conflict" and target_id:
+                    disputed.add(target_id)
+                if isinstance(conflict_ids, list):
+                    disputed.update(str(i) for i in conflict_ids if i)
+        return frozenset(disputed)
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
