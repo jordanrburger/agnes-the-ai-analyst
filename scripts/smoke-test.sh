@@ -257,10 +257,11 @@ if [ -n "$TOKEN" ]; then
       -H "Authorization: Bearer $TOKEN" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "")
     HOME_OK="true"
-    if ! grep -qF '<script type="module" src="' <<< "$HOME_SHELL" \
+    if ! grep -qF 'id="agnes-spa"' <<< "$HOME_SHELL" \
+        || ! grep -qF '<script type="module" src="' <<< "$HOME_SHELL" \
         || grep -qF 'bundle is not built' <<< "$HOME_SHELL"; then
         HOME_OK="false"
-        echo "  WARN /home does not load the web application bundle"
+        echo "  WARN /home does not serve the React page with its bundle"
     fi
     # Connector FAMILY names, as they appear in the page's own copy —
     # not the bundled skills' frontmatter display names, which the thin
