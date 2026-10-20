@@ -250,6 +250,20 @@ class TestShardChunksInPytest:
         both = self._collect(tmp_path, "tests/test_shard_files.py#1/3\ntests/test_shard_files.py#3/3\n")
         assert both == parts[0] | parts[2]
 
+    def test_an_id_no_longer_collected_runs_its_whole_file_and_leaves_other_files_narrowed(self, tmp_path):
+        whole = self._collect(tmp_path, "tests/test_shard_files.py\n")
+        narrowed = self._collect(tmp_path, "tests/test_shard_files.py::TestSplitting\n")
+        assert narrowed and narrowed < whole
+        mixed = self._collect(
+            tmp_path,
+            "tests/test_shard_files.py::TestSplitting\n"
+            "tests/test_shard_files.py::test_renamed_away\n"
+            "tests/test_test_lanes.py::TestFastLanePartition\n",
+        )
+        lanes = {node for node in mixed if node.startswith("tests/test_test_lanes.py::")}
+        assert mixed - lanes == whole
+        assert lanes and all(node.startswith("tests/test_test_lanes.py::TestFastLanePartition::") for node in lanes)
+
 
 class TestTestIds:
     DURATIONS: ClassVar[dict[str, float]] = {

@@ -234,18 +234,28 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
     return config.stash[_SHARD_FILES]
 
 
+def _shard_ids_matching(nodeid: str, held: frozenset[str]) -> set[str]:
+    base = nodeid.split("[", 1)[0]
+    return {entry for entry in held if base == entry or base.startswith(f"{entry}::")}
+
+
 def _keep_shard_ids(config: pytest.Config, items: list[pytest.Item]) -> None:
     if _shard_files(config) is None:
         return
     restricted = config.stash[_SHARD_IDS]
     if not restricted:
         return
+    found: dict[str, set[str]] = {path: set() for path in restricted}
+    for item in items:
+        path = item.nodeid.split("::", 1)[0]
+        if path in restricted:
+            found[path].update(_shard_ids_matching(item.nodeid, restricted[path]))
+    narrowed = {path: held for path, held in restricted.items() if found[path] == held}
     kept: list[pytest.Item] = []
     dropped: list[pytest.Item] = []
     for item in items:
-        held = restricted.get(item.nodeid.split("::", 1)[0])
-        base = item.nodeid.split("[", 1)[0]
-        wanted = held is None or base in held or any(base.startswith(f"{entry}::") for entry in held)
+        held = narrowed.get(item.nodeid.split("::", 1)[0])
+        wanted = held is None or bool(_shard_ids_matching(item.nodeid, held))
         (kept if wanted else dropped).append(item)
     if dropped:
         config.hook.pytest_deselected(items=dropped)
