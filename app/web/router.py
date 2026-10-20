@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
+from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.instance_config import (
@@ -9749,6 +9750,24 @@ async def chat_page(
 
 
 def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from src.request_memo import request_memo
+
+    with request_memo():
+        clock = _PhaseClock() if is_user_admin(user["id"], conn) else None
+        token = _phase_clock.set(clock)
+        try:
+            response = _chat_page_render(request, user, conn)
+        finally:
+            _phase_clock.reset(token)
+    if clock is not None:
+        response.headers["Server-Timing"] = clock.header()
+    return response
+
+
+def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _lap
+
     if not request.app.state.chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
@@ -9822,12 +9841,14 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # Resolved by the shared helper, not re-derived here: this used to be the
     # only page that understood `?preview=`, which is exactly why the switch
     # worked nowhere else.
+    _lap("gate")
     _dev_preview = _resolve_dev_preview(request)
     _forced = _dev_preview_tokens(_dev_preview)
 
+    embedded_agent = request.query_params.get("agent") if _embedded_view(request) is not None else None
     admin_notice = None
     admin_setup = None
-    if "member" not in _forced and is_user_admin(user["id"], conn):
+    if "member" not in _forced and not embedded_agent and is_user_admin(user["id"], conn):
         try:
             from app.services.admin_dashboard import resolve_journey
 
@@ -9901,6 +9922,7 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # but the state that decides whether anything needs saying at all —
     # `user_journey_state`, which the product has recorded per user all along
     # and this page never read.
+    _lap("admin_notice")
     _journey: dict = {}
     try:
         from src.repositories import user_journey_repo
@@ -9966,7 +9988,9 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # lifecycle needs the number too and computing it twice would let the
     # heading and the suggestions disagree about whether this reader can
     # reach anything.
+    _lap("journey")
     _caps = _chat_capability_snapshot(conn, user)
+    _lap("capabilities")
     # MEMBERS only. An admin looking at an instance with nothing in it gets
     # `admin_notice` and a button; an admin who somehow has zero reach without
     # it still must not be told to "ask your admin", which is the one sentence
@@ -10078,6 +10102,7 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # each call is a full member scan plus a three-way join plus a vault
     # query — paying that twice for an identical answer is the landing page's
     # own N+1. Same for the tool floor, which is a module import.
+    _lap("build_context")
     _pkg_status = _chat_package_status()
     _ready = _chat_ready_packages(_pkg_status)
     _tools = _chat_tool_floor()
@@ -10085,13 +10110,14 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # resolvers gate on it, and it is a member scan plus a grant join.
     _pkgs = _chat_accessible_packages(user=user, conn=conn)
     ctx["chat_agent_reach"] = _chat_agent_reach(
-        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs
+        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs, only=embedded_agent
     )
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
     ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
         conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
+    _lap("reach")
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -10204,7 +10230,10 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
-    return templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("ctx_rest")
+    response = templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("template")
+    return response
 
 
 def _artifact_public_links_enabled() -> bool:
@@ -10311,7 +10340,7 @@ def _chat_package_status() -> dict[str, str] | None:
         from src.repositories import data_packages_repo
 
         repo = data_packages_repo()
-        members = repo.list_member_ids_bulk()
+        members = memoized(("package_member_ids_bulk",), repo.list_member_ids_bulk)
         pinned = repo.list_connection_ids_bulk()
         readable = readable_connection_ids()
     except Exception:
@@ -10916,7 +10945,10 @@ def _chat_default_starters(
         # stack-first sort below could bring the reader's own packages to the
         # front, and while `_chat_package_status` (unbounded) had already read
         # every one. Asked for explicitly so the two reads see the same set.
-        packages = data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP)
+        packages = memoized(
+            ("registry_scan", "data_package", CHAT_PACKAGE_SCAN_CAP),
+            lambda: data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP),
+        )
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
         out["state"] = "unknown"
@@ -10943,7 +10975,7 @@ def _chat_default_starters(
         try:
             from src.repositories import data_packages_repo as _dpr
 
-            _members = _dpr().list_member_ids_bulk()
+            _members = memoized(("package_member_ids_bulk",), _dpr().list_member_ids_bulk)
             usable = [
                 p
                 for p in usable
@@ -11087,6 +11119,7 @@ def _chat_agent_reach(
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
     accessible=_CHAT_UNRESOLVED,
+    only: str | None = None,
 ) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
@@ -11326,7 +11359,13 @@ def _chat_agent_reach(
             ("collection", file_corpora_repo),
         ):
             try:
-                for row in factory().list(limit=CHAT_PACKAGE_SCAN_CAP) or []:
+                for row in (
+                    memoized(
+                        ("registry_scan", kind, CHAT_PACKAGE_SCAN_CAP),
+                        lambda factory=factory: factory().list(limit=CHAT_PACKAGE_SCAN_CAP),
+                    )
+                    or []
+                ):
                     rid = row.get("id")
                     # First kind wins, which is the probe order this replaces.
                     if rid and rid not in _index:
@@ -11403,6 +11442,9 @@ def _chat_agent_reach(
     for row in rows:
         slug = (row.get("slug") or "").strip()
         if not slug:
+            continue
+        if only and only not in (slug, str(row.get("id"))):
+            out[slug] = {}
             continue
         reach: list = []
         pools: list[tuple[str, list[str]]] = []

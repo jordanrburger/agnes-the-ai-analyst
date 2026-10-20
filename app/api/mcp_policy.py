@@ -438,7 +438,12 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
     for the call seam (``enforce_passthrough_access``)."""
     if not user_id or not source_id:
         return False
-    return source_id in visible_mcp_source_ids(user_id, [source_id])
+    from src.request_memo import memoized
+
+    return memoized(
+        ("mcp_source_visible", user_id, source_id),
+        lambda: source_id in visible_mcp_source_ids(user_id, [source_id]),
+    )
 
 
 def enforce_passthrough_access(
@@ -719,11 +724,11 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
 
     group_ids = sorted(_user_group_ids(user_id))
     tool_id = tool.get("tool_id")
-    granted = memoized(
-        ("tool_granted_to_groups", tool_id, tuple(group_ids)),
-        lambda: tool_registry_repo().is_granted_to_groups(tool_id, group_ids),
+    granted_ids = memoized(
+        ("granted_tool_ids", tuple(group_ids)),
+        lambda: tool_registry_repo().granted_tool_ids_for_groups(group_ids),
     )
-    return granted and mcp_source_is_visible_to(user_id, tool.get("source_id"))
+    return tool_id in granted_ids and mcp_source_is_visible_to(user_id, tool.get("source_id"))
 
 
 def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
