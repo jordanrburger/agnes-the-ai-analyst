@@ -13,6 +13,7 @@ import { Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
 import {
   AppLink,
   DebouncedSearchInput,
+  IndexCardLink,
   KindTile,
   ListRow,
   relativeAgo,
@@ -21,8 +22,8 @@ import {
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
 import {
-  card,
   cardAttention,
+  cardKind,
   connectionLogo,
   connectionMark,
   EntryMark,
@@ -658,20 +659,24 @@ export function LibraryHome({
                     }
                     inert={leaving || undefined}
                   >
-                    <article
-                      className="index-card index-card--activatable"
-                      onClick={(event) => {
-                        if ((event.target as HTMLElement).closest('a, button')) return
-                        onDetails(entry)
-                      }}
-                    >
-                      <div className="index-card__body">
-                        {card(ctx)(entry, {
-                          actions: cardActions.quick?.(entry, 'cards') ?? null,
-                          select: null,
-                          anySelected: false,
-                        })}
-                      </div>
+                    <article className="index-card index-card--activatable library-home__pick-card">
+                      <IndexCardLink
+                        href={ctx.detailsHref(entry)}
+                        onActivate={() => onDetails(entry)}
+                        title={
+                          <span className="library-home__pick-top">
+                            <EntryMark entry={entry} size={32} />
+                            <span className="library-home__pick-name">
+                              <span>{displayName(entry)}</span>
+                              <span className="library-home__pick-kind">{cardKind(entry)}</span>
+                            </span>
+                          </span>
+                        }
+                        description={
+                          <span className="library-home__pick-text">{whatItDoes(entry)}</span>
+                        }
+                        actions={cardActions.quick?.(entry, 'cards')}
+                      />
                     </article>
                   </li>
                 ))}
