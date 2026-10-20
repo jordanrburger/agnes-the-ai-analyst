@@ -32,7 +32,9 @@ function unsharedReason(
   const names = namesOf(domains, shared.unshared_domains)
   const verb = shared.unshared_domains.length === 1 ? "isn't" : "aren't"
   const fact = `${names} ${verb} shared with any group`
-  return canOpenAccess ? fact : `${fact}. Ask an admin to share ${names}.`
+  const shareable = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+  if (canOpenAccess || shareable.length === 0) return fact
+  return `${fact}. Ask an admin to share ${namesOf(domains, shareable)}.`
 }
 
 export function describeReach(
