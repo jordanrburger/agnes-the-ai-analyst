@@ -2189,13 +2189,14 @@ def batch_grants(
 
     try:
         created_ids = _write_batch(creates, deletes, user)
-    except McpSourceLeftUngated:
+    except McpSourceLeftUngated as exc:
+        ungated = exc.args[0]
         _refuse_batch(
             user,
             [
                 GrantBatchItemError(index=i, status=409, **_LAST_GROUP_RACE)
                 for i, _g, existing in deletes
-                if existing["resource_type"] == ResourceType.MCP_SOURCE.value
+                if existing["resource_type"] == ResourceType.MCP_SOURCE.value and existing["resource_id"] == ungated
             ],
             len(payload.items),
         )
