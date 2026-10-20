@@ -173,6 +173,40 @@ def test_an_owner_pages_and_counts_only_the_findings_they_can_see(owners):
     assert all(p["can_decide"] for p in first["proposals"] + rest["proposals"])
 
 
+def test_owner_counts_and_search_never_reach_a_finding_the_owner_may_not_open(owners):
+    import sqlalchemy as sa
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+    from src.repositories import improvement_proposals_repo
+
+    c = owners["client"]
+    visible = _finding()
+    narrowed = _finding(scope="group:g1", new_text="zebra narrowed")
+    other_metric = _finding(model="wholesale", new_text="zebra elsewhere")
+    run_metric_owner_notifications()
+    repo = improvement_proposals_repo()
+    with repo._engine.begin() as conn:
+        for row_id in (narrowed, other_metric):
+            conn.execute(
+                sa.text(
+                    "UPDATE improvement_proposals SET payload = payload || CAST(:patch AS jsonb) WHERE id = :id"
+                ),
+                {"patch": '{"metric_id": "%s"}' % METRIC_A, "id": row_id},
+            )
+
+    def listed(**params):
+        response = c.get(
+            "/api/memory/proposals", params={"target_kind": "semantic_model", **params}, headers=owners["owner_a"]
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    everything = listed()
+    assert [p["id"] for p in everything["proposals"]] == [visible]
+    assert sum(everything["status_counts"].values()) == 1
+    guessed = listed(q="zebra")
+    assert guessed["proposals"] == [] and guessed["status_counts"] == {}
+
+
 def test_with_governance_off_the_finding_stays_with_admins(owners):
     from app.services.metric_owner_notify import GOVERNANCE_OFF, run_metric_owner_notifications
 

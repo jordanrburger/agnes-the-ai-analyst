@@ -14580,7 +14580,79 @@ def _policy_preview_run_persona(
     }
 
 
-@router.post("/registry/{table_id}/policy/preview")
+class PolicyPreviewColumn(BaseModel):
+    name: str
+    hidden: bool = False
+
+
+class PolicyTranspiled(BaseModel):
+    dialect: str
+    relation_sql: str
+
+
+class PolicyPreviewResponse(BaseModel):
+    columns: list[PolicyPreviewColumn]
+    sample_rows: list[dict[str, Any]]
+    base_sample_rows: list[dict[str, Any]]
+    base_sample_comparable: bool
+    rows_visible: int | None = None
+    rows_total: int | None = None
+    transpiled: PolicyTranspiled | None = None
+    mapping_warning: str | None = None
+
+
+class PolicyGroupPreview(BaseModel):
+    group: str
+    rows_visible: int | None = None
+    error: str | None = None
+
+
+class PolicyPreviewGroupsResponse(BaseModel):
+    rows_total: int | None = None
+    groups: list[PolicyGroupPreview]
+    mapping_warning: str | None = None
+
+
+class PolicyRevision(BaseModel):
+    id: str | int
+    saved_at: datetime
+    saved_by: str | None = None
+    policy_sql: str | None = None
+    policy_note: str | None = None
+    policy_mapping: bool = False
+    cleared: bool
+
+
+class PolicyRevisionsResponse(BaseModel):
+    table_id: str
+    count: int
+    limit: int
+    revisions: list[PolicyRevision]
+
+
+class PolicyBuilderColumn(BaseModel):
+    name: str
+    type: str
+    samples: list[str] = []
+    distinct: int | None = None
+    pii: bool = False
+
+
+class PolicyBuilderColumnsResponse(BaseModel):
+    columns: list[PolicyBuilderColumn]
+    mapping_tables: list[str] = []
+    eligible: bool
+    schema_available: bool
+    columns_error: str | None = None
+    profiling: bool = False
+
+
+class PolicyCompileResponse(BaseModel):
+    sql: str
+    warnings: list[str] = []
+
+
+@router.post("/registry/{table_id}/policy/preview", response_model=PolicyPreviewResponse)
 # Both preview handlers are plain `def` on purpose: they run synchronous
 # DuckDB (and, for a remote table, engine-attached) COUNT/sample queries --
 # the all-groups sweep once per group -- so as `async def` they would block
@@ -14899,7 +14971,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     sql: str | None = None
 
 
-@router.post("/registry/{table_id}/policy/preview-groups")
+@router.post("/registry/{table_id}/policy/preview-groups", response_model=PolicyPreviewGroupsResponse)
 def preview_table_policy_all_groups(
     table_id: str,
     request: PolicyPreviewGroupsRequest,
@@ -15656,8 +15728,8 @@ def _policy_builder_looks_like_pii(col_name: str, profile_col: dict) -> bool:
     )
 
 
-@router.get("/registry/{table_id}/policy/revisions")
-async def list_access_policy_revisions(
+@router.get("/registry/{table_id}/policy/revisions", response_model=PolicyRevisionsResponse)
+def list_access_policy_revisions(
     table_id: str,
     limit: int = Query(10, ge=1, le=50),
     user: dict = Depends(require_admin_all_surface),
@@ -15801,8 +15873,8 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
             _ON_DEMAND_PROFILE_INFLIGHT.discard(table_id)
 
 
-@router.get("/registry/{table_id}/policy/columns")
-async def policy_builder_columns(
+@router.get("/registry/{table_id}/policy/columns", response_model=PolicyBuilderColumnsResponse)
+def policy_builder_columns(
     table_id: str,
     background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
@@ -15947,8 +16019,8 @@ class PolicyCompileRequest(BaseModel):
     column_masks: dict[str, Any] = Field(default_factory=dict)
 
 
-@router.post("/registry/{table_id}/policy/compile")
-async def policy_builder_compile(
+@router.post("/registry/{table_id}/policy/compile", response_model=PolicyCompileResponse)
+def policy_builder_compile(
     table_id: str,
     request: PolicyCompileRequest,
     user: dict = Depends(require_admin),

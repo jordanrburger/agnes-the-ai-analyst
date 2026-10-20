@@ -309,4 +309,20 @@ describe('/admin/improvement', () => {
     await screen.findByRole('link', { name: 'Churn rule' })
     expect(asked.every((q) => q === 'churn')).toBe(true)
   })
+
+  it('trims a search longer than the API accepts instead of failing the list', async () => {
+    const lengths: number[] = []
+    renderAt(
+      `/admin/improvement?q=${'a'.repeat(250)}`,
+      {
+        'GET /api/memory/proposals': (req) => {
+          lengths.push((new URL(req.url).searchParams.get('q') ?? '').length)
+          return json({ proposals: [proposal({ title: 'Long' })], status_counts: {} })
+        },
+      },
+      { isAdmin: false },
+    )
+    await screen.findByRole('link', { name: 'Long' })
+    expect(Math.max(...lengths)).toBe(200)
+  })
 })

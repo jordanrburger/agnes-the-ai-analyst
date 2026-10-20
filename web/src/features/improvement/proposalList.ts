@@ -4,6 +4,7 @@ import type { ReviewRoles } from './paths'
 import type { ProposalListParams, ProposalSummary } from './types'
 
 export const PROPOSAL_PAGE_SIZE = 100
+const MAX_QUERY_LENGTH = 200
 
 type Kind = 'memory' | 'semantic_model'
 const KINDS: readonly Kind[] = ['memory', 'semantic_model']
@@ -52,7 +53,7 @@ async function fetchKind(
     status,
     limit: PROPOSAL_PAGE_SIZE,
     ...(cursor ? { cursor } : {}),
-    ...(query ? { q: query } : {}),
+    ...(query ? { q: query.slice(0, MAX_QUERY_LENGTH) } : {}),
   })
   return {
     kind,

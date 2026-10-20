@@ -231,6 +231,8 @@ that no agent instruction names the fast lane as a command without
 
 The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
+**Coverage-based selection runs offline and gates nothing.** The weekly `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days). `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff; no CI job calls it and the lanes above are unchanged. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the Postgres-tier magnets and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
+
 **A merge-magnet change** — `src/db.py`, the repository factory,
 `tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
 from CI on the PR without asking, and the full suite in the merge queue.

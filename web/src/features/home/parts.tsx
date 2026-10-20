@@ -118,7 +118,7 @@ export function Terminal({ title, text }: { title: string; text: string }) {
         <span className="tw:size-3 tw:rounded-full tw:bg-error-500" />
         <span className="tw:size-3 tw:rounded-full tw:bg-warning-500" />
         <span className="tw:size-3 tw:rounded-full tw:bg-green-500" />
-        <span className="tw:ml-2 tw:font-mono tw:text-xs tw:text-neutral-400">{title}</span>
+        <span className="tw:ml-2 tw:font-mono tw:text-xs">{title}</span>
       </div>
       <div className="tw:overflow-x-auto tw:px-4 tw:pb-4 tw:font-mono tw:text-[13px] tw:leading-relaxed tw:whitespace-pre-wrap">
         {text}
