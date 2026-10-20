@@ -28,7 +28,9 @@ export function EditStatementDialog({
   const [base] = useState(proposal)
   const [draft, setDraft] = useState<StatementDraft>(() => draftOfStatement(proposal))
   const [discardOriginal, setDiscardOriginal] = useState(false)
-  const blocked = draft.statement.trim() === '' || !statementEditChanged(base, draft)
+  const discardsOnly = discardOriginal && Boolean(base.original_statement)
+  const blocked =
+    draft.statement.trim() === '' || !(statementEditChanged(base, draft) || discardsOnly)
 
   return (
     <DialogShell

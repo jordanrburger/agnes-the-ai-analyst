@@ -53043,7 +53043,8 @@
               "queued",
               "waiting",
               "budget_spent",
-              "disabled"
+              "disabled",
+              "unchanged"
             ],
             "title": "Checks",
             "type": "string"

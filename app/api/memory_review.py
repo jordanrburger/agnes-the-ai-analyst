@@ -410,7 +410,7 @@ class MemoryStatementEditIn(BaseModel):
 class MemoryStatementEditOut(BaseModel):
     proposal: MemoryProposalOut
     retired_checks: int
-    checks: Literal["queued", "waiting", "budget_spent", "disabled"]
+    checks: Literal["queued", "waiting", "budget_spent", "disabled", "unchanged"]
 
 
 class MemoryRetireIn(BaseModel):

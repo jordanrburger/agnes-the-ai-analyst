@@ -856,6 +856,13 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def drop_payload_key(self, proposal_id: str, key: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(payload=self._proposals.c.payload.op("-")(key), updated_at=sa.func.now())
+        )
+
     def move_to_memory(
         self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
     ) -> None:

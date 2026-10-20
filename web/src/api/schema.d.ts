@@ -51377,7 +51377,7 @@ export interface components {
              * Checks
              * @enum {string}
              */
-            checks: "queued" | "waiting" | "budget_spent" | "disabled";
+            checks: "queued" | "waiting" | "budget_spent" | "disabled" | "unchanged";
             proposal: components["schemas"]["MemoryProposalOut"];
             /** Retired Checks */
             retired_checks: number;

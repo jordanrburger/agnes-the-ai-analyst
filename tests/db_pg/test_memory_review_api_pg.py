@@ -1782,3 +1782,32 @@ def test_an_approval_that_changes_the_statement_records_the_original_for_admins_
         f"/api/memory/proposals/{unchanged['id']}", json={"decision": "approve"}, headers=api["admin"]
     )
     assert kept.json()["proposal"]["original_statement"] is None
+
+
+def test_an_admin_can_discard_the_original_alone_without_requeuing_the_checks(api, requested_checks):
+    from src.repositories import audit_repo
+
+    proposal = api["propose"]()
+    c = api["client"]
+    assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    _set_status(proposal["id"], "unverified")
+    requested_checks.clear()
+    alone = c.put(
+        _edit_url(proposal["id"]),
+        json={"statement": NEW_STATEMENT, "expected_statement": NEW_STATEMENT, "discard_original": True},
+        headers=api["admin"],
+    )
+    assert alone.status_code == 200, alone.text
+    assert alone.json()["checks"] == "unchanged"
+    assert alone.json()["proposal"]["original_statement"] is None
+    assert alone.json()["proposal"]["status"] == "unverified"
+    assert requested_checks == []
+    assert "original_statement" not in _proposal_row(proposal["id"])["payload"]
+    refused = c.put(
+        _edit_url(proposal["id"]),
+        json={"statement": NEW_STATEMENT, "expected_statement": NEW_STATEMENT, "discard_original": True},
+        headers=api["curator"],
+    )
+    assert refused.status_code == 403
+    rows, _ = audit_repo().query(action="memory.proposal_statement_edited", limit=10)
+    assert NEW_STATEMENT not in json.dumps([str(r["params"]) for r in rows])

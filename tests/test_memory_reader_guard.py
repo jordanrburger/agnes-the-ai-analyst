@@ -91,6 +91,7 @@ WRITES = {
     "request_recheck",
     "requeue_for_evaluation",
     "requeue_with_payload",
+    "drop_payload_key",
     "requeue_orphaned_evaluations",
     "restore",
     "restore_evidence",

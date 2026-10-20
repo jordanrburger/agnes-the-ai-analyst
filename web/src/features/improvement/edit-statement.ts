@@ -50,6 +50,8 @@ export function statementEditBody(
 export function statementEditMessage(checks: StatementEdit['checks']): string {
   if (checks === 'budget_spent')
     return "Saved. Today's check budget is spent, so the checks run when it resets."
+  if (checks === 'unchanged')
+    return 'Saved. The original wording is discarded; the checks are unchanged.'
   if (checks === 'disabled')
     return 'Saved. Memory checks are off, so nothing runs until an admin turns them on.'
   if (checks === 'waiting') return 'Saved. The checks run again on the next check run.'

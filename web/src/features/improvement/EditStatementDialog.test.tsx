@@ -84,6 +84,17 @@ describe('EditStatementDialog', () => {
     expect(dialog.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
+  it('lets an admin discard the original wording without changing the statement', async () => {
+    const { dialog, onSave } = subject({
+      proposal: { ...proposal(), original_statement: 'First.' },
+    })
+    const user = userEvent.setup()
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+    await user.click(dialog.getByRole('checkbox'))
+    await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ discard_original: true })
+  })
+
   it('allows a title-only change', async () => {
     const { dialog } = subject()
     await userEvent.setup().type(dialog.getByLabelText('Title'), ' v2')

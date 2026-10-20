@@ -47,6 +47,7 @@ CHECKS_QUEUED = "queued"
 CHECKS_BUDGET_SPENT = "budget_spent"
 CHECKS_WAITING = "waiting"
 CHECKS_DISABLED = "disabled"
+CHECKS_UNCHANGED = "unchanged"
 
 
 class ReviewError(Exception):
@@ -289,6 +290,7 @@ def edit_statement(
     if discard_original and curated is not None:
         raise ReviewError("admin_only_option", 403)
     proposals = improvement_proposals_repo()
+    discarded_only = False
     with memory_items_repo().transaction() as conn:
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
@@ -322,13 +324,25 @@ def edit_statement(
             payload["original_statement"] = original.get("original_statement") or original.get("statement")
         elif not discard_original and original.get("original_statement"):
             payload["original_statement"] = original["original_statement"]
-        if not edited:
+        if not edited and discard_original and original.get("original_statement"):
+            proposals.drop_payload_key(proposal_id, "original_statement", conn=conn)
+            discarded_only = True
+        elif not edited:
             raise ReviewError("nothing_to_edit", 422)
-        findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
-        proposals.requeue_with_payload(proposal_id, payload=payload, directive_findings=findings, conn=conn)
-        retired = memory_checks_repo().retire_checks(
-            proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn
-        )
+        else:
+            findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
+            proposals.requeue_with_payload(proposal_id, payload=payload, directive_findings=findings, conn=conn)
+            retired = memory_checks_repo().retire_checks(
+                proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn
+            )
+    if discarded_only:
+        return {
+            "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
+            "edited": [],
+            "retired_checks": 0,
+            "discarded_original": True,
+            "checks": CHECKS_UNCHANGED,
+        }
     return {
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "edited": edited,
