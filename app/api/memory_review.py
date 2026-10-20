@@ -3,7 +3,6 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -228,10 +227,11 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
 
 class MemoryProposalListResponse(BaseModel):
     proposals: list[MemoryProposalSummaryOut]
+    next_cursor: str | None = Field(None, description="Pass as `cursor` to get the next page; null on the last page.")
     status_counts: dict[str, int] = Field(
         default_factory=dict,
         description="How many proposals the reviewer can list in each status, for the same target kind and action; "
-        "unaffected by `status`, `limit` and `offset`.",
+        "unaffected by `status`, `limit` and `cursor`.",
     )
 
 
@@ -806,34 +806,43 @@ def _curated_items(curated: set[str], domain_id: str | None, status: str | None,
     return rows[:limit]
 
 
+def _encode_cursor(row: dict[str, Any]) -> str:
+    return f"{row['created_at'].isoformat()}|{row['id']}"
+
+
+def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if not cursor:
+        return None
+    stamp, _, row_id = cursor.partition("|")
+    try:
+        return datetime.fromisoformat(stamp), row_id
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"error": "invalid_cursor"}) from None
+
+
 def _proposal_page(
     reviewer: _Reviewer,
     owner_list: bool,
     scope: dict[str, Any],
     status: str | None,
     limit: int,
-    offset: int,
-) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    cursor: str | None,
+) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
     repo = improvement_proposals_repo()
-    if not owner_list:
-        return repo.list(status=status, limit=limit, offset=offset, **scope), repo.count_by_status(**scope)
-    visible = [r for r in repo.list(limit=None, **scope) if owner_may_see(reviewer.owned, r)]
-    counts = Counter(r["status"] for r in visible)
-    wanted = [r for r in visible if _in_status(r["status"], status)]
-    return wanted[offset : offset + limit], dict(counts)
-
-
-def _in_status(row_status: str, status: str | None) -> bool:
-    if status is None:
-        return True
-    return row_status in OPEN_STATUSES if status == "open" else row_status == status
+    rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
+    page = rows[:limit]
+    next_cursor = _encode_cursor(page[-1]) if len(rows) > limit else None
+    if owner_list:
+        page = [r for r in page if owner_may_see(reviewer.owned, r)]
+    return page, repo.count_by_status(**scope), next_cursor
 
 
 @router.get("/proposals", response_model=MemoryProposalListResponse)
 def list_memory_proposals(
     status: ProposalStatusFilter | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=50000),
+    cursor: str | None = Query(None, max_length=300),
+    q: str | None = Query(None, max_length=200),
     reviewer: _Reviewer = Depends(_proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
     action: ProposalAction | None = Query(None),
@@ -845,8 +854,10 @@ def list_memory_proposals(
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
-    proposal still waiting for review (queued, checking, or checked), however many were decided since. `offset`
-    pages through the list, and `status_counts` gives the true total per status. Each row's
+    proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
+    `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
+    title, statement or subject contains the text, and `status_counts` gives the true total per status for the
+    same filters. Each row's
     `can_decide` says whether the signed-in reviewer may reject it.
     """
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
@@ -860,8 +871,9 @@ def list_memory_proposals(
         "include_admin_only": reviewer.curated is None,
         "metric_ids": sorted(reviewer.owned) if owner_list else None,
         "reader": MemoryReader.organisation(),
+        "query": q.strip() if q and q.strip() else None,
     }
-    rows, status_counts = _proposal_page(reviewer, owner_list, scope, status, limit, offset)
+    rows, status_counts, next_cursor = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
     ids = [r["id"] for r in rows]
     evaluations = memory_checks_repo().latest_evaluations(ids, reader=MemoryReader.organisation())
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
@@ -871,6 +883,7 @@ def list_memory_proposals(
     waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         status_counts=status_counts,
+        next_cursor=next_cursor,
         proposals=[
             MemoryProposalSummaryOut.model_validate(
                 _summary(

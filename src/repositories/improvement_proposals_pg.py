@@ -691,9 +691,12 @@ class ImprovementProposalsPgRepository:
         include_admin_only: bool,
         metric_ids: Sequence[str] | None,
         reader: MemoryReader,
+        query: str | None = None,
     ):
         proposals = self._proposals
         stmt = stmt.where(proposals.c.target_kind == target_kind, reader.proposal_clause(proposals))
+        if query:
+            stmt = stmt.where(self._matches(query))
         if action is not None:
             stmt = stmt.where(proposals.c.action == action)
         if not include_admin_only:
@@ -712,6 +715,18 @@ class ImprovementProposalsPgRepository:
             )
         return stmt
 
+    def _matches(self, query: str):
+        proposals = self._proposals
+        pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        payload = proposals.c.payload
+        fields = [
+            proposals.c.subject,
+            payload["title"].astext,
+            payload["statement"].astext,
+            payload["new_text"].astext,
+        ]
+        return sa.or_(*(sa.func.coalesce(field, "").ilike(pattern, escape="\\") for field in fields))
+
     def _with_status(self, stmt, status: str | None):
         if status == STATUS_OPEN:
             return stmt.where(self._proposals.c.status.in_(OPEN_STATUSES))
@@ -727,11 +742,12 @@ class ImprovementProposalsPgRepository:
         domain_ids: Sequence[str] | None = None,
         include_unassigned: bool = True,
         limit: int | None = 50,
-        offset: int = 0,
+        after: tuple[datetime, str] | None = None,
         action: str | None = None,
         include_admin_only: bool = True,
         metric_ids: Sequence[str] | None = None,
         reader: MemoryReader,
+        query: str | None = None,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -743,12 +759,18 @@ class ImprovementProposalsPgRepository:
             include_admin_only=include_admin_only,
             metric_ids=metric_ids,
             reader=reader,
+            query=query,
         )
+        if after is not None:
+            created, last_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    proposals.c.created_at < created,
+                    sa.and_(proposals.c.created_at == created, proposals.c.id > last_id),
+                )
+            )
         stmt = (
-            self._with_status(stmt, status)
-            .order_by(proposals.c.created_at.desc(), proposals.c.id)
-            .limit(limit)
-            .offset(offset)
+            self._with_status(stmt, status).order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
@@ -763,6 +785,7 @@ class ImprovementProposalsPgRepository:
         include_admin_only: bool = True,
         metric_ids: Sequence[str] | None = None,
         reader: MemoryReader,
+        query: str | None = None,
     ) -> dict[str, int]:
         proposals = self._proposals
         stmt = self._scoped(
@@ -774,6 +797,7 @@ class ImprovementProposalsPgRepository:
             include_admin_only=include_admin_only,
             metric_ids=metric_ids,
             reader=reader,
+            query=query,
         ).group_by(proposals.c.status)
         with self._engine.connect() as conn:
             return {status: int(count) for status, count in conn.execute(stmt)}
