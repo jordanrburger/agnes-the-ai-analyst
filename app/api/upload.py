@@ -356,7 +356,9 @@ def mark_session_private(
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
     user_id = user["id"]
-    mark = client_sessions_repo().mark_private(session_id, user_id)
+    repo = client_sessions_repo()
+    mark = repo.mark_private(session_id, user_id)
+    batches = repo.purge_private_batches(session_id, mark.batches_since) if mark and mark.batches_since else 0
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
     log_safe(
         user_id=user_id,
@@ -373,7 +375,7 @@ def mark_session_private(
         removed={
             "sessions": mark.sessions,
             "events": mark.events,
-            "batches": mark.batches,
+            "batches": batches or 0,
             "facets": analysis.facets,
             "memory_signals": analysis.memory_signals,
         },

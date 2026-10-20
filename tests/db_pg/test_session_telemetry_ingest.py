@@ -222,7 +222,8 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
 
     mark = repo.mark_private(session["client_session_id"], "u-anna")
 
-    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches == 5
+    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches_since is not None
+    assert repo.purge_private_batches(session["client_session_id"], mark.batches_since) == 5
     assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
     assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
     left = _tool_payloads(repo, session["id"])
@@ -242,7 +243,7 @@ def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
     session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
     with pg_engine_with_schema.begin() as conn:
         conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
-    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0, 0)
+    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0)
 
     _all("codex_basic")
 
@@ -261,7 +262,7 @@ def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_sche
 
     with pg_engine_with_schema.begin() as conn:
         conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
-    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0, 0)
+    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0)
     _all("codex_multi")
     stored = repo.find(session["client"], session["client_session_id"])
     assert _conversation(repo, stored["id"]) == before

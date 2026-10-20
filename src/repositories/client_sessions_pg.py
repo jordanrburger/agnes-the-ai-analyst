@@ -52,6 +52,7 @@ _DROP_LOCK_TIMEOUT = "5s"
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
+_PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
 _PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
@@ -107,7 +108,7 @@ class AppendResult:
 class PrivateMark:
     sessions: int
     events: int
-    batches: int
+    batches_since: date | None = None
     legacy_keys: tuple[str, ...] = ()
 
 
@@ -833,7 +834,7 @@ class ClientSessionsPgRepository:
                 {"s": client_session_id, "u": user_id, "at": _utc(at)},
             )
             if not sessions:
-                return PrivateMark(0, 0, 0)
+                return PrivateMark(0, 0)
             stripped = 0
             for row in sessions:
                 events = conn.execute(
@@ -864,12 +865,21 @@ class ClientSessionsPgRepository:
                     )
                     stripped += 1
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
-            batches = conn.execute(
+        keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
+        return PrivateMark(len(sessions), stripped, since, keys)
+
+    def purge_private_batches(self, client_session_id: str, since: date) -> int | None:
+        with self._engine.begin() as conn:
+            claimed = conn.execute(
+                sa.text("select pg_try_advisory_xact_lock(:ns, hashtext(:s))"),
+                {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE, "s": client_session_id},
+            ).scalar()
+            if not claimed:
+                return None
+            return conn.execute(
                 sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
                 {"since": since, "needle": client_session_id.encode()},
             ).rowcount
-        keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
-        return PrivateMark(len(sessions), stripped, batches, keys)
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
