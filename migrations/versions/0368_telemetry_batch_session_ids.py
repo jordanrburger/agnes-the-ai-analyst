@@ -23,8 +23,8 @@ _BUILD_SQL = (
 
 
 def upgrade() -> None:
-    op.add_column("telemetry_batches", sa.Column("session_ids", postgresql.ARRAY(sa.String()), nullable=True))
     row_count = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM telemetry_batches")).scalar() or 0
+    op.add_column("telemetry_batches", sa.Column("session_ids", postgresql.ARRAY(sa.String()), nullable=True))
     if row_count <= _LARGE_TABLE_ROW_THRESHOLD:
         op.execute(sa.text(_BUILD_SQL))
         return

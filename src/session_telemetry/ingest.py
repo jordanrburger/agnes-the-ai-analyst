@@ -62,17 +62,17 @@ def ingest(
     by_session = defaultdict(list)
     for event in events:
         by_session[(event.client, event.client_session_id)].append(event)
-    ordered = sorted(by_session.items())
+    keys = sorted({*by_session, *claims}, key=lambda key: (key[1], key[0]))
     stored = conflicts = private = 0
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
         identities: dict = {}
         if shared:
-            wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
+            wanted = {claims[key].identity for key in keys if key in claims and claims[key].identity}
             for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
                 identities[identity] = repo.upsert_identity_in(conn, identity, at)
-        for key, group in ordered:
+        for key in keys:
             claim = claims.get(key) or _no_claim(key)
             identity_id, assigned = identities.get(claim.identity, (None, None)) if claim.identity else (None, None)
             resolved = resolve_owner(
@@ -82,6 +82,10 @@ def ingest(
                 user_by_id=users.get_by_id,
                 assigned_user_id=assigned,
             )
+            group = by_session.get(key)
+            if not group:
+                private += repo.is_private_to_any_in(conn, key[1], (resolved.user_id,))
+                continue
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
             try:
@@ -91,8 +95,7 @@ def ingest(
             except SessionOwnerConflict as conflict:
                 savepoint.rollback()
                 conflicts += 1
-                if repo.is_private_to_any_in(conn, key[1], (conflict.current_user_id, conflict.new_user_id)):
-                    private += 1
+                private += repo.is_private_to_any_in(conn, key[1], (conflict.current_user_id, conflict.new_user_id))
                 continue
             savepoint.commit()
             private += result.private
@@ -107,6 +110,6 @@ def ingest(
                 token_id=token_id,
                 owner_user_id=None if shared else token_user["id"],
                 body=body,
-                session_ids=[sid for _, sid in {*by_session, *claims}],
+                session_ids=[sid for _, sid in keys],
             )
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

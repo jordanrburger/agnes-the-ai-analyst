@@ -1,4 +1,4 @@
 ### Fixed
 
-- Marking a session private now deletes only the raw OTLP batches that carry exactly that session, found through an index, instead of every recent batch whose body merely contained the session id as text. A user can no longer delete other people's raw telemetry by marking a very short session id private, and the purge no longer reads every raw batch body of the retention window.
-- A telemetry batch whose session belongs to someone else and was marked private by either person is no longer kept as a raw batch.
+- Marking a session private now deletes only the raw OTLP batches stored with exactly that session id, instead of every recent batch whose body merely contained the id as text, so a user can no longer delete other people's raw telemetry by marking a very short session id private. Batches stored before this release carry no session ids; for those the old text match still runs, limited to the marking user's own batches, until the 7-day raw-batch retention removes them. Instances with more than 1,000,000 raw batches build the new index by hand (the migration logs the statement).
+- A telemetry batch is no longer kept raw when a session it carries belongs to someone else, or produced no recognised events, and that session was marked private.

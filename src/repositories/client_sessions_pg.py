@@ -406,7 +406,14 @@ class ClientSessionsPgRepository:
 
     def is_private_to_any_in(self, conn: Connection, client_session_id: str, user_ids: Sequence[str | None]) -> bool:
         _lock_private_mark(conn, client_session_id)
-        return bool(_private_markers(conn, client_session_id) & {user_id for user_id in user_ids if user_id})
+        markers = _private_markers(conn, client_session_id)
+        if not markers:
+            return False
+        owners = conn.execute(
+            sa.text("select owner_user_id from client_sessions where client_session_id = :s"),
+            {"s": client_session_id},
+        ).scalars()
+        return bool(markers & ({*user_ids, *owners} - {None}))
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
         row = conn.execute(
