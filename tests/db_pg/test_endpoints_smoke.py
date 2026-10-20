@@ -541,7 +541,7 @@ class TestMemoryReviewSmoke:
                 assert r.json()["error"] == "requires_postgres_backend"
                 continue
             assert r.status_code == 200, r.text
-            assert r.json() == {key: []}
+            assert r.json()[key] == []
 
     def test_unknown_ids(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)

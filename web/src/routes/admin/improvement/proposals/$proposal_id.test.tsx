@@ -13,10 +13,19 @@ stubFetch()
 
 const PATH = '/api/memory/proposals/prop_1'
 
+const passedChecks = {
+  status: 'verified',
+  reason: null,
+  baseline_rate: 0.2,
+  candidate_rate: 0.9,
+  finished_at: null,
+}
+
 describe('/admin/improvement/proposals/$proposal_id', () => {
   it('approves an edited statement', async () => {
     renderAt('/admin/improvement/proposals/prop_1', {
-      [`GET ${PATH}`]: () => json({ ...proposal(), evidence: [], verification: null }),
+      [`GET ${PATH}`]: () =>
+        json({ ...proposal({ evaluation: passedChecks }), evidence: [], verification: null }),
       'GET /api/memory/checks': () => json({ checks: [] }),
       [`PATCH ${PATH}`]: () =>
         json({
