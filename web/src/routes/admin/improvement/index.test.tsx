@@ -172,9 +172,10 @@ describe('/admin/improvement', () => {
           const params = new URL(req.url).searchParams
           if (params.get('target_kind') === 'semantic_model')
             return json({ detail: { error: 'not_a_curator' } }, 403)
-          const offset = Number(params.get('offset') ?? 0)
+          const first = !params.get('cursor')
           return json({
-            proposals: offset === 0 ? applied(0, 100) : applied(100, 130),
+            proposals: first ? applied(0, 100) : applied(100, 130),
+            next_cursor: first ? 'c1' : null,
             status_counts: counts,
           })
         },
@@ -291,5 +292,21 @@ describe('/admin/improvement', () => {
     expect(screen.queryByRole('link', { name: 'No lift' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Regression' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Unchecked' })).not.toBeInTheDocument()
+  })
+
+  it('searches the whole history on the server instead of the loaded rows', async () => {
+    const asked: (string | null)[] = []
+    renderAt(
+      '/admin/improvement?q=churn',
+      {
+        'GET /api/memory/proposals': (req) => {
+          asked.push(new URL(req.url).searchParams.get('q'))
+          return json({ proposals: [proposal({ title: 'Churn rule' })], status_counts: {} })
+        },
+      },
+      { isAdmin: false },
+    )
+    await screen.findByRole('link', { name: 'Churn rule' })
+    expect(asked.every((q) => q === 'churn')).toBe(true)
   })
 })

@@ -8,19 +8,19 @@ export const PROPOSAL_PAGE_SIZE = 100
 type Kind = 'memory' | 'semantic_model'
 const KINDS: readonly Kind[] = ['memory', 'semantic_model']
 type Status = NonNullable<ProposalListParams['status']>
-export type KindOffsets = Partial<Record<Kind, number>>
+export type KindCursors = Partial<Record<Kind, string | null>>
 export type StatusCounts = Record<string, number>
 
 export interface ProposalsPage {
   rows: ProposalSummary[]
   counts: StatusCounts
-  next: KindOffsets | null
+  next: KindCursors | null
 }
 
-export function firstOffsets(roles: ReviewRoles): KindOffsets {
+export function firstCursors(roles: ReviewRoles): KindCursors {
   return {
-    ...(roles.curator ? { memory: 0 } : {}),
-    ...(roles.isAdmin || roles.metricOwner ? { semantic_model: 0 } : {}),
+    ...(roles.curator ? { memory: null } : {}),
+    ...(roles.isAdmin || roles.metricOwner ? { semantic_model: null } : {}),
   }
 }
 
@@ -40,31 +40,42 @@ function newestFirst(a: ProposalSummary, b: ProposalSummary): number {
   return (b.created_at ?? '').localeCompare(a.created_at ?? '')
 }
 
-async function fetchKind(client: ImprovementApi, kind: Kind, status: Status, offset: number) {
+async function fetchKind(
+  client: ImprovementApi,
+  kind: Kind,
+  status: Status,
+  cursor: string | null,
+  query: string | undefined,
+) {
   const page = await client.proposalPage({
     target_kind: kind,
     status,
     limit: PROPOSAL_PAGE_SIZE,
-    offset,
+    ...(cursor ? { cursor } : {}),
+    ...(query ? { q: query } : {}),
   })
-  const reached = offset + page.proposals.length
-  const more = reached < statusTotal(page.status_counts ?? {}, status)
-  return { kind, rows: page.proposals, counts: page.status_counts ?? {}, reached, more }
+  return {
+    kind,
+    rows: page.proposals,
+    counts: page.status_counts ?? {},
+    next: page.next_cursor ?? null,
+  }
 }
 
 export async function fetchProposalsPage(
   client: ImprovementApi,
   status: Status,
-  offsets: KindOffsets,
+  cursors: KindCursors,
+  query?: string,
 ): Promise<ProposalsPage> {
   const pages = await Promise.all(
     KINDS.flatMap((kind) => {
-      const offset = offsets[kind]
-      return offset === undefined ? [] : [fetchKind(client, kind, status, offset)]
+      const cursor = cursors[kind]
+      return cursor === undefined ? [] : [fetchKind(client, kind, status, cursor, query)]
     }),
   )
-  const next: KindOffsets = {}
-  for (const page of pages) if (page.more) next[page.kind] = page.reached
+  const next: KindCursors = {}
+  for (const page of pages) if (page.next !== null) next[page.kind] = page.next
   return {
     rows: pages.flatMap((page) => page.rows).sort(newestFirst),
     counts: sumCounts(pages.map((page) => page.counts)),

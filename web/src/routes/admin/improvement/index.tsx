@@ -12,7 +12,7 @@ import { RejectDialog } from '../../../features/improvement/RejectDialog'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
-  firstOffsets,
+  firstCursors,
   mergePages,
   statusTotal,
 } from '../../../features/improvement/proposalList'
@@ -24,7 +24,6 @@ import {
   proposalPath,
 } from '../../../features/improvement/paths'
 import {
-  proposalSearchText,
   proposalTitle,
   proposalColumns,
   proposalFacets,
@@ -92,9 +91,9 @@ function ReviewRoute() {
   const roles = reviewRoles(bootstrap)
 
   const proposals = useInfiniteQuery({
-    queryKey: ['improvement', 'proposals', 'review', roles, view],
-    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam),
-    initialPageParam: firstOffsets(roles),
+    queryKey: ['improvement', 'proposals', 'review', roles, view, search.q ?? ''],
+    queryFn: ({ pageParam }) => fetchProposalsPage(client, VIEW_STATUS[view], pageParam, search.q),
+    initialPageParam: firstCursors(roles),
     getNextPageParam: (last) => last.next ?? undefined,
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
@@ -158,7 +157,7 @@ function ReviewRoute() {
         placeholder: 'Search proposals',
         value: term,
         onChange: setTerm,
-        searchText: proposalSearchText,
+        server: true,
       }}
       facets={{
         label: 'Filter proposals',

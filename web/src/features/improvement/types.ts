@@ -40,7 +40,8 @@ export interface ProposalListParams {
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
-  offset?: number
+  cursor?: string
+  q?: string
 }
 
 export interface ItemListParams {
