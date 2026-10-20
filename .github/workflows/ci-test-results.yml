@@ -63,6 +63,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - name: Keep the collected-test lists in Keboola Files
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          KEEP_FILES: "1500"
+        run: |
+          if ! compgen -G "collected-tests/*" > /dev/null; then
+            echo "::notice::No collected-test lists to keep"
+            exit 0
+          fi
+          tar -czf "collected-tests-$RUN_ID.tar.gz" -C collected-tests .
+          once=()
+          case "$RUN_EVENT" in
+            schedule|workflow_dispatch) ;;
+            *)
+              if [ "$RUN_CONCLUSION" = success ]; then
+                once=(--once-tag "daily-sample-$(date -u +%F)")
+              fi
+              ;;
+          esac
+          python3 scripts/ci/keboola_files.py upload --path "collected-tests-$RUN_ID.tar.gz" \
+            --tag agnes-ci --tag collected-tests --tag "run-$RUN_ID" --tag "event-$RUN_EVENT" \
+            --permanent "${once[@]}"
+          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag collected-tests --keep "$KEEP_FILES"
+
       - name: Store the results in Keboola
         timeout-minutes: 12
         continue-on-error: true

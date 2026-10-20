@@ -1193,6 +1193,15 @@ One-time setup, by a person with access to the chosen Keboola project:
 4. Run `gh variable set KEBOOLA_CI_TEST_RESULTS_API_URL` (the stack URL, `https://connection.<stack>.keboola.com`; only a GCP-hosted stack is supported) and `gh variable set KEBOOLA_CI_TEST_RESULTS_BUCKET` (the bucket id).
 5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the three empty tables now, which also proves the token can create them (no rows are written).
 
+### Durable backups in Keboola Files
+
+GitHub artifacts expire (the collected-test lists after 30 days, the coverage map after 90), and predictive test selection needs months of history, so two workflows also copy them to Keboola Storage Files through `scripts/ci/keboola_files.py` (`upload --path --tag ... [--permanent] [--once-tag]`, `prune --tag ... --keep N`), using the same token, API URL and Storage client as the results upload:
+
+- `ci-test-results.yml` uploads one `collected-tests-<run-id>.tar.gz` per run that executed the full suite, tagged `agnes-ci`, `collected-tests`, `run-<id>`, `event-<event>`. Nightly and manual runs and every non-successful queue or `main` run are always kept; a successful queue or `main` run is kept at most once a day (`--once-tag daily-sample-<date>`), because ~2,300 queue runs a month would be ~27,000 files a year. Pruned to the newest 1,500 files.
+- `coverage-map.yml` uploads `coverage-map.json.gz` tagged `agnes-ci`, `coverage-map`, `commit-<sha>`, pruned to the newest 52 (a year of weekly maps).
+
+Files are uploaded with `isPermanent=1`, because Keboola deletes non-permanent files after its retention period. If the token is refused permanence, the upload degrades to a plain file with a warning (it then expires on Keboola's schedule). The token needs "Files: restricted access" only; it lists and deletes only its own files. Every step is `continue-on-error`, skips with a notice while the secret or variables are absent, and never affects the job that produced the data. Retrieve a file with the Storage UI (Files, filter by tag) or `GET /v2/storage/files?tags[]=coverage-map`.
+
 ### Selection data: flakiness score, shadow recall
 
 Two scripts sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
