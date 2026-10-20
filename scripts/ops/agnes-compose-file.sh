@@ -413,6 +413,7 @@ docker-compose.tls.yml
 Caddyfile
 static/maintenance.html
 scripts/ops/agnes-compose-file.sh
+scripts/ops/agnes-chat-runtime-reconcile.py
 LIST
 }
 
