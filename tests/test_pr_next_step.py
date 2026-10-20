@@ -195,6 +195,7 @@ STATE_CASES = [
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
     ({"mergeable": "CONFLICTING", "adds_migration": True}, 30, State.MIGRATION_PARENT_TAKEN, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True, "is_draft": True}, 30, State.CONFLICTS, Verdict.ACT),
     (
         {"last_removal": Removal("merge_conflict", _at(40)), "adds_migration": True},
         45,

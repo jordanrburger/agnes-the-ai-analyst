@@ -358,10 +358,19 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.MIGRATION_PARENT_TAKEN,
         Verdict.ACT,
-        lambda s, now: s.adds_migration and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict"),
+        lambda s, now: (
+            s.adds_migration
+            and not s.is_draft
+            and s.parent_pr is None
+            and s.base_ref == s.default_branch
+            and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict")
+        ),
         "This PR adds an Alembic revision and conflicts with main: another PR's migration landed on the same "
-        "parent. git fetch origin && git merge origin/main; resolve any conflict outside migrations/ by hand, "
-        "then run python3 scripts/dev/renumber_migration.py, which re-parents and renumbers this branch's own "
+        "parent. git fetch origin && git merge origin/main; resolve any conflict outside migrations/ by hand. "
+        "If a file under migrations/versions/ itself conflicts (both PRs chose the same file name), keep main's "
+        "copy at that path (git checkout --theirs <path>) and restore yours under a new file name and revision id "
+        "(git show HEAD:<path> > <new path>, then edit its revision). Then run "
+        "python3 scripts/dev/renumber_migration.py, which re-parents and renumbers this branch's own "
         "revisions, rewrites migrations/HEAD and stages the result. Review the staged diff, commit (including any "
         "migrations/renumbered/*.json it wrote), push, and arm it again: gh pr merge {n} --merge --auto",
     ),

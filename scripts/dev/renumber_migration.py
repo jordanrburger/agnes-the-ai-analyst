@@ -368,6 +368,32 @@ def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: 
     return sorted(set(touched))
 
 
+def _cycle(revisions: dict[str, Revision]) -> list[str]:
+    done: set[str] = set()
+    for start in sorted(revisions):
+        path: list[str] = []
+        on_path: set[str] = set()
+        stack: list[tuple[str, int]] = [(start, 0)]
+        while stack:
+            rid, index = stack.pop()
+            if index == 0:
+                if rid in on_path:
+                    return [*path[path.index(rid) :], rid]
+                if rid in done or rid not in revisions:
+                    continue
+                path.append(rid)
+                on_path.add(rid)
+            parents = revisions[rid].parents
+            if index < len(parents):
+                stack.append((rid, index + 1))
+                stack.append((parents[index], 0))
+            else:
+                path.pop()
+                on_path.discard(rid)
+                done.add(rid)
+    return []
+
+
 def verify(repo: Path, base: dict[str, Revision]) -> str:
     working = working_revisions(repo)
     missing = sorted(set(base) - set(working))
@@ -377,6 +403,12 @@ def verify(repo: Path, base: dict[str, Revision]) -> str:
     if unknown_parents:
         raise RenumberError(f"revisions name parents this tree lacks: {unknown_parents}")
     head = single_head(working, "this tree")
+    cycle = _cycle(working)
+    if cycle:
+        raise RenumberError(f"revisions form a cycle: {cycle}")
+    unreachable = sorted(set(working) - _ancestors(working, head))
+    if unreachable:
+        raise RenumberError(f"revisions not reachable from the head {head!r}: {unreachable}")
     recorded = (repo / HEAD_FILE).read_text(encoding="utf-8").strip()
     if recorded != head:
         raise RenumberError(f"{HEAD_FILE} says {recorded!r} but the chain's head is {head!r}")
