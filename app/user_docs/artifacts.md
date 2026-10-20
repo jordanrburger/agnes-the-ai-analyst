@@ -531,7 +531,11 @@ queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
 `task` and `inputs` (which maps each alias to a query name of the same
 version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
-brace.
+brace. Each placeholder is replaced by the numbers as plain text: a single value
+as itself, one row as `column: value` pairs, and several rows as a header line of
+column names followed by one line per row with the values separated by ` | `. A
+note says how many rows are shown when the result was cut, and `no rows` appears
+when the query returned none.
 
 A reader opens an action from the report: the author puts
 `<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
