@@ -7,7 +7,7 @@
   phone, to see what is in it, and the orbit lights up those items. A calm
   strip under the hero lists the tools waiting for your sign-in, one button
   each. On an instance with
-  its own logo the items float without the Agnes orb. Below, "Popular with
+  its own logo the items orbit the same way without the Agnes orb. Below, "Popular with
   your team" shows three skills with how many teammates use them and an Add
   button, next to "Recently added", a plain list that opens each item and shows
   dates older than a week as dates. Adding a skill shows Added, fades its

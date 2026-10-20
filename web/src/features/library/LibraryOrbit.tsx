@@ -19,20 +19,6 @@ const ORDER: ViewId[] = ['skills', 'data', 'connections', 'files', 'apps']
 
 const PARTICLE_TONES = ['skill', 'data', 'app', 'agent', 'connection', 'memory'] as const
 
-const FLOAT_SPOTS: readonly [number, number, number][] = [
-  [9, 52, 0.55],
-  [21, 22, 0.8],
-  [25, 76, 1],
-  [37, 46, 0.65],
-  [47, 16, 0.9],
-  [51, 74, 0.75],
-  [61, 42, 1],
-  [71, 18, 0.6],
-  [75, 72, 0.85],
-  [87, 40, 0.95],
-  [92, 78, 0.6],
-]
-
 function AgnesOrb() {
   return (
     <img className="library-orbit__orb" src={AGNES_ORB_LARGE} alt="" aria-hidden decoding="async" />
@@ -147,12 +133,12 @@ export function LibraryOrbit({
   items,
   label,
   highlight = null,
-  floating = false,
+  orb = true,
 }: {
   items: readonly OrbitItem[]
   label: string
   highlight?: ViewId | null
-  floating?: boolean
+  orb?: boolean
 }) {
   const root = useRef<HTMLDivElement>(null)
   const placements = useRef(new Map<string, Placement>())
@@ -180,31 +166,6 @@ export function LibraryOrbit({
     const nodes: Node[] = [...placed].map(([key, p]) => ({ key, ...p, z: '' }))
     let width = el.clientWidth
     let height = el.clientHeight
-    if (floating) {
-      const keys = [...tiles.keys()]
-      const spread = () =>
-        keys.forEach((key, i) => {
-          const [x, y, depth] = FLOAT_SPOTS[i % FLOAT_SPOTS.length]!
-          const tile = tiles.get(key)!
-          tile.style.transform = `translate(${((x / 100) * width).toFixed(1)}px, ${((y / 100) * height).toFixed(1)}px)`
-          tile.style.setProperty('--depth-scale', (0.78 + depth * 0.3).toFixed(3))
-          tile.style.setProperty('--depth-opacity', (0.55 + depth * 0.45).toFixed(2))
-          tile.style.setProperty('--orbit-z', String(Math.round(depth * 10)))
-          tile.style.setProperty('--float-duration', `${6 + (i % 4) * 1.3}s`)
-          tile.style.setProperty('--float-delay', `${-i * 0.7}s`)
-        })
-      spread()
-      const watch =
-        typeof ResizeObserver === 'undefined'
-          ? null
-          : new ResizeObserver(() => {
-              width = el.clientWidth
-              height = el.clientHeight
-              spread()
-            })
-      watch?.observe(el)
-      return () => watch?.disconnect()
-    }
     const place = (dt: number) => {
       for (const node of nodes) {
         const ring = RINGS[node.ring]!
@@ -275,18 +236,12 @@ export function LibraryOrbit({
       document.removeEventListener('visibilitychange', resume)
       for (const node of nodes) memory.set(node.key, { ring: node.ring, angle: node.angle })
     }
-  }, [signature, floating])
+  }, [signature])
 
   return (
     <div
       ref={root}
-      className={[
-        'library-orbit',
-        highlight && 'library-orbit--focus',
-        floating && 'library-orbit--float',
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={['library-orbit', highlight && 'library-orbit--focus'].filter(Boolean).join(' ')}
       role="img"
       aria-label={label}
       onPointerOver={(event) => {
@@ -298,39 +253,34 @@ export function LibraryOrbit({
         kick.current()
       }}
     >
-      {!floating && (
-        <>
-          <svg
-            className="library-orbit__rings"
-            viewBox="0 0 100 45.45"
-            preserveAspectRatio="none"
-            aria-hidden
-          >
-            {RINGS.map((ring) => (
-              <ellipse
-                key={ring.rx}
-                cx="50"
-                cy="22.73"
-                rx={ring.rx}
-                ry={ring.ry}
-                transform="rotate(-6 50 22.73)"
-              />
-            ))}
-          </svg>
-          <span className="library-orbit__halo" aria-hidden />
-          <AgnesOrb />
-        </>
-      )}
-      {!floating &&
-        PARTICLE_TONES.map((tone, i) => (
-          <span
-            key={`particle-${tone}`}
-            data-orbit-key={`~particle-${i}`}
-            className="library-orbit__tile library-orbit__particle"
-            style={{ ['--particle-color' as string]: `var(--ds-kind-${tone})` }}
-            aria-hidden
+      <svg
+        className="library-orbit__rings"
+        viewBox="0 0 100 45.45"
+        preserveAspectRatio="none"
+        aria-hidden
+      >
+        {RINGS.map((ring) => (
+          <ellipse
+            key={ring.rx}
+            cx="50"
+            cy="22.73"
+            rx={ring.rx}
+            ry={ring.ry}
+            transform="rotate(-6 50 22.73)"
           />
         ))}
+      </svg>
+      <span className="library-orbit__halo" aria-hidden />
+      {orb && <AgnesOrb />}
+      {PARTICLE_TONES.map((tone, i) => (
+        <span
+          key={`particle-${tone}`}
+          data-orbit-key={`~particle-${i}`}
+          className="library-orbit__tile library-orbit__particle"
+          style={{ ['--particle-color' as string]: `var(--ds-kind-${tone})` }}
+          aria-hidden
+        />
+      ))}
       {items.map(({ entry, waiting }) => (
         <span
           key={entry.key}

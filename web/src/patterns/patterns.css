@@ -7733,17 +7733,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
-.library-orbit--float .library-orbit__body {
-  animation: library-orbit-bob var(--float-duration, 7s) ease-in-out infinite;
-  animation-delay: var(--float-delay, 0s);
-}
-
-@keyframes library-orbit-bob {
-  50% {
-    translate: 0 -5px;
-  }
-}
-
 .library-orbit__tile--arrive {
   animation: library-orbit-arrive 900ms var(--library-home-spring) backwards;
 }

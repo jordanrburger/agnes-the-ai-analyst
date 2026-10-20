@@ -620,7 +620,7 @@ export function LibraryHome({
               items={orbit}
               label={orbitLabel}
               highlight={focusView}
-              floating={branded}
+              orb={!branded}
             />
           </div>
         )}
