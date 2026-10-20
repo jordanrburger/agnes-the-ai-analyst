@@ -60,12 +60,13 @@ describe('statementEditBody', () => {
       expected_statement: proposal.statement,
       title: 'T',
       expected_title: proposal.title,
+      discard_original: false,
     })
   })
 
   it('asks to discard the original wording only when told to', () => {
     const draft = { title: proposal.title, statement: 'New.' }
-    expect(statementEditBody(proposal, draft)).not.toHaveProperty('discard_original')
+    expect(statementEditBody(proposal, draft)).toMatchObject({ discard_original: false })
     expect(statementEditBody(proposal, draft, true)).toMatchObject({ discard_original: true })
   })
 

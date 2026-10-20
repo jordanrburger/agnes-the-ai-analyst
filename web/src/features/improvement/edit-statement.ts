@@ -42,7 +42,7 @@ export function statementEditBody(
   return {
     statement: draft.statement,
     expected_statement: proposal.statement,
-    ...(discardOriginal ? { discard_original: true } : {}),
+    discard_original: discardOriginal,
     ...(titleChanged ? { title: draft.title, expected_title: proposal.title } : {}),
   }
 }

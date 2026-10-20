@@ -65,6 +65,7 @@ describe('EditStatementDialog', () => {
     expect(onSave).toHaveBeenCalledWith({
       statement: `${proposal().statement} More.`,
       expected_statement: proposal().statement,
+      discard_original: false,
     })
   })
 
