@@ -415,12 +415,18 @@ class ClientSessionsPgRepository:
             )
 
     def is_private_to_any_in(
-        self, conn: Connection, client: str, client_session_id: str, user_ids: Sequence[str | None]
+        self,
+        conn: Connection,
+        client: str,
+        client_session_id: str,
+        user_ids: Sequence[str | None],
+        *,
+        stored_owner: bool = True,
     ) -> bool:
         _lock_private_mark(conn, client_session_id)
         markers = _private_markers(conn, client_session_id)
-        if not markers:
-            return False
+        if not markers or not stored_owner:
+            return bool(markers & ({*user_ids} - {None}))
         owners = conn.execute(
             sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
             {"c": client, "s": client_session_id},

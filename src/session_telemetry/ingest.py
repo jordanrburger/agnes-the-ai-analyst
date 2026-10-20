@@ -85,7 +85,7 @@ def ingest(
             )
             group = by_session.get(key)
             if not group:
-                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
+                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,), stored_owner=False)
                 continue
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
@@ -113,6 +113,6 @@ def ingest(
                 token_id=token_id,
                 owner_user_id=None if shared else token_user["id"],
                 body=body,
-                session_ids=[sid for _, sid in keys],
+                session_ids=[sid for _, sid in by_session],
             )
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

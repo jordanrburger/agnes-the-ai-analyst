@@ -15,30 +15,30 @@ depends_on: str | Sequence[str] | None = None
 logger = logging.getLogger(__name__)
 
 INDEX_NAME = "ix_telemetry_batches_session_ids"
-_LARGE_TABLE_ROW_THRESHOLD = 1_000_000
+_LARGE_TABLE_HEAP_BYTES = 1024**3
 _BUILD_SQL = (
     f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON telemetry_batches USING gin (session_ids) "
     "WHERE session_ids IS NOT NULL"
 )
 
-_ESTIMATED_ROWS = sa.text(
-    "SELECT coalesce(sum(greatest(c.reltuples, 0)), 0)::bigint FROM pg_inherits i "
-    "JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'telemetry_batches'::regclass"
+_HEAP_BYTES = sa.text(
+    "SELECT coalesce(sum(pg_relation_size(i.inhrelid)), 0) FROM pg_inherits i "
+    "WHERE i.inhparent = 'telemetry_batches'::regclass"
 )
 
 
 def upgrade() -> None:
-    row_count = op.get_bind().execute(_ESTIMATED_ROWS).scalar() or 0
+    heap_bytes = op.get_bind().execute(_HEAP_BYTES).scalar() or 0
     op.add_column("telemetry_batches", sa.Column("session_ids", postgresql.ARRAY(sa.String()), nullable=True))
-    if row_count <= _LARGE_TABLE_ROW_THRESHOLD:
+    if heap_bytes <= _LARGE_TABLE_HEAP_BYTES:
         op.execute(sa.text(_BUILD_SQL))
         return
     logger.warning(
-        "telemetry_batches has about %d rows (over the %d in-place-build threshold); skipping the session_ids "
+        "telemetry_batches holds %d heap bytes (over the %d-byte in-place-build threshold); skipping the session_ids "
         "index build during the startup migration so OTLP ingest is not blocked. Purging a private "
         "session's raw batches still works without it. Run this once, off-peak: %s;",
-        row_count,
-        _LARGE_TABLE_ROW_THRESHOLD,
+        heap_bytes,
+        _LARGE_TABLE_HEAP_BYTES,
         _BUILD_SQL,
     )
 
