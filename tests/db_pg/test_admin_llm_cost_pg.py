@@ -268,6 +268,16 @@ class TestLlmCalls:
         assert "secret" not in queried.text
         assert [row[0] for row in queried.json()["rows"]] == ["session_facets"]
 
+        raw = client.post(
+            "/api/query",
+            json={
+                "sql": "SELECT a.purpose, l.subject_id FROM agnes_llm_calls a, llm_calls l WHERE l.user_id = 'u-person'"
+            },
+            headers=_auth(admin_token),
+        )
+        assert raw.status_code == 400, raw.text
+        assert "secret" not in raw.text
+
         mine = client.get("/api/admin/telemetry/llm-calls", params={"user_id": "admin1"}, headers=_auth(admin_token))
         assert [row["id"] for row in mine.json()["rows"]] == [own.id]
 

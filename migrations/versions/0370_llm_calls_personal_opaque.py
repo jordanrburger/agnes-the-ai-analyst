@@ -1,10 +1,3 @@
-"""llm_calls: calls made for a person's own memory keep no reference to the conversation
-
-Revision ID: 0370_llm_calls_personal_opaque
-Revises: 0369_telemetry_batch_session_ids
-Create Date: 2026-10-20
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
