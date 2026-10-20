@@ -51,7 +51,7 @@ def test_edit_modal_has_bq_parity_fields(seeded_app, bq_instance):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
 
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     assert r.status_code == 200, r.text
     html = r.text
 
@@ -147,7 +147,7 @@ def test_keboola_edit_modal_parity(seeded_app, monkeypatch):
     try:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        r = c.get("/admin/tables", headers=_auth(token))
+        r = c.get("/_legacy/admin/tables", headers=_auth(token))
         html = r.text
         # #1979: the mode picker is rendered from the SAME
         # `CONNECTORS.keboola.modes` the register wizard uses (four modes now,
@@ -207,7 +207,7 @@ def test_keboola_discover_buttons_disabled_on_bigquery_instance(seeded_app, monk
     try:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        r = c.get("/admin/tables", headers=_auth(token))
+        r = c.get("/_legacy/admin/tables", headers=_auth(token))
         html = r.text
         # D4 removed the register-side Keboola discover buttons this test
         # used to check (register_table_form.js's Browse step tries the
@@ -245,7 +245,7 @@ def test_keboola_discover_buttons_visible_on_keboola_instance(seeded_app, monkey
     try:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        r = c.get("/admin/tables", headers=_auth(token))
+        r = c.get("/_legacy/admin/tables", headers=_auth(token))
         html = r.text
         assert "discoverKeboolaBuckets" in html
         assert "discoverKeboolaTables" in html
@@ -265,7 +265,7 @@ def test_keboola_test_connection_button_in_register_and_edit_modals(seeded_app):
     `#rtfBrowseError`)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     assert html.count("onclick=\"onTestKeboola(this, 'editKb')\"") == 1
     assert "Test connection" in html
     assert 'class="kbc-test-result"' in html
@@ -313,7 +313,7 @@ def test_nested_confirm_prompt_dialog_outranks_the_register_drawer(seeded_app, b
     from pathlib import Path
 
     c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
     def _z(css: str, selector: str) -> int:
         parts = css.split(selector + " {", 1)
@@ -367,7 +367,7 @@ def test_keboola_whole_table_payload_is_not_rejected_by_the_register_validator(s
 
     # Edit modal — unchanged by D4, still guarded here.
     c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     start = html.index("function _buildKeboolaEditPayload(")
     end = html.index("\n    function ", start)
     assert "source_query: 'SELECT * FROM kbc." not in html[start:end], (
@@ -454,7 +454,7 @@ def test_keboola_edit_back_to_whole_table_clears_the_stored_source_query(seeded_
             f"switching back to whole-table left the previous filter spec on the row — got {row.get('source_query')!r}"
         )
 
-        html = c.get("/admin/tables", headers=auth).text
+        html = c.get("/_legacy/admin/tables", headers=auth).text
         start = html.index("function _buildKeboolaEditPayload(")
         end = html.index("\n    function ", start)
         assert "source_query: null," in html[start:end], (

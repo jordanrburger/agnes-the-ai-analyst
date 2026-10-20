@@ -70,6 +70,14 @@ export {
   type ResourcePickerProps,
 } from './ResourcePicker'
 export {
+  PersonPicker,
+  invitableEmail,
+  personLabel,
+  type PersonInvite,
+  type PersonOption,
+  type PersonPickerProps,
+} from './PersonPicker'
+export {
   DetailPage,
   type DetailHeader,
   type DetailPageProps,
