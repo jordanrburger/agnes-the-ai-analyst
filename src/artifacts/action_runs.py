@@ -186,7 +186,7 @@ def prepare(
         "inputs": [i.summary() for i in resolved],
         "agent": {"id": agent["id"], "name": agent.get("name")},
     }
-    if any(i.bindings is not None for i in resolved):
+    if (artifact.get("data_mode") or "none") == "viewer":
         payload["bindings"] = {i.alias: i.bindings for i in resolved}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     if len(encoded.encode("utf-8")) > action_inputs.MAX_PAYLOAD_BYTES:
@@ -214,7 +214,8 @@ def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> 
     bindings = (run.get("frozen_payload") or {}).get("bindings")
     denial: str | None = None
     if (artifact.get("data_mode") or "none") == "viewer":
-        if not isinstance(bindings, dict):
+        aliases = {i.get("alias") for i in (run.get("frozen_payload") or {}).get("inputs") or []}
+        if not isinstance(bindings, dict) or set(bindings) != aliases:
             denial = "your access to this data could not be verified"
         else:
             live = live_data_service()

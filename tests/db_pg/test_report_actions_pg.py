@@ -338,6 +338,11 @@ def test_a_preview_is_refused_to_a_reader_who_lost_the_table_grant_after_prepari
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     _publish(env)
     result_id = _viewer_stack(env, monkeypatch)
+    with monkeypatch.context() as drift:
+        drift.setattr(env["live"], "_policy_revision", lambda table_id, viewer: "revision-after-the-result")
+        with pytest.raises(ArtifactError) as drifted:
+            action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+        assert drifted.value.code == "action_input_unavailable"
     preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
     assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
     monkeypatch.setattr(env["live"], "_table_access", lambda user, table_id: False)
@@ -348,6 +353,14 @@ def test_a_preview_is_refused_to_a_reader_who_lost_the_table_grant_after_prepari
     with pytest.raises(HTTPException) as refused:
         chat_mod._action_preview_for_create(ref, _reader(), SimpleNamespace(state=SimpleNamespace()))
     assert refused.value.status_code == 409
+
+
+def test_a_viewer_action_without_inputs_opens(actions_env, monkeypatch):
+    env = actions_env
+    _publish(env, [{**ACTIONS[0], "task": "Say hello.", "inputs": {}}])
+    _viewer_stack(env, monkeypatch)
+    preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
 
 
 def test_a_chat_session_for_a_preview_runs_the_agent_the_action_names(actions_env, monkeypatch):

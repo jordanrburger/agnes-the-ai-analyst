@@ -195,7 +195,7 @@ def resolve_input(
     resolved = _freeze(alias, query_name, found, str(piece))
     if mode == "viewer":
         try:
-            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader)
+            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
         except Exception as exc:
             raise _unavailable(alias, "your access to this data could not be verified") from exc
     return resolved
