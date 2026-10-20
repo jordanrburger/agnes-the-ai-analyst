@@ -1,20 +1,18 @@
 {
   "path": "/admin/tables",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Tables",
     "chrome": "admin",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/tables",
+    "flipped": "2026-10-20",
     "heads": {
       "jinja": [
         "app/web/templates/admin_tables.html",
@@ -40,5 +38,9 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
   }
 }
