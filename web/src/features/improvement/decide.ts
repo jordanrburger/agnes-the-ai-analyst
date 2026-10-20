@@ -4,6 +4,7 @@ import type { ImprovementApi } from './api'
 import type { DecisionBody, ProposalSummary } from './types'
 
 export const PROPOSAL_NOT_OPEN = 'proposal_not_open'
+export const PROPOSAL_NOT_REEVALUABLE = 'proposal_not_reevaluable'
 
 const MAX_IN_FLIGHT = 3
 

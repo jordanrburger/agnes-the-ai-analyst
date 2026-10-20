@@ -3635,6 +3635,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/grants:batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Grants
+         * @description Create and revoke several grants in one all-or-nothing request.
+         *
+         *     Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
+         *     check it, except that an MCP source's last-group rule is checked against the
+         *     groups left after the whole batch. When any item is refused nothing is
+         *     written, and the ``422`` body lists each refused item with its index,
+         *     status and error code. When every item passes, all rows are written in one
+         *     transaction, then each item runs the same follow-up work and writes the
+         *     same audit row as its single-item route. A grant whose follow-up work
+         *     failed is listed in ``follow_up_failed``; its row is written.
+         */
+        post: operations["batch_grants_api_admin_grants_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/alias-provenance/rebuild": {
         parameters: {
             query?: never;
@@ -13114,6 +13143,31 @@ export interface paths {
          *     applied during ``set_datasource_secret``.
          */
         post: operations["validate_gws_credentials_api_admin_validate_gws_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/view-as": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * View As Enter Json
+         * @description Begin a read-only view-as session for ``user_id`` from the React admin pages.
+         *
+         *     The JSON twin of ``POST /admin/view-as``: the same gate, the same
+         *     ``view_as.start`` audit row and the same ticket cookie, with the web CSRF
+         *     token taken from the ``X-CSRF-Token`` header. Returns the page to open;
+         *     the browser navigates there itself.
+         */
+        post: operations["view_as_enter_json_api_admin_view_as_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -33749,6 +33803,8 @@ export interface components {
             created_by?: string | null;
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name: string;
             /** Grant Count */
             grant_count: number;
             /** Id */
@@ -46517,6 +46573,43 @@ export interface components {
              * @constant
              */
             state: "gone";
+        };
+        /** GrantBatchItem */
+        GrantBatchItem: {
+            /** Grant Id */
+            grant_id?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "create" | "delete";
+            /** Requirement */
+            requirement?: string | null;
+            /** Resource Id */
+            resource_id?: string | null;
+            /** Resource Type */
+            resource_type?: string | null;
+            /** Scope */
+            scope?: string | null;
+        };
+        /** GrantBatchRequest */
+        GrantBatchRequest: {
+            /** Items */
+            items: components["schemas"]["GrantBatchItem"][];
+        };
+        /** GrantBatchResponse */
+        GrantBatchResponse: {
+            /** Created */
+            created: components["schemas"]["GrantResponse"][];
+            /** Deleted */
+            deleted: string[];
+            /**
+             * Follow Up Failed
+             * @default []
+             */
+            follow_up_failed: string[];
         };
         /** GrantResponse */
         GrantResponse: {
@@ -62693,6 +62786,26 @@ export interface components {
              */
             writing_style?: string | null;
         };
+        /** ViewAsStartRequest */
+        ViewAsStartRequest: {
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /**
+             * Return To
+             * @default
+             */
+            return_to: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** ViewAsStartResponse */
+        ViewAsStartResponse: {
+            /** Redirect */
+            redirect: string;
+        };
         /** VisibilityUpdate */
         VisibilityUpdate: {
             /**
@@ -70382,6 +70495,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_grants_api_admin_grants_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantBatchResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -88638,6 +88800,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ValidateGwsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_as_enter_json_api_admin_view_as_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ViewAsStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewAsStartResponse"];
                 };
             };
             /** @description Not authenticated */

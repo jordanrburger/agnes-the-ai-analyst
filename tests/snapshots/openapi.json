@@ -807,6 +807,10 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "grant_count": {
             "title": "Grant Count",
             "type": "integer"
@@ -853,6 +857,7 @@
         "required": [
           "id",
           "name",
+          "display_name",
           "is_system",
           "is_google_managed",
           "member_count",
@@ -40114,6 +40119,139 @@
           "row"
         ],
         "title": "GoneExtraction",
+        "type": "object"
+      },
+      "GrantBatchItem": {
+        "properties": {
+          "grant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "op": {
+            "enum": [
+              "create",
+              "delete"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Type"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "GrantBatchItem",
+        "type": "object"
+      },
+      "GrantBatchRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GrantBatchItem"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GrantBatchRequest",
+        "type": "object"
+      },
+      "GrantBatchResponse": {
+        "properties": {
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/GrantResponse"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "follow_up_failed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Follow Up Failed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "created",
+          "deleted"
+        ],
+        "title": "GrantBatchResponse",
         "type": "object"
       },
       "GrantResponse": {
@@ -87608,6 +87746,42 @@
         "title": "VersionSubmit",
         "type": "object"
       },
+      "ViewAsStartRequest": {
+        "properties": {
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
+          "return_to": {
+            "default": "",
+            "title": "Return To",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ViewAsStartRequest",
+        "type": "object"
+      },
+      "ViewAsStartResponse": {
+        "properties": {
+          "redirect": {
+            "title": "Redirect",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect"
+        ],
+        "title": "ViewAsStartResponse",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "properties": {
           "password": {
@@ -100832,6 +101006,72 @@
           }
         },
         "summary": "Update Grant Requirement",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/grants:batch": {
+      "post": {
+        "description": "Create and revoke several grants in one all-or-nothing request.\n\nEvery item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``\ncheck it, except that an MCP source's last-group rule is checked against the\ngroups left after the whole batch. When any item is refused nothing is\nwritten, and the ``422`` body lists each refused item with its index,\nstatus and error code. When every item passes, all rows are written in one\ntransaction, then each item runs the same follow-up work and writes the\nsame audit row as its single-item route. A grant whose follow-up work\nfailed is listed in ``follow_up_failed``; its row is written.",
+        "operationId": "batch_grants_api_admin_grants_batch_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantBatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch Grants",
         "tags": [
           "access"
         ]
@@ -127823,6 +128063,72 @@
         "summary": "Validate Gws Credentials",
         "tags": [
           "admin-datasource-secrets"
+        ]
+      }
+    },
+    "/api/admin/view-as": {
+      "post": {
+        "description": "Begin a read-only view-as session for ``user_id`` from the React admin pages.\n\nThe JSON twin of ``POST /admin/view-as``: the same gate, the same\n``view_as.start`` audit row and the same ticket cookie, with the web CSRF\ntoken taken from the ``X-CSRF-Token`` header. Returns the page to open;\nthe browser navigates there itself.",
+        "operationId": "view_as_enter_json_api_admin_view_as_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewAsStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewAsStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View As Enter Json",
+        "tags": [
+          "web"
         ]
       }
     },
