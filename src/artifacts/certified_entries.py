@@ -136,7 +136,9 @@ def _lapse(
     return reason
 
 
-def refreshable_on_open(query: Query, now: datetime) -> bool:
+def refreshable_on_open(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
     from src.repositories import certified_queries_repo
 
     definition = certified_queries_repo().get(str((query.pin or {}).get("certified_query_id") or ""))
@@ -145,7 +147,25 @@ def refreshable_on_open(query: Query, now: datetime) -> bool:
     definition, cert, check, superseded = _load(query)
     if cert is None or _lapse(query, definition, cert, superseded) is not None:
         return False
-    return evaluate_health(definition, cert, check, now).state == HEALTHY
+    if evaluate_health(definition, cert, check, now).state != HEALTHY:
+        return False
+    return _source_is_newer_than_result(query, now, row, registry_rows)
+
+
+def _source_is_newer_than_result(
+    query: Query, now: datetime, row: dict[str, Any] | None, registry_rows: list[dict[str, Any]]
+) -> bool:
+    data_as_of, unverified = provenance.summarize(
+        list(provenance.read_versions(query.pinned_tables, registry_rows).values())
+    )
+    if data_as_of is None or unverified is not None:
+        return False
+    current = _aware(datetime.fromisoformat(data_as_of))
+    if current + OVERDUE_AFTER <= _aware(now):
+        return False
+    evidence = (row or {}).get("evidence")
+    stored = evidence.get("data_as_of") if isinstance(evidence, dict) and evidence.get("kind") == KIND else None
+    return stored is None or current > _aware(datetime.fromisoformat(stored))
 
 
 def resolve_for_run(query: Query) -> Resolution:

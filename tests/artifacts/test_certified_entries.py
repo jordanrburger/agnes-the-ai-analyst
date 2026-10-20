@@ -189,7 +189,7 @@ def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, cert
 
 
 def test_auto_refresh_covers_a_certified_entry_only_with_the_switch_on_and_a_healthy_certification(
-    svc, repos, certified, live
+    svc, repos, certified, live, sync_states, monkeypatch
 ):
     certification = certified["certify"]()
     certified["check"](certification)
@@ -209,5 +209,15 @@ def test_auto_refresh_covers_a_certified_entry_only_with_the_switch_on_and_a_hea
     assert repos["data"].get(pub["id"], "raw_orders") is None
     assert live.auto_refresh_candidates(pub) == []
 
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.auto_refresh_candidates(pub) == []
+    sync_states.states["subs_tbl"]["last_sync"] = datetime.now(UTC)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+
     certified["check"](certification, age=timedelta(hours=30))
+    assert live.auto_refresh_candidates(pub) == []
+
+    certified["check"](certification)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+    certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
     assert live.auto_refresh_candidates(pub) == []

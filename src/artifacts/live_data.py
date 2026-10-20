@@ -488,9 +488,11 @@ class LiveDataService:
                     continue
                 if self._older_than(rows.get(query.name), now, floor):
                     due.add(query.name)
+            registry_rows = self.catalog.list_all() if certified_queries else []
             for query in certified_queries:
-                if self._older_than(rows.get(query.name), now, floor) and certified_entries.refreshable_on_open(
-                    query, now
+                row = rows.get(query.name)
+                if self._older_than(row, now, floor) and certified_entries.refreshable_on_open(
+                    query, now, row, registry_rows
                 ):
                     due.add(query.name)
         except RequiresPostgresBackend:

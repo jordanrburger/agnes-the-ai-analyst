@@ -142,7 +142,10 @@ class CertifiedQueriesPgRepository:
     def set_refresh_on_open(self, query_id: str, refresh_on_open: bool) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("UPDATE certified_queries SET refresh_on_open = :flag WHERE id = :id AND deleted_at IS NULL"),
+                sa.text(
+                    "UPDATE certified_queries SET refresh_on_open = :flag, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND deleted_at IS NULL"
+                ),
                 {"id": query_id, "flag": refresh_on_open},
             )
         return self.get(query_id) if result.rowcount else None
