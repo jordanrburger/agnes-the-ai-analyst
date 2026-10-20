@@ -8289,6 +8289,7 @@ function _rcButton(label, className, onClick) {
 function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScroll, landOn, whenReady = () => Promise.resolve() }) {
   const state = {
     detail: null,
+    startGen: 0,
     landedFor: null,
     seq: 0,
     items: [],
@@ -8595,6 +8596,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
   }
 
   function stop() {
+    state.startGen++;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
     state.seq++;
@@ -8626,8 +8628,9 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     }
     stop();
     state.detail = detail;
+    const startGen = ++state.startGen;
     whenReady().then(() => {
-      if (state.detail === detail) load();
+      if (startGen === state.startGen && state.detail) load();
     });
     schedulePoll();
   }

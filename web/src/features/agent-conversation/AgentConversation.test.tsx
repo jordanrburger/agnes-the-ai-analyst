@@ -93,6 +93,8 @@ afterEach(() => {
 })
 
 function mount() {
+  if (window.parent !== window) document.documentElement.dataset.embedded = 'pane'
+  else delete document.documentElement.dataset.embedded
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>

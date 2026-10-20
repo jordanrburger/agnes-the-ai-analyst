@@ -185,6 +185,7 @@ export function ConversationPane({
           const reported = typeof message.sessionId === 'string' ? message.sessionId : null
           const pinned = message.pinned === true
           shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
+          sendContext(source)
           onSession?.(reported, pinned)
         }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
@@ -233,7 +234,7 @@ export function ConversationPane({
         <FramedPage
           key={frame.epoch}
           src={frame.src}
-          title={`Conversation with ${agentName}`}
+          title={agentName ? `Conversation with ${agentName}` : 'Conversation'}
           onLocation={ignore}
           onEscape={ignore}
           onUnavailable={() => setUnavailable(true)}

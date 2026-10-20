@@ -58,7 +58,8 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
     topicsManaged: boolean
     topics: TopicItem[] | null | undefined
   } | null>(null)
-  const embedded = window.parent !== window
+  const embedded = document.documentElement.dataset.embedded === 'pane' && window.parent !== window
+  const [contextOverdue, setContextOverdue] = useState(false)
   const client = useMemo(() => agentsListApi(api), [api])
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
 
@@ -121,16 +122,23 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   const index = useQuery({
     queryKey: INDEX_KEY,
     queryFn: client.index,
-    enabled: detail !== null && !embedded,
+    enabled: detail !== null && (!embedded || contextOverdue),
   })
   const schedulesQuery = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
-    enabled: detail !== null && !embedded,
+    enabled: detail !== null && (!embedded || contextOverdue),
     retry: false,
   })
 
   const forwarded = parentContext?.agent.id === detail?.agentId ? parentContext : null
+  const waitingForContext = embedded && detail !== null && forwarded === null
+  useEffect(() => {
+    setContextOverdue(false)
+    if (!waitingForContext) return
+    const timer = window.setTimeout(() => setContextOverdue(true), 1500)
+    return () => window.clearTimeout(timer)
+  }, [waitingForContext, detail?.agentId])
   const agent = detail
     ? (forwarded?.agent ?? index.data?.agents.find((a) => a.id === detail.agentId) ?? null)
     : null

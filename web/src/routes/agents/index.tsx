@@ -1157,7 +1157,7 @@ function AgentsRoute() {
   ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
     <ConversationPane
       agentId={search.open}
-      agentName="Agent"
+      agentName=""
       sessionId={search.session}
       question={search.ask}
       fullScreen={narrow}
