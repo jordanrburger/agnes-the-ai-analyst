@@ -245,12 +245,13 @@ on the pull request.
 python3 scripts/dev/renumber_migration.py
 ```
 
-Resolve conflicts outside `migrations/` by hand first. A conflict inside
-`migrations/versions/` itself means both pull requests added a revision with
+Before resolving anything, list the conflicts (`git diff --name-only
+--diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
 the same id. The script cannot fix that: abort the merge and get a person to
 decide, because a database this branch's image already migrated may carry the
 id that now names `main`'s different revision (see *A database stranded by a
-renumbered revision* below).
+renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
+by hand, then run the script.
 
 A revision `origin/main` already has is never touched: every released image
 carries it, and renumbering one strands production databases (next section).
