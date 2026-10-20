@@ -91,13 +91,18 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 - **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b1e2e`) paired with A2 over the questions
   both answered (LoCoMo adversarial questions left out): both accuracies, the difference in points, its 95% paired
   bootstrap interval, and whether the difference is clearly bigger than chance (the interval excludes zero).
-  A2 is the bench's own BM25 (`retrieval.py`), not the shipped Past Conversation Search
-  (`src/repositories/past_conversations_pg.py` + `src/search/bm25.py`). Same formula, `k1`, `b` and `\w+`
-  tokenization, but A2 ranks every turn of one item with the speaker's name prepended and an exact average
-  length, while the shipped search ranks at most 400 Postgres full-text candidates per query, with no speaker
-  prefix and an average length estimated from the candidates. So a `b1e2e` row compares notes plus the shipped
-  search against this baseline, not against the shipped search alone. `retrieval.py` stays as it is because it
-  is in the dev tier's baseline cache key (`dev.BASELINE_SOURCES`).
+  Two known gaps:
+  - **`b1e2e` does not exercise the shipped search yet.** The bench relays ingest and questions through
+    `POST /api/v1/agents/default/responses`, which creates agent-API (`surface='api'`) conversations. Past
+    Conversation Search reads only plain web chats and refuses an agent-API caller, so a `b1e2e` row measures
+    notes alone, not notes plus search. Either the relay moves to web chats or the search's scope widens to the
+    person's own default-agent API conversations before a `b1e2e` row can answer "notes plus search against A2".
+  - **A2 is not the shipped search.** A2 is the bench's own BM25 (`retrieval.py`): same formula, `k1`, `b` and
+    `\w+` tokenization, but it ranks every turn of one item with the speaker's name prepended and an exact
+    average length, while the shipped search (`src/repositories/past_conversations_pg.py` + `src/search/bm25.py`)
+    ranks at most 400 Postgres full-text candidates from the person's most recent 5,000 turns, with no speaker
+    prefix and an average length estimated from the candidates. `retrieval.py` stays as it is because it is in
+    the dev tier's baseline cache key (`dev.BASELINE_SOURCES`).
 
 For the notebook arms, **why each wrong answer was wrong**:
 - **never written:** a capture-policy miss;

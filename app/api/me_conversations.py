@@ -6,15 +6,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.auth.access import can_access
-from app.auth.dependencies import get_current_user, require_session_or_user_pat
+from app.auth.dependencies import (
+    get_current_user,
+    is_mcp_connector_credential,
+    is_person_token_payload,
+    require_session_or_user_pat,
+)
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import DataAppViewerPrincipal
 from app.chat import user_memory
+from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.repositories import agents_repo, chat_session_repo, past_conversations_repo
 from src.source_access.principal import resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
-from src.source_access.session_origin import assert_session_reads_as_person
+from src.source_access.session_origin import assert_session_reads_as_person, effective_origin
 
 router = APIRouter(prefix="/api/me/conversations", tags=["me-conversations"])
 
@@ -23,10 +29,10 @@ _session_or_user_pat = require_session_or_user_pat(allow_stack_surface=True)
 MAX_TURN_CHARS = 1500
 
 _NOT_A_PERSON = (
-    "Past conversations are searched only for the person who asks, from their own plain chat or "
-    "their own token. A shared conversation, a channel or Slack thread, a conversation with an agent, "
-    "an agent's own token, a connector token, a data app and viewing Agnes as someone else cannot "
-    "search them."
+    "Past conversations are searched only for the person who asks, from their own plain web chat or "
+    "their own token. A shared conversation, a channel or Slack conversation, a scheduled or "
+    "agent-API run, a conversation with an agent, an agent's own token, a connector token, a data app "
+    "and viewing Agnes as someone else cannot search them."
 )
 _NO_CHAT = "You have no chat access, so there are no earlier conversations to search."
 _MEMORY_UNAVAILABLE = "Personal memory is not turned on on this instance, so earlier conversations are not searched."
@@ -72,8 +78,10 @@ def _same_person(a: str | None, b: str | None) -> bool:
 
 
 def _asking_person(request: Request, user: object) -> tuple[str, str]:
+    if isinstance(user, DataAppViewerPrincipal) or is_mcp_connector_credential(request):
+        raise _not_a_person()
     payload = getattr(request.state, "token_payload", None) or {}
-    if isinstance(user, DataAppViewerPrincipal) or payload.get("scope") == "mcp-oauth":
+    if not request_chat_session_id(request, user) and not is_person_token_payload(payload):
         raise _not_a_person()
     try:
         _session_or_user_pat(request, user)
@@ -89,7 +97,12 @@ def _calling_conversation(request: Request, user: object, user_id: str, email: s
     if not current:
         return None, False
     session = chat_session_repo().get_session(current)
-    if session is None or not _same_person(session.user_email, email):
+    if (
+        session is None
+        or not _same_person(session.user_email, email)
+        or getattr(session, "surface", None) != Surface.WEB
+        or effective_origin(session) != "session"
+    ):
         raise _not_a_person()
     agent_id = getattr(session, "agent_id", None)
     agent = agents_repo().get_by_id(agent_id) if agent_id else None
@@ -109,22 +122,23 @@ def search_past_conversations(
 ) -> PastConversationSearchOut:
     """Search the asking person's own earlier web chat conversations by keyword (BM25).
 
-    Only conversations the person typed in are searched: their own web chats, and shared
-    conversations they still take part in and wrote in, where only their own messages and the
-    assistant's replies since they joined are searched. Never another person's, never a Slack,
-    channel or agent-API conversation, never a conversation started without memory or archived,
-    never the conversation the call comes from, and never a conversation that became
-    private by reading data as the person, unless the call comes from one of their own private
-    conversations. Each result is one turn, user or assistant, with its conversation id and time;
-    long turns are shortened to their first 1,500 characters.
+    Searched: the person's own plain web chats, the ones with their default agent. Never another
+    person's, never a shared conversation, a Slack, channel or agent-API conversation, a
+    conversation with any other agent, a conversation started without memory or archived, the
+    conversation the call comes from, or a conversation that became private by reading data as the
+    person, unless the call comes from one of their own private conversations. Only the person's
+    most recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result
+    is one turn, user or assistant, with its conversation id and time; long turns are shortened to
+    their first 1,500 characters.
 
     The call must come from the person alone: their own session or personal access token, or their
-    own plain chat (their default agent). Anything else is `not_a_person`: a shared conversation, a
-    channel or Slack thread, a conversation with any other agent, an agent's own token, a connector
-    token, a data app or viewing Agnes as someone else. `chat_not_granted` when the person has no chat
-    access. The search follows the person's memory settings: `memory_unavailable`
-    while the instance has personal memory off, `memory_off_for_user` when the person chose Don't
-    remember, and `memory_off_for_session` from a conversation started without memory.
+    own plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack
+    conversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own
+    token, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when
+    the person has no chat access. The search follows the person's memory settings:
+    `memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the
+    person chose Don't remember, and `memory_off_for_session` from a conversation started without
+    memory.
     """
     if not user_memory.chat_user_memory_available():
         raise HTTPException(status_code=404, detail={"code": "memory_unavailable", "message": _MEMORY_UNAVAILABLE})
@@ -135,7 +149,7 @@ def search_past_conversations(
         raise HTTPException(status_code=403, detail={"code": "memory_off_for_user", "message": _DONT_REMEMBER})
     current, from_private = _calling_conversation(request, user, user_id, email)
     found = past_conversations_repo().search(
-        email, q, k=k, exclude_conversation_id=current, include_private=from_private
+        email, user_id, q, k=k, exclude_conversation_id=current, include_private=from_private
     )
     results = [
         PastTurnOut(

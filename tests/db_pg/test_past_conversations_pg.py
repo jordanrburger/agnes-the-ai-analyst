@@ -56,10 +56,11 @@ def _chat(world, words, *, user_email="analyst@test.com", sender="analyst@test.c
     return session, turn
 
 
-def _from(session_id):
-    from app.api.broker import _mint_identity_jwt
+def _from(session_id, *, engine="kai"):
+    from app.api import broker, kai
 
-    return {"Authorization": f"Bearer {_mint_identity_jwt(session_id)}"}
+    token = kai._mint_mcp_access_token(session_id) if engine == "kai" else broker._mint_identity_jwt(session_id)
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _found(world, query, headers=None):
@@ -82,59 +83,60 @@ def test_finds_numbers_emails_and_paths_in_the_persons_own_chats(world):
     assert empty["results"] == [] and empty["hint"]
 
 
-def test_searches_only_what_the_person_could_see(world):
+def test_searches_only_the_persons_own_plain_web_chats(world):
     from app.chat.types import Surface
-    from src.repositories import chat_message_repo, chat_session_participants_repo, chat_session_repo
+    from src.repositories import chat_message_repo, chat_session_repo
 
-    messages, participants, sessions = chat_message_repo(), chat_session_participants_repo(), chat_session_repo()
     current, _ = _chat(world, "marmalade in the current chat")
     _kept, kept = _chat(world, "marmalade in an earlier chat")
+    reply = chat_message_repo().append_message(session_id=_kept.id, role="assistant", content="marmalade noted")
+    chat_message_repo().append_message(
+        session_id=_kept.id, role="user", content="marmalade typed by someone else", sender_email="bob@test.com"
+    )
     archived, _ = _chat(world, "marmalade archived")
-    sessions.archive_session(archived.id)
-    _chat(world, "marmalade without memory", memory_off=True)
-    _chat(world, "marmalade over slack", surface=Surface.SLACK_DM, slack_channel_id="D1")
-    _chat(world, "marmalade is bob's", user_email="bob@test.com", sender="bob@test.com", agent_id=None)
+    chat_session_repo().archive_session(archived.id)
     ephemeral, _ = _chat(world, "marmalade ephemeral")
-    left, _ = _chat(world, "marmalade where analyst left", user_email="bob@test.com", sender="analyst@test.com")
-    shared, _ = _chat(world, "kickoff", user_email="bob@test.com", sender="bob@test.com", agent_id=None)
-    messages.append_message(session_id=shared.id, role="assistant", content="marmalade before the analyst joined")
     with world.engine.begin() as conn:
         conn.execute(sa.text("UPDATE chat_sessions SET ephemeral = TRUE WHERE id = :id"), {"id": ephemeral.id})
-        conn.execute(
-            sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ANY(:ids)"), {"ids": [left.id, shared.id]}
-        )
-    participants.add_session_participant(
-        session_id=left.id, user_email="analyst@test.com", user_id="analyst1", role="guest"
-    )
-    participants.remove_participant(left.id, "analyst@test.com")
-    participants.add_session_participant(
-        session_id=shared.id, user_email="analyst@test.com", user_id="analyst1", role="guest"
-    )
-    messages.append_message(
-        session_id=shared.id, role="user", content="marmalade from bob", sender_email="bob@test.com"
-    )
-    mine = messages.append_message(
-        session_id=shared.id, role="user", content="marmalade from me", sender_email="analyst@test.com"
-    )
-    reply = messages.append_message(session_id=shared.id, role="assistant", content="marmalade after I joined")
+    _chat(world, "marmalade without memory", memory_off=True)
+    _chat(world, "marmalade over slack", surface=Surface.SLACK_DM, slack_channel_id="D1")
+    _chat(world, "marmalade through the agent API", surface=Surface.API)
+    _chat(world, "marmalade with a shared agent", agent_id="bob-agent")
+    _chat(world, "marmalade with my scoped agent", agent_id="own-agent")
+    _chat(world, "marmalade is bob's", user_email="bob@test.com", sender="bob@test.com", agent_id=None)
 
     body = _found(world, "marmalade", _from(current.id))
 
-    assert {r["message_id"] for r in body["results"]} == {kept.id, mine.id, reply.id}
+    assert {r["message_id"] for r in body["results"]} == {kept.id, reply.id}
 
 
 def test_refused_wherever_someone_else_reads_the_answer_or_an_agent_sees_less(world):
+    from app.auth.jwt import create_access_token
     from app.chat.types import Surface
 
-    shared_agent, _ = _chat(world, "hello", agent_id="bob-agent")
-    channel_binding, _ = _chat(
-        world, "hello", agent_id="bob-agent", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="1.0"
-    )
-    own_scoped_agent, _ = _chat(world, "hello", agent_id="own-agent")
-    for session in (shared_agent, channel_binding, own_scoped_agent):
-        response = world.client.get(SEARCH, params={"q": "hello"}, headers=_from(session.id))
-        assert response.status_code == 403, (session.agent_id, session.surface, response.text)
-        assert response.json()["detail"]["code"] == "not_a_person"
+    callers = {
+        "shared agent": _from(_chat(world, "hello", agent_id="bob-agent")[0].id, engine="broker"),
+        "slack channel binding": _from(
+            _chat(world, "hi", agent_id="bob-agent", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="1")[
+                0
+            ].id,
+            engine="broker",
+        ),
+        "own scoped agent": _from(_chat(world, "hello", agent_id="own-agent")[0].id, engine="broker"),
+        "slack thread": _from(
+            _chat(world, "hi", surface=Surface.SLACK_THREAD, slack_channel_id="C2", slack_thread_ts="2")[0].id
+        ),
+        "slack dm": _from(_chat(world, "hi", surface=Surface.SLACK_DM, slack_channel_id="D2")[0].id),
+        "scheduled run": _from(_chat(world, "hi", origin="schedule")[0].id),
+        "connector token": {
+            "Authorization": "Bearer "
+            + create_access_token("analyst1", "analyst@test.com", typ="session", extra_claims={"scope": "mcp-oauth"})
+        },
+    }
+    for label, headers in callers.items():
+        response = world.client.get(SEARCH, params={"q": "hello"}, headers=headers)
+        assert response.status_code == 403, (label, response.text)
+        assert response.json()["detail"]["code"] == "not_a_person", label
 
 
 def test_private_conversation_reaches_only_another_private_conversation_of_the_person(world):
@@ -144,4 +146,6 @@ def test_private_conversation_reaches_only_another_private_conversation_of_the_p
 
     assert _found(world, "quokka")["results"] == []
     assert _found(world, "quokka", _from(plain.id))["results"] == []
-    assert [r["message_id"] for r in _found(world, "quokka", _from(other_private.id))["results"]] == [secret.id]
+    for engine in ("kai", "broker"):
+        found = _found(world, "quokka", _from(other_private.id, engine=engine))
+        assert [r["message_id"] for r in found["results"]] == [secret.id], engine

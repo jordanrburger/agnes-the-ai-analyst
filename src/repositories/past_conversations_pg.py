@@ -10,19 +10,17 @@ from src.search import bm25
 
 MAX_QUERY_TERMS = 32
 MAX_INDEXED_CHARS = 20_000
+MAX_SEARCHED_TURNS = 5_000
 CANDIDATE_CAP = 400
 
 TOKEN_JOINERS = ".@/:+~-?=&%#<>\\_"
 
 _SCOPE_SQL = """
 scope AS (
-    SELECT s.id, s.title, s.is_co_session,
-           (
-             SELECT min(p.joined_at) FROM chat_session_participants p
-             WHERE p.session_id = s.id AND lower(p.user_email) = lower(:email) AND p.left_at IS NULL
-           ) AS joined_at
+    SELECT s.id, s.title
     FROM chat_sessions s
     WHERE s.surface = 'web'
+      AND s.is_co_session = FALSE
       AND s.ephemeral = FALSE
       AND s.archived = FALSE
       AND s.channel_thread_id IS NULL
@@ -30,35 +28,27 @@ scope AS (
       AND COALESCE(s.memory_off, FALSE) = FALSE
       AND (s.private_since IS NULL OR CAST(:include_private AS BOOLEAN))
       AND (CAST(:exclude AS TEXT) IS NULL OR s.id <> CAST(:exclude AS TEXT))
+      AND lower(s.user_email) = lower(:email)
       AND (
-        (s.is_co_session = FALSE AND lower(s.user_email) = lower(:email))
-        OR (
-          s.is_co_session = TRUE
-          AND EXISTS (
-            SELECT 1 FROM chat_session_participants p
-            WHERE p.session_id = s.id AND lower(p.user_email) = lower(:email) AND p.left_at IS NULL
-          )
+        s.agent_id IS NULL
+        OR EXISTS (
+          SELECT 1 FROM agents a
+          WHERE a.id = s.agent_id AND a.is_default AND a.owner_user_id = :user_id AND a.deleted_at IS NULL
         )
       )
-      AND EXISTS (
-        SELECT 1 FROM chat_messages u
-        WHERE u.session_id = s.id
-          AND u.role = 'user'
-          AND (lower(u.sender_email) = lower(:email) OR (u.sender_email IS NULL AND s.is_co_session = FALSE))
-      )
 ),
-docs AS (
-    SELECT m.id, m.session_id, m.role, m.created_at, left(m.content, :max_chars) AS content,
-           to_tsvector('simple', translate(left(m.content, :max_chars), :joiners, :blanks)) AS vec
+recent AS (
+    SELECT m.id, m.session_id, m.role, m.created_at, left(m.content, :max_chars) AS content
     FROM chat_messages m
     JOIN scope ON scope.id = m.session_id
     WHERE m.role IN ('user', 'assistant') AND m.content <> ''
-      AND (
-        m.role = 'assistant'
-        OR lower(m.sender_email) = lower(:email)
-        OR (m.sender_email IS NULL AND scope.is_co_session = FALSE)
-      )
-      AND (scope.is_co_session = FALSE OR m.created_at >= scope.joined_at)
+      AND (m.role = 'assistant' OR m.sender_email IS NULL OR lower(m.sender_email) = lower(:email))
+    ORDER BY m.created_at DESC
+    LIMIT :max_turns
+),
+docs AS (
+    SELECT recent.*, to_tsvector('simple', translate(recent.content, :joiners, :blanks)) AS vec
+    FROM recent
 )
 """
 
@@ -82,7 +72,7 @@ class PastConversationSearch:
 
 
 def query_terms(query: str) -> list[str]:
-    return list(dict.fromkeys(bm25.tokens(query)))[:MAX_QUERY_TERMS]
+    return list(dict.fromkeys(t for t in bm25.tokens(query) if t.strip("_")))[:MAX_QUERY_TERMS]
 
 
 def _search_sql(term_count: int) -> str:
@@ -121,6 +111,7 @@ class PastConversationsPgRepository:
     def search(
         self,
         user_email: str,
+        user_id: str,
         query: str,
         *,
         k: int,
@@ -128,10 +119,12 @@ class PastConversationsPgRepository:
         include_private: bool = False,
     ) -> PastConversationSearch:
         terms = query_terms(query)
-        if not user_email or not terms:
+        if not user_email or not user_id or not terms:
             return PastConversationSearch(turns=[], searched_conversations=0, searched_turns=0)
         params: dict = {
             "email": user_email,
+            "user_id": user_id,
+            "max_turns": MAX_SEARCHED_TURNS,
             "exclude": exclude_conversation_id or None,
             "include_private": include_private,
             "joiners": TOKEN_JOINERS,

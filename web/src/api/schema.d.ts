@@ -21673,22 +21673,23 @@ export interface paths {
          * Search Past Conversations
          * @description Search the asking person's own earlier web chat conversations by keyword (BM25).
          *
-         *     Only conversations the person typed in are searched: their own web chats, and shared
-         *     conversations they still take part in and wrote in, where only their own messages and the
-         *     assistant's replies since they joined are searched. Never another person's, never a Slack,
-         *     channel or agent-API conversation, never a conversation started without memory or archived,
-         *     never the conversation the call comes from, and never a conversation that became
-         *     private by reading data as the person, unless the call comes from one of their own private
-         *     conversations. Each result is one turn, user or assistant, with its conversation id and time;
-         *     long turns are shortened to their first 1,500 characters.
+         *     Searched: the person's own plain web chats, the ones with their default agent. Never another
+         *     person's, never a shared conversation, a Slack, channel or agent-API conversation, a
+         *     conversation with any other agent, a conversation started without memory or archived, the
+         *     conversation the call comes from, or a conversation that became private by reading data as the
+         *     person, unless the call comes from one of their own private conversations. Only the person's
+         *     most recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result
+         *     is one turn, user or assistant, with its conversation id and time; long turns are shortened to
+         *     their first 1,500 characters.
          *
          *     The call must come from the person alone: their own session or personal access token, or their
-         *     own plain chat (their default agent). Anything else is `not_a_person`: a shared conversation, a
-         *     channel or Slack thread, a conversation with any other agent, an agent's own token, a connector
-         *     token, a data app or viewing Agnes as someone else. `chat_not_granted` when the person has no chat
-         *     access. The search follows the person's memory settings: `memory_unavailable`
-         *     while the instance has personal memory off, `memory_off_for_user` when the person chose Don't
-         *     remember, and `memory_off_for_session` from a conversation started without memory.
+         *     own plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack
+         *     conversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own
+         *     token, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when
+         *     the person has no chat access. The search follows the person's memory settings:
+         *     `memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the
+         *     person chose Don't remember, and `memory_off_for_session` from a conversation started without
+         *     memory.
          */
         get: operations["search_past_conversations_api_me_conversations_search_get"];
         put?: never;

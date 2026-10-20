@@ -2260,18 +2260,17 @@ def register_foundation_tools(
         would have written in ``query`` (names, numbers, products), not a full question; try other
         words before concluding it was never discussed.
 
-        Only the asking person's own conversations are searched: their web chats, and shared
-        conversations they still take part in and wrote in (only their own messages and the
-        replies since they joined). Never anyone else's, never Slack, channels or agent-API runs,
-        never a conversation started without memory or archived, never a private one unless this
+        Only the asking person's own plain web chats are searched (their chats with their default
+        agent), at most their most recent 5,000 turns. Never anyone else's, never a shared
+        conversation, Slack, a channel, an agent-API run or a chat with another agent, never a
+        conversation started without memory or archived, never a private one unless this
         conversation is private too, and never the current conversation. It works only in the
-        person's own plain chat or with their own token: from a shared conversation, a channel or
-        Slack thread, a conversation with any other agent, an agent or connector token or viewing
-        Agnes as someone else it is refused with ``not_a_person``, and a
-        conversation started without memory with
-        ``memory_off_for_session``; ``memory_unavailable`` (personal memory is off on this instance) and
-        ``memory_off_for_user`` (the person chose Don't remember) also mean it cannot be used. Do not retry any
-        of these.
+        person's own plain web chat or with their own token: elsewhere (a shared conversation, a
+        channel or Slack, a scheduled run, a chat with another agent, an agent or connector token,
+        viewing Agnes as someone else) it is refused with ``not_a_person``, and a conversation
+        started without memory with ``memory_off_for_session``; ``memory_unavailable`` (personal
+        memory is off on this instance), ``memory_off_for_user`` (the person chose Don't remember)
+        and ``chat_not_granted`` also mean it cannot be used. Do not retry any of these.
 
         Each result is one turn (``role`` is ``user`` or ``assistant``) with ``conversation_id``,
         ``conversation_title`` and ``created_at``; a turn longer than 1,500 characters is cut to its

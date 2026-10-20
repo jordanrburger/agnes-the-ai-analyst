@@ -291,8 +291,16 @@ def caller_may_remember(authorization: str) -> bool:
 
 def caller_may_search_conversations(authorization: str) -> bool:
     try:
+        from app.chat.types import Surface
+        from src.source_access.session_origin import effective_origin
+
         caller, _code, _claims = _resolve_caller(authorization)
-        return caller is not None and personal_mode(caller["user_id"]) != "off"
+        if caller is None or personal_mode(caller["user_id"]) == "off":
+            return False
+        session = caller["session"]
+        return session is None or (
+            getattr(session, "surface", None) == Surface.WEB and effective_origin(session) == "session"
+        )
     except Exception:
         logger.exception("chat user memory: could not decide whether to list the conversation search; hiding it")
         return False

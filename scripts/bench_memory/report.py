@@ -311,13 +311,13 @@ def vs_keyword_search(current_rows: dict[str, list[dict]]) -> dict[str, Any]:
 
     search = {
         r["question_id"]: r
-        for r in current_rows.get(KEYWORD_SEARCH_ARM, [])
+        for r in _judged(current_rows.get(KEYWORD_SEARCH_ARM, []), "j")
         if r["j"]["label"] != "ERROR" and not (r["dataset"] == "locomo" and r.get("abstention"))
     }
     result: dict[str, Any] = {}
     for arm in NOTES_ARMS:
         pairs: dict[str, list[tuple[int, int]]] = defaultdict(list)
-        for row in current_rows.get(arm, []):
+        for row in _judged(current_rows.get(arm, []), "j"):
             baseline = search.get(row["question_id"])
             if baseline is None or row["j"]["label"] == "ERROR":
                 continue
