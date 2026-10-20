@@ -21,15 +21,20 @@ _BUILD_SQL = (
     "WHERE session_ids IS NOT NULL"
 )
 
+_ESTIMATED_ROWS = sa.text(
+    "SELECT coalesce(sum(greatest(c.reltuples, 0)), 0)::bigint FROM pg_inherits i "
+    "JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'telemetry_batches'::regclass"
+)
+
 
 def upgrade() -> None:
-    row_count = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM telemetry_batches")).scalar() or 0
+    row_count = op.get_bind().execute(_ESTIMATED_ROWS).scalar() or 0
     op.add_column("telemetry_batches", sa.Column("session_ids", postgresql.ARRAY(sa.String()), nullable=True))
     if row_count <= _LARGE_TABLE_ROW_THRESHOLD:
         op.execute(sa.text(_BUILD_SQL))
         return
     logger.warning(
-        "telemetry_batches has %d rows (over the %d in-place-build threshold); skipping the session_ids "
+        "telemetry_batches has about %d rows (over the %d in-place-build threshold); skipping the session_ids "
         "index build during the startup migration so OTLP ingest is not blocked. Purging a private "
         "session's raw batches still works without it. Run this once, off-peak: %s;",
         row_count,

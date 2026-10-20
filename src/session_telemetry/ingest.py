@@ -62,11 +62,12 @@ def ingest(
     by_session = defaultdict(list)
     for event in events:
         by_session[(event.client, event.client_session_id)].append(event)
-    keys = sorted({*by_session, *claims}, key=lambda key: (key[1], key[0]))
+    keys = sorted({*by_session, *claims})
     stored = conflicts = private = 0
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
+        repo.lock_private_marks_in(conn, [sid for _, sid in keys])
         identities: dict = {}
         if shared:
             wanted = {claims[key].identity for key in keys if key in claims and claims[key].identity}
@@ -84,7 +85,7 @@ def ingest(
             )
             group = by_session.get(key)
             if not group:
-                private += repo.is_private_to_any_in(conn, key[1], (resolved.user_id,))
+                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
                 continue
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
@@ -95,7 +96,9 @@ def ingest(
             except SessionOwnerConflict as conflict:
                 savepoint.rollback()
                 conflicts += 1
-                private += repo.is_private_to_any_in(conn, key[1], (conflict.current_user_id, conflict.new_user_id))
+                private += repo.is_private_to_any_in(
+                    conn, key[0], key[1], (conflict.current_user_id, conflict.new_user_id)
+                )
                 continue
             savepoint.commit()
             private += result.private

@@ -404,14 +404,26 @@ class ClientSessionsPgRepository:
             },
         )
 
-    def is_private_to_any_in(self, conn: Connection, client_session_id: str, user_ids: Sequence[str | None]) -> bool:
+    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> None:
+        keys = conn.execute(
+            sa.text("select distinct hashtext(s) from unnest(cast(:ids as text[])) as s order by 1"),
+            {"ids": list(client_session_ids)},
+        ).scalars()
+        for key in list(keys):
+            conn.execute(
+                sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
+            )
+
+    def is_private_to_any_in(
+        self, conn: Connection, client: str, client_session_id: str, user_ids: Sequence[str | None]
+    ) -> bool:
         _lock_private_mark(conn, client_session_id)
         markers = _private_markers(conn, client_session_id)
         if not markers:
             return False
         owners = conn.execute(
-            sa.text("select owner_user_id from client_sessions where client_session_id = :s"),
-            {"s": client_session_id},
+            sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
+            {"c": client, "s": client_session_id},
         ).scalars()
         return bool(markers & ({*user_ids, *owners} - {None}))
 
