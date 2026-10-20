@@ -1422,7 +1422,8 @@ a domain only through an approved proposal (`PATCH
 /api/memory/proposals/{proposal_id}` with `domain_ids`). The per-domain item
 routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 /api/admin/memory-domains/{domain_id}/items/{item_id}` were removed with the
-legacy store (#3838).
+legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
+domain's active items as `{id, title, status, revision, disputed}`.
 
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
@@ -6072,8 +6073,8 @@ Asks for a company decision, sent to the people who decide for its domain. Same 
 - `GET /api/decision-requests/{request_id}` returns one request, or 404 when you cannot see it. A draft is visible only to its person.
 - `POST /api/decision-requests/{request_id}/confirmation` (the draft's person) opens a draft, or adds your vote to an open request for the same question. `DELETE /api/decision-requests/{request_id}` discards a draft.
 - `POST /api/decision-requests/{request_id}/votes` adds your vote to an open request you can see.
-- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains).
-- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
+- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains). A `memory_conflict` request is routed by the domains of the items it contradicts and cannot move (`409 memory_conflict_not_movable`).
+- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `422 memory_conflict_statement_empty` when the chosen statement is empty, `422 not_a_memory_conflict` for `memory_conflict_choice` on any other request, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review, `409 memory_conflict_proposal_not_open` and `409 memory_conflict_target_not_active` when memory moved on since the request was filed, and `memory_conflict_<code>` for any other memory review error raised while applying the choice). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
 - `POST /api/decision-requests/{request_id}/declination` (decision rights) and `/withdrawal` (the requester, or an admin) close an open request with a `note`.
 
 ### `/api/certification-requests` — Certification requests
@@ -8346,9 +8347,9 @@ the page is `/settings/profile`.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
-  `{id, title, content, status, revision, scope, audience}` (`audience` is the
-  deprecated name of `scope`, kept for one release). Empty while
-  `corporate_memory_v2` is off.
+  `{id, title, content, status, revision, scope, audience, disputed}` (`audience` is the
+  deprecated name of `scope`, kept for one release; `disputed` is true while an
+  open proposal contradicts the item). Empty while `corporate_memory_v2` is off.
 - /api/memory/impact
 - /api/memory/items
 - /api/memory/items/{item_id}

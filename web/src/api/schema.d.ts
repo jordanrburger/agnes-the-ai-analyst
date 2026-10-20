@@ -50848,6 +50848,12 @@ export interface components {
             audience?: string | null;
             /** Content */
             content?: string | null;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Id */
             id: string;
             /** Revision */

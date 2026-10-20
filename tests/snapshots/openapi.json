@@ -50826,6 +50826,12 @@
             ],
             "title": "Content"
           },
+          "disputed": {
+            "default": false,
+            "description": "An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+            "title": "Disputed",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
