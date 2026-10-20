@@ -4926,18 +4926,18 @@ html[data-ui-layout="rail"] .msg-avatar { display: none; }
   border-radius: 0;
 }
 html[data-ui-layout="rail"] .msg-assistant { position: relative; }
-html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
-  display: block;
-  position: absolute;
-  top: 0;
-  left: -44px;
-}
-@media (max-width: 900px) {
+html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar { display: block; }
+@container chat-thread (min-width: calc(880px + 2 * 44px)) {
   html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
-    position: static;
+    position: absolute;
+    top: 0;
+    left: -44px;
   }
 }
-html[data-ui-layout="rail"] .cloud-chat-messages { gap: var(--space-5); }
+html[data-ui-layout="rail"] .cloud-chat-messages {
+  container: chat-thread / inline-size;
+  gap: var(--space-5);
+}
 
 html[data-ui-layout="rail"] .msg-assistant .msg-bubble {
   max-width: 100%;
