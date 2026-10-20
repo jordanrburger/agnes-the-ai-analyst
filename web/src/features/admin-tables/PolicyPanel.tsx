@@ -1,7 +1,7 @@
 import { Button, Switch } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
-import { AppLink, ConfirmAction, Note, SidePanel, SidePanelSection } from '../../patterns'
+import { useEffect, useState, type ReactNode } from 'react'
+import { AppLink, ConfirmAction, KindTile, Note, SidePanel, SidePanelSection } from '../../patterns'
 import { useFormSections, type FormValues, type SubmitConfirm } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { policyEligible } from './model'
@@ -67,6 +67,7 @@ export function PolicyPanel({
   const [warnings, setWarnings] = useState<string[]>([])
   const [previewSql, setPreviewSql] = useState<string | null>(null)
   const [clearing, setClearing] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [rulesDirty, setRulesDirty] = useState<Record<string, boolean>>({})
   const eligible = policyEligible(row)
   const remote = row.query_mode === 'remote'
@@ -169,8 +170,12 @@ export function PolicyPanel({
       if (warning) toast(warning, 'warning')
     }
     void refresh()
-    onClose()
+    setSaved(true)
   }
+
+  useEffect(() => {
+    if (saved && !forms.dirty) onClose()
+  }, [saved, forms.dirty, onClose])
 
   const dirty = forms.dirty || Object.values(rulesDirty).some(Boolean)
 
@@ -216,6 +221,19 @@ export function PolicyPanel({
           />
         }
       />
+      {!draft.sql && !stored ? (
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() =>
+              load({ sql: `SELECT * FROM ${row.name}`, note: draft.note, origin: 'stored' })
+            }
+          >
+            Start from the whole table
+          </Button>
+        </div>
+      ) : null}
       {forms.body(
         {
           id: 'policy',
@@ -259,19 +277,6 @@ export function PolicyPanel({
         },
         `${row.id}:${draft.key}`,
       )}
-      {!draft.sql && !stored ? (
-        <div>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() =>
-              load({ sql: `SELECT * FROM ${row.name}`, note: draft.note, origin: 'stored' })
-            }
-          >
-            Start from the whole table
-          </Button>
-        </div>
-      ) : null}
       {forms.guard}
     </>
   )
@@ -317,7 +322,9 @@ export function PolicyPanel({
         onOpenChange={(open) => {
           if (!open) onClose()
         }}
-        title={`Access policy · ${name}`}
+        title={name}
+        subtitle="Access policy"
+        lead={<KindTile kind="table" size={40} />}
         size="wide"
         lockEscape={clearing || dirty}
         tabs={{

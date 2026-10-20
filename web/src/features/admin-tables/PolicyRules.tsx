@@ -1,6 +1,6 @@
 import { Button, ToggleGroup } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   EditableRows,
   FactList,
@@ -181,6 +181,14 @@ export function PolicyRules({
   const [combine, setCombine] = useState(applied.combine)
   const [building, setBuilding] = useState(false)
   const [buildError, setBuildError] = useState<string | null>(null)
+  const ruleRows = useMemo<Keyed<RuleValues>[]>(
+    () => applied.rules.map((values, n) => ({ key: `r${n}`, values })),
+    [applied.rules],
+  )
+  const maskRows = useMemo<Keyed<MaskValues>[]>(
+    () => applied.masks.map((values, n) => ({ key: `m${n}`, values })),
+    [applied.masks],
+  )
   const queryClient = useQueryClient()
   const columnsKey = ['admin-tables', 'policy', tableId, 'columns']
   const columns = useQuery({
@@ -205,8 +213,6 @@ export function PolicyRules({
       />
     )
   const list = columns.data.columns
-  const ruleRows: Keyed<RuleValues>[] = applied.rules.map((values, n) => ({ key: `r${n}`, values }))
-  const maskRows: Keyed<MaskValues>[] = applied.masks.map((values, n) => ({ key: `m${n}`, values }))
   const invalid = rules.invalid + masks.invalid
   const build = async () => {
     setBuilding(true)
