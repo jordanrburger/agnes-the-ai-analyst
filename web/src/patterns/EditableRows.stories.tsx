@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import {
   DetailPage,
@@ -288,4 +289,38 @@ export const AddAndRemove: Story = {
 
 export const EmptyWithAdd: Story = {
   render: () => <RelationshipRows rows={[]} />,
+}
+
+function LiveRelationshipRows() {
+  const [summary, setSummary] = useState('')
+  return (
+    <>
+      <EditableRows<Relationship>
+        label="Relationships"
+        rows={RELATIONSHIPS}
+        rowKey={(row) => row.key}
+        rowLabel={(row) => row.name || row.key}
+        columns={RELATIONSHIP_COLUMNS}
+        initial={(row) => ({
+          name: row.name,
+          from: row.from,
+          to: row.to,
+          evidence: row.evidence ? 'true' : 'false',
+        })}
+        removable
+        onChange={(entries, invalid) => setSummary(`${entries.length} rows, ${invalid} to fix`)}
+      />
+      <p>{summary}</p>
+    </>
+  )
+}
+
+export const LiveWithoutSave: Story = {
+  render: () => <LiveRelationshipRows />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.queryByRole('button', { name: 'Save draft' })).toBeNull()
+    await userEvent.click(canvas.getByRole('button', { name: 'Remove contains' }))
+    await expect(canvas.getByText(`${RELATIONSHIPS.length - 1} rows, 0 to fix`)).toBeInTheDocument()
+  },
 }

@@ -4,6 +4,7 @@ type Schemas = components['schemas']
 
 export type ProposalSummary = Schemas['MemoryProposalSummaryOut']
 export type Proposal = Schemas['MemoryProposalOut']
+export type ProposalPage = Schemas['MemoryProposalListResponse']
 export type Evidence = Schemas['MemoryEvidenceOut']
 export type DecisionBody = Schemas['MemoryProposalDecisionIn']
 export type Decision = Schemas['MemoryDecisionOut']
@@ -35,10 +36,12 @@ export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
-  status?: 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
+  status?: 'open' | 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
+  cursor?: string
+  q?: string
 }
 
 export interface ItemListParams {

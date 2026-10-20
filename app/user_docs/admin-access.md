@@ -177,11 +177,23 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.

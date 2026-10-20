@@ -1,2 +1,0 @@
-### Fixed
-- **A memory check no longer fails a whole proposal over one lost engine turn.** When a check's engine turn fails twice at one position, the other positions keep running, and the proposal is scored from the attempts that completed when each check arm completed at least two thirds of its runs (two of the default three). With fewer, the proposal still ends unverified with reason `error` and waits in Review; it is never applied unchecked.

@@ -48,4 +48,18 @@ describe('CodeBlock', () => {
       screen.getByRole('region', { name: 'SQL' }).id,
     )
   })
+
+  it('shows which lines a version added and removed against the one it is compared to', () => {
+    render(
+      <CodeBlock
+        label="SQL"
+        compareTo={'SELECT *\nFROM t\nWHERE a = 1'}
+        code={'SELECT *\nFROM t\nWHERE b = 2'}
+      />,
+    )
+    const region = screen.getByRole('region', { name: 'SQL' })
+    expect(region).toHaveTextContent('- WHERE a = 1 (removed)')
+    expect(region).toHaveTextContent('+ WHERE b = 2 (added)')
+    expect(region).toHaveTextContent('FROM t')
+  })
 })

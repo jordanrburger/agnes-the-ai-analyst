@@ -17,9 +17,10 @@ from urllib.parse import quote, urlencode, urlsplit
 import duckdb
 import jinja2
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import require_debug_auth_enabled
@@ -5620,7 +5621,50 @@ async def view_as_enter(
     """
     if not _web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
+    ticket = _begin_view_as(request, user, user_id, return_to)
 
+    from app.auth.view_as import safe_internal_path
+
+    response = RedirectResponse(url=safe_internal_path(next, "/"), status_code=303)
+    _attach_view_as_cookie(response, request, ticket)
+    return response
+
+
+class ViewAsStartRequest(BaseModel):
+    user_id: str
+    next: str = ""
+    return_to: str = ""
+
+
+class ViewAsStartResponse(BaseModel):
+    redirect: str
+
+
+@router.post("/api/admin/view-as", response_model=ViewAsStartResponse)
+async def view_as_enter_json(
+    request: Request,
+    payload: ViewAsStartRequest,
+    user: dict = Depends(require_admin),
+):
+    """Begin a read-only view-as session for ``user_id`` from the React admin pages.
+
+    The JSON twin of ``POST /admin/view-as``: the same gate, the same
+    ``view_as.start`` audit row and the same ticket cookie, with the web CSRF
+    token taken from the ``X-CSRF-Token`` header. Returns the page to open;
+    the browser navigates there itself.
+    """
+    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+        raise HTTPException(status_code=403, detail="csrf_check_failed")
+    ticket = _begin_view_as(request, user, payload.user_id, payload.return_to)
+
+    from app.auth.view_as import safe_internal_path
+
+    response = JSONResponse({"redirect": safe_internal_path(payload.next, "/")})
+    _attach_view_as_cookie(response, request, ticket)
+    return response
+
+
+def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -> str:
     from app.auth.dependencies import non_interactive_credential_kind
 
     credential = non_interactive_credential_kind(request)
@@ -5654,8 +5698,7 @@ async def view_as_enter(
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 
-    from app.auth.public_url import cookie_secure
-    from app.auth.view_as import VIEW_AS_COOKIE, safe_internal_path, sign_ticket
+    from app.auth.view_as import sign_ticket
     from src.audit_helpers import log_safe
 
     # `next` is where the mode OPENS (the page whose answer differs most
@@ -5686,9 +5729,13 @@ async def view_as_enter(
     from app.artifacts.reader_auth import note_view_as_change
 
     note_view_as_change(str(user["id"]))
+    return ticket
 
-    destination = safe_internal_path(next, "/")
-    response = RedirectResponse(url=destination, status_code=303)
+
+def _attach_view_as_cookie(response: Response, request: Request, ticket: str) -> None:
+    from app.auth.public_url import cookie_secure
+    from app.auth.view_as import VIEW_AS_COOKIE
+
     response.set_cookie(
         VIEW_AS_COOKIE,
         ticket,
@@ -5702,7 +5749,6 @@ async def view_as_enter(
     # Guarantee the banner's exit form has a token to submit even if the
     # caller reached here without one in their jar.
     _refresh_web_csrf_cookie(response, request, _get_or_mint_web_csrf(request))
-    return response
 
 
 @router.post("/admin/view-as/exit")
@@ -12666,9 +12712,8 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
         from app.chat.agent_conversations import is_topic, topics_enabled
 
         if is_topic(session) and topics_enabled() and agents_repo().get_runnable_by_slug(user["id"], str(row["id"])):
-            return (
-                f"/agents?open={quote(str(row['id']), safe='')}&session={quote(session.id, safe='')}"
-                + _ask_param(params.get("q"))
+            return f"/agents?open={quote(str(row['id']), safe='')}&session={quote(session.id, safe='')}" + _ask_param(
+                params.get("q")
             )
         rows = _conversation_sessions(repo, user, str(row["id"]))
         if not any(s.id == session.id for s in rows):

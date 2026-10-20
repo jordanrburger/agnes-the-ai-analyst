@@ -807,6 +807,10 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "grant_count": {
             "title": "Grant Count",
             "type": "integer"
@@ -853,6 +857,7 @@
         "required": [
           "id",
           "name",
+          "display_name",
           "is_system",
           "is_google_managed",
           "member_count",
@@ -40116,6 +40121,139 @@
         "title": "GoneExtraction",
         "type": "object"
       },
+      "GrantBatchItem": {
+        "properties": {
+          "grant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grant Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "op": {
+            "enum": [
+              "create",
+              "delete"
+            ],
+            "title": "Op",
+            "type": "string"
+          },
+          "requirement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Type"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "title": "GrantBatchItem",
+        "type": "object"
+      },
+      "GrantBatchRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GrantBatchItem"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GrantBatchRequest",
+        "type": "object"
+      },
+      "GrantBatchResponse": {
+        "properties": {
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/GrantResponse"
+            },
+            "title": "Created",
+            "type": "array"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "follow_up_failed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Follow Up Failed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "created",
+          "deleted"
+        ],
+        "title": "GrantBatchResponse",
+        "type": "object"
+      },
       "GrantResponse": {
         "properties": {
           "assigned_at": {
@@ -51721,12 +51859,32 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to get the next page; null on the last page.",
+            "title": "Next Cursor"
+          },
           "proposals": {
             "items": {
               "$ref": "#/components/schemas/MemoryProposalSummaryOut"
             },
             "title": "Proposals",
             "type": "array"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
+            "title": "Status Counts",
+            "type": "object"
           }
         },
         "required": [
@@ -51756,6 +51914,12 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "can_decide": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
+            "title": "Can Decide",
+            "type": "boolean"
           },
           "check_wait": {
             "anyOf": [
@@ -52057,6 +52221,12 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "can_decide": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
+            "title": "Can Decide",
+            "type": "boolean"
           },
           "check_wait": {
             "anyOf": [
@@ -60139,6 +60309,98 @@
         "title": "PolicyBody",
         "type": "object"
       },
+      "PolicyBuilderColumn": {
+        "properties": {
+          "distinct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pii": {
+            "default": false,
+            "title": "Pii",
+            "type": "boolean"
+          },
+          "samples": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "PolicyBuilderColumn",
+        "type": "object"
+      },
+      "PolicyBuilderColumnsResponse": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyBuilderColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "columns_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns Error"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "mapping_tables": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mapping Tables",
+            "type": "array"
+          },
+          "profiling": {
+            "default": false,
+            "title": "Profiling",
+            "type": "boolean"
+          },
+          "schema_available": {
+            "title": "Schema Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "eligible",
+          "schema_available"
+        ],
+        "title": "PolicyBuilderColumnsResponse",
+        "type": "object"
+      },
       "PolicyCompileRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/compile`` (plan Task 3)\n-- the structured spec the builder UI assembles from Task 2's column\nlist plus its own mask/row-rule pickers. Deliberately has NO ``table``\nfield: the compiled SQL always names the REGISTRY row's own ``name``,\nresolved server-side, so a stale or tampered client can never smuggle\na different table into the generated SQL.",
         "properties": {
@@ -60164,6 +60426,80 @@
         "title": "PolicyCompileRequest",
         "type": "object"
       },
+      "PolicyCompileResponse": {
+        "properties": {
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "PolicyCompileResponse",
+        "type": "object"
+      },
+      "PolicyGroupPreview": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "rows_visible": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Visible"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "title": "PolicyGroupPreview",
+        "type": "object"
+      },
+      "PolicyPreviewColumn": {
+        "properties": {
+          "hidden": {
+            "default": false,
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PolicyPreviewColumn",
+        "type": "object"
+      },
       "PolicyPreviewGroupsRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/preview-groups`` (review\nplan P1.4). ``sql`` is optional, same meaning as\n:class:`PolicyPreviewRequest` -- omitted previews the stored policy,\ngiven previews a candidate body first.",
         "properties": {
@@ -60180,6 +60516,44 @@
           }
         },
         "title": "PolicyPreviewGroupsRequest",
+        "type": "object"
+      },
+      "PolicyPreviewGroupsResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyGroupPreview"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "mapping_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Warning"
+          },
+          "rows_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Total"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "PolicyPreviewGroupsResponse",
         "type": "object"
       },
       "PolicyPreviewMatrixRequest": {
@@ -60264,6 +60638,188 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PolicyPreviewResponse": {
+        "properties": {
+          "base_sample_comparable": {
+            "title": "Base Sample Comparable",
+            "type": "boolean"
+          },
+          "base_sample_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Base Sample Rows",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyPreviewColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "mapping_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Warning"
+          },
+          "rows_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Total"
+          },
+          "rows_visible": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Visible"
+          },
+          "sample_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sample Rows",
+            "type": "array"
+          },
+          "transpiled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyTranspiled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "columns",
+          "sample_rows",
+          "base_sample_rows",
+          "base_sample_comparable"
+        ],
+        "title": "PolicyPreviewResponse",
+        "type": "object"
+      },
+      "PolicyRevision": {
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Id"
+          },
+          "policy_mapping": {
+            "default": false,
+            "title": "Policy Mapping",
+            "type": "boolean"
+          },
+          "policy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Note"
+          },
+          "policy_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Sql"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
+          }
+        },
+        "required": [
+          "id",
+          "saved_at",
+          "cleared"
+        ],
+        "title": "PolicyRevision",
+        "type": "object"
+      },
+      "PolicyRevisionsResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "count",
+          "limit",
+          "revisions"
+        ],
+        "title": "PolicyRevisionsResponse",
+        "type": "object"
+      },
       "PolicyRule": {
         "properties": {
           "argument": {
@@ -60327,6 +60883,24 @@
           "constraints"
         ],
         "title": "PolicyTool",
+        "type": "object"
+      },
+      "PolicyTranspiled": {
+        "properties": {
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "relation_sql": {
+            "title": "Relation Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dialect",
+          "relation_sql"
+        ],
+        "title": "PolicyTranspiled",
         "type": "object"
       },
       "PreferredLanguage": {
@@ -87279,6 +87853,42 @@
         "title": "VersionSubmit",
         "type": "object"
       },
+      "ViewAsStartRequest": {
+        "properties": {
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
+          "return_to": {
+            "default": "",
+            "title": "Return To",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "ViewAsStartRequest",
+        "type": "object"
+      },
+      "ViewAsStartResponse": {
+        "properties": {
+          "redirect": {
+            "title": "Redirect",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect"
+        ],
+        "title": "ViewAsStartResponse",
+        "type": "object"
+      },
       "VisibilityUpdate": {
         "properties": {
           "password": {
@@ -100508,6 +101118,72 @@
         ]
       }
     },
+    "/api/admin/grants:batch": {
+      "post": {
+        "description": "Create and revoke several grants in one all-or-nothing request.\n\nEvery item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``\ncheck it, except that an MCP source's last-group rule is checked against the\ngroups left after the whole batch. When any item is refused nothing is\nwritten, and the ``422`` body lists each refused item with its index,\nstatus and error code. When every item passes, all rows are written in one\ntransaction, then each item runs the same follow-up work and writes the\nsame audit row as its single-item route. A grant whose follow-up work\nfailed is listed in ``follow_up_failed``; its row is written.",
+        "operationId": "batch_grants_api_admin_grants_batch_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantBatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch Grants",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/admin/graph/alias-provenance/rebuild": {
       "post": {
         "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established and every alias\nof the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
@@ -111227,7 +111903,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyBuilderColumnsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111300,7 +111978,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyCompileResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111373,7 +112053,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyPreviewResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111446,7 +112128,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyPreviewGroupsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111594,7 +112278,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyRevisionsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -127484,6 +128170,72 @@
         "summary": "Validate Gws Credentials",
         "tags": [
           "admin-datasource-secrets"
+        ]
+      }
+    },
+    "/api/admin/view-as": {
+      "post": {
+        "description": "Begin a read-only view-as session for ``user_id`` from the React admin pages.\n\nThe JSON twin of ``POST /admin/view-as``: the same gate, the same\n``view_as.start`` audit row and the same ticket cookie, with the web CSRF\ntoken taken from the ``X-CSRF-Token`` header. Returns the page to open;\nthe browser navigates there itself.",
+        "operationId": "view_as_enter_json_api_admin_view_as_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewAsStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewAsStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "View As Enter Json",
+        "tags": [
+          "web"
         ]
       }
     },
@@ -157861,7 +158613,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -157872,6 +158624,7 @@
               "anyOf": [
                 {
                   "enum": [
+                    "open",
                     "drafted",
                     "evaluating",
                     "unverified",
@@ -157898,6 +158651,40 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
