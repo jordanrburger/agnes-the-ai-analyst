@@ -439,7 +439,8 @@ def agent_scope_filter(
         return None
     if mode != "selected":
         return frozenset()
-    return frozenset(item["item_id"] for item in repo.get_scope(agent_id) if item.get("item_type") == item_type)
+    scope_rows = memoized(("agent_scope_rows", agent_id), lambda: repo.get_scope(agent_id))
+    return frozenset(item["item_id"] for item in scope_rows if item.get("item_type") == item_type)
 
 
 def agent_narrows(agent_row: dict) -> bool:
