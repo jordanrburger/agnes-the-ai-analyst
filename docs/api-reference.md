@@ -4597,6 +4597,20 @@ client-supplied. A 201 triggers a `BackgroundTasks` post of a `{"text": …}`
 summary to `issues.webhook_url` (env `AGNES_ISSUES_WEBHOOK_URL`) when one is
 configured; `webhook_delivered_at` on the row records whether it landed.
 
+`screenshot_file` attaches a file from a chat conversation's workspace as the
+report's screenshot, named as the conversation sees it (`uploads/<name>` for
+a file the user added, `outputs/<name>` for one the agent wrote). It is how
+the chat agent files a pasted screenshot without the image passing through
+the model. The conversation is the one the caller's token belongs to, and it
+must be the reporter's own: a call from outside a chat answers
+`400 not_in_a_chat`, a file the conversation does not hold (or a conversation
+that is not the reporter's) `404 chat_file_not_found`, and a malformed path
+`400 invalid_chat_file`. PNG, JPEG, WebP and GIF are accepted and stored as a
+PNG of at most 3 MiB (`413 screenshot_too_large`, `400 screenshot_not_image`).
+The file is read before the report is created, so a refused file files
+nothing, and the screenshot is on the row before the operator and support
+mirrors run.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
@@ -4718,7 +4732,10 @@ the same deferral, and the same deadline, as `expect_screenshot` on the
 report. With `attachment_count` of at least `1` the `body` may be empty: a
 comment can be only files. It is stored as `""`, and if none of its files
 reaches the tracker it is not sent at all. Blank text with no files announced
-is `400 missing_body`.
+is `400 missing_body`. `attachment_file` attaches one file from the caller's
+chat conversation to the comment in the same request, with the same rules and
+refusals as `screenshot_file` on the report and the comment upload's size cap
+(`413 upload_too_large`); it counts toward the five files a comment may carry.
 
 Once the support tracker has closed a report's replies
 (`external_replies_closed`, set only by `/api/support/changes` below), both

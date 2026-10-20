@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 from io import BytesIO
-from typing import Final
 
 from PIL import Image, ImageOps
 
 from src.images.thumbnail import MAX_SOURCE_PIXELS, SOURCE_FORMATS
-
-PNG_MAGIC: Final = b"\x89PNG\r\n\x1a\n"
 
 
 class NotAnImage(Exception):
@@ -15,9 +12,9 @@ class NotAnImage(Exception):
 
 
 def as_png(data: bytes) -> bytes:
-    if data.startswith(PNG_MAGIC):
-        return data
     try:
+        with Image.open(BytesIO(data), formats=SOURCE_FORMATS) as probe:
+            probe.verify()
         with Image.open(BytesIO(data), formats=SOURCE_FORMATS) as im:
             width, height = im.size
             if width * height > MAX_SOURCE_PIXELS:
