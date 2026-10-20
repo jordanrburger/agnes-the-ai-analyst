@@ -285,7 +285,9 @@ Rules for the tools:
 - In any other session they are absent. A direct call answers `403 session_not_private`, and the description tells the model to ask in a conversation of the person's own.
 - Every hit is labelled *your repository*, per the command and search UX standard.
 - **Per-note privacy.** In unattended runs (`schedule` origin), notes whose label says `visibility: private` are left out of results; the person's interactive sessions get them.
-- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is a draft, not yet approved, so everything below is pending on it. Its §9 answers the indexer's questions.
+- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is a draft with Jordan's round-1 rulings (commit 83dcc31). Its §9 answers the indexer's questions.
+- **v1 is `visibility` only.** Federation is Stage 2 of #486: `federation_scope` is parsed and stored as `federation_scope_declared`, passes through unchanged, and grants nothing. In v1 the label's `federation_scope` is always `none`, and its `federation_source` is always `reserved`.
+- **Lint applies to Agnes too.** Scout's lint is strict: a link into a private note blocks a commit unless the same line carries `%%privacy:allow <slug>%%`. Cloud Scout Runs commit through Scout's own lint, so they follow it. Agnes itself never edits notes.
 - **Values.**
   - `visibility: normal | private`;
   - `federation_scope: none | org | [group:<…>, person:<…>, …]`.
@@ -294,7 +296,7 @@ Rules for the tools:
 - **Folder defaults are data.** The indexer loads `.scout-state/privacy-policy.json` from the commit it indexes and applies the precedence of SC2 §5.4. It never encodes folder defaults of its own, and Scout never writes defaults into frontmatter.
 - **Labels.** The index stores SC2's per-file label (§5.5: `visibility`, `federation_scope`, the `*_source` fields, `local_only`) next to each file. It diffs labels between commits, which is how it finds a note that turned private (§12).
 - **Conformance.** The indexer's tests run Scout's checksum-guarded `plugin/engine/tests/fixtures/contract/privacy-corpus.json`. That falls under the "non-obvious logic" test exception, and it makes the two classifiers provably the same.
-- **Principals, as Agnes resolves them.** Agreed with SC2 and written into #486 §3.3; still part of Jordan's D1 decision there:
+- **Principals, as Agnes resolves them.** Agreed with SC2 and written into #486 §12 (Stage 2, federation); still part of Jordan's D1 decision there:
   - `person:<email>`, matched case-insensitively to an Agnes user;
   - `group:<group id>`, Agnes's group id, so renaming a group changes nothing, as Memory Scopes already do;
   - `org`, the instance's Everyone group.
@@ -497,7 +499,7 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
 1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (Scout card SC2, [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486)).
 2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: `none` by default, then named people or groups, or `org`. The index stores the field (§7).
-3. **A read-boundary design that meets SC2 §7.1's six host conditions.** Agnes must provide all six:
+3. **A read-boundary design that meets the six host conditions in #486 §12.** Agnes must provide all six:
    1. no vault checkout or raw index in a peer-facing turn;
    2. a principal the host fixes, not the model;
    3. an answer-time recheck of every cited path's label;
@@ -509,7 +511,7 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
    On top of the six, the read boundary itself: a CoS answer built from repository content must land somewhere the other owner can read, without exposing the rest of the answering session. For example, a disclosed excerpt is a separate, audited object, not a transcript, and the cos-seat run that publishes it never had the repository in its context.
 
-When that read path is built, it resolves every `group:` principal against the owner's *current* memberships at read time. A group the owner has since left admits nobody, so a stale membership cannot keep sharing; this is agreed with #486 §7.2. The same holds for a removed or deactivated `person:` and for `org` after the owner leaves the instance.
+When that read path is built, it resolves every `group:` principal against the owner's *current* memberships at read time. A group the owner has since left admits nobody, so a stale membership cannot keep sharing; this is agreed with #486 §12. The same holds for a removed or deactivated `person:` and for `org` after the owner leaves the instance.
 
 The CoS `decide()` rules table then gains an `answer from repository: federation_scope ⊇ asker` rule, and the mark becomes "touched only notes whose `federation_scope` admits the asker".
 
@@ -668,6 +670,10 @@ These are the builder's calls, recorded so a reader can change them:
 1. **The pilot instance.** Which instance pilots this, and does it run `chat.provider: docker` on Postgres? A4, A5 and R3 cannot be checked anywhere until one does.
 2. **CS1 landing.** A5 and A6 assume CS1–CS4 and CS7 land on `main` roughly as specified. If CS1 changes shape (an `agents.role` marker against the binding), A5 hosts Scout Runs on whatever CS1 marks as the CoS. If CS1 does not land, A1–A4 still ship and Scout runs only on the laptop.
 3. **Condition 7 ownership.** It changes code CS2 touches. Agreement is needed with Matyáš on whether it lands in his CS2 PR or in A6 ahead of it.
+
+4. **Pending rulings in #486 §13 that would change this spec.** Not in force; nothing is built on them until the coordinator confirms them.
+   - **D5, "private = only the owner sees it".** If ruled, the owner's own unattended runs read and update private notes, and only shared or third-party surfaces are blocked. That flips §7's rule leaving private notes out of unattended runs. It also reopens whether §12's capture may read private notes. Capture's output reaches only the owner, but it never reads them today. That one is Jordan's call.
+   - **D6, "the whole vault syncs".** If ruled, only machine plumbing stays Local-Only. `personal/`, the inbox, `.scout-inbox/` and `Raw/` would sync, with `personal/` private by default. That replaces §4.2's default list and supersedes the integration plan's default of keeping personal folders, the inbox and trading on the laptop, so it is Jordan's to confirm against that default. If D6 lands, the generic default list becomes plumbing-only, and the private reader of §6 plus `visibility` carry what Local-Only carried.
 
 ## 18. Not in scope
 
