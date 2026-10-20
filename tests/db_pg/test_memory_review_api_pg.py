@@ -1015,6 +1015,36 @@ def test_search_narrows_pages_and_counts_over_the_whole_history(api):
     assert c.get("/api/memory/proposals", params={"q": "churn%rate"}, headers=api["admin"]).json()["proposals"] == []
 
 
+def test_search_finds_a_semantic_proposal_by_the_address_it_is_shown_under(api):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="a finding about nulls",
+        target_kind="semantic_model",
+        payload={
+            "model_id": "sm_1",
+            "address": "sm_1#metric:zebra_revenue/description",
+            "op": "replace_text",
+            "new_text": "N/A means unknown",
+        },
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c1",
+                "user_id": "u1",
+                "statement": "N/A means unknown",
+                "evidence_quote": "quote",
+            }
+        ],
+    )
+    found = api["client"].get(
+        "/api/memory/proposals", params={"target_kind": "semantic_model", "q": "zebra_revenue"}, headers=api["admin"]
+    )
+    assert [p["id"] for p in found.json()["proposals"]] == [proposal["id"]]
+
+
 def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
     item_id = api["approve"](["md_finance"])
     detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()

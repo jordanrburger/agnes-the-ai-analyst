@@ -1,0 +1,29 @@
+name: Migration re-parent notice
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - migrations/HEAD
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: migration-reparent-notice
+  cancel-in-progress: false
+
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Comment the renumber plan on pull requests left on an old parent
+        run: python3 -m scripts.ci.migration_reparent_notice --repo "$REPO" --base HEAD
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}

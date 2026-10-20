@@ -820,6 +820,34 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise HTTPException(status_code=422, detail={"error": "invalid_cursor"}) from None
 
 
+def _after(row: dict[str, Any], marker: tuple[datetime, str] | None) -> bool:
+    if marker is None:
+        return True
+    created, last_id = marker
+    return row["created_at"] < created or (row["created_at"] == created and row["id"] > last_id)
+
+
+def _in_status(row_status: str, status: str | None) -> bool:
+    if status is None:
+        return True
+    return row_status in OPEN_STATUSES if status == "open" else row_status == status
+
+
+def _owner_page(
+    reviewer: _Reviewer, scope: dict[str, Any], status: str | None, limit: int, cursor: str | None
+) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+    models: dict[str, Any] = {}
+    rows = improvement_proposals_repo().list(limit=None, **scope)
+    visible = [r for r in rows if owner_may_see(reviewer.owned, r, models)]
+    counts: dict[str, int] = {}
+    for row in visible:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    marker = _decode_cursor(cursor)
+    wanted = [r for r in visible if _in_status(r["status"], status) and _after(r, marker)]
+    page = wanted[:limit]
+    return page, counts, _encode_cursor(page[-1]) if len(wanted) > limit else None
+
+
 def _proposal_page(
     reviewer: _Reviewer,
     owner_list: bool,
@@ -828,13 +856,12 @@ def _proposal_page(
     limit: int,
     cursor: str | None,
 ) -> tuple[list[dict[str, Any]], dict[str, int], str | None]:
+    if owner_list:
+        return _owner_page(reviewer, scope, status, limit, cursor)
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
-    next_cursor = _encode_cursor(page[-1]) if len(rows) > limit else None
-    if owner_list:
-        page = [r for r in page if owner_may_see(reviewer.owned, r)]
-    return page, repo.count_by_status(**scope), next_cursor
+    return page, repo.count_by_status(**scope), _encode_cursor(page[-1]) if len(rows) > limit else None
 
 
 @router.get("/proposals", response_model=MemoryProposalListResponse)

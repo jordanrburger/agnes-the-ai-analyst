@@ -358,6 +358,11 @@ class DockerSandboxProvider:
         upload_runner: bool = True,
         images: dict[str, str] | None = None,
     ) -> None:
+        if not network:
+            raise ValueError(
+                "chat.docker_network must name a Docker network: sandbox discovery, the orphan sweep "
+                "and docker_max_total_sandboxes only see containers on that network"
+            )
         self._image = image
         # ``chat.docker_images`` — template name -> image, for agent
         # execution profiles (``spawn(sandbox_template=...)``).
@@ -743,7 +748,7 @@ class DockerSandboxProvider:
         await self._client.write_file(handle.sandbox_id, path, data)
 
     async def list_sandboxes(self, *, require_network_metadata: bool = False) -> list[dict]:
-        owned_networks = {self._network, f"{self._network}{INTERNAL_NETWORK_SUFFIX}"} if self._network else set()
+        owned_networks = {self._network, f"{self._network}{INTERNAL_NETWORK_SUFFIX}"}
         owned = []
         for row in await self._client.list_sandboxes():
             networks = row.get("networks")

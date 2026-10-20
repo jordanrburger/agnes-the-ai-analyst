@@ -1,3 +1,0 @@
-### Added
-
-- A hosted app's owner or an Admin can set `files_cache_ttl_s` (`agnes app set --files-cache-ttl-s`, `PATCH /api/data-apps/{slug}`, MCP `data_app_set_settings`, or the Caching control on the app's Files section in `/apps/detail/{slug}`, a list of preset times from 10 minutes to 2 hours or a custom time in minutes or seconds, at most 24 hours) to control the `Cache-Control` max-age the app's own file-serving route sends for files stored through the Files feature. Off (`0`, the default) keeps the existing `private, no-cache` behavior; a positive value still carries an `ETag` and `must-revalidate` so an overwritten file is never served stale. Takes effect live, no redeploy needed. Requires the Postgres app-state backend.
