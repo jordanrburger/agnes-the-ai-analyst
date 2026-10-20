@@ -196,6 +196,7 @@ def decide(
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
     with _within(within) as conn:
+        _lock_conflict_request(conn, proposal_id)
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
@@ -276,6 +277,12 @@ def decide(
         "annotation": semantic.annotation if semantic is not None else None,
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
     }
+
+
+def _lock_conflict_request(conn: Connection, proposal_id: str) -> None:
+    from src.repositories import decision_requests_repo
+
+    decision_requests_repo().lock_memory_conflict(conn, proposal_id)
 
 
 def _close_conflict_request(

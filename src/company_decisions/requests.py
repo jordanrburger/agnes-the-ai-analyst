@@ -312,6 +312,8 @@ def decide_request(caller: Caller, request_id: str, payload: dict[str, Any]) -> 
         notify.linked(decision, closed, caller.person_id, owners_for(decision["domain_id"]).user_ids)
         request_notify.resolved(closed, decision, caller.person_id)
         return closed, decision
+    if choice is not None:
+        payload = memory_conflicts.decision_payload(request, choice, payload)
     record_payload = {
         **payload,
         "domain_id": request["domain_id"],

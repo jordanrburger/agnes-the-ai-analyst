@@ -70,7 +70,8 @@ class DecisionRequestDecideIn(BaseModel):
 
     @model_validator(mode="after")
     def _record_or_link(self) -> DecisionRequestDecideIn:
-        recording = bool((self.title or "").strip()) and bool((self.statement or "").strip())
+        stated = bool((self.statement or "").strip()) or self.memory_conflict_choice is not None
+        recording = bool((self.title or "").strip()) and stated
         if bool(self.link_decision_id) == recording:
             raise ValueError("give either link_decision_id, or a title and statement for a new decision")
         return self
@@ -306,8 +307,9 @@ def decide_decision_request(
 
     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
     A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
-    newer statement to corporate memory, `current` keeps the item and rejects the change. Such a request is decided
-    by its decider themselves, never recorded on someone else's behalf.
+    newer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is
+    the chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider
+    themselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.
     """
     caller = _caller(request, user)
     payload = body.model_dump(exclude_none=True)

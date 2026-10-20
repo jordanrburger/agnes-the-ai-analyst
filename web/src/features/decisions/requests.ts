@@ -108,6 +108,8 @@ export function requestStatusBadge(row: Pick<DecisionRequest, 'status' | 'pendin
 
 const ERROR_TEXT: Record<string, string> = {
   memory_conflict_choice_required: 'Choose what corporate memory keeps.',
+  memory_conflict_statement_mismatch:
+    'For a conflict in corporate memory, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:
     'A conflict in corporate memory is answered with a new decision, not by linking one.',
   memory_conflict_decided_by_self:

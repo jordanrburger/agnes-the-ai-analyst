@@ -72,6 +72,9 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     if not items:
         return None
     domains = item_domains([i["id"] for i in items])
+    domain_sets = [domains.get(i["id"], []) for i in items]
+    domain_sets.append(list((proposal.get("payload") or {}).get("domain_ids") or []))
+    organisation_wide = all((i.get("scope") or "all") == "all" for i in items)
     subject = _clip(items[0].get("title") or proposal.get("subject"), 300)
     repo = decision_requests_repo()
     return {
@@ -80,7 +83,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
         "question_key": repo.question_key(f"memory conflict {proposal['id']}"),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
-        "domain_id": request_domain([domains.get(i["id"], []) for i in items]),
+        "domain_id": request_domain(domain_sets) if organisation_wide else None,
         "origin": ORIGIN_MEMORY_CONFLICT,
         "origin_ref": proposal["id"],
         "requested_by": None,
@@ -124,6 +127,30 @@ def check_choice(request: dict[str, Any], choice: str | None) -> None:
         return
     if choice not in CHOICES:
         raise DecisionError("memory_conflict_choice_required", 422)
+
+
+def chosen_statement(request: dict[str, Any], choice: str) -> str:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
+    proposal = improvement_proposals_repo().get(request["origin_ref"], reader=MemoryReader.organisation())
+    if proposal is None or proposal.get("status") not in OPEN_STATUSES:
+        raise DecisionError("memory_conflict_proposal_not_open", 409)
+    if choice == CHOICE_NEW:
+        return str((proposal.get("payload") or {}).get("statement") or "")
+    item = memory_items_repo().get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
+    if item is None or item.get("status") != "active":
+        raise DecisionError("memory_conflict_target_not_active", 409)
+    return str(item.get("statement") or "")
+
+
+def decision_payload(request: dict[str, Any], choice: str, payload: dict[str, Any]) -> dict[str, Any]:
+    chosen = chosen_statement(request, choice)
+    given = " ".join(str(payload.get("statement") or "").split())
+    if given and given != " ".join(chosen.split()):
+        raise DecisionError("memory_conflict_statement_mismatch", 422)
+    return {**payload, "statement": chosen}
 
 
 def resolver(

@@ -18587,8 +18587,9 @@ export interface paths {
          *
          *     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
          *     A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
-         *     newer statement to corporate memory, `current` keeps the item and rejects the change. Such a request is decided
-         *     by its decider themselves, never recorded on someone else's behalf.
+         *     newer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is
+         *     the chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider
+         *     themselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.
          */
         post: operations["decide_decision_request_api_decision_requests__request_id__decision_post"];
         delete?: never;

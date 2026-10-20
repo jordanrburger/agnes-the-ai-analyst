@@ -186,7 +186,9 @@ def move_request(
 def decide_request(
     request_id: str = typer.Argument(..., help="The request id"),
     title: str = typer.Option("", "--title", help="Title of the new decision"),
-    statement: str = typer.Option("", "--statement", help="What was decided"),
+    statement: str = typer.Option(
+        "", "--statement", help="What was decided (with --keep, the chosen statement is used when left out)"
+    ),
     rationale: str = typer.Option("", "--rationale", help="Why"),
     decided_by: str = typer.Option("", "--decided-by", help="User id of the decider, when it is not you"),
     link: str = typer.Option("", "--link", help="Answer with this existing active decision instead"),
@@ -203,7 +205,9 @@ def decide_request(
     if link:
         body: dict[str, Any] = {"link_decision_id": link}
     else:
-        body = {"title": title, "statement": statement}
+        body = {"title": title}
+        if statement:
+            body["statement"] = statement
         if rationale:
             body["rationale"] = rationale
         if decided_by:

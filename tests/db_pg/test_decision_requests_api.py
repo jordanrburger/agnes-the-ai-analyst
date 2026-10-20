@@ -317,10 +317,15 @@ def test_a_contradiction_from_someone_else_is_disputed_until_its_owner_decides(e
     url = f"{BASE}/{request['id']}/decision"
     answer = {"title": "Travel class", "statement": "Economy class for flights under 6 hours."}
     assert client.post(url, json=answer, headers=_h(tokens["owner"])).status_code == 422
-    decided = client.post(url, json={**answer, "memory_conflict_choice": "new"}, headers=_h(tokens["owner"]))
+    decided = client.post(
+        url, json={"title": "Travel class", "memory_conflict_choice": "new"}, headers=_h(tokens["owner"])
+    )
 
     assert decided.status_code == 200, decided.text
-    assert decided.json()["request"]["status"] == "decided"
+    stored = client.get(f"{BASE}/{request['id']}", headers=_h(tokens["owner"])).json()
+    assert stored["status"] == "decided" and stored["decision_id"] == decided.json()["decision_id"]
+    decision = client.get(f"/api/decisions/{stored['decision_id']}", headers=_h(tokens["owner"])).json()
+    assert decision["statement"] == "Book economy class on flights under 6 hours."
     proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     assert proposal["status"] == "applied" and proposal["decided_by"] == "owner1"
     item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())

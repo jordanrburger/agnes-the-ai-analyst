@@ -57,7 +57,7 @@ function conflictFields(request: DecisionRequest): FormSection['fields'] {
         { value: 'new', label: 'The newer statement' },
         { value: 'current', label: 'What corporate memory says now' },
       ],
-      help: 'The newer statement replaces the item in corporate memory; keeping what corporate memory says now rejects the change. Either way the item stops being disputed.',
+      help: 'The newer statement replaces the item in corporate memory; keeping what corporate memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
     },
   ]
 }
@@ -109,7 +109,7 @@ function DecideRequestRoute() {
         ? { link_decision_id: String(values.link_decision_id ?? ''), ...conflictChoice(values) }
         : {
             title: String(values.title ?? '').trim(),
-            statement: String(values.statement ?? '').trim(),
+            statement: optional(values.statement),
             rationale: optional(values.rationale),
             decided_by_user_id: optional(values.decided_by_user_id),
             review_by: optional(values.review_by),
@@ -171,7 +171,7 @@ function DecideRequestRoute() {
         label: 'Statement',
         required: true,
         maxLength: 2000,
-        visibleWhen: recording,
+        visibleWhen: (values) => recording(values) && !isConflict(data.request),
         help: 'What was decided, phrased so an agent can follow it.',
       },
       {
