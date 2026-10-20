@@ -133,7 +133,7 @@ async def _knowledge_repository_git(path: str, request: Request):
         if not lock.acquire(blocking=False):
             return _text(409, b"repository_busy: another write to this repository is running\n")
         try:
-            return await _push(request, path, resolution.user, user_id, row)
+            return await _push(request, path, resolution.user, user_id)
         finally:
             lock.release()
 
@@ -152,7 +152,10 @@ async def _knowledge_repository_git(path: str, request: Request):
     return StreamingResponse(stream, status_code=status_code, headers=dict(headers))
 
 
-async def _push(request: Request, path: str, user: dict, user_id: str, row: dict):
+async def _push(request: Request, path: str, user: dict, user_id: str):
+    row = await run_in_threadpool(service.own, user_id)
+    if row is None or not storage.exists(user_id):
+        return _not_found()
     try:
         body = await _read_body(request, settings.max_repository_bytes() + _SLACK_BYTES)
     except _BadBody as exc:

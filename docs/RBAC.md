@@ -404,10 +404,11 @@ repository read returns one to anyone else.
 The second content exemption from the Admin short-circuit. A person's
 Personal Knowledge Repository (the git copy of their Scout vault Agnes hosts
 for them, `/knowledge-repository.git`, `/api/me/knowledge-repository`) is read
-only by its owner. An admin, a paused admin, an admin under view-as, an agent
-token, a chat-sandbox or connector token and a service account all get `404`:
-every route resolves the caller's own repository from the caller's own
-identity, and none names a user. There is no `ResourceType` for it, so there
+only by its owner. Every route resolves the caller's own repository from the
+caller's own identity, and none names a user, so another person, an admin or a
+paused admin reaches only their own repository, never someone else's; an admin
+under view-as, an agent token, a chat-sandbox or connector token and a service
+account get `404`. There is no `ResourceType` for it, so there
 is nothing to grant and nothing for god-mode to match. An admin sees counts
 and sizes (`GET /api/admin/knowledge-repositories`, `agnes admin
 knowledge-repo list`) and can erase one person's repository without reading it

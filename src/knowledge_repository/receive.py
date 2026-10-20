@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from src.knowledge_repository import pack_scan
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository.storage import MAIN_REF, git
 
@@ -225,6 +226,12 @@ def check(
         (objects / "pack").mkdir(parents=True)
         env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
         if request.pack:
+            try:
+                pack_scan.check_pack(
+                    request.pack, max_object_bytes=max_blob_bytes, max_inflated_bytes=4 * max_repository_bytes
+                )
+            except pack_scan.PackRefused as exc:
+                return _refused(TOO_LARGE if exc.code == "too_large" else MALFORMED, refs=refs, pack_bytes=pack_bytes)
             indexed = git(
                 repo,
                 "index-pack",

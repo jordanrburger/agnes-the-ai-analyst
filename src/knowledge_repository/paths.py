@@ -42,6 +42,8 @@ def normalize_entry(raw: object) -> str:
     parts = entry.rstrip("/").split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise InvalidLocalOnlyPath("a Local-Only Path has no empty, '.' or '..' segment")
+    if parts[0] in ("*", "**"):
+        raise InvalidLocalOnlyPath("a Local-Only Path names a folder or file, not every path")
     return "/".join(parts) + ("/" if folder else "")
 
 
@@ -59,8 +61,14 @@ def valid_entries(raw: Iterable[object]) -> list[str]:
     return list(dict.fromkeys(kept))
 
 
+_IGNORABLE = dict.fromkeys(
+    [0x00AD, 0x034F, 0x180E, 0xFEFF, *range(0x200B, 0x2010), *range(0x202A, 0x202F), *range(0x2060, 0x2070)]
+)
+
+
 def _fold(text: str) -> str:
-    return unicodedata.normalize("NFC", text).casefold()
+    cleaned = unicodedata.normalize("NFC", text).translate(_IGNORABLE).casefold()
+    return "/".join(segment.rstrip(". ") or segment for segment in cleaned.split("/"))
 
 
 def _matches(path: str, entry: str) -> bool:
@@ -68,7 +76,7 @@ def _matches(path: str, entry: str) -> bool:
     if entry.endswith("*"):
         return path.startswith(entry[:-1])
     if entry.endswith("/"):
-        return path.startswith(entry)
+        return path == entry[:-1] or path.startswith(entry)
     return path == entry or path.startswith(entry + "/")
 
 
