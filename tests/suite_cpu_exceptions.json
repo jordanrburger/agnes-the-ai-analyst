@@ -2,5 +2,8 @@
   "tests/corporate_memory/test_policy.py": "non_obvious_logic",
   "tests/db_pg/test_audit_contract.py": "frozen_pair_contract",
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
-  "tests/test_adoption_connector_activity.py": "new_feature"
+  "tests/db_pg/test_session_projection_pg.py": "new_feature",
+  "tests/db_pg/test_session_telemetry_ingest.py": "security",
+  "tests/test_adoption_connector_activity.py": "new_feature",
+  "tests/test_worker_kinds.py": "new_feature"
 }

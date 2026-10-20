@@ -879,15 +879,11 @@ class ClientSessionsPgRepository:
             ).scalar()
             if not claimed:
                 return None
-            owners = (
-                conn.execute(
-                    sa.text("select owner_user_id from client_sessions where id = any(:ids)"),
-                    {"ids": list(session_ids)},
-                )
-                .scalars()
-                .all()
-            )
-            if not owners or any(owner != user_id for owner in owners):
+            rows = conn.execute(
+                sa.text("select id, owner_user_id from client_sessions where client_session_id = :s"),
+                {"s": client_session_id},
+            ).all()
+            if not set(session_ids) <= {row.id for row in rows} or any(row.owner_user_id != user_id for row in rows):
                 return 0
             purged = conn.execute(
                 sa.text(
@@ -915,15 +911,17 @@ class ClientSessionsPgRepository:
             )
             return deleted
 
-    def is_private_for_owner_in(self, conn: Connection, client: str, client_session_id: str) -> bool:
+    def is_private_for_conflict_in(
+        self, conn: Connection, client: str, client_session_id: str, sender_user_id: str | None
+    ) -> bool:
         return (
             conn.execute(
                 sa.text(
-                    "select 1 from client_sessions cs join private_client_sessions p "
-                    "on p.client_session_id = cs.client_session_id and p.user_id = cs.owner_user_id "
-                    "where cs.client = :c and cs.client_session_id = :s"
+                    "select 1 from private_client_sessions p where p.client_session_id = :s and ("
+                    "p.user_id = :sender or p.user_id = (select owner_user_id from client_sessions "
+                    "where client = :c and client_session_id = :s))"
                 ),
-                {"c": client, "s": client_session_id},
+                {"c": client, "s": client_session_id, "sender": sender_user_id},
             ).first()
             is not None
         )
