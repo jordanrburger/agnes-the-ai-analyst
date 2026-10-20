@@ -1,0 +1,3 @@
+{
+    "tests/test_postmerge_bisect.py": "non_obvious_logic"
+}
