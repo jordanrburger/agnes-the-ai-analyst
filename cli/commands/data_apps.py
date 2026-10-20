@@ -1463,10 +1463,6 @@ def _collaborator_fail(resp) -> None:
             typer.echo(f"Failed: {detail.get('message', code)}", err=True)
             typer.echo("Resend with --confirm-owner-data-access to add them anyway.", err=True)
             raise typer.Exit(1)
-        if code == "collaborator_needs_authoring":
-            names = ", ".join(p.get("id", "") for p in detail.get("principals", []))
-            typer.echo(f"Failed: {detail.get('message', code)} ({names})", err=True)
-            raise typer.Exit(1)
         if code == "unknown_user":
             typer.echo(f"Failed: no active person with the address {detail.get('email')}.", err=True)
             raise typer.Exit(1)

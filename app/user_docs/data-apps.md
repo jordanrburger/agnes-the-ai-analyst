@@ -122,8 +122,6 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Change the data identity (whose data the app reads) | yes | yes | no | no |
 | Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
 
-On a linked app, only people and groups who can build apps can be added as collaborators; anyone can still open it or be given access to open it.
-
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
 **My work**.

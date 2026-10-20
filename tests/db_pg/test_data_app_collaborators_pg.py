@@ -258,26 +258,3 @@ def test_a_collaborator_cannot_change_data_packages_in_owner_mode(env):
         client.patch("/api/data-apps/ext", json={"data_package_ids": []}, headers=_auth(tokens["collab1"])).status_code
         == 200
     )
-
-
-def test_a_linked_app_collaborator_must_hold_authoring(env):
-    client, tokens = env["client"], env["tokens"]
-
-    from src.repositories import data_apps_repo, resource_grants_repo
-
-    data_apps_repo().create(slug="board", name="Board", owner_user_id="owner1", repo_mode="linked")
-
-    def put(principal: dict):
-        return client.put(
-            "/api/data-apps/board/collaborators",
-            json={"principals": [principal]},
-            headers=_auth(tokens["owner1"]),
-        )
-
-    refused = put({"type": "user", "id": "stranger1@test.local"})
-    assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"]["error"] == "collaborator_needs_authoring"
-    assert put({"type": "group", "id": "editors"}).status_code == 422
-    resource_grants_repo().create(env["collab_group"]["id"], "data_app_authoring", "data_app_authoring")
-    assert put({"type": "group", "id": "editors"}).status_code == 200
-    assert put({"type": "user", "id": "stranger1@test.local"}).status_code == 422

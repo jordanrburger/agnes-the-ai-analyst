@@ -10,12 +10,10 @@ from app.api.data_apps import (
     _get_row_or_404,
     _require_app_editor,
 )
-from app.auth.access import can_access
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
-from src.grant_scopes import EVERYONE_TARGET_ID, group_ids_for_resource
 from src.repositories import data_app_collaborators_repo, user_groups_repo, users_repo
 from src.service_accounts import HUMAN_KIND
 
@@ -59,14 +57,6 @@ def _resolve_user(raw: str, owner_id: str) -> str:
     if str(row["id"]) == str(owner_id):
         raise HTTPException(status_code=422, detail={"error": "owner_cannot_collaborate", "email": ref})
     return str(row["id"])
-
-
-def _principal_holds_authoring(principal_type: str, principal_id: str) -> bool:
-    resource = "data_app_authoring"
-    if principal_type == "user":
-        return can_access(principal_id, resource, resource)
-    holders = group_ids_for_resource(resource, resource)
-    return principal_id in holders or EVERYONE_TARGET_ID in holders
 
 
 def _resolve_group(raw: str) -> str:
@@ -121,7 +111,9 @@ def list_data_app_collaborators(slug: str, user: dict = Depends(get_current_user
     response_model=CollaboratorsOut,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-def set_data_app_collaborators(slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)):
+def set_data_app_collaborators(
+    slug: str, payload: SetCollaboratorsRequest, user: dict = Depends(get_current_user)
+):
     """Replace the app's collaborators with the listed users and groups — owner, Admin or a collaborator.
 
     A collaborator can change the app (deploy, settings, secrets, files, tables), share it and manage
@@ -147,20 +139,6 @@ def set_data_app_collaborators(slug: str, payload: SetCollaboratorsRequest, user
     repo = data_app_collaborators_repo()
     current = {(r["principal_type"], r["principal_id"]) for r in repo.list_for_app(row["id"])}
     newly_added = [p for p in wanted if p not in current]
-    if row.get("repo_mode") == "linked":
-        lacking = [(t, i) for t, i in newly_added if not _principal_holds_authoring(t, i)]
-        if lacking:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error": "collaborator_needs_authoring",
-                    "message": (
-                        "A collaborator on a linked app must be able to build apps. Grant the "
-                        "app-authoring capability to these people or groups first."
-                    ),
-                    "principals": [{"type": t, "id": i} for t, i in lacking],
-                },
-            )
     owner_mode_exposed = row.get("repo_mode") != "linked" and data_identity_of(row) == "owner" and bool(newly_added)
     if owner_mode_exposed and not payload.confirm_owner_data_access:
         raise HTTPException(
