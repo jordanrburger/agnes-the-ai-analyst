@@ -274,20 +274,25 @@ export function useReportActionPage({
       subtitle: `Version ${target.version} of the report`,
       back: { href: `/artifacts/${artifactId}`, label: 'Report' },
     }),
-    notes: () =>
-      stale ? (
-        <Note
-          tone="warn"
-          action={{ label: 'Open the latest report', href: `/artifacts/${artifactId}` }}
-        >
-          The report changed: this action was opened from version {reportVersion}, and the report is
-          now at version {headVersion}. Open the latest report and use the action there.
-        </Note>
-      ) : runParam && runQuery.isError ? (
-        <Note tone="warn">This earlier run can&apos;t be loaded.</Note>
-      ) : prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
-        <Note tone="warn">{prepare.error.message}</Note>
-      ) : null,
+    notes: () => (
+      <>
+        {stale ? (
+          <Note
+            tone="warn"
+            action={{ label: 'Open the latest report', href: `/artifacts/${artifactId}` }}
+          >
+            The report changed: this action was opened from version {reportVersion}, and the report
+            is now at version {headVersion}. Open the latest report and use the action there.
+          </Note>
+        ) : null}
+        {runParam && runQuery.isError ? (
+          <Note tone="warn">This earlier run can&apos;t be loaded.</Note>
+        ) : null}
+        {prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
+          <Note tone="warn">{prepare.error.message}</Note>
+        ) : null}
+      </>
+    ),
     sections,
     loading: 'Loading action…',
     failed: <StateView state="failed" message="Failed to load this action." />,
