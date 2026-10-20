@@ -216,15 +216,22 @@ def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Own
     return current
 
 
-def _purge_lock_timeout() -> str:
+def _purge_lock_seconds() -> int:
     from app.instance_config import get_value
 
     seconds = get_value("session_telemetry", "purge_lock_timeout_seconds", default=_PURGE_LOCK_TIMEOUT_SECONDS)
     try:
-        bounded = min(max(int(seconds), 1), _PURGE_LOCK_TIMEOUT_MAX_SECONDS)
+        return min(max(int(seconds), 1), _PURGE_LOCK_TIMEOUT_MAX_SECONDS)
     except (TypeError, ValueError, OverflowError):
-        bounded = _PURGE_LOCK_TIMEOUT_SECONDS
-    return f"{bounded}s"
+        return _PURGE_LOCK_TIMEOUT_SECONDS
+
+
+def _purge_lock_timeout() -> str:
+    return f"{_purge_lock_seconds()}s"
+
+
+def _purge_statement_timeout() -> str:
+    return f"{2 * _purge_lock_seconds()}s"
 
 
 def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
@@ -991,24 +998,27 @@ class ClientSessionsPgRepository:
                 ),
                 {"since": since, "refs": refs},
             ).all()
-        keys = sorted((row.received_on, row.id) for row in candidates)
-        for start in range(0, len(keys), _PURGE_DELETE_CHUNK):
-            by_day: dict[date, list[int]] = {}
-            for day, batch_id in keys[start : start + _PURGE_DELETE_CHUNK]:
-                by_day.setdefault(day, []).append(batch_id)
+        by_day: dict[date, list[int]] = {}
+        for row in candidates:
+            by_day.setdefault(row.received_on, []).append(row.id)
+        chunks = [
+            (day, sorted(ids)[start : start + _PURGE_DELETE_CHUNK])
+            for day, ids in sorted(by_day.items())
+            for start in range(0, len(ids), _PURGE_DELETE_CHUNK)
+        ]
+        for day, ids in chunks:
             with conn.begin():
                 conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
-                conn.execute(sa.text(f"set local statement_timeout = '{timeout}'"))
                 if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
                     return None
-                for day, ids in by_day.items():
-                    deleted += conn.execute(
-                        sa.text(
-                            "delete from telemetry_batches where received_on = :day "
-                            "and id = any(cast(:ids as bigint[])) and session_refs && cast(:refs as varchar[])"
-                        ),
-                        {"day": day, "ids": ids, "refs": refs},
-                    ).rowcount
+                conn.execute(sa.text(f"set local statement_timeout = '{_purge_statement_timeout()}'"))
+                deleted += conn.execute(
+                    sa.text(
+                        "delete from telemetry_batches where received_on = :day "
+                        "and id = any(cast(:ids as bigint[])) and session_refs && cast(:refs as varchar[])"
+                    ),
+                    {"day": day, "ids": ids, "refs": refs},
+                ).rowcount
         with conn.begin():
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             conn.execute(

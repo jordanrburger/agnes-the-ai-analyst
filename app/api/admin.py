@@ -3620,7 +3620,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
                 "another operation holds, after which the background job runs again a minute later, and how "
                 "long each delete statement of the final step may run, after which the job uses up one of its "
-                "attempts. Read on every purge."
+                "attempts (that statement limit is twice this value). Read on every purge."
             ),
         },
     },

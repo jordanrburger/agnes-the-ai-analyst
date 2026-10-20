@@ -1075,7 +1075,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
         "another operation holds, after which the background job runs again a minute later, and how long each "
-        "delete statement of the final step may run, after which the job uses up one of its attempts.",
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
