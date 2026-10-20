@@ -218,7 +218,7 @@ apiCollectionsIngest -> stateDisk "Content-addressed corpus files" "File"
 apiCollectionsIngest -> coordination "Per-collection ingest lease" "Redis"
 apiCollectionsIngest -> appState "corpus_files, corpus_chunks and the derived table's registry row" "SQL"
 
-apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics and glossary" "in-process"
+apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns" "in-process"
 apiKnowledgeSearch -> apiDecisions "Active decisions in the caller's audience as binding results" "in-process"
 apiKnowledgeSearch -> appState "BM25 indexes on the DuckDB backend" "DuckDB"
 

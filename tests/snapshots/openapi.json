@@ -25240,23 +25240,13 @@
               }
             ],
             "title": "Title"
-          },
-          "ws_ticket": {
-            "title": "Ws Ticket",
-            "type": "string"
-          },
-          "ws_url": {
-            "title": "Ws Url",
-            "type": "string"
           }
         },
         "required": [
           "id",
           "surface",
           "memory_off",
-          "attached_upload_ids",
-          "ws_ticket",
-          "ws_url"
+          "attached_upload_ids"
         ],
         "title": "ConversationSession",
         "type": "object"
@@ -58803,6 +58793,113 @@
           "password"
         ],
         "title": "PasswordUpdate",
+        "type": "object"
+      },
+      "PastConversationSearchOut": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/PastTurnOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "scope": {
+            "default": "your_web_chats",
+            "title": "Scope",
+            "type": "string"
+          },
+          "searched_conversations": {
+            "title": "Searched Conversations",
+            "type": "integer"
+          },
+          "searched_turns": {
+            "title": "Searched Turns",
+            "type": "integer"
+          },
+          "source": {
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "results",
+          "searched_conversations",
+          "searched_turns"
+        ],
+        "title": "PastConversationSearchOut",
+        "type": "object"
+      },
+      "PastTurnOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "conversation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "message_id",
+          "role",
+          "created_at",
+          "text",
+          "truncated",
+          "score"
+        ],
+        "title": "PastTurnOut",
         "type": "object"
       },
       "PatchDataAppRequest": {
@@ -154159,6 +154256,89 @@
         "summary": "Get My Connections",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/conversations/search": {
+      "get": {
+        "description": "Search the asking person's own earlier web chat conversations by keyword (BM25).\n\nSearched: the person's own plain web chats, the ones with their default agent. Never another\nperson's, never a shared conversation, a Slack, channel or agent-API conversation, a\nconversation with any other agent, a conversation started without memory or archived, the\nconversation the call comes from, or a conversation that became private by reading data as the\nperson, unless the call comes from one of their own private conversations. Only the person's\nmost recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result\nis one turn, user or assistant, with its conversation id and time; long turns are shortened to\ntheir first 1,500 characters.\n\nThe call must come from the person alone: their own session or personal access token, or their\nown plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack\nconversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own\ntoken, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when\nthe person has no chat access. The search follows the person's memory settings:\n`memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the\nperson chose Don't remember, and `memory_off_for_session` from a conversation started without\nmemory.",
+        "operationId": "search_past_conversations_api_me_conversations_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for, at most 2,000 characters",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for, at most 2,000 characters",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many turns to return, best match first",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "description": "How many turns to return, best match first",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PastConversationSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Past Conversations",
+        "tags": [
+          "me-conversations"
         ]
       }
     },

@@ -1615,6 +1615,25 @@ class AgentRunsPgRepository:
             )
         return _decode(row) if row else None
 
+    def latest_for_triggers(self, trigger_kind: str, trigger_refs: list[str]) -> dict[str, dict[str, Any]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs},
+                )
+                .mappings()
+                .all()
+            )
+        return {r["trigger_ref"]: _decode(r) for r in rows}
+
     def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
         """The newest asking run of EVERY schedule that has one, keyed by
         schedule id — the same predicate as :meth:`list_attention_for_owner`,
