@@ -2,7 +2,11 @@ import { Button } from '@keboola/design'
 import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { TopicItem } from '../agent-conversation/model'
+import type { AgentIndexRow } from './model'
 import {
+  AGENT_CONTEXT_MESSAGE,
   DELETE_MESSAGE,
   LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
@@ -32,8 +36,10 @@ export function conversationSrc(agentId: string, sessionId?: string, question?: 
 export function ConversationPane({
   agentId,
   agentName,
+  agentAliases = [],
   sessionId,
   sessionIsTopic = false,
+  context,
   question,
   fullScreen,
   panelOpen,
@@ -49,8 +55,14 @@ export function ConversationPane({
 }: {
   agentId: string
   agentName: string
+  agentAliases?: string[]
   sessionId?: string
   sessionIsTopic?: boolean
+  context?: {
+    agent: AgentIndexRow
+    schedules: ScheduleRow[]
+    topics?: { managed: boolean; items: TopicItem[] | null | undefined }
+  }
   question?: string
   fullScreen: boolean
   panelOpen: boolean
@@ -71,12 +83,37 @@ export function ConversationPane({
   }))
   const ignore = useCallback(() => undefined, [])
   const frameWindow = useRef<MessageEventSource | null>(null)
+  const aliasesRef = useRef(agentAliases)
+  aliasesRef.current = agentAliases
   const shown = useRef(`${agentId}:${sessionId ?? ''}`)
+
+  const contextRef = useRef(context)
+  contextRef.current = context
+  const sendContext = useCallback((target: MessageEventSource | null) => {
+    const current = contextRef.current
+    if (!current) return
+    ;(target as Window | null)?.postMessage(
+      {
+        type: AGENT_CONTEXT_MESSAGE,
+        agent: current.agent,
+        schedules: current.schedules,
+        topicsManaged: current.topics?.managed === true,
+        topics: current.topics?.items,
+      },
+      window.location.origin,
+    )
+  }, [])
+  useEffect(() => {
+    sendContext(frameWindow.current)
+  }, [context?.agent, context?.schedules, context?.topics?.items, sendContext])
 
   useEffect(() => {
     const next = `${agentId}:${sessionId ?? ''}`
     if (shown.current === next) return
+    const [shownAgent, ...shownSession] = shown.current.split(':')
+    const sameAgent = shownAgent !== agentId && aliasesRef.current.includes(shownAgent ?? '')
     shown.current = next
+    if (sameAgent && shownSession.join(':') === (sessionId ?? '')) return
     const target = frameWindow.current as Window | null
     if (target && !unavailable) {
       target.postMessage(
@@ -141,6 +178,7 @@ export function ConversationPane({
     (message: Record<string, unknown>, source: MessageEventSource | null) => {
       if (message.type === PANEL_READY_MESSAGE) {
         frameWindow.current = source
+        sendContext(source)
         tell(source, panelOpen)
         ;(source as Window | null)?.postMessage(
           { type: LIST_SHOWN_MESSAGE, shown: !fullScreen },
@@ -154,6 +192,7 @@ export function ConversationPane({
           const reported = typeof message.sessionId === 'string' ? message.sessionId : null
           const pinned = message.pinned === true
           shown.current = `${agentId}:${pinned ? (reported ?? '') : ''}`
+          sendContext(source)
           onSession?.(reported, pinned)
         }
       } else if (message.type === SAVE_TEMPLATE_MESSAGE) {
@@ -180,6 +219,7 @@ export function ConversationPane({
       onSession,
       onShare,
       panelOpen,
+      sendContext,
       showRun,
       tell,
     ],
@@ -201,7 +241,7 @@ export function ConversationPane({
         <FramedPage
           key={frame.epoch}
           src={frame.src}
-          title={`Conversation with ${agentName}`}
+          title={agentName ? `Conversation with ${agentName}` : 'Conversation'}
           onLocation={ignore}
           onEscape={ignore}
           onUnavailable={() => setUnavailable(true)}
