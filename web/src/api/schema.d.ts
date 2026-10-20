@@ -35161,6 +35161,8 @@ export interface components {
             active_hours: number;
             /** Active Users */
             active_users: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Day */
             day: string;
             /** Prompts */
@@ -35182,6 +35184,10 @@ export interface components {
             active_seconds: number;
             /** Active Users */
             active_users: number;
+            /** Connector Calls */
+            connector_calls: number;
+            /** Connector Users */
+            connector_users: number;
             /** Cost Usd */
             cost_usd: number | null;
             /** Distinct Skills */
@@ -35247,6 +35253,8 @@ export interface components {
             active_hours: number;
             /** Active Seconds */
             active_seconds: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Cost Usd */
             cost_usd: number | null;
             /** Email */
@@ -35282,6 +35290,8 @@ export interface components {
         AdoptionUserDay: {
             /** Active Hours */
             active_hours: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Day */
             day: string;
             /** Prompts */
@@ -35305,6 +35315,8 @@ export interface components {
             active_hours: number;
             /** Active Seconds */
             active_seconds: number;
+            /** Connector Calls */
+            connector_calls: number;
             /** Cost Unpriced Sessions */
             cost_unpriced_sessions: number;
             /** Cost Unpriced Tokens */
