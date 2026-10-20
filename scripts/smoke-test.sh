@@ -257,9 +257,10 @@ if [ -n "$TOKEN" ]; then
       -H "Authorization: Bearer $TOKEN" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "")
     HOME_OK="true"
-    if ! grep -qF 'id="agnes-spa"' <<< "$HOME_SHELL"; then
+    if ! grep -qF '<script type="module" src="' <<< "$HOME_SHELL" \
+        || grep -qF 'bundle is not built' <<< "$HOME_SHELL"; then
         HOME_OK="false"
-        echo "  WARN /home does not serve the SPA shell"
+        echo "  WARN /home does not load the web application bundle"
     fi
     # Connector FAMILY names, as they appear in the page's own copy —
     # not the bundled skills' frontmatter display names, which the thin

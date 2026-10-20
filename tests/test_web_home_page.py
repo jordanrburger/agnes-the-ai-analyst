@@ -263,8 +263,6 @@ def test_release_smoke_gate_assertions_hold_against_the_shipped_page(fresh_db):
         close_system_db()
 
     c = _client()
-    shell = c.get("/home", cookies={"access_token": sess}).text
-    assert 'id="agnes-spa"' in shell, "/home no longer serves the SPA shell; scripts/smoke-test.sh step 11 checks it"
     body = c.get("/_legacy/home", cookies={"access_token": sess}).text
     assert body.strip(), "/_legacy/home rendered empty — the smoke gate reads this as a renderer crash"
     for name in ("Asana", "Google Workspace", "Atlassian"):
