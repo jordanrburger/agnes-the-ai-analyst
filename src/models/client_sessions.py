@@ -18,7 +18,7 @@ from sqlalchemy import (
     false,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -109,8 +109,17 @@ class TelemetryBatch(Base):
     token_id: Mapped[str | None] = mapped_column(String, nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    session_ids: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
-    __table_args__ = ({"postgresql_partition_by": "RANGE (received_on)"},)
+    __table_args__ = (
+        Index(
+            "ix_telemetry_batches_session_ids",
+            "session_ids",
+            postgresql_using="gin",
+            postgresql_where=text("session_ids IS NOT NULL"),
+        ),
+        {"postgresql_partition_by": "RANGE (received_on)"},
+    )
 
 
 class PrivateClientSession(Base):

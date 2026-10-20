@@ -116,6 +116,10 @@ def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_vali
     after = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
     assert after["owner_user_id"] == "u-jane" and after["events"] == codex_session["events"]
 
+    assert repo.mark_private("01a102ce-f1b0-7c61-ac9f-134cd38b388c", "u-jane") is not None
+    private = ingest("logs", codex_body + claude_body, token_user=PERSON, token_id=None, received_at=T0)
+    assert private.conflicts == 1 and private.private == 1 and raw_count() == before + 1
+
 
 SHARED = {"id": "u-fleet", "email": "fleet@service.local", "kind": "service"}
 JANE = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
@@ -236,6 +240,26 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
     assert sum(r.private for r in again) > 0 and _conversation(repo, session["id"]) == []
     assert _tool_payloads(repo, session["id"]) == left
     assert _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_marking_a_short_session_id_private_deletes_only_that_session_s_batches(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    _all("claude_rich", user=JANE)
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql(
+            "update telemetry_batches set session_ids = null where id = (select min(id) from telemetry_batches)"
+        )
+    jane_batches = _raw_batches(pg_engine_with_schema)
+    ingest("logs", claude_prompt_batch("e", "hi"), token_user=PERSON, token_id=None, received_at=T0)
+
+    mark = repo.mark_private("e", "u-anna")
+
+    assert mark is not None and mark.sessions == 1
+    assert repo.purge_private_batches("e", "u-anna", mark.batches_since) == 1
+    assert _raw_batches(pg_engine_with_schema) == jane_batches
 
 
 def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(

@@ -88,9 +88,11 @@ def ingest(
                 [result] = repo.append_in(
                     conn, group, source="telemetry", owner=owner, received_at=at, os_type=claim.os_type
                 )
-            except SessionOwnerConflict:
+            except SessionOwnerConflict as conflict:
                 savepoint.rollback()
                 conflicts += 1
+                if repo.is_private_to_any_in(conn, key[1], (conflict.current_user_id, conflict.new_user_id)):
+                    private += 1
                 continue
             savepoint.commit()
             private += result.private
@@ -105,5 +107,6 @@ def ingest(
                 token_id=token_id,
                 owner_user_id=None if shared else token_user["id"],
                 body=body,
+                session_ids=[sid for _, sid in {*by_session, *claims}],
             )
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

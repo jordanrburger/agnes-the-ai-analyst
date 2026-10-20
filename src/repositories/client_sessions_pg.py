@@ -384,15 +384,29 @@ class ClientSessionsPgRepository:
         token_id: str | None,
         owner_user_id: str | None,
         body: bytes,
+        session_ids: Sequence[str],
     ) -> None:
         at = _utc(received_at)
         conn.execute(
             sa.text(
-                "insert into telemetry_batches (received_on, received_at, signal, token_id, owner_user_id, body) "
-                "values (:day, :at, :signal, :token, :owner, :body)"
+                "insert into telemetry_batches "
+                "(received_on, received_at, signal, token_id, owner_user_id, body, session_ids) "
+                "values (:day, :at, :signal, :token, :owner, :body, :sids)"
             ),
-            {"day": at.date(), "at": at, "signal": signal, "token": token_id, "owner": owner_user_id, "body": body},
+            {
+                "day": at.date(),
+                "at": at,
+                "signal": signal,
+                "token": token_id,
+                "owner": owner_user_id,
+                "body": body,
+                "sids": sorted(set(session_ids)),
+            },
         )
+
+    def is_private_to_any_in(self, conn: Connection, client_session_id: str, user_ids: Sequence[str | None]) -> bool:
+        _lock_private_mark(conn, client_session_id)
+        return bool(_private_markers(conn, client_session_id) & {user_id for user_id in user_ids if user_id})
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
         row = conn.execute(
@@ -885,13 +899,17 @@ class ClientSessionsPgRepository:
             ).scalar()
             if purged:
                 since = max(since, purged.astimezone(UTC).date())
+            window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
             deleted = conn.execute(
+                sa.text(f"delete from telemetry_batches where {window} and session_ids @> array[cast(:s as varchar)]"),
+                {"since": since, "after": purged, "s": client_session_id},
+            ).rowcount
+            deleted += conn.execute(
                 sa.text(
-                    "delete from telemetry_batches where received_on >= :since "
-                    "and (cast(:after as timestamptz) is null or received_at >= :after) "
-                    "and position(:needle in body) > 0"
+                    f"delete from telemetry_batches where {window} and session_ids is null "
+                    "and owner_user_id = :u and position(:needle in body) > 0"
                 ),
-                {"since": since, "after": purged, "needle": client_session_id.encode()},
+                {"since": since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
             ).rowcount
             conn.execute(
                 sa.text(
