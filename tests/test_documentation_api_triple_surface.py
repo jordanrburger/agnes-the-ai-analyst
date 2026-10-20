@@ -1719,9 +1719,10 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/session-analysis/taxonomy/health": (
         "admin-console read behind /admin/session-analysis: per-node health of "
-        "the conversation taxonomy, cross-user aggregates with the same posture "
-        "as /api/admin/session-analysis/summary above. The taxonomy tree read "
-        "carries the same health to the CLI and the admin MCP read tool"
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read planned in SA2-4 is where the CLI and the admin "
+        "MCP read tool will carry it"
     ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "

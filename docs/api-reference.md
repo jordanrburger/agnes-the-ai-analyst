@@ -1756,7 +1756,7 @@ every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
-`GET taxonomy/health?level=topic|category|theme&days=30` (SA2-8) returns one
+`GET taxonomy/health?level=topic|category|theme&days=30` returns one
 row per live Conversation Topic, Category or Theme at `level` (default
 `topic`) over the trailing `days` (1–365, default 30), windowed on each
 conversation's end. Each row carries `conversations` and distinct `users`,
@@ -1770,8 +1770,8 @@ retrieved in). A conversation counts toward the node its row in
 `session_conversation_paths` places it under, resolved at read time, so a
 signal follows its conversation when Topics move or merge. Probes and
 unplaced conversations count toward no node. Signals are the session-analysis
-captures that are not withdrawn, from the conversation's latest complete
-capture. A node with nothing in the window is still listed, with zero counts
+captures that are not withdrawn, limited to the latest complete prompt
+version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.
 
 - /api/admin/session-analysis/summary
