@@ -169,3 +169,29 @@ def test_storage_refuses_to_send_its_token_to_a_host_outside_keboola(url: str) -
     with pytest.raises(UploadError):
         Storage(url, "token", 10)
     Storage("https://connection.europe-west3.gcp.keboola.com", "token", 10)
+
+
+def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> None:
+    def row(run_id: str, current: set[str], coverage: dict | None) -> dict:
+        return {
+            "run_id": run_id,
+            "event": "schedule",
+            "head_sha": "a" * 40,
+            "failing": {"t/test_x.py::a"},
+            "selected_set": current,
+            "share": 0.2,
+            "scope": "impacted",
+            "coverage": coverage,
+        }
+
+    replayed = [
+        row("1", {"t/test_x.py"}, {"scope": "coverage", "share": 0.1, "selected_set": set()}),
+        row("2", set(), {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}}),
+        row("3", set(), None),
+    ]
+    section = shadow_recall.side_by_side(replayed, 5)
+    assert section["runs_not_evaluated"] == 1
+    assert section["overall"]["change_level_recall"] == 0.5
+    assert section["current_selector_on_same_runs"]["change_level_recall"] == 0.5
+    assert [miss["run_id"] for miss in section["misses"]] == ["1"]
+    assert section["overall"]["runs_with_missed_tests"] == 1
