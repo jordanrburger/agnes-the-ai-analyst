@@ -110,6 +110,7 @@ class PrivateMark:
     events: int
     batches_since: date | None = None
     legacy_keys: tuple[str, ...] = ()
+    session_ids: tuple[str, ...] = ()
 
 
 class SessionOwnerConflict(Exception):
@@ -866,9 +867,11 @@ class ClientSessionsPgRepository:
                     stripped += 1
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
-        return PrivateMark(len(sessions), stripped, since, keys)
+        return PrivateMark(len(sessions), stripped, since, keys, tuple(row.id for row in sessions))
 
-    def purge_private_batches(self, client_session_id: str, user_id: str, since: date) -> int | None:
+    def purge_private_batches(
+        self, client_session_id: str, user_id: str, since: date, session_ids: Sequence[str]
+    ) -> int | None:
         with self._engine.begin() as conn:
             claimed = conn.execute(
                 sa.text("select pg_try_advisory_xact_lock(:ns, 0)"),
@@ -876,11 +879,15 @@ class ClientSessionsPgRepository:
             ).scalar()
             if not claimed:
                 return None
-            owners = conn.execute(
-                sa.text("select owner_user_id from client_sessions where client_session_id = :s"),
-                {"s": client_session_id},
-            ).scalars()
-            if any(owner != user_id for owner in owners):
+            owners = (
+                conn.execute(
+                    sa.text("select owner_user_id from client_sessions where id = any(:ids)"),
+                    {"ids": list(session_ids)},
+                )
+                .scalars()
+                .all()
+            )
+            if not owners or any(owner != user_id for owner in owners):
                 return 0
             purged = conn.execute(
                 sa.text(
@@ -908,9 +915,18 @@ class ClientSessionsPgRepository:
             )
             return deleted
 
-    def is_private_in(self, conn: Connection, client_session_id: str) -> bool:
-        _lock_private_mark(conn, client_session_id)
-        return bool(_private_markers(conn, client_session_id))
+    def is_private_for_owner_in(self, conn: Connection, client: str, client_session_id: str) -> bool:
+        return (
+            conn.execute(
+                sa.text(
+                    "select 1 from client_sessions cs join private_client_sessions p "
+                    "on p.client_session_id = cs.client_session_id and p.user_id = cs.owner_user_id "
+                    "where cs.client = :c and cs.client_session_id = :s"
+                ),
+                {"c": client, "s": client_session_id},
+            ).first()
+            is not None
+        )
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(

@@ -91,7 +91,7 @@ def ingest(
             except SessionOwnerConflict:
                 savepoint.rollback()
                 conflicts += 1
-                private += repo.is_private_in(conn, key[1])
+                private += repo.is_private_for_owner_in(conn, key[0], key[1])
                 continue
             savepoint.commit()
             private += result.private

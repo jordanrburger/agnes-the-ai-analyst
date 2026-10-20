@@ -26,6 +26,7 @@ from src.repositories import (
     audit_repo,
     client_sessions_repo,
 )
+from src.repositories.client_sessions_pg import PrivateMark
 from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
@@ -335,6 +336,19 @@ class PrivateSessionResponse(BaseModel):
     failed: list[str]
 
 
+def _queue_batch_purge(session_id: str, user_id: str, mark: PrivateMark | None) -> bool:
+    if mark is None or mark.batches_since is None or not mark.session_ids:
+        return True
+    from app.worker.kinds_private_batch_purge import enqueue_batch_purge
+
+    try:
+        enqueue_batch_purge(session_id, user_id, mark.batches_since, mark.session_ids)
+    except Exception:
+        logger.warning("private session %s: could not queue the raw-batch purge", session_id, exc_info=True)
+        return False
+    return True
+
+
 @router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
 def mark_session_private(
     session_id: str,
@@ -348,8 +362,9 @@ def mark_session_private(
     received as live session telemetry are erased, the raw export batches that
     carry them are deleted, the analysis derived from them (facets, memory
     signals, improvement-proposal evidence) is deleted, and telemetry that
-    arrives later is stored the same way. The raw batches are deleted one
-    session at a time per instance; while another deletion runs, the response
+    arrives later is stored the same way. The raw batches are deleted by a
+    background job shortly after the call, one session at a time per instance,
+    so `removed.batches` is 0; when the job cannot be queued, the response
     lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
     session id the server has not seen yet is recorded too and applies only to
     telemetry that arrives attributed to the caller. Answers 404 when a stored
@@ -358,11 +373,10 @@ def mark_session_private(
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
     user_id = user["id"]
-    repo = client_sessions_repo()
-    mark = repo.mark_private(session_id, user_id)
-    batches = repo.purge_private_batches(session_id, user_id, mark.batches_since) if mark and mark.batches_since else 0
+    mark = client_sessions_repo().mark_private(session_id, user_id)
+    queued = _queue_batch_purge(session_id, user_id, mark)
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
-    failed = [*(analysis.failed if analysis else ()), *(["telemetry_batches"] if batches is None else [])]
+    failed = [*(analysis.failed if analysis else ()), *([] if queued else ["telemetry_batches"])]
     log_safe(
         user_id=user_id,
         action="session.private",
@@ -378,7 +392,7 @@ def mark_session_private(
         removed={
             "sessions": mark.sessions,
             "events": mark.events,
-            "batches": batches or 0,
+            "batches": 0,
             "facets": analysis.facets,
             "memory_signals": analysis.memory_signals,
         },

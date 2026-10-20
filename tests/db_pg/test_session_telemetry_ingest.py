@@ -223,9 +223,9 @@ def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
     mark = repo.mark_private(session["client_session_id"], "u-anna")
 
     assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches_since is not None
-    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) == 5
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since, mark.session_ids) == 5
     again_mark = repo.mark_private(session["client_session_id"], "u-anna")
-    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again_mark.batches_since) == 0
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again_mark.batches_since, again_mark.session_ids) == 0
     assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
     assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
     left = _tool_payloads(repo, session["id"])
@@ -260,7 +260,7 @@ def test_a_private_session_sent_under_another_account_keeps_no_raw_batch(
     results = _all("codex_basic")
     session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
     mark = repo.mark_private(session["client_session_id"], "u-anna")
-    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) > 0
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since, mark.session_ids) > 0
 
     jane = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
     again = [ingest(s, b, token_user=jane, token_id=None, received_at=T0) for s, b in batches("codex_basic")]
