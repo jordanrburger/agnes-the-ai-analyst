@@ -323,17 +323,14 @@ def test_admin_debug_reflects_charged_bq_bytes(
     logged_in_admin,
 ):
     """After accumulate_session_bq_bytes runs, the endpoint reports the total."""
-    from app.api.query import _per_session_bq_bytes
+    from app.api.query import accumulate_session_bq_bytes
 
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    _per_session_bq_bytes[c["id"]] = 1_234_567
+    accumulate_session_bq_bytes(c["id"], 1_234_567, limit_bytes=0)
 
-    try:
-        r = api_client.get(f"/admin/chat/{c['id']}/debug")
-        assert r.status_code == 200
-        assert r.json()["bq_bytes"] == 1_234_567
-    finally:
-        _per_session_bq_bytes.pop(c["id"], None)
+    r = api_client.get(f"/admin/chat/{c['id']}/debug")
+    assert r.status_code == 200
+    assert r.json()["bq_bytes"] == 1_234_567
 
 
 def test_admin_debug_forbidden_for_non_admin(
