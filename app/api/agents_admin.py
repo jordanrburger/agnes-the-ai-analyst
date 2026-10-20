@@ -82,6 +82,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.request_memo import active as memo_active
 from src.request_memo import memoized, prime, request_memo, request_memo_scope
 from src.sharepoint_access.disclosure import agent_sharepoint_collections, agent_sharepoint_collections_for
 from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
@@ -1129,6 +1130,8 @@ def _lap(name: str) -> None:
 
 
 def _agent_rows(user: dict, *, runnable: bool = False, index_only: bool = False) -> list[dict[str, Any]]:
+    if memo_active():
+        return _agent_rows_in_request(user, runnable, index_only)
     with request_memo():
         return _agent_rows_in_request(user, runnable, index_only)
 
@@ -1246,6 +1249,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
     _lap("rows_action_policies")
     for r in rows:
         prime(("agent_row", r["id"]), r)
+        prime(("agent_scope_rows", r["id"]), scope_by_agent.get(r["id"], []))
         prime(("sign_in_modes", r["id"]), modes_by_agent.get(r["id"], {}))
         prime(("action_policy", r["id"]), policies_by_agent.get(r["id"], {}))
     # ONE grant resolution for every shared card's "via <group>" line.
@@ -1422,7 +1426,7 @@ def _index_row(
     )
 
 
-@router.get("/index", response_model=AgentsIndexResponse)
+@router.get("/index", response_model=AgentsIndexResponse, dependencies=[Depends(request_memo_scope)])
 def agents_index(
     request: Request,
     response: Response,
