@@ -10155,6 +10155,14 @@ async def chat_page(
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    from src.source_access.principal import is_view_as, read_actor
+
+    chat_actor = read_actor(user)
+    ctx["chat_identity"] = {
+        "viewer": str((chat_actor.actor_user_id if chat_actor and chat_actor.actor_user_id else user["id"]) or ""),
+        "reader": str(user["id"] or ""),
+        "view_as": bool(is_view_as(user)),
+    }
     # The media dialog's `accept` list and its visible hint come from the SAME
     # allowlist the upload endpoint validates against. Hand-written copies are
     # what let the browse picker hide a format the server had started

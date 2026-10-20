@@ -7574,3 +7574,9 @@ body[data-agent-topic] #chat-agent-reach,
 body[data-agent-topic] #chat-agent-skills {
   display: none;
 }
+
+#chat-messages.is-revalidating {
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
