@@ -637,7 +637,8 @@ completed capture — including one that found nothing — records the
 `conversation_end` it covered, so a slower capture of an older state of the
 same conversation can never write over it. A completed capture also keeps
 every knowledge-signal reference it was given (kind, subject and turn ids, never a quote
-or statement, and never a `user_stated_self` reference) with its outcome:
+or statement, never a `user_stated_self` reference, and no subject on a
+`personal_audience` drop) with its outcome:
 `stored`, or `dropped:<reason>` when the signal pass rejected the result
 (`empty_excerpt`, `empty_statement`, `statement_too_long`,
 `unsupported_number`, `quote_too_short`, `quote_not_in_excerpt`,
@@ -653,8 +654,10 @@ in a private conversation with an eligible owner it is also offered to the
 person through the personal signal pass and their notebook's gates. The ledger
 looks the same whether or not it became a note: what happens to a personal
 statement is recorded only in the person's own notebook signals, and
-`user_stated_self` references never enter the ledger. Loop health counts the
-statements offered to people as one aggregate (`notes`).
+`user_stated_self` references never enter the ledger. Personal passes run after
+every organisation reference, and not at all on a run that will be retried.
+Loop health counts the statements kept as people's notes or waiting for their
+review as one total (`notes`), withheld until at least three people have one.
 
 A run that skips or fails any excerptable knowledge signal (a spent deadline, a
 provider error, a capture that could not be stored) leaves the stored set untouched

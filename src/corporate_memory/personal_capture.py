@@ -152,6 +152,7 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
 
     return Notebook(
         label="personal-capture",
+        key=owner_user_id,
         writer_user_id=owner_user_id,
         agent=agent,
         check_key="personal_signal",

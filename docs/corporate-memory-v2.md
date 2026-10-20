@@ -1195,7 +1195,11 @@ never applies `retire`, so a person decides each one.
   (`abandoned`), and on a capture stored before each reference's outcome was
   recorded (`untracked`, which drains as those captures leave the window).
   All of these count references; `pending_conversations` and
-  `abandoned_conversations` count the captures themselves. A failed store
+  `abandoned_conversations` count the captures themselves. Apart from them,
+  `notes` counts the statements from the window kept as people's personal
+  notes or waiting for their review; it is null unless at least three people
+  have one, so the total never points at one person, and it never says which
+  conversation a note came from. A failed store
   whose cause is a Postgres deadlock, a serialization failure or a dropped
   connection (`src/db_transient.py`) leaves the capture pending without
   spending one of its three attempts; any other failure spends one;

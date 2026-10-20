@@ -315,7 +315,7 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
         "pending": 2,
         "abandoned": 1,
         "untracked": 1,
-        "notes": 0,
+        "notes": None,
         "pending_conversations": 1,
         "abandoned_conversations": 1,
     }

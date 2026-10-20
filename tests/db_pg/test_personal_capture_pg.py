@@ -215,7 +215,7 @@ def test_only_a_conversation_the_person_typed_is_read_for_personal_notes(world, 
     assert personal_capture.personal_owner(record("upload-1", source="analyst"), arrived_at=END) is None
 
 
-def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and_the_organisation_cannot_tell(
+def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and_no_organisation_view_tells(
     world, monkeypatch, pg_engine
 ):
     import json
@@ -277,4 +277,19 @@ def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and
     assert capture_as("shared", None) == organisation_view
     assert len(_pending(world)) == 2
     health = memory_signals_repo().capture_health(since=END - timedelta(days=1), reader=MemoryReader.organisation())
-    assert health["notes"] == 2
+    assert health["notes"] is None
+
+    from src.corporate_memory.signal_routing import content_hash
+
+    for owner in ("u2", "u3"):
+        row = {
+            "signal_ordinal": 0, "user_id": owner, "owner_user_id": owner, "signal_kind": "user_stated_self",
+            "subject": "s", "statement": f"{owner} leads a desk.", "evidence_quote": "q q q", "evidence_turn_ids": [0],
+            "audience_hint": "personal", "entities": [], "pii_findings": [], "model": "m",
+            "content_hash": content_hash(owner),
+        }
+        memory_signals_repo().record_personal_signals(
+            source="chat", thread_id=f"t-{owner}", conversation_end=END, prompt_version=SIGNALS_PROMPT_VERSION, rows=[row]
+        )
+    health = memory_signals_repo().capture_health(since=END - timedelta(days=1), reader=MemoryReader.organisation())
+    assert health["notes"] == 4

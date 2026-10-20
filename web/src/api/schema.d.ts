@@ -23000,7 +23000,7 @@ export interface paths {
         };
         /**
          * Memory Pipeline
-         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, the statements kept as personal notes (null below three people), open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
          */
         get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
@@ -39085,9 +39085,9 @@ export interface components {
             };
             /**
              * Notes
-             * @description Statements offered to people as personal notes in the window, counted from their notebooks' signals and not part of refs; one that was a duplicate, declined or refused is no longer counted.
+             * @description Statements from the window kept as people's personal notes or waiting for their review, counted apart from refs; null unless at least three people have one, so the total never points at one person.
              */
-            notes: number;
+            notes: number | null;
             /**
              * Pending
              * @description References on captures waiting for a retry.

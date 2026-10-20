@@ -6,11 +6,12 @@
   personal note: the person's Ask/Auto setting, the check of the note on its
   own, pending when that check fails, and the Inbox notice. It never becomes
   company memory, and the organisation's capture record shows it only as a
-  personal statement, without its subject and without saying whether it became
-  a note. In a shared or co-session conversation it is still dropped.
-- **Memory loop health counts the statements offered to people as personal
-  notes** (`notes`, on the improvement health page and in
-  `agnes admin memory pipeline`), as one total, never per conversation.
+  personal statement, without its subject and the same whether or not it
+  became a note. In a shared or co-session conversation it is still dropped.
+- **Memory loop health counts the statements kept as people's personal notes
+  or waiting for their review** (`notes`, on the improvement health page and
+  in `agnes admin memory pipeline`), as one total, never per conversation,
+  and only once at least three people have one.
 
 ### Internal
 - One capture dispatcher (`src/corporate_memory/signal_routing.py`) replaces

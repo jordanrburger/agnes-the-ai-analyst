@@ -175,6 +175,7 @@ def _notebook(signals, agent: dict) -> Notebook:
 
     return Notebook(
         label="agent-capture",
+        key=agent_id,
         writer_user_id=owner,
         agent=agent,
         check_key="agent_signal",

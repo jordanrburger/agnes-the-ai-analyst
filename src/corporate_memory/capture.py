@@ -72,6 +72,7 @@ class Dispatch:
     lessons: list[MemorySignalDraft] = field(default_factory=list)
     personal: list[MemorySignalDraft] = field(default_factory=list)
     ledger: list[dict[str, Any]] = field(default_factory=list)
+    offers: list[tuple[KnowledgeSignalRef, int]] = field(default_factory=list)
     skipped: int = 0
     failed: int = 0
 
@@ -118,8 +119,6 @@ def _place(
     ref: KnowledgeSignalRef,
     ordinal: int,
     draft: MemorySignalDraft,
-    extractor: StructuredExtractor,
-    deadline: float | None,
     owner: str | None,
     agent: dict | None,
 ) -> None:
@@ -128,7 +127,7 @@ def _place(
         logger.info("memory-signals: %s/%s#%d is personal, not the organisation's", record.source, record.thread_id, ordinal)
         dispatch.ledger.append(_entry(ref, dropped(PERSONAL_AUDIENCE), personal=True))
         if "personal_note" in destinations:
-            _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
+            dispatch.offers.append((ref, ordinal))
         return
     if agent is not None:
         draft = replace(draft, agent_id=agent["id"])
@@ -149,10 +148,10 @@ def _dispatch(
     dispatch = Dispatch()
     for ordinal, ref in enumerate(refs):
         if ref.kind == PERSONAL_KIND:
-            _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
+            dispatch.offers.append((ref, ordinal))
             continue
         if ref.kind not in EXCERPTABLE_KINDS:
-            _place(dispatch, record, ref, ordinal, missing_knowledge_draft(ref, ordinal), extractor, deadline, owner, agent)
+            _place(dispatch, record, ref, ordinal, missing_knowledge_draft(ref, ordinal), owner, agent)
             continue
         remaining = _remaining(deadline)
         if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
@@ -191,7 +190,10 @@ def _dispatch(
             )
             dispatch.ledger.append(_entry(ref, dropped(outcome.reason)))
             continue
-        _place(dispatch, record, ref, ordinal, outcome, extractor, deadline, owner, agent)
+        _place(dispatch, record, ref, ordinal, outcome, owner, agent)
+    if not (dispatch.skipped or dispatch.failed):
+        for ref, ordinal in dispatch.offers:
+            _offer_personal(dispatch, record, ref, ordinal, extractor, deadline, owner)
     return dispatch
 
 

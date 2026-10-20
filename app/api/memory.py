@@ -219,9 +219,9 @@ class CaptureHealthOut(BaseModel):
     untracked: int = Field(description="References on captures stored before per-reference outcomes were recorded.")
     pending_conversations: int = Field(description="Conversations whose capture is waiting for a retry.")
     abandoned_conversations: int = Field(description="Conversations whose capture was abandoned.")
-    notes: int = Field(
-        description="Statements offered to people as personal notes in the window, counted from their notebooks' "
-        "signals and not part of refs; one that was a duplicate, declined or refused is no longer counted."
+    notes: int | None = Field(
+        description="Statements from the window kept as people's personal notes or waiting for their review, counted "
+        "apart from refs; null unless at least three people have one, so the total never points at one person."
     )
 
 
@@ -311,7 +311,7 @@ def memory_pipeline(
     days: int = Query(7, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> PipelineOut:
-    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, the statements kept as personal notes (null below three people), open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
     from src.corporate_memory.loop_health import pipeline
 

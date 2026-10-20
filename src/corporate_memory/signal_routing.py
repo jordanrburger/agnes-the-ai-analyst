@@ -66,6 +66,7 @@ def route_counts() -> dict[str, int]:
 @dataclass(frozen=True)
 class Notebook:
     label: str
+    key: str
     writer_user_id: str
     agent: dict
     check_key: str
@@ -118,7 +119,7 @@ def route_batch(rows: list[dict], notebook: Notebook, cfg: Any, counts: dict[str
         except MemoryWriteRefused as refusal:
             if refusal.code in TEMPORARY_REFUSALS:
                 counts["deferred"] += 1
-                logger.info("%s: %s, deferring the rest for %s", notebook.label, refusal.code, notebook.writer_user_id)
+                logger.info("%s: %s, deferring the rest for %s", notebook.label, refusal.code, notebook.key)
                 notebook.on_deferred(row, refusal.code)
                 return True
             counts["refused"] += 1
