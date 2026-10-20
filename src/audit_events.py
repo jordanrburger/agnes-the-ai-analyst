@@ -2374,6 +2374,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
     ),
+    "memory.proposal_statement_edited": AuditEvent(
+        "memory.proposal_statement_edited",
+        "mutation",
+        "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
+    ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
         "mutation",

@@ -40,6 +40,7 @@ from src.session_analysis.naming import (
     ViewCategory,
     ViewTheme,
     batches,
+    disambiguate,
     induction_prompt,
     name_collides,
     naming_prompt,
@@ -184,6 +185,7 @@ def _name_topic(
     if proposal is None or proposal.keep_name or not name_collides(proposal.name, taken):
         return proposal
     namer.bump("collisions")
+    best = proposal
     if namer.can_call():
         retry = parse_naming(
             drifted=drifted,
@@ -197,8 +199,10 @@ def _name_topic(
         )
         if retry is not None and (retry.keep_name or not name_collides(retry.name, taken)):
             return retry
-    fallback = (topic["name"] if drifted else topic["provisional_name"]) or proposal.name
-    return NamingProposal(fallback, proposal.description, proposal.category)
+        best = retry or proposal
+    if drifted and topic["name"]:
+        return NamingProposal(topic["name"], best.description, best.category)
+    return NamingProposal(disambiguate(best.name, taken), best.description, best.category)
 
 
 def _taken_names(run_topics: list[dict[str, Any]], exclude: str) -> list[str]:
