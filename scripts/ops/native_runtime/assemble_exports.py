@@ -43,7 +43,7 @@ def assemble(candidates, root, capture_id, instance):
         "capture_id": capture_id,
         "sessions": rows,
     }
-    validate_exports(candidates, result, root, instance)
+    validate_exports(candidates, result, root, instance, capture_id)
     return result
 
 

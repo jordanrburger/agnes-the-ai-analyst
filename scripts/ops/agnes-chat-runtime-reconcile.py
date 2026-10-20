@@ -252,10 +252,11 @@ def prepare(
     if len(captured) != len(set(captured_ids)):
         raise ValueError("Captured writers are missing from the Compose project")
     services = config["services"]
-    for row in captured:
-        name = service(row)
-        if name in services and name not in KAI_SERVICES:
-            profiles.extend(services[name].get("profiles", []))
+    captured_services = {service(row) for row in captured}
+    preserved_services = set((record or {}).get("selected_services", (record or {}).get("required_services", [])))
+    selected_services = captured_services | preserved_services
+    if provider == "docker":
+        selected_services -= KAI_SERVICES
     profiles = list(dict.fromkeys(profiles))
     if not record:
         legacy_profiles = [
@@ -264,7 +265,7 @@ def prepare(
     active = {
         name: entry
         for name, entry in services.items()
-        if not entry.get("profiles") or set(entry["profiles"]) & set(profiles)
+        if not entry.get("profiles") or set(entry["profiles"]) & set(profiles) or name in selected_services
     }
     roles = [
         name
@@ -325,6 +326,7 @@ def prepare(
         "application_image": image,
         "legacy_profiles": legacy_profiles,
         "profiles": profiles,
+        "selected_services": sorted(active),
         "project": project,
         "state_dir": str(state_dir),
         "kai_overlay": (record or {}).get("kai_overlay", KAI_OVERLAY in env.get("COMPOSE_FILE", "").split(":")),
@@ -346,6 +348,7 @@ def prepare(
         "sandbox_tag": chat.get("docker_image"),
         "restoring": restoring,
         "captured": captured,
+        "target_services": services,
         "rows": rows,
         "required_services": [
             service(row) for row in captured if service(row) in active and service(row) not in KAI_SERVICES
@@ -370,7 +373,7 @@ def install(plan):
     atomic(app_dir / ".env", update_env((app_dir / ".env").read_text(), plan["updates"]), 0o640, adopt_env=True)
     plan["record"]["host_files"][".env"] = digest(app_dir / ".env")
     args = compose_args(app_dir, [*plan["files"], OVERLAY], plan["profiles"])
-    command([*args, "config", "--quiet"], directory=app_dir, environment=plan["environment"])
+    command([*args, "--profile", "*", "config", "--quiet"], directory=app_dir, environment=plan["environment"])
     return args
 
 
@@ -524,7 +527,7 @@ def apply(plan, *, verify_stopped):
     if plan["provider"] == "docker":
         stop_kai(plan)
     command(
-        [*args, "up", "-d", "--wait", "--wait-timeout", "180"],
+        [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
         directory=app_dir,
         environment=plan["environment"],
         timeout=600,
@@ -534,6 +537,62 @@ def apply(plan, *, verify_stopped):
     pending.update(plan["record"], phase="healthy")
     atomic(control / PENDING, json.dumps(pending) + "\n")
     return finish(plan)
+
+
+def target_inventory(plan, rows, retired_names=()):
+    projected = [dict(row, HostConfig=dict(row.get("HostConfig") or {})) for row in rows]
+    targets = set(plan["record"]["selected_services"])
+    services = plan["target_services"]
+    pending = list(targets)
+    while pending:
+        name = pending.pop()
+        for dependency in services[name].get("depends_on", {}):
+            if dependency not in targets:
+                targets.add(dependency)
+                pending.append(dependency)
+    if plan["provider"] == "docker" and targets & KAI_SERVICES:
+        raise ValueError("Native target topology depends on Kai")
+    names = {row["Name"].lstrip("/") for row in projected}
+    for name in sorted(targets):
+        entry = services[name]
+        limits = entry.get("deploy", {}).get("resources", {}).get("limits", {})
+        value = entry.get("mem_limit", limits.get("memory", 0))
+        match = re.fullmatch(r"([1-9][0-9]*)([bkmgBKMG]?)(?:[bB])?", str(value))
+        if match is None:
+            raise ValueError("Target service requires an explicit positive memory limit: " + name)
+        cap = int(match[1]) * 1024 ** {"": 0, "b": 0, "k": 1, "m": 2, "g": 3}[match[2].lower()]
+        replicas = entry.get("scale", entry.get("deploy", {}).get("replicas", 1))
+        if type(replicas) is not int or replicas < 1:
+            raise ValueError("Target service requires a positive replica count: " + name)
+        matching = [
+            row
+            for row in projected
+            if service(row) == name
+            and (row["Config"].get("Labels") or {}).get("com.docker.compose.project") == plan["record"]["project"]
+        ]
+        for row in matching:
+            if row["Name"].lstrip("/") in retired_names:
+                raise ValueError("Target service would restart an explicitly retired container")
+            row["HostConfig"]["Memory"] = max(row["HostConfig"].get("Memory", 0), cap)
+        for index in range(len(matching), replicas):
+            identity = "agnes-planned-" + plan["record"]["project"] + "-" + name + "-" + str(index)
+            if identity in names:
+                raise ValueError("Planned target container identity collides with an observed container")
+            names.add(identity)
+            projected.append(
+                {
+                    "Name": "/" + identity,
+                    "Config": {
+                        "Labels": {
+                            "com.docker.compose.project": plan["record"]["project"],
+                            "com.docker.compose.service": name,
+                        }
+                    },
+                    "HostConfig": {"Memory": cap, "RestartPolicy": {"Name": "no"}},
+                    "State": {"Status": "created"},
+                }
+            )
+    return projected
 
 
 def reconcile(*, maintenance_state, configuration):
@@ -597,7 +656,16 @@ def reconcile(*, maintenance_state, configuration):
         active_units=maintenance_state["active_units"],
         data_root=configuration.get("data_root", "/data"),
     )
-    return apply(plan, verify_stopped=lambda: maintenance.assert_stopped(maintenance_state))
+
+    def verify_target():
+        with maintenance.memory_admission_lock(configuration):
+            maintenance.assert_stopped(maintenance_state)
+            rows = maintenance.containers()
+            projected = target_inventory(plan, rows, configuration.get("retired_container_names", []))
+            info = json.loads(maintenance.run(["docker", "info", "--format", "{{json .}} "]))
+            maintenance.live_switch_budget(projected, info, configuration)
+
+    return apply(plan, verify_stopped=verify_target)
 
 
 def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock")):
@@ -629,7 +697,7 @@ def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock"))
         if plan["provider"] == "docker":
             stop_kai(plan)
         command(
-            [*args, "up", "-d", "--wait", "--wait-timeout", "180"],
+            [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
             directory=app_dir,
             environment=plan["environment"],
             timeout=600,
@@ -643,7 +711,7 @@ def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock"))
     if plan["provider"] == "docker":
         stop_kai(plan)
     command(
-        [*args, "up", "-d", "--wait", "--wait-timeout", "180"],
+        [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
         directory=app_dir,
         environment=plan["environment"],
         timeout=600,

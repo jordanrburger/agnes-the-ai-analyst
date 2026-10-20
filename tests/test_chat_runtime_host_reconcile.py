@@ -35,6 +35,8 @@ def machine(tmp_path, monkeypatch):
         "apps-runner": {"image": "legacy", "restart": "unless-stopped", "profiles": ["apps"]},
         "caddy": {"image": "caddy", "restart": "unless-stopped", "profiles": ["tls"]},
     }
+    for entry in services.values():
+        entry["mem_limit"] = 64 * 1024**2
     (app / "docker-compose.yml").write_text(yaml.safe_dump({"name": "agnes", "services": services}))
     (app / "docker-compose.kai-agent.yml").write_text(
         yaml.safe_dump(
@@ -63,6 +65,9 @@ def machine(tmp_path, monkeypatch):
             "HostConfig": {"RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}},
         }
     calls = []
+    host_info = {"MemTotal": 1024**3, "NCPU": 4}
+    for row in rows.values():
+        row["HostConfig"]["Memory"] = 64 * 1024**2
     units = {name: "masked" for name in ("docker.service", "docker.socket", "google-startup-scripts.service")}
     failures = set()
 
@@ -98,8 +103,11 @@ def machine(tmp_path, monkeypatch):
             if "--format" in args:
                 output = json.dumps(config)
             if "up" in args:
+                targets = args[args.index("--wait-timeout") + 2 :]
                 for name, entry in config["services"].items():
-                    if entry.get("profiles") and not set(entry["profiles"]) & set(profiles):
+                    if targets and name not in targets:
+                        continue
+                    if not targets and entry.get("profiles") and not set(entry["profiles"]) & set(profiles):
                         continue
                     rows.setdefault(
                         name,
@@ -117,6 +125,8 @@ def machine(tmp_path, monkeypatch):
                         "Name": entry.get("restart", "no"),
                         "MaximumRetryCount": 0,
                     }
+        elif args[:2] == ["docker", "info"]:
+            output = json.dumps(host_info)
         elif args[:3] == ["docker", "image", "inspect"]:
             output = json.dumps([{"Config": {"Labels": {"agnes.native-runtime.bundle": "1"}}}])
         elif args[:2] == ["docker", "ps"]:
@@ -154,6 +164,7 @@ def machine(tmp_path, monkeypatch):
         failures=failures,
         root=root,
         original_env=original_env,
+        host_info=host_info,
     )
     yield data
     sock.close()
@@ -292,7 +303,7 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
         "Name": "/agnes-dataapp-report",
         "Config": {"Image": "report:v1", "Labels": {}},
         "State": {"Running": False},
-        "HostConfig": {"RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
+        "HostConfig": {"Memory": 64 * 1024**2, "RestartPolicy": {"Name": "unless-stopped", "MaximumRetryCount": 0}},
     }
     original_stat = Path.stat
     original_read = Path.read_text
@@ -335,7 +346,33 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
         "state_root": str(machine.state),
         "application_image": IMAGE,
         "compose_project": "agnes",
+        "host_memory_bytes": machine.host_info["MemTotal"],
+        "host_cpus": machine.host_info["NCPU"],
+        "sandbox_count": 1,
+        "sandbox_memory_bytes": 128 * 1024**2,
+        "sandbox_cpus": 1,
+        "reserve_memory_bytes": 128 * 1024**2,
+        "reserve_cpus": 1,
     }
+    (machine.state / "instance.yaml").write_text("chat:\n  provider: kai-agent\n")
+    with pytest.raises(ValueError, match="approved maintenance target"):
+        host.reconcile(maintenance_state=state, configuration=config)
+    assert not (machine.app / "runtime-control").exists()
+    assert not any(
+        call[:2] in (["docker", "update"], ["docker", "start"], ["docker", "stop"]) for call in machine.calls
+    )
+    assert not any(call[0] == "systemctl" for call in machine.calls)
+    (machine.state / "instance.yaml").write_text(yaml.safe_dump({"chat": {"provider": "docker", "docker_image": TAG}}))
+    (machine.state / "host-memory-admission.lock").touch(mode=0o600)
+    compose_path = machine.app / "docker-compose.yml"
+    target = yaml.safe_load(compose_path.read_text())
+    target["services"]["apps-runner"]["mem_limit"] = 1024**3
+    compose_path.write_text(yaml.safe_dump(target))
+    with pytest.raises(ValueError, match="exceed host RAM"):
+        host.reconcile(maintenance_state=state, configuration=config)
+    assert not (machine.app / "runtime-control").exists()
+    target["services"]["apps-runner"]["mem_limit"] = 64 * 1024**2
+    compose_path.write_text(yaml.safe_dump(target))
     record = host.reconcile(maintenance_state=state, configuration=config)
     assert record["provider"] == "docker"
     assert machine.rows["data-app"]["State"]["Running"]
@@ -352,5 +389,40 @@ def test_acme_profile_topology_stays_identical_across_repeated_boots(machine):
     for _ in range(2):
         host.boot(machine.app, docker_socket=machine.socket)
         assert (machine.app / ".env").read_bytes() == before
-        assert host.read_record(machine.app)["profiles"] == ["apps", "tls"]
+        assert host.read_record(machine.app)["profiles"] == ["apps"]
+        assert "caddy" in host.read_record(machine.app)["selected_services"]
     assert machine.rows["caddy"]["State"]["Running"]
+
+
+@pytest.mark.parametrize("selected_profile", [None, "selected"])
+def test_captured_service_does_not_enable_other_profile_members(machine, selected_profile):
+    compose_path = machine.app / "docker-compose.yml"
+    document = yaml.safe_load(compose_path.read_text())
+    document["services"]["app"]["profiles"] = ["selected", "unrelated"]
+    document["services"]["other-workload"] = {"image": "other", "profiles": ["unrelated"]}
+    compose_path.write_text(yaml.safe_dump(document))
+    if selected_profile:
+        with (machine.app / ".env").open("a") as stream:
+            stream.write("COMPOSE_PROFILES=" + selected_profile + "\n")
+    host.apply(plan_for(machine), verify_stopped=lambda: None)
+    assert "other-workload" not in machine.rows
+    assert machine.rows["app"]["State"]["Running"]
+    for _ in range(2):
+        host.boot(machine.app, docker_socket=machine.socket)
+        assert "other-workload" not in machine.rows
+        assert machine.rows["app"]["State"]["Running"]
+
+
+def test_target_projection_charges_missing_dependencies_replicas_and_unrelated_containers(machine):
+    plan = plan_for(machine)
+    plan["target_services"]["apps-runner"]["depends_on"] = {"new-proxy": {"condition": "service_started"}}
+    plan["target_services"]["new-proxy"] = {"deploy": {"replicas": 2, "resources": {"limits": {"memory": "128m"}}}}
+    for name, row in machine.rows.items():
+        row["Name"] = "/" + name
+    projected = host.target_inventory(plan, list(machine.rows.values()))
+    by_name = {row["Name"].lstrip("/"): row["HostConfig"]["Memory"] for row in projected}
+    assert sum(cap for name, cap in by_name.items() if "new-proxy" in name) == 256 * 1024**2
+    assert by_name["kai-agent"] == machine.rows["kai-agent"]["HostConfig"]["Memory"]
+    assert by_name["agnes-planned-agnes-apps-runner-0"] == 64 * 1024**2
+    with pytest.raises(ValueError, match="retired container"):
+        host.target_inventory(plan, list(machine.rows.values()), retired_names=["app"])

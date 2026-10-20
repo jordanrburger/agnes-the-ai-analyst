@@ -27,15 +27,37 @@ def test_quiesced_workspace_seals_and_rejects_wrong_generation(tmp_path):
         directory / "source.json", {**candidate, "source_quiesced": True, "recovery_reference": "retained-offline"}
     )
     sealed = assemble([candidate], exports, "capture-2", "example-instance")
-    assert validate_exports([candidate], sealed, exports, "example-instance") == {"chat-1": directory / "workspace.tar"}
+    assert validate_exports([candidate], sealed, exports, "example-instance", "capture-2") == {
+        "chat-1": directory / "workspace.tar"
+    }
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "different-capture")
+    for evidence_name, changed_evidence in [
+        ("source.json", {**candidate, "source_quiesced": False, "recovery_reference": "retained-offline"}),
+        ("source.json", {**candidate, "source_quiesced": True}),
+        ("manifest.json", {**manifest, "entries": {}}),
+        ("manifest.json", {**manifest, "source_quiesced": False}),
+    ]:
+        evidence_path = directory / evidence_name
+        original = evidence_path.read_bytes()
+        atomic_json(evidence_path, changed_evidence)
+        with pytest.raises((ValueError, ExportRefused)):
+            validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+        evidence_path.write_bytes(original)
+    receipt_path = directory / "source.json"
+    original = receipt_path.read_bytes()
+    receipt_path.unlink()
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+    receipt_path.write_bytes(original)
     for changed in ({**candidate, "history_sha256": "new"}, {**candidate, "engine_chat_id": "engine-4"}):
         with pytest.raises(ValueError):
-            validate_exports([changed], sealed, exports, "example-instance")
+            validate_exports([changed], sealed, exports, "example-instance", "capture-2")
     with pytest.raises(ValueError):
-        validate_exports([candidate], sealed, exports, "other-instance")
+        validate_exports([candidate], sealed, exports, "other-instance", "capture-2")
     (directory / "workspace.tar").write_bytes(b"changed")
     with pytest.raises(ValueError):
-        validate_exports([candidate], sealed, exports, "example-instance")
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
 
 
 def test_export_refuses_links_and_manifest_escape(tmp_path):
@@ -185,3 +207,80 @@ def test_root_trusted_capture_rejects_writable_ancestors_and_symlinks(tmp_path):
     link.symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError):
         trusted_path(link)
+
+
+def test_switch_rechecks_live_capacity_and_charges_stopped_captured_allocations():
+    from maintenance import live_switch_budget
+
+    config = {
+        "sandbox_count": 2,
+        "sandbox_memory_bytes": 100,
+        "sandbox_cpus": 1,
+        "reserve_memory_bytes": 100,
+        "reserve_cpus": 1,
+        "host_memory_bytes": 500,
+        "host_cpus": 4,
+    }
+    rows = [maintenance_container("stopped-app", "app", running=False), maintenance_container("database", "database")]
+    assert live_switch_budget(rows, {"MemTotal": 500, "NCPU": 4}, config)["required_bytes"] == 500
+    with pytest.raises(ValueError):
+        live_switch_budget(rows + [maintenance_container("new", "new-workload")], {"MemTotal": 500, "NCPU": 4}, config)
+    with pytest.raises(ValueError):
+        live_switch_budget(rows, {"MemTotal": 501, "NCPU": 4}, config)
+    rows[0]["HostConfig"]["Memory"] = 200
+    with pytest.raises(ValueError):
+        live_switch_budget(rows, {"MemTotal": 500, "NCPU": 4}, config)
+
+
+def test_migration_environment_preserves_host_docker_controls_and_uses_stdin(monkeypatch):
+    import os
+    import subprocess
+    from types import SimpleNamespace
+
+    from maintenance import migration_environment, run
+
+    monkeypatch.setenv("PATH", "host-command-path")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///host-docker.sock")
+    monkeypatch.setenv("DOCKER_CONTEXT", "host-context")
+    flags, source = migration_environment(
+        {
+            "Config": {
+                "Env": [
+                    "DATABASE_URL=private-database-value",
+                    "TOKEN=private-token-value",
+                    "PATH=container-path",
+                    "DOCKER_HOST=tcp://container-daemon:2375",
+                    "DOCKER_CONTEXT=container-context",
+                ]
+            }
+        }
+    )
+    assert flags == ["--env-file", "/dev/stdin"]
+    assert dict(line.split("=", 1) for line in source.splitlines()) == {
+        "DATABASE_URL": "private-database-value",
+        "TOKEN": "private-token-value",
+        "PYTHONPATH": "/app",
+        "PATH": "container-path",
+        "DOCKER_HOST": "tcp://container-daemon:2375",
+        "DOCKER_CONTEXT": "container-context",
+    }
+    observed = {}
+
+    def docker_command(**kwargs):
+        observed.update(kwargs)
+        observed["host_path"] = os.environ["PATH"]
+        observed["host_docker"] = os.environ["DOCKER_HOST"]
+        observed["host_context"] = os.environ["DOCKER_CONTEXT"]
+        return SimpleNamespace(returncode=0, stdout="completed")
+
+    monkeypatch.setattr(subprocess, "run", docker_command)
+    assert run(["docker", "run", *flags, "image"], source=source) == "completed"
+    assert observed["args"] == ["docker", "run", "--env-file", "/dev/stdin", "image"]
+    assert observed["input"] == source
+    assert "env" not in observed
+    assert observed["host_path"] == "host-command-path"
+    assert observed["host_docker"] == "unix:///host-docker.sock"
+    assert observed["host_context"] == "host-context"
+    for value in ("INVALID-NAME=private-value", "TOKEN=first\nsecond", "TOKEN=first\rsecond", "TOKEN=first\x00second"):
+        with pytest.raises(ValueError):
+            migration_environment({"Config": {"Env": [value]}})

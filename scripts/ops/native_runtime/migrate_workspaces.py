@@ -35,11 +35,15 @@ def atomic_json(path, value):
             os.unlink(temporary)
 
 
-def validate_exports(current, manifest, root, instance):
+def validate_exports(current, manifest, root, instance, capture_id):
+    from workspace_export import verify_archive
+
     if manifest.get("format") != 1 or manifest.get("instance") != instance:
         raise ValueError("Expected an instance-scoped export manifest")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", manifest.get("capture_id", "")):
         raise ValueError("Invalid capture identity")
+    if manifest["capture_id"] != capture_id:
+        raise ValueError("Export manifest belongs to a different maintenance capture")
     rows = manifest.get("sessions", [])
     if len({row["chat_id"] for row in rows}) != len(rows):
         raise ValueError("Duplicate conversation export")
@@ -64,6 +68,22 @@ def validate_exports(current, manifest, root, instance):
             raise ValueError("Archive is outside the export directory")
         if path.stat().st_size > 128 * 1024 * 1024 or sha256(path) != row.get("archive_sha256"):
             raise ValueError("Workspace archive differs from its export manifest")
+        evidence = {}
+        for name in ("source.json", "manifest.json"):
+            evidence_path = directory / name
+            if evidence_path.is_symlink() or not evidence_path.is_file():
+                raise ValueError("Unsafe or missing export evidence")
+            evidence[name] = json.loads(evidence_path.read_text())
+        receipt, archive_manifest = evidence["source.json"], evidence["manifest.json"]
+        if any(receipt.get(key) != expected[chat_id][key] for key in ("chat_id", "engine_chat_id", "history_sha256")):
+            raise ValueError("Export receipt belongs to a different conversation generation")
+        if receipt.get("source_quiesced") is not True or archive_manifest.get("source_quiesced") is not True:
+            raise ValueError("Export source was not quiesced")
+        if not receipt.get("recovery_reference") or receipt["recovery_reference"] != row.get("recovery_reference"):
+            raise ValueError("A matching retained recovery reference is required")
+        if archive_manifest.get("format") != 1 or archive_manifest.get("archive_sha256") != row["archive_sha256"]:
+            raise ValueError("Archive evidence differs from the sealed index")
+        verify_archive(path, archive_manifest["entries"])
         paths[chat_id] = path
     return paths
 
@@ -104,6 +124,7 @@ def main():
         description="Inventory or import all stopped conversations with complete export coverage"
     )
     parser.add_argument("--instance", required=True)
+    parser.add_argument("--capture-id", required=True)
     parser.add_argument("--inventory", action="store_true")
     parser.add_argument("--exports", type=Path)
     parser.add_argument("--journal", type=Path)
@@ -131,7 +152,7 @@ def main():
         raise ValueError("Import requires an export directory, journal and stopped writers")
     manifest_path = args.exports / "index.json"
     manifest = json.loads(manifest_path.read_text())
-    paths = validate_exports(current, manifest, args.exports, args.instance)
+    paths = validate_exports(current, manifest, args.exports, args.instance, args.capture_id)
     identity = sha256(manifest_path)
     state = (
         json.loads(args.journal.read_text())

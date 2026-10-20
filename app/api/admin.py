@@ -3099,6 +3099,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
         ("code_review", "model"),

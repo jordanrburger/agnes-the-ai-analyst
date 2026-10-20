@@ -117,7 +117,7 @@ def temporary_budget(rows, info, configuration, app):
 
 
 @contextmanager
-def temporary_admission(configuration, app):
+def memory_admission_lock(configuration):
     path = Path(configuration.get("state_root", str(DATA_ROOT / "state"))) / "host-memory-admission.lock"
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -129,17 +129,58 @@ def temporary_admission(configuration, app):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("Shared memory admission lock must be a regular file")
         fcntl.flock(fd, fcntl.LOCK_EX)
-        info = json.loads(run(["docker", "info", "--format", "{{json .}}"]))
-        yield temporary_budget(containers(), info, configuration, app)
+        yield
     finally:
         os.close(fd)
 
 
+@contextmanager
+def temporary_admission(configuration, app):
+    with memory_admission_lock(configuration):
+        info = json.loads(run(["docker", "info", "--format", "{{json .}}"]))
+        yield temporary_budget(containers(), info, configuration, app)
+
+
+def live_switch_budget(rows, info, configuration):
+    validate_retired_containers(rows, configuration.get("retired_container_names", []))
+    if info["MemTotal"] != configuration["host_memory_bytes"] or info["NCPU"] != configuration["host_cpus"]:
+        raise ValueError("The current host differs from the rehearsed resources")
+    inventory = {
+        "memory": {"MemTotal": info["MemTotal"]},
+        "cpu_count": info["NCPU"],
+        "containers": [
+            {
+                "name": row["Name"].lstrip("/"),
+                "memory_limit": row.get("HostConfig", {}).get("Memory", 0),
+                "status": row["State"].get("Status"),
+                "restart_policy": (row.get("HostConfig", {}).get("RestartPolicy") or {}).get("Name"),
+            }
+            for row in rows
+        ],
+    }
+    return memory_budget(
+        inventory,
+        sandbox_count=configuration["sandbox_count"],
+        sandbox_memory_bytes=configuration["sandbox_memory_bytes"],
+        sandbox_cpus=configuration["sandbox_cpus"],
+        reserve_memory_bytes=configuration["reserve_memory_bytes"],
+        reserve_cpus=configuration["reserve_cpus"],
+        retired_container_names=configuration.get("retired_container_names", []),
+    )
+
+
+def migration_environment(app):
+    values = dict(value.split("=", 1) for value in app["Config"]["Env"] if "=" in value)
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in values):
+        raise ValueError("Invalid captured application environment name")
+    values["PYTHONPATH"] = "/app"
+    if any(any(character in value for character in "\r\n\x00") for value in values.values()):
+        raise ValueError("Captured application environment values cannot contain line breaks or null bytes")
+    return ["--env-file", "/dev/stdin"], "".join(name + "=" + values[name] + "\n" for name in sorted(values))
+
+
 def app_command(app, image, tool, args, directory, configuration):
-    env = directory / "migration.env"
-    fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        stream.write("\n".join(app["Config"]["Env"]) + "\nPYTHONPATH=/app\n")
+    env_flags, environment_input = migration_environment(app)
     databases = [
         row
         for row in containers()
@@ -173,34 +214,31 @@ def app_command(app, image, tool, args, directory, configuration):
             "--mount",
             "type=bind,src=" + str(exports) + ",dst=/migration/exports,readonly",
         ]
-    try:
-        with temporary_admission(configuration, app) as options:
-            return run(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    *options,
-                    "--network",
-                    networks[0],
-                    "--env-file",
-                    str(env),
-                    *mounts,
-                    "--mount",
-                    "type=bind,src=" + str(Path(__file__).resolve().parent) + ",dst=/tools,readonly",
-                    "--mount",
-                    "type=bind,src=" + str(work) + ",dst=/migration/state",
-                    *export_mount,
-                    "--entrypoint",
-                    "python",
-                    image,
-                    "/tools/" + tool,
-                    *args,
-                ],
-                timeout=1800,
-            )
-    finally:
-        env.unlink(missing_ok=True)
+    with temporary_admission(configuration, app) as options:
+        return run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                *options,
+                "--network",
+                networks[0],
+                *env_flags,
+                *mounts,
+                "--mount",
+                "type=bind,src=" + str(Path(__file__).resolve().parent) + ",dst=/tools,readonly",
+                "--mount",
+                "type=bind,src=" + str(work) + ",dst=/migration/state",
+                *export_mount,
+                "--entrypoint",
+                "python",
+                image,
+                "/tools/" + tool,
+                *args,
+            ],
+            timeout=1800,
+            source=environment_input,
+        )
 
 
 def trusted_path(path):
@@ -657,7 +695,7 @@ def main():
                 app,
                 config["application_image"],
                 "migrate_workspaces.py",
-                ["--instance", config["instance"], "--inventory"],
+                ["--instance", config["instance"], "--capture-id", args.capture_id, "--inventory"],
                 directory,
                 config,
             )
@@ -696,8 +734,7 @@ def main():
         if args.action in {"prepare", "import", "proof", "switch"} and config["mode"] == "native":
             if not state.get("preflight") or state.get("rehearsal_sha256") != sha256(report_path):
                 raise ValueError("Native maintenance requires capture-bound rehearsal and demand evidence")
-            if not state.get("application"):
-                validate_rehearsal(config, report, state["preflight"])
+            validate_rehearsal(config, report, state["preflight"])
         if args.action == "prepare":
             capture_scope(containers(), config)
             run(["docker", "pull", config["application_image"]], timeout=1200)
@@ -760,6 +797,8 @@ def main():
                 [
                     "--instance",
                     config["instance"],
+                    "--capture-id",
+                    args.capture_id,
                     "--exports",
                     "/migration/exports",
                     "--journal",
@@ -813,7 +852,6 @@ def main():
                 raise ValueError("Cannot load installed runtime reconciliation helper")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            validate_retired_containers(containers(), config.get("retired_container_names", []))
             state["transition_started"] = True
             atomic_json(state_path, state)
             module.reconcile(maintenance_state=state, configuration=config)

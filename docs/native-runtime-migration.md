@@ -41,6 +41,17 @@ the shared admission lock before starting. Backup verification uses an isolated
 disk-backed Docker volume, not a memory-backed database. A retained verification
 volume requires operator recovery; the helper never deletes an unknown volume.
 
+Before enabling the reserve, give every container in the selected topology a
+persistent memory limit. The stock Compose topology includes uncapped services
+such as Caddy and the Telegram bot; it cannot pass bounded admission unchanged.
+Choose their limits from observed usage and the host budget, put them in an
+operator-owned Compose override, and include that override in the host's existing
+`COMPOSE_FILE` chain. Apply it through the normal deployment procedure and verify
+the resulting Docker limits in a fresh host inventory. Reconciliation preserves
+that chain and hashes its files. A transient `docker update` is insufficient:
+Compose recreation must retain the same limits. Do not exempt these services
+from accounting or enable the reserve before this preparation is complete.
+
 Before stopping the API, generate a patch with `configure_runtime.py`:
 
 ```sh
@@ -89,10 +100,13 @@ evidence to this capture. `preflight` checks that binding.
 5. Run `import`, then `proof`. Imports refuse an active conversation lease,
    changed history, changed generation, changed manifest or incomplete export
    set. The private atomic journal supports retry against the same manifest.
+   Import requires the maintenance `--capture-id` and rechecks source receipts,
+   quiescence, recovery references and every archive entry even for a sealed index.
    Proof rechecks stopped writers, unchanged boot identity, verified backups,
    complete import and persisted runtime settings.
 6. Only after proof and external snapshot evidence pass, run `switch`. It repeats
-   proof under the same maintenance locks and calls the installed host runtime
+   fresh rehearsal validation and the complete current host allocation budget under
+   the shared admission lock, then calls the installed host runtime
    reconciliation helper to activate the desired provider and restart. Keep recovery
    evidence until the continuing conversations have been checked.
 

@@ -1,5 +1,3 @@
-"""Docker runtime management with shared host memory admission."""
-
 from __future__ import annotations
 
 import asyncio
