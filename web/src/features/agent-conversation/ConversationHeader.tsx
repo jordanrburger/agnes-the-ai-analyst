@@ -210,20 +210,20 @@ function historyPainted(sessionId: string | null): boolean {
 }
 
 function useHistoryPainted(sessionId: string | null): boolean {
-  const [ready, setReady] = useState(() => historyPainted(sessionId))
+  const [paintedId, setPaintedId] = useState<string | null>(null)
   useEffect(() => {
-    setReady(historyPainted(sessionId))
     const onRendered = (e: Event) => {
-      if ((e as CustomEvent<{ chatId?: string }>).detail?.chatId === sessionId) setReady(true)
+      if ((e as CustomEvent<{ chatId?: string }>).detail?.chatId === sessionId)
+        setPaintedId(sessionId)
     }
     document.addEventListener('agnes:history-rendered', onRendered)
-    const fallback = window.setTimeout(() => setReady(true), 4000)
+    const fallback = window.setTimeout(() => setPaintedId(sessionId), 4000)
     return () => {
       document.removeEventListener('agnes:history-rendered', onRendered)
       window.clearTimeout(fallback)
     }
   }, [sessionId])
-  return ready
+  return historyPainted(sessionId) || paintedId === sessionId
 }
 
 function pageDocument(): Document | null {

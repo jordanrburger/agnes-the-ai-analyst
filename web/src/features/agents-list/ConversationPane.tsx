@@ -36,6 +36,7 @@ export function conversationSrc(agentId: string, sessionId?: string, question?: 
 export function ConversationPane({
   agentId,
   agentName,
+  agentAliases = [],
   sessionId,
   sessionIsTopic = false,
   context,
@@ -54,6 +55,7 @@ export function ConversationPane({
 }: {
   agentId: string
   agentName: string
+  agentAliases?: string[]
   sessionId?: string
   sessionIsTopic?: boolean
   context?: {
@@ -81,6 +83,8 @@ export function ConversationPane({
   }))
   const ignore = useCallback(() => undefined, [])
   const frameWindow = useRef<MessageEventSource | null>(null)
+  const aliasesRef = useRef(agentAliases)
+  aliasesRef.current = agentAliases
   const shown = useRef(`${agentId}:${sessionId ?? ''}`)
 
   const contextRef = useRef(context)
@@ -106,7 +110,10 @@ export function ConversationPane({
   useEffect(() => {
     const next = `${agentId}:${sessionId ?? ''}`
     if (shown.current === next) return
+    const [shownAgent, ...shownSession] = shown.current.split(':')
+    const sameAgent = shownAgent !== agentId && aliasesRef.current.includes(shownAgent ?? '')
     shown.current = next
+    if (sameAgent && shownSession.join(':') === (sessionId ?? '')) return
     const target = frameWindow.current as Window | null
     if (target && !unavailable) {
       target.postMessage(

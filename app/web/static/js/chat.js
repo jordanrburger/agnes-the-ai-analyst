@@ -10076,6 +10076,19 @@ async function _loadOlderHistory(chatId) {
   }
 }
 
+async function _agentForGreeting(agentId) {
+  const cached = _agentById(agentId);
+  if (cached) return cached;
+  if (agentId) {
+    try {
+      const fetched = await api(`/api/v1/agents/${encodeURIComponent(agentId)}`);
+      if (fetched && fetched.id) return fetched;
+    } catch (_) {}
+  }
+  await _agentsLoaded;
+  return _agentById(agentId);
+}
+
 async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {
   // Whichever open (or `full_refresh`) we belong to. If another one starts
   // while our fetch is in flight, the transcript below is no longer ours to
@@ -10193,7 +10206,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // already resolved, but when it isn't, clearing first exposed a blank
     // panel for however long it took — the exact gap this skeleton exists
     // to close, just moved a few lines later.
-    await _agentsLoaded;
+    const greetingAgent = await _agentForGreeting(_currentAgentId);
     // A newer open (or full_refresh) may have taken over while we waited —
     // its own render owns the screen now, and this one drawing over it
     // would be the same clobber `_openGeneration` guards everywhere else.
@@ -10203,7 +10216,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // questions (issue #2983) — by this proof, never by the title, since a
     // rename does not need a turn.
     _syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);
-    const agent = _agentById(_currentAgentId);
+    const agent = greetingAgent;
     const topic = _isTopicMeta(_sessionsCache.find(s => s.id === chatId));
     if (agent && agent.greeting && !topic) {
       hideCapabilities();
