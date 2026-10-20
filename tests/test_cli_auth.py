@@ -227,7 +227,7 @@ class TestAuthLogin:
         assert result.exit_code == 1
         assert not (tmp_path / "config" / "config.yaml").exists()
         # The failed run still points its own fallback hint at the right host.
-        assert "https://typo.example.com/me/profile#tokens" in result.output
+        assert "https://typo.example.com/settings/api" in result.output
 
     def test_login_password_persists_server_after_success(self, tmp_path, monkeypatch):
         """The --password path persists too — one behavior on both doors."""

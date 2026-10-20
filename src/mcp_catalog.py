@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -75,3 +76,30 @@ def match_catalog_entry(url: str | None) -> dict[str, Any] | None:
         if normalize_endpoint(entry["endpoint"]) == norm:
             return entry
     return None
+
+
+def catalog_entry_by_slug(slug: str) -> dict[str, Any] | None:
+    for entry in load_catalog():
+        if entry["slug"] == slug:
+            return entry
+    return None
+
+
+def catalog_family(entry: dict[str, Any] | None) -> str | None:
+    if entry and str(entry.get("slug", "")).startswith("keboola-"):
+        return "keboola"
+    return None
+
+
+def family_member_label(entry: dict[str, Any]) -> str:
+    name = str(entry.get("name", "")).strip()
+    if name.lower().startswith("keboola"):
+        name = name[len("keboola") :].strip()
+    if name.startswith("(") and name.endswith(")"):
+        name = name[1:-1].strip()
+    return name or str(entry.get("name", ""))
+
+
+def readable_source_name(name: str) -> str:
+    text = re.sub(r"[_-]+", " ", name or "").strip()
+    return text[:1].upper() + text[1:]

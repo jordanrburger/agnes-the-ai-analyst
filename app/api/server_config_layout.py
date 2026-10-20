@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -425,6 +426,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
     },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
+    },
     "sharepoint.access.reconcile_interval_hours": {
         "label": "How often SharePoint permissions are fully reconciled",
         "area": "privacy",
@@ -800,6 +808,77 @@ FIELDS: dict[str, _Field] = {
         "help": "Also sends a live stream of events such as reads, new "
         "versions, comments and sharing. The daily summary is sent "
         "either way. On by default.",
+    },
+    "product_events.enabled": {
+        "label": "Report product events",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Records what people and agents do and sends it to the receiver below. "
+        "Never includes prompts, messages, titles, queries or file names. Off by default. "
+        "Needs the Postgres app-state backend.",
+    },
+    "product_events.endpoint": {
+        "label": "Product events receiver URL",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Full https address that receives product events as JSON batches.",
+    },
+    "product_events.instance_slug": {
+        "label": "Name in reports",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Short name this instance reports under: lower-case letters, digits and "
+        "hyphens. Leave empty to use the host of the public URL.",
+    },
+    "product_events.crm_account_id": {
+        "label": "CRM account",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "The CRM account every event of this instance is attributed to.",
+    },
+    "product_events.domain_accounts": {
+        "label": "CRM account per e-mail domain",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "For an instance shared by several accounts: people whose e-mail domain "
+        "is listed are attributed to that account instead of the one above.",
+    },
+    "product_events.include_person": {
+        "label": "Include hashed person ids",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "On by default. Turn off to leave person ids, e-mail domains and who a "
+        "user event is about out of what is sent and exported.",
+    },
+    "product_events.batch_size": {
+        "label": "Events per request",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "events",
+        "help": "How many events go in one request, 1 to 1000.",
+    },
+    "product_events.flush_interval_s": {
+        "label": "Send every",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often queued events are sent, 60 to 3600.",
+    },
+    "product_events.retention_days": {
+        "label": "Keep events for",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -2935,6 +3014,55 @@ FIELDS: dict[str, _Field] = {
         "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
         "control": "toggle",
     },
+    "push.apns.enabled": {
+        "label": "Push notifications",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "Sends a push notification to a person's iPhone when an answer is ready or something waits for their approval or answer. Off by default; it needs the Apple team ID, the key IDs and the signing keys too.",
+    },
+    "push.apns.team_id": {
+        "label": "Apple team ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The Apple Developer team that owns the push signing keys.",
+    },
+    "push.apns.topic": {
+        "label": "iPhone app bundle ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The bundle ID of the iPhone app build your people run. Push notifications reach only builds signed with this ID.",
+    },
+    "push.apns.sandbox_key_id": {
+        "label": "Key ID for development builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for development builds. Store the key itself with the push secrets command.",
+    },
+    "push.apns.production_key_id": {
+        "label": "Key ID for App Store builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for App Store and TestFlight builds. Store the key itself with the push secrets command.",
+    },
+    "push.max_devices_per_user": {
+        "label": "iPhones per person",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most iPhones one person can have registered for push notifications at once.",
+    },
+    "push.registrations_per_hour": {
+        "label": "Registrations per person per hour",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most times one person's iPhone app can register for push notifications in an hour.",
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",
@@ -3628,6 +3756,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (
+        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        {"key": "push.apns.enabled", "values": [True]},
+    ),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
@@ -3663,3 +3795,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

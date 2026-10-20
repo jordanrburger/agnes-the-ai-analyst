@@ -3,7 +3,7 @@ import type { RegistryRow, TableRow, TablesOverview } from './types'
 
 export const NO_PACKAGE = 'In no package'
 
-const MODE_LABELS: Record<string, string> = {
+export const MODE_LABELS: Record<string, string> = {
   local: 'Synced copy',
   remote: 'Live query',
   materialized: 'Saved query',

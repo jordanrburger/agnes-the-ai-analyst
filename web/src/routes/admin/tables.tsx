@@ -16,6 +16,10 @@ import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
 import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
+import { PolicyPanel } from '../../features/admin-tables/PolicyPanel'
+import { policyApi } from '../../features/admin-tables/policyApi'
+import { RegisterPanel, type RegisterForm } from '../../features/admin-tables/RegisterPanel'
+import { errorText, registerMessage, registerPicked } from '../../features/admin-tables/register'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
@@ -45,6 +49,7 @@ interface TablesSearch {
   unpackaged?: boolean
   assign_to?: string
   edit?: string
+  policy?: string
 }
 
 function list(value: unknown): string[] | undefined {
@@ -65,6 +70,7 @@ function validateSearch(raw: Record<string, unknown>): TablesSearch {
     }),
     ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
     ...(text(raw.edit) && { edit: text(raw.edit) }),
+    ...(text(raw.policy) && { policy: text(raw.policy) }),
   }
   for (const key of FACET_KEYS) {
     const values = list(raw[key])
@@ -85,10 +91,6 @@ function widenTables(error: unknown): number | null {
   return Array.isArray(detail.tables) ? detail.tables.length : 1
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Request failed.'
-}
-
 function readDismissed(): boolean {
   try {
     return window.sessionStorage.getItem(NUDGE_DISMISSED) === '1'
@@ -100,6 +102,7 @@ function readDismissed(): boolean {
 function AdminTablesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTablesApi(api), [api])
+  const policies = useMemo(() => policyApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
   const search = Route.useSearch()
@@ -111,6 +114,8 @@ function AdminTablesRoute() {
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
   const [busy, setBusy] = useState(false)
+  const [registering, setRegistering] = useState(false)
+  const [registerBusy, setRegisterBusy] = useState(false)
 
   useEffect(() => {
     document.title = `Tables — ${bootstrap.instance.name}`
@@ -125,6 +130,7 @@ function AdminTablesRoute() {
 
   const registry = useQuery({ queryKey: [...KEY, 'registry'], queryFn: client.registry })
   const overview = useQuery({ queryKey: [...KEY, 'overview'], queryFn: client.overview })
+  const policyRow = search.policy ? registry.data?.find((r) => r.id === search.policy) : undefined
   const packages = useQuery({ queryKey: [...KEY, 'packages'], queryFn: client.packages })
 
   const all = useMemo(
@@ -207,6 +213,17 @@ function AdminTablesRoute() {
           : `${failed} of ${n} tables failed: ${errorText(first)} The rest succeeded.`,
       'error',
     )
+  }
+
+  const registerTables = async (form: RegisterForm) => {
+    if (form.tables.length === 0) return
+    setRegisterBusy(true)
+    const outcome = await registerPicked(client, form)
+    setRegisterBusy(false)
+    void refresh()
+    const { text, tone } = registerMessage(outcome)
+    toast(text, tone)
+    if (outcome.failed.length === 0) setRegistering(false)
   }
 
   const syncNow = async (targets: TableRow[]) => {
@@ -373,6 +390,9 @@ function AdminTablesRoute() {
     { label: 'Edit table…', href: editHref(t.id) },
     { label: 'Sync now', onSelect: () => void syncNow([t]) },
     { label: 'Add to a data package…', onSelect: () => setAssigning([t]) },
+    ...(t.internal
+      ? []
+      : [{ label: 'Access policy…', onSelect: () => setSearch({ policy: t.id }) }]),
     ...(refreshNudgeRows([t]).length > 0
       ? [{ label: 'Refresh on change', onSelect: () => void switchToOnChange([t]) }]
       : []),
@@ -394,6 +414,7 @@ function AdminTablesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
+      primaryAction={{ label: 'Register table', onClick: () => setRegistering(true) }}
       query={{
         data: rows,
         isPending: registry.isPending,
@@ -519,6 +540,22 @@ function AdminTablesRoute() {
         tone="danger"
         onCancel={() => setWidening(null)}
         onConfirm={() => widening && void unregister(widening.rows, true)}
+      />
+      {policyRow ? (
+        <PolicyPanel
+          key={policyRow.id}
+          row={policyRow}
+          client={policies}
+          policiesEnabled={overview.data?.access_policies_enabled !== false}
+          onClose={() => setSearch({ policy: undefined })}
+        />
+      ) : null}
+      <RegisterPanel
+        open={registering}
+        onOpenChange={setRegistering}
+        client={client}
+        busy={registerBusy}
+        onSubmit={(form) => void registerTables(form)}
       />
     </IndexPage>
   )

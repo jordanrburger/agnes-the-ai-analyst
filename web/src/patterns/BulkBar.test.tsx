@@ -75,4 +75,23 @@ describe('row selection with BulkBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(onArchive).toHaveBeenCalledWith(['b'])
   })
+
+  it('reserves room under the list only while the bar is shown', () => {
+    const { container } = render(<Harness onArchive={vi.fn()} />)
+    expect(container.querySelector('.bulk-bar__clearance')).toBeNull()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select One' }))
+    expect(container.querySelector('.bulk-bar__clearance')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+    expect(container.querySelector('.bulk-bar__clearance')).toBeNull()
+  })
+
+  it('sizes the reserved room to the bar height', () => {
+    const heights = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(88)
+    const { container } = render(<Harness onArchive={vi.fn()} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select One' }))
+    expect(container.querySelector<HTMLElement>('.bulk-bar__clearance')?.style.height).toBe('88px')
+    heights.mockRestore()
+  })
 })

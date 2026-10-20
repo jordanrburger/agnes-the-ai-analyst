@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The rail search field's result popover (spec 5.9): the web's grouped

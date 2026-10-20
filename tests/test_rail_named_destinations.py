@@ -201,10 +201,10 @@ class TestRedirectsOn:
             "/library?section=plugin": "/marketplace?section=plugin",
             "/library?section=agent": "/agents?view=templates",
             "/library?scope=available": "/marketplace",
-            "/library?view=connections&sel=mcp_source%3Alinear": "/me/connections?source=linear",
-            "/library?view=connections": "/me/connections",
+            "/library?view=connections&sel=mcp_source%3Alinear": "/settings/connections?source=linear",
+            "/library?view=connections": "/settings/connections",
             "/library?view=connections&sel=mcp_source%3Alinear&connect_error=as_denied&retry=linear": (
-                "/me/connections?source=linear&connect_error=as_denied&retry=linear"
+                "/settings/connections?source=linear&connect_error=as_denied&retry=linear"
             ),
         }
         for src, dest in cases.items():

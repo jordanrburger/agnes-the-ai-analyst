@@ -350,7 +350,7 @@ def upload_files(
         "--path REPLACES the existing file instead of adding a duplicate.",
     ),
 ):
-    """Upload one or more files into a collection (multipart POST per file).
+    """Upload one or more files into a collection.
 
     Each file is sent as a separate request.  The server's extension
     allowlist determines whether a file lands as ``pending`` (tier1/tier2)

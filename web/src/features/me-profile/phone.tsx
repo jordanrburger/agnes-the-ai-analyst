@@ -101,7 +101,7 @@ function AddNumber({
             inputMode="numeric"
             autoComplete="one-time-code"
             value={code}
-            onChange={(value) => setCode(String(value))}
+            onValueChange={(value) => setCode(String(value))}
           />
         </FormGroup>
       ) : (
@@ -112,7 +112,7 @@ function AddNumber({
             inputMode="tel"
             placeholder="+420 600 000 000"
             value={number}
-            onChange={(value) => setNumber(String(value))}
+            onValueChange={(value) => setNumber(String(value))}
           />
         </FormGroup>
       )}

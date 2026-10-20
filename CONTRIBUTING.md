@@ -245,6 +245,10 @@ that no agent instruction names the fast lane as a command without
 
 The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
+**Coverage-based selection is opt-in per repository.** The weekly `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days). `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the Postgres-tier magnets and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
+
+The repository variable **`PR_SELECTION`** chooses what a pull request runs. Unset, or any value other than `coverage`, is today's impacted lane and sample, unchanged. `PR_SELECTION=coverage` makes `decide` download the latest `coverage-map` artifact of `main` and run `coverage_select` on the PR's diff: the shards run exactly the selected test files and test ids (plus what an ejection retest adds), a full-suite trigger from `selection_rules.json` still gives the full suite, and a markdown-only diff still takes the docs lane. With no artifact (never built, expired, download failed) the selector runs its rule layer only and the step summary says so. `scripts/ci/shard_files.py` packs a test id by its recorded duration (the sum over its parametrizations; an unrecorded id weighs the median test of its file, else of the suite), and `conftest.py` collects only that id from its file. The `decide` step summary lists the selector that ran, the selection size and its share of the recorded runtime. The `full-ci` label still wins. Change it with `gh variable set PR_SELECTION --body coverage`; `gh variable delete PR_SELECTION` reverts the next run.
+
 **A merge-magnet change** — `src/db.py`, the repository factory,
 `tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
 from CI on the PR without asking, and the full suite in the merge queue.
@@ -286,6 +290,33 @@ the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
 
+
+### Flaky-test quarantine
+
+A test that fails without a code change ejects merge-queue entries and hides real
+reds. Quarantine keeps it running and visible without letting it gate.
+
+- **Where:** `tests/quarantine.json`. `default_owner` is the one place that names
+  the CI owner (today `jhvlk-keb`); `.github/CODEOWNERS` lists the same handle for
+  the CI paths and `tests/test_quarantine.py` fails when the two drift. An entry
+  carries `test` (a file or node id), `reason`, `added`, `expires`, `issue` and an
+  optional `owner`.
+- **What it does:** in `pull_request` and `merge_group` runs the root `conftest.py`
+  registers `scripts/ci/quarantine.py`. A quarantined test still runs; a failure
+  is reported as an xfail (`wasxfail` starts with `quarantined`), does not fail the
+  job and does not trigger a rerun, and every quarantined test is listed in the
+  pytest output and the job's step summary. In the nightly, on push to `main` and
+  locally it runs as a normal test; `--quarantine` opts a local run in.
+- **When to quarantine:** only a test shown flaky by evidence (it failed and passed
+  on the same commit, in logs you link in the issue) and whose fix is not in the
+  current PR. A test that is red every time is broken: fix or revert, never quarantine.
+- **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
+  (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
+  and the entry removed, or the entry is renewed with a new reason.
+- **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
+  refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
+- **vitest:** not covered; a flaky vitest test is listed in the linked issue and
+  retried by hand until the owner decides.
 ## Sync-map
 
 Surfaces that must change together — and that CI does **not** fully guard. When
@@ -320,12 +351,14 @@ mirror is missing.
 | New function-scoped test fixture needing a FastAPI app | request the session-shared `shared_app` (or `seeded_app`) — never call `create_app()` per test (~430 ms each) | BLOCKING | `tests/test_shared_app_contract.py` |
 | New web page | React: a `web/src/routes/` file that is exactly one `web/src/patterns/` archetype, a `web/pages/<page>.json` route record with `"legacy": false`, slots from `web/src/patterns/README.md`, no `stylesheets` entry | BLOCKING | `web/src/patterns/archetype-guard.test.ts` + `web/src/design-system-baseline.test.ts` |
 | New or renamed pattern component exported from `web/src/patterns/` | its row in the pattern catalogue `web/src/patterns/README.md` and its story | BLOCKING | `web/src/patterns/catalogue-coverage.test.ts` + `stories-coverage.test.ts` |
+| A UI change under `web/src/`, `app/web/templates/` or `app/web/static/` | built from the catalogue `web/src/patterns/README.md` and the rules in `.claude/rules/frontend-patterns.md`, `frontend-decisions.md` and `ux-principles.md`: one archetype per page, no local one-off for a need a pattern covers, shared status mark and time formatter, `@keboola/design` components as shipped, tokens not literals, empty/loading/failed states, plain copy; a need no pattern covers is composed in the feature or extends the nearest pattern, and a new pattern needs the person's approval (`frontend-patterns.md` → *When nothing fits*) | BLOCKING for a written rule, advisory for a principle to register | partial — the guards under `web/src/patterns/`; the rest by `agnes-reviewer-ui`, which `scripts/dev/ui_review_gate.py` requires before a Claude Code or Codex turn that changed UI files ends |
 | Change to a page still on Jinja | extends `base_ds.html` / `base_page.html` (never `base.html`); CSS in `head_extra` | BLOCKING | `tests/test_design_system_contract.py` (partial) |
 | A template or JS string that renders a cover `<img>` for a grid card or page hero | carries the perf contract for its layout: a grid card (`width:100%` of its column) carries `loading="lazy" decoding="async" width height srcset sizes`; a page hero (fixed-size tile) is eager with `fetchpriority="high"`, never lazy, fetches the fixed 480-px variant directly, and never carries a srcset. Exempt: an external (non-mirrored) cover URL never gets a srcset — there's no `?w=` variant to request for it; a one-off admin upload preview/thumbnail (e.g. `admin_corporate_memory.html`'s `onCoverFilePickedCmd`) isn't a repeated card layout and carries none of this contract | BLOCKING | `tests/test_cover_image_perf_contract.py` (partial — the JS string sites aren't pinned by tests) |
 | New/renamed/removed user-facing web page or admin-nav entry | the chat agent's web-UI guide `app/initial_workspace_default/.claude/skills/agnes-web-guide/` — add/update/remove the page's entry so the agent describes the same product the user sees | BLOCKING | `tests/test_web_guide_skill_sync.py` (both directions: unmentioned live page, mentioned dead path) |
 | A change a user can see — a page, label, button, CLI command or flag, default, or who may do what — that a page in `app/user_docs/` describes | the page itself, in the same PR: those are the user documentation served at `/documentation` on every instance and the text the chat agent answers "how do I…?" from, so a stale page is repeated to users as fact. A new user-facing feature adds or extends a page; one behind a switch declares `requires:`. Rules: [`docs/user-documentation.md`](docs/user-documentation.md) | BLOCKING | partial — `tests/test_user_docs.py` fails a link to a page that no longer exists, a direction by screen position, or an unknown placeholder; whether the prose is still TRUE is review only |
 | A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
+| New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections. Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
 | API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |

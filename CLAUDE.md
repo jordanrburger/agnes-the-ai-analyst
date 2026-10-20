@@ -202,6 +202,43 @@ the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
+### Native chat runtime (opt-in per instance)
+
+Two chat providers share one web/Slack surface, chosen per instance by the
+`chat_provider` switch (`chat.provider` / `AGNES_CHAT_PROVIDER`, default
+`kai-agent`, restart effect): the embedded kai-agent engine, which owns its
+agent loop and remote sandbox, and `docker`, the native runtime — the Claude
+Agent SDK runs inside a container the apps-runner sidecar spawns, while Agnes
+keeps identity, broker credentials, live grants, model pinning, budgets, usage
+and conversation replay. `chat.llm.model` is resolved per turn; a pinned
+agent model wins.
+
+**Everything native is gated on the provider shape** — `provides_own_credentials
+is not True` in `ChatManager`, `native_session_context` in `WorkdirManager` —
+so an instance that keeps `kai-agent` runs exactly the code it ran before the
+native runtime existed. Enabling `docker` on an instance is deployment work
+(the `customer-instance` module's per-VM `chat_provider` provisions apps-runner,
+the sandbox image and `AGNES_INTERNAL_URL`); saving the switch alone on a
+default VM fails the boot gates loudly.
+
+**Provider handoff preserves the conversation ID and persisted transcript**
+(`app/chat/runtime_handoff.py`). Durable per-chat state tracks runtime generations;
+a new engine UUID prevents an earlier Kai process from resuming stale context after
+another native period. Full paginated history, including message parts and tool
+calls, accompanies a bounded prompt excerpt. Shared and channel workspaces retain
+user files during handoff. Native mode never contacts Kai to recover files.
+
+**Existing Kai workspaces require preparation before enabling native mode.** The
+operator must quiesce source writers and import a complete workspace archive using
+`scripts/ops/prepare_chat_runtime.py`. Missing, stale or invalid snapshots block
+the affected chat instead of silently starting empty. Kai's browser API is not a
+complete export protocol. Managed configuration is retained in the private recovery
+archive but regenerated in the active workspace, so custom skills and scripts in
+managed roots require explicit migration. Every later Kai-to-native switch needs
+a fresh export. See [`docs/native-runtime-workspace-transfer.md`](docs/native-runtime-workspace-transfer.md)
+for the supported file types, limits and recovery procedure; fully automatic
+zero-loss switching is not yet supported.
+
 ### Artifacts
 
 Self-contained HTML/Markdown documents published at a stable link on a
@@ -591,11 +628,11 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 
 ### Web pages
 
-**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided.
+**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided. Hooks (`scripts/dev/ui_review_gate.py`) hold UI work to this: an edit to a UI file is refused until the agent has read the catalogue and the UI playbook (`.claude/skills/agnes-conventions/references/ui.md`), a new shared pattern or status word asks for the person's approval, and a turn whose UI edits on the branch add up to 20 lines or a new file since the last review is held once for `agnes-reviewer-ui`.
 
 UI changes also follow the **UX principles** (`docs/ux-principles/`, indexed in `.claude/rules/ux-principles.md`): user-facing rules such as a quick filter on any list past 6 items, enforced by the shared patterns or a CI guard; add or change one with the `agnes-ux-principles` skill.
 
-**A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is a pattern change in its own PR, never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
+**A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is composed in the feature from patterns, or extends the nearest pattern, and a new pattern only comes with the person's approval (`.claude/rules/frontend-patterns.md` → *When nothing fits*); never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
 
 **Pages still on Jinja.** A change to a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*). Those pages use the design-system page shell: `{% extends "base_page.html" %}` (hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (body in `{% block content %}`), **never `base.html`**; the base auto-imports the `ds.*` macros and page CSS goes in `{% block head_extra %}`. `tests/test_design_system_contract.py` rejects `.container:has()` opt-outs, bare `:root{}`, raw `#hex` and `var(--primary)` (use `var(--ds-primary)`). Recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*, which now covers Jinja pages only.
 
@@ -688,7 +725,7 @@ the right tool:
 | Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
 | Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
 | Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
-| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
+| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity / ui fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
@@ -700,8 +737,9 @@ the right tool:
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
-`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
-+ `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
+`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`,
+`agnes-reviewer-ui` (UI consistency, on `web/src/`, `app/web/templates/`,
+`app/web/static/`: run before a turn with a real UI change ends, and in `/agnes-review`) + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
 `agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
@@ -709,7 +747,7 @@ the right tool:
 
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
-`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
+`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page,ui}.md`);
 verification — `verify-agnes-change` (the pre-merge loop), `verify-agnes-app`
 (drive the running app and keep the evidence) and `maintain-verify-agnes-app`
 (keep its feature map current, explicit invocation only); testing —

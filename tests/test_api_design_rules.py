@@ -79,6 +79,7 @@ _VERBS = frozenset(
 # Each entry should include a brief note on why it is intentional RPC.
 _VERB_PATH_ALLOWLIST = frozenset(
     {
+        "/api/admin/product-events/export",
         # Command-bus triggers — fire-and-forget, no idiomatic REST resource
         "/api/sync/trigger",
         "/api/scripts/run",

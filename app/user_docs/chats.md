@@ -48,6 +48,19 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### When your administrator changes the chat runtime
+
+{{ brand }} can run chats on more than one runtime, and your administrator may
+switch between them. Your conversations carry over: the next message in an
+existing chat simply continues on the new runtime, with the same history and
+the files {{ brand }} saved for it. The first answer after a switch may take a
+little longer while the new runtime starts and reads the conversation so far.
+
+Files that a chat only kept in its working area and never saved to
+`outputs/` do not come across; if the old runtime is still available,
+{{ brand }} copies what it can before letting it go. Save anything you want
+to keep as an output.
+
 ### Following what {{ brand }} is doing
 
 While {{ brand }} works, a single line under its message says what it is
@@ -71,6 +84,10 @@ you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
 ### When {{ brand }} asks for permission
+
+Foreground commands have an execution time limit. If a command exceeds it,
+{{ brand }} stops the command and reports the timeout. Time spent waiting for
+your approval does not count toward that execution limit.
 
 Some actions pause and ask you first, such as publishing or sharing
 something, deleting, or running a command. The request appears as a

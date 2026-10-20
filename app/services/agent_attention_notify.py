@@ -115,7 +115,12 @@ def resolve_after_success(job_id: str) -> None:
         from src.repositories import agent_runs_repo
 
         run = agent_runs_repo().get_by_job_id(job_id)
-        if run and run.get("trigger_kind") == "schedule":
+        if (
+            run
+            and run.get("trigger_kind") == "schedule"
+            and run.get("status") == "succeeded"
+            and run.get("report_kind") != "question"
+        ):
             resolve_if_settled(run.get("trigger_ref"), run.get("owner_user_id"), "A later run succeeded")
     except Exception:
         logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)

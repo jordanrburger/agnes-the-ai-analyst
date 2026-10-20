@@ -74,13 +74,14 @@ your groups get, so if one you expected is missing, ask your admin.
 
 Some connections run on a sign-in shared by your whole workspace. Others run
 on your own: the row says **Sign in needed** until you sign in at
-[My connections](/me/connections), and your agents cannot use that
-connection before you do.
+[Settings › Connections](/settings/connections), or **Sign-in expired** once your sign-in
+lapses, and your agents cannot use that connection until you sign in again.
 
 ## Building your own
 
-Open the [Builder](/skills) and pick what you are making — a skill, a plugin
-or an agent template. You can also reach it from the Library's *+ Add* menu.
+Open the [Builder](/skills?type=skill) from the [Library](/library): **Add**,
+then **Build a skill** (on the Skills tab it is a button of its own). To make a
+plugin instead, switch the type from the menu next to the Builder's title.
 
 1. **Describe it.** The builder has a conversation: tell it what the skill
    should do ("how to pull last quarter's revenue by region") or attach a

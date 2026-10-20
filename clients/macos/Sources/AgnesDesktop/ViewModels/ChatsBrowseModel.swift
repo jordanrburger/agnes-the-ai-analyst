@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The "View all chats" page (spec 3.5): the same rows the rail shows, in a

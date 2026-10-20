@@ -1,6 +1,9 @@
 import { Badge } from '@keboola/design'
-import { IndexBody, Timestamp, formatTimestamp, type Column } from '../../patterns'
+import { useMemo } from 'react'
+import { AppLink, IndexBody, ReadMore, Timestamp, type Column } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import { label, SIGNAL_LABELS } from './format'
+import { userPath } from './paths'
 import type { Evidence } from './types'
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -21,58 +24,74 @@ function conversationLabel(row: Evidence): string {
   return SOURCE_LABELS[row.source] ?? humanizeSource(row.source)
 }
 
-const EVIDENCE_COLUMNS: Column<Evidence>[] = [
-  {
-    id: 'kind',
-    header: 'Signal',
-    cell: (row) => label(SIGNAL_LABELS, row.signal_kind) || row.evidence_kind,
-  },
-  {
-    id: 'quote',
-    header: 'What was said',
-    cell: (row) => (
-      <>
-        {row.evidence_quote || row.statement}{' '}
-        {row.agent_name && (
-          <Badge variant="pill" color="gray-inverse">
-            Learned in agent {row.agent_name}
-          </Badge>
-        )}
-        {row.confirmed_by_user === false && (
-          <Badge variant="pill" color="gray-inverse">
-            Not confirmed
-          </Badge>
-        )}
-        {row.withdrawn_at && (
-          <Badge
-            variant="pill"
-            color="gray-inverse"
-            title={`Withdrawn ${formatTimestamp(row.withdrawn_at)}`}
-          >
-            Withdrawn
-          </Badge>
-        )}
-      </>
-    ),
-  },
-  {
-    id: 'conversation',
-    header: 'Conversation',
-    cell: (row) => <span title={row.thread_id ?? undefined}>{conversationLabel(row)}</span>,
-  },
-  {
-    id: 'user',
-    header: 'Person',
-    cell: (row) =>
-      row.user_id ? <span title={row.user_id}>{row.user_name ?? 'Unknown person'}</span> : null,
-  },
-  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.conversation_end} /> },
-]
+const UNKNOWN_PERSON = 'Unknown person'
 
-export function EvidenceTable({ rows, empty }: { rows: Evidence[]; empty: string }) {
+function ConversationCell({ row }: { row: Evidence }) {
+  const text = conversationLabel(row)
+  return row.conversation_url ? (
+    <AppLink href={row.conversation_url}>{`Open ${text.toLowerCase()}`}</AppLink>
+  ) : (
+    text
+  )
+}
+
+function PersonCell({ row, isAdmin }: { row: Evidence; isAdmin: boolean }) {
+  if (!row.user_id) return null
+  const name = row.user_name ?? UNKNOWN_PERSON
+  return isAdmin && row.user_name ? <AppLink href={userPath(row.user_id)}>{name}</AppLink> : name
+}
+
+function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
+  return [
+    {
+      id: 'kind',
+      header: 'Signal',
+      cell: (row) => label(SIGNAL_LABELS, row.signal_kind) || row.evidence_kind,
+    },
+    {
+      id: 'quote',
+      header: 'What was said',
+      className: 'tw:w-full',
+      cell: (row) => (
+        <>
+          <ReadMore lines={6}>
+            <ProseInline source={row.evidence_quote || row.statement} />
+          </ReadMore>
+          {row.agent_name && (
+            <Badge variant="pill" color="gray-inverse">
+              Learned in agent {row.agent_name}
+            </Badge>
+          )}
+          {row.confirmed_by_user === false && (
+            <Badge variant="pill" color="gray-inverse">
+              Not confirmed
+            </Badge>
+          )}
+          {row.withdrawn_at && (
+            <Badge variant="pill" color="gray-inverse">
+              Withdrawn <Timestamp value={row.withdrawn_at} />
+            </Badge>
+          )}
+        </>
+      ),
+    },
+    { id: 'conversation', header: 'Conversation', cell: (row) => <ConversationCell row={row} /> },
+    { id: 'user', header: 'Person', cell: (row) => <PersonCell row={row} isAdmin={isAdmin} /> },
+    { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.conversation_end} /> },
+  ]
+}
+
+interface EvidenceTableProps {
+  rows: Evidence[]
+  empty: string
+  isAdmin: boolean
+}
+
+export function EvidenceTable({ rows, empty, isAdmin }: EvidenceTableProps) {
+  const columns = useMemo(() => evidenceColumns(isAdmin), [isAdmin])
   return (
     <IndexBody
-      columns={EVIDENCE_COLUMNS}
+      columns={columns}
       rows={rows}
       rowKey={(row) => row.id}
       state={rows.length ? 'ready' : 'empty'}

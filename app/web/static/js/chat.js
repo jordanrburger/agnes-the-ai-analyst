@@ -646,6 +646,8 @@ function _syncMemoryControl() {
     hint.hidden = !text;
   }
   if (label) label.hidden = !(_userMemoryOn && _sessionHasTurns && !!row && row.memory_off === true);
+  const noted = $("chat-auto-noted");
+  if (noted) noted.hidden = !(inPlay && !_pendingMemoryOff);
 }
 
 const _memoryToggle = $("chat-memory-toggle");
@@ -1204,6 +1206,36 @@ const WS_HEARTBEAT_STALL_MS = 45000;
 const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
 const WS_HEARTBEAT_IDLE_PONGS = 2;
 
+const _sessionReadOnlyNotices = new Map();
+
+function _sessionReadOnlyNotice(chatId = currentChatId) {
+  return _sessionReadOnlyNotices.get(chatId) || "";
+}
+
+function _requireResumableSession(chatId = currentChatId) {
+  const notice = _sessionReadOnlyNotice(chatId);
+  if (!notice) return;
+  const error = new Error(notice);
+  throw error;
+}
+
+function _isSessionReadOnlyKind(kind) {
+  return kind === "session_plugins_changed";
+}
+
+function _markSessionReadOnly(chatId, message, kind = "session_plugins_changed") {
+  if (!chatId) return;
+  const notice = chatErrorCopy(message, kind);
+  _sessionReadOnlyNotices.set(chatId, notice);
+  if (chatId !== currentChatId) return;
+  _resetWsReconnect();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  _paintPausedComposer(_selectedAgent());
+  setStatus(notice, "warn");
+  if (_serverReadyChatId === chatId && resolveServerReady) resolveServerReady();
+}
+
 function _wsStallDeadline(confirmed, frameSeen) {
   if (confirmed) return WS_HEARTBEAT_STALL_MS;
   return !frameSeen && _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
@@ -1261,7 +1293,7 @@ function _resetWsReconnect() {
 /** Re-open ``chatId`` after an unexpected drop — silently — or, with the
  *  budget spent, tell the reader what to do about it. */
 function _scheduleWsReconnect(chatId) {
-  if (_agentAccessRevoked.has(chatId)) return;
+  if (_sessionReadOnlyNotice(chatId) || _agentAccessRevoked.has(chatId)) return;
   if (_wsReconnectAttempts >= WS_RECONNECT_MAX_ATTEMPTS) {
     _stopTurnWatcher();
     setStatus(WS_RECONNECT_FAILED_COPY, "error");
@@ -1366,7 +1398,7 @@ function _hideCapabilitiesUnderTranscript() {
   if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
 }
 function showCapabilities() {
-  if (_openTopicClosed) return;
+  if (_openTopicClosed && document.documentElement.dataset.embedded !== "pane") return;
   if (_agentLoading) {
     _heroOwed = true;
     return;
@@ -1503,7 +1535,7 @@ function _toolsNoteLines(snapshot) {
 
 const _TOOLS_NOTE_DISMISSED_KEY = "agnes-chat-tools-note-dismissed";
 const _TOOLS_NOTE_DISMISSED_MAX = 200;
-const _CONNECTIONS_HREF = "/me/connections";
+const _CONNECTIONS_HREF = "/settings/connections";
 
 function _toolsNoteDismissedIds() {
   try {
@@ -4029,7 +4061,7 @@ function _holdComposer(ta) {
 function _releaseComposer(ta, sentText) {
   if (!_composerHeld) return;
   _composerHeld = false;
-  ta.readOnly = false;
+  ta.readOnly = !!_sessionReadOnlyNotice();
   ta.removeAttribute("aria-busy");
   if (sentText != null && ta.value.trim() === sentText) {
     ta.value = "";
@@ -4182,6 +4214,47 @@ const _USER_NOTE_ID = /^[A-Za-z0-9_-]+$/;
 let _turnUserNotes = [];
 let _userNoteCount =
   Number.parseInt((document.body && document.body.dataset && document.body.dataset.userMemoryNotes) || "0", 10) || 0;
+
+function _autoNotedFromPage() {
+  const data = document.body && document.body.dataset;
+  const agentId = (data && data.userMemoryAgent) || "";
+  if (!_userMemoryOn || !_isUserNoteId(agentId)) return [];
+  let rows;
+  try {
+    rows = JSON.parse((data && data.userMemoryAutoNoted) || "[]");
+  } catch (_err) {
+    return [];
+  }
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((row) => row && _isUserNoteId(row.id) && typeof row.content === "string")
+    .map((row) => ({ id: row.id, agentId, content: row.content, status: "active", origin: "observed" }));
+}
+
+function _showAutoNoted() {
+  const notes = _autoNotedFromPage();
+  const hint = $("chat-memory-hint");
+  if (!notes.length || !hint || !hint.parentNode) return;
+  const box = document.createElement("div");
+  box.id = "chat-auto-noted";
+  box.className = "cloud-chat-notes cloud-chat-auto-noted";
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", "Saved automatically");
+  box.appendChild(
+    _userNoteLine(
+      "cloud-chat-memory-hint",
+      notes.length === 1
+        ? "1 note saved automatically from your recent conversations:"
+        : `${notes.length} notes saved automatically from your recent conversations:`,
+    ),
+  );
+  for (const note of notes) {
+    _userNoteCounted.add(note.id);
+    box.appendChild(_buildUserNote(note, false));
+  }
+  hint.parentNode.insertBefore(box, hint.nextSibling);
+  _syncMemoryControl();
+}
 
 if (typeof window !== "undefined" && window.addEventListener) {
   window.addEventListener("pagehide", () => _userNoteBeaconDismissals());
@@ -4545,7 +4618,7 @@ function _renderUserNote(el, note) {
       _appendUserNoteFlags(main, note, "");
       const all = document.createElement("a");
       all.className = "cloud-chat-note-link";
-      all.setAttribute("href", "/me/memories");
+      all.setAttribute("href", "/settings/memory");
       all.textContent = "See all notes";
       main.appendChild(all);
     }
@@ -5797,8 +5870,8 @@ function _makeSidebarItem(s) {
   // A conversation with no agent to name (one predating the column, a Preview's
   // scratch identity, an agent that no longer resolves) gets an EMPTY tile, so
   // that row's title still starts where every other row's does.
-  const mark = window.agentMark && window.agentMark.el(s);
-  if (mark) link.appendChild(mark);
+  const kind = window.agentMark && window.agentMark.register(s);
+  if (kind === "named" || kind === "gone") link.appendChild(window.agentMark.el(s));
 
   const label = document.createElement("span");
   label.className = "cloud-chat-list-label";
@@ -6062,7 +6135,8 @@ async function archiveSession(chatId) {
  *  conversation currently visible in the main panel. Safe to call when
  *  ``chatId`` is null — clears every highlight. */
 function markActiveSidebar(chatId) {
-  if (window.railAgents) window.railAgents.markActive(chatId);
+  const rail = _hostRail();
+  if (rail) rail.markActive(chatId);
   // Both lists: under rail the open conversation may be a pinned one, living in
   // the rail's Pinned section rather than in #chat-list (see loadSidebar).
   for (const li of _sidebarRows()) {
@@ -6338,7 +6412,8 @@ function _composerPlaceholder(ta) {
 }
 
 function _setComposerPlaceholder(ta, text) {
-  if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
+  if ("topicPlaceholderSaved" in ta.dataset) ta.dataset.topicPlaceholderSaved = text;
+  else if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
   else ta.placeholder = text;
 }
 
@@ -7001,6 +7076,25 @@ function _onAgentListKey(e) {
  * Hidden unless the caller has at least one agent they BUILT — a control whose
  * only entry is the agent the composer already talks to cannot change
  * anything, which is most instances on day one. */
+function _paintTopicDescription(desc, agent) {
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  if (topic) document.body.dataset.agentTopic = "1";
+  else delete document.body.dataset.agentTopic;
+  if (!desc) return;
+  if (!topic) {
+    if (desc.dataset.topic === "1") {
+      delete desc.dataset.topic;
+      desc.textContent = (agent && agent.role) || desc.dataset.fallback || "";
+    }
+    return;
+  }
+  const who = agent ? _agentLabel(agent) : "this agent";
+  desc.dataset.topic = "1";
+  desc.textContent = topic.closed
+    ? `This topic with ${who} is done. Reopen it to write here again.`
+    : `Your own thread with ${who}, kept apart from the main conversation. Start it with a question or a task.`;
+}
+
 function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
@@ -7019,7 +7113,7 @@ function _syncAgentSelect() {
   // it never offers a menu of one.
   wrap.hidden = false;
   const rows = _agentSelectRows();
-  const canChoose = rows.length > 1;
+  const canChoose = rows.length > 1 && !_agentConvDetail;
   wrap.classList.toggle("is-static", !canChoose);
   const btn = $("chat-agent-select-btn");
   if (btn) {
@@ -7030,7 +7124,8 @@ function _syncAgentSelect() {
   if (!canChoose) _closeAgentSelect();
   const brand = wrap.dataset.brand || "Agnes";
   const current = _selectedAgent();
-  label.textContent = current ? _agentLabel(current) : brand;
+  const topic = _agentConvDetail && _agentConvDetail.topic;
+  label.textContent = topic ? topic.title : current ? _agentLabel(current) : brand;
   if (btn) {
     btn.title = canChoose ? "Choose which agent to chat with" : "";
   }
@@ -7612,13 +7707,15 @@ function _agentPaused(agent) {
 
 function _paintPausedComposer(agent) {
   const paused = _agentPaused(agent);
+  const readOnly = !!_sessionReadOnlyNotice();
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (ta) {
-    ta.disabled = paused || _openTopicClosed;
-    if (paused) ta.placeholder = "This agent is paused";
+    ta.disabled = (paused && !readOnly) || _openTopicClosed;
+    ta.readOnly = _composerHeld || readOnly;
+    if (paused && !readOnly) ta.placeholder = "This agent is paused";
   }
-  if (send) send.disabled = paused || _openTopicClosed;
+  if (send) send.disabled = paused || readOnly || _openTopicClosed;
 }
 
 function _summarizeReach(d) {
@@ -7732,6 +7829,7 @@ function _renderAgentHero({ animate = false } = {}) {
       // product's own description and there is no `role` behind it.
       if (agent) desc.textContent = agent.role || desc.dataset.fallback || "";
       else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
+      _paintTopicDescription(desc, agent);
     }
     if (reach) {
       // `source`, not `reachData`: an unscoped agent reaches whatever its
@@ -8144,6 +8242,7 @@ function _rcEntryKind(item) {
   if (item.live) return "live";
   if (item.status === "cancelled") return "stopped";
   if (item.status === "failed" && item.superseded_by_run_id) return "fixed";
+  if (!item.report_kind && item.status === "succeeded") return "finished";
   if (item.report_kind === "none" || !item.report_kind) return item.status === "failed" ? "failed" : "quiet";
   if (item.status === "failed" || (item.report_kind === "problem" && item.status !== "succeeded")) return "failed";
   return item.report_kind;
@@ -8303,6 +8402,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
       busy: scheduleBusy(last.schedule_id),
       stopping: state.stopping.has(last.run_id),
       live: isLive(),
+      admin: !!(_capabilitySnapshot() || {}).is_admin,
       now: nowMs,
     };
   }
@@ -8443,7 +8543,8 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const seq = ++state.seq;
     let data;
     try {
-      data = await runApi(`/api/chat/agents/${encodeURIComponent(detail.agentSlug)}/runs?session_id=${encodeURIComponent(detail.sessionId)}`);
+      const scope = detail.sessionId ? `?session_id=${encodeURIComponent(detail.sessionId)}` : "";
+      data = await runApi(`/api/chat/agents/${encodeURIComponent(detail.agentSlug)}/runs${scope}`);
     } catch (err) {
       if (err && err.status === 501) state.unavailable = true;
       return;
@@ -8451,7 +8552,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const now = state.detail;
     if (seq !== state.seq || !now || now.sessionId !== detail.sessionId || now.agentId !== detail.agentId) return;
     state.items = (data && data.items) || [];
-    state.loadedFor = detail.sessionId;
+    state.loadedFor = keyOf(detail);
     render();
     processPending();
     land();
@@ -8459,14 +8560,22 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
 
   function land() {
     const detail = state.detail;
-    if (!detail || !landOn || state.pending || state.landedFor === detail.sessionId) return;
-    if (state.renderedChat !== detail.sessionId || state.loadedFor !== detail.sessionId) return;
-    state.landedFor = detail.sessionId;
+    if (!detail || !landOn || state.pending || state.landedFor === keyOf(detail)) return;
+    if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
+    state.landedFor = keyOf(detail);
     const host = getHost();
     const asks = host
       ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
       : [];
     landOn(asks.length ? asks[asks.length - 1] : null);
+  }
+
+  function keyOf(detail) {
+    return detail.sessionId || `landing:${detail.agentId}`;
+  }
+
+  function historyReady(detail) {
+    return !detail.sessionId || state.renderedChat === detail.sessionId;
   }
 
   function poll() {
@@ -8550,6 +8659,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const host = getHost();
     if (host) _scrollIntoClearBand(host, target, reducedMotion() ? "auto" : "smooth");
     pulse(target);
+    if (state.detail) state.landedFor = keyOf(state.detail);
   }
 
   function endPending() {
@@ -8568,14 +8678,14 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     const pending = state.pending;
     const detail = state.detail;
     if (!pending || pending.busy || !detail) return;
-    if (state.renderedChat !== detail.sessionId || state.loadedFor !== detail.sessionId) return;
+    if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
     const node = findCard(pending.runId);
     if (node) {
       endPending();
       reveal(node, pending.runId);
       return;
     }
-    if (pending.looked === detail.sessionId) {
+    if (pending.looked === keyOf(detail)) {
       givePending();
       return;
     }
@@ -8592,7 +8702,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
       givePending();
       return;
     }
-    pending.looked = detail.sessionId;
+    pending.looked = keyOf(detail);
     if (found.session_id !== detail.sessionId) {
       await pending.openConversation(found.session_id, found.live);
       return;
@@ -8715,7 +8825,11 @@ function _openRunConversation(sessionId, live) {
 }
 
 function _showRun(runId) {
-  if (runId) _runCards.showRun(runId, _openRunConversation);
+  if (!runId) return;
+  const detail = _agentConvDetail;
+  const agent = detail && detail.topic ? _agentById(detail.agentId) : null;
+  _runCards.showRun(runId, _openRunConversation);
+  if (agent) _openAgentConversationOrFail(_agentPostKey(agent));
 }
 
 window.addEventListener("agnes:show-run", (e) => _showRun(e.detail && e.detail.runId));
@@ -8759,13 +8873,19 @@ window.addEventListener("message", (e) => {
   if (data.type === "agnes:open-agent-conversation" && typeof data.agentRef === "string" && data.agentRef) {
     _switchAgentConversation({ agentRef: data.agentRef });
   } else if (data.type === "agnes:open-session" && typeof data.sessionId === "string" && data.sessionId) {
+    if (data.topic === true && typeof data.agentId === "string" && data.agentId) {
+      _journeyStart("chat_open");
+      openTopicConversation({ session_id: data.sessionId, agent_id: data.agentId, title: null, message_count: null })
+        .catch((err) => console.error("chat: could not open the topic", err));
+      return;
+    }
     _switchAgentConversation({ sessionId: data.sessionId, agentId: typeof data.agentId === "string" ? data.agentId : null });
   }
 });
 
 function _publishAgentConversation(detail) {
   _agentConvDetail = detail;
-  _runCards.setConversation(detail);
+  _runCards.setConversation(detail && !detail.topic ? detail : null);
   window.__agnesAgentConversation = detail;
   if (detail) document.body.dataset.agentConversation = detail.agentId;
   else delete document.body.dataset.agentConversation;
@@ -8774,6 +8894,10 @@ function _publishAgentConversation(detail) {
   const readonlyBar = document.getElementById("chat-readonly-bar");
   if (readonlyBar) readonlyBar.hidden = !(detail && detail.readOnly);
   _syncAgentUrl(detail);
+  _syncAgentSelect();
+  _paintTopicDescription($("chat-agent-desc"), _selectedAgent());
+  const hero = $("chat-hero");
+  if (hero && detail && detail.topic) _paintHeroAvatar(hero, _agentById(detail.agentId));
   window.dispatchEvent(new CustomEvent("agnes:agent-conversation", { detail }));
   if (detail) _endAgentLoad();
 }
@@ -8831,16 +8955,41 @@ async function _syncAgentConversation(chatId) {
   if (prev && prev.agentId !== _currentAgentId) {
     _publishAgentConversation(null);
   } else if (prev && !prev.sessionId) {
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: false, liveSessionId: chatId });
+    const cached = _sessionsCache.find(s => s.id === chatId);
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: topic ? prev.liveSessionId || null : chatId,
+      topic,
+    });
   } else if (prev && prev.sessionId !== chatId) {
     const cached = _sessionsCache.find(s => s.id === chatId);
-    _publishAgentConversation({ ...prev, sessionId: chatId, readOnly: !!(cached && cached.archived) || chatId !== prev.liveSessionId });
+    const topic = _isTopicMeta(cached) ? { title: cached.title || "Untitled topic", closed: !!cached.closed_at } : null;
+    _publishAgentConversation({
+      ...prev,
+      sessionId: chatId,
+      readOnly: !topic && (!!(cached && cached.archived) || (!!prev.liveSessionId && chatId !== prev.liveSessionId)),
+      topic,
+    });
   }
   await _agentsLoaded;
   if (stale()) return;
   if (!_sessionsCache.some(s => s.id === chatId)) {
     await _ensureSessionAgent(chatId);
     if (stale()) return;
+    if (!_sessionsCache.some(s => s.id === chatId) && _agentTopicsOn()) {
+      const view = await _fetchThread(chatId);
+      if (stale()) return;
+      if (view && view.kind === "topic") {
+        _agentConversationRowsFor(chatId, view.agent_id, {
+          agent_thread: "topic",
+          title: view.title,
+          message_count: view.message_count,
+        });
+      }
+    }
     const found = _sessionsCache.find(s => s.id === chatId);
     if (found && found.agent_id && !_currentAgentId) {
       _currentAgentId = found.agent_id;
@@ -8853,7 +9002,24 @@ async function _syncAgentConversation(chatId) {
     _endAgentLoad();
     return;
   }
-  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id };
+  const base = { agentId: agent.id, agentSlug: agent.slug || agent.id, topic: null };
+  if (_isTopicMeta(_sessionsCache.find(s => s.id === chatId))) {
+    const view = await _fetchThread(chatId);
+    if (stale()) return;
+    if (!view || view.kind !== "topic" || view.agent_id !== agent.id) {
+      _publishAgentConversation(null);
+      _endAgentLoad();
+      return;
+    }
+    _publishAgentConversation({
+      ...base,
+      sessionId: chatId,
+      readOnly: false,
+      liveSessionId: _agentConvDetail && _agentConvDetail.agentId === agent.id ? _agentConvDetail.liveSessionId : null,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+    return;
+  }
   const hint = _agentConvHint;
   if (hint && hint.sessionId === chatId && hint.agentId === agent.id) {
     _agentConvHint = null;
@@ -8873,6 +9039,21 @@ async function _syncAgentConversation(chatId) {
   if (stale()) return;
   const row = ((data && data.items) || []).find(i => i.id === chatId);
   if (!row) {
+    const view = _agentTopicsOn() ? await _fetchThread(chatId) : null;
+    if (stale()) return;
+    if (view && view.kind === "topic" && view.agent_id === agent.id) {
+      const meta = _sessionsCache.find(s => s.id === chatId);
+      if (meta) meta.agent_thread = "topic";
+      _publishAgentConversation({
+        ...base,
+        sessionId: chatId,
+        readOnly: false,
+        liveSessionId: data.live_session_id || null,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+      _syncTopicChrome(chatId);
+      return;
+    }
     _publishAgentConversation(null);
     _endAgentLoad();
     return;
@@ -8985,7 +9166,7 @@ function _startMainConversationFromLanding() {
 
 function _agentFromRef(ref) {
   if (!ref) return null;
-  const pool = [..._agentsCache, ..._runnableAgents];
+  const pool = [..._agentsCache, ..._runnableAgents, ..._knownAgents];
   return pool.find(a => a.id === ref) || pool.find(a => a.slug === ref) || null;
 }
 
@@ -9021,6 +9202,34 @@ window.addEventListener("agnes:open-session", (e) => {
   openSession(id);
 });
 
+window.addEventListener("agnes:open-topic", (e) => {
+  const d = e.detail;
+  if (!d || !d.sessionId || !d.agentId) return;
+  _journeyStart("chat_open");
+  openTopicConversation({
+    session_id: d.sessionId,
+    agent_id: d.agentId,
+    title: d.title || null,
+    message_count: typeof d.messageCount === "number" ? d.messageCount : null,
+  })
+    .then(() => {
+      const rail = _hostRail();
+      if (rail) rail.reload();
+    })
+    .catch((err) => {
+      console.error("chat: could not open the topic", err);
+      if (window.appToast) window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: "The topic could not be opened. Try again." });
+    });
+});
+
+window.addEventListener("agnes:topic-action", async (e) => {
+  const action = e.detail && e.detail.action;
+  if (!_openTopicIsCurrent() && currentChatId) await _syncTopicChrome(currentChatId);
+  if (action === "close") closeOpenTopic();
+  else if (action === "reopen") reopenOpenTopic();
+  else if (action === "rename") renameOpenTopic();
+});
+
 window.addEventListener("agnes:open-agent-conversation", (e) => {
   const ref = e.detail && e.detail.agentRef;
   if (ref) _openAgentConversationOrFail(ref);
@@ -9047,7 +9256,8 @@ function _applyMainConversationTitles() {
 function _currentMainConversation() {
   const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
   if (!meta || meta.agent_thread !== "main") return null;
-  const row = window.railAgents ? window.railAgents.rowForSession(meta.id) : null;
+  const rail = _hostRail();
+  const row = rail ? rail.rowForSession(meta.id) : null;
   return { meta, row };
 }
 
@@ -9064,7 +9274,7 @@ function _paintTopicBanner(closed) {
   const ta = $("chat-input");
   const send = document.querySelector("#chat-form .cloud-chat-send-btn");
   if (closed) {
-    hideCapabilities();
+    if (document.documentElement.dataset.embedded !== "pane") hideCapabilities();
     if (ta) {
       if (!("topicPlaceholderSaved" in ta.dataset)) ta.dataset.topicPlaceholderSaved = ta.placeholder;
       ta.disabled = true;
@@ -9098,6 +9308,7 @@ async function _syncTopicChrome(chatId) {
     return;
   }
   _openTopic = view;
+  if (meta) meta.closed_at = view.closed_at || null;
   if (!meta) {
     _sessionsCache.unshift({
       id: view.session_id,
@@ -9116,9 +9327,16 @@ async function _syncTopicChrome(chatId) {
       artifact_chat: null,
       memory_off: false,
     });
+    _syncAgentIdentity();
   }
   setThreadTitle(view.title || "Untitled topic");
   _paintTopicBanner(!!view.closed_at);
+  if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+    _publishAgentConversation({
+      ..._agentConvDetail,
+      topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+    });
+  }
   if (!view.closed_at) _markTopicRead(view);
 }
 
@@ -9130,23 +9348,33 @@ async function _fetchThread(sessionId) {
   }
 }
 
-function _markTopicRead(view) {
-  const rail = window.railAgents;
+async function _markTopicRead(view) {
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible" || !view.unread) return;
   rail.markThreadRead(view.session_id, view.agent_post_seq);
 }
 
 function _applyTopicState(view) {
   const meta = _sessionsCache.find(s => s.id === view.session_id);
-  if (meta) meta.title = view.title;
+  if (meta) {
+    meta.title = view.title;
+    meta.closed_at = view.closed_at || null;
+  }
   if (view.session_id === currentChatId) {
     _openTopic = view;
     setThreadTitle(view.title || "Untitled topic");
     _paintTopicBanner(!!view.closed_at);
+    if (_agentConvDetail && _agentConvDetail.sessionId === view.session_id) {
+      _publishAgentConversation({
+        ..._agentConvDetail,
+        topic: { title: view.title || "Untitled topic", closed: !!view.closed_at },
+      });
+    }
   }
-  if (window.railAgents) {
-    window.railAgents.invalidateClosed(view.agent_id);
-    window.railAgents.reload();
+  const rail = _hostRail();
+  if (rail) {
+    rail.invalidateClosed(view.agent_id);
+    rail.reload();
   }
 }
 
@@ -9235,8 +9463,32 @@ document.addEventListener("click", (event) => {
   if (reopen && _openTopicIsCurrent()) reopenOpenTopic();
 });
 
+function _hostRail() {
+  if (window.railAgents) return window.railAgents;
+  if (!window.parent || window.parent === window) return null;
+  try {
+    return window.parent.railAgents || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function _hostRailReady() {
+  if (_hostRail() || !window.parent || window.parent === window) {
+    return Promise.resolve(_hostRail());
+  }
+  return new Promise((resolve) => {
+    try {
+      if (window.parent.document.readyState === "complete") return resolve(null);
+      window.parent.addEventListener("load", () => resolve(_hostRail()), { once: true });
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
 async function _markMainConversationRead(chatId) {
-  const rail = window.railAgents;
+  const rail = await _hostRailReady();
   if (!rail || document.visibilityState !== "visible") return;
   let row = rail.rowForSession(chatId);
   if (!row) {
@@ -9296,27 +9548,15 @@ async function openMainConversation(agentRef, { create = false } = {}) {
   return view.session_id;
 }
 
-if (window.railAgents) {
-  window.railAgents.onOpen((row, topic) => {
-    const opening = topic
-      ? openTopicConversation({ ...topic, agent_id: row.agent_id })
-      : openMainConversation(row.agent_id);
-    opening.catch((err) => {
-      console.error("chat: could not open the agent conversation", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-      }
-    });
-  });
-}
 
 async function _reconcileOpenTopicWithRail(meta) {
-  const rail = window.railAgents;
+  const rail = _hostRail();
   if (!rail || !_agentTopicsOn()) return;
   const chatId = meta.id;
   const listed = rail.topicForSession(chatId);
   const closedHere = _openTopicClosed;
-  if ((listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
+  const renamed = !!(listed && _openTopicIsCurrent() && (listed.title || null) !== (_openTopic.title || null));
+  if (renamed || (listed && closedHere) || (!listed && !closedHere && _openTopicIsCurrent())) {
     await _syncTopicChrome(chatId);
     return;
   }
@@ -9327,7 +9567,7 @@ async function _reconcileOpenTopicWithRail(meta) {
   }
 }
 
-document.addEventListener("agnes:agent-conversations-updated", async () => {
+async function _onAgentConversationsUpdated() {
   _applyMainConversationTitles();
   const openTopicMeta = _currentTopicMeta();
   if (openTopicMeta) {
@@ -9342,7 +9582,18 @@ document.addEventListener("agnes:agent-conversations-updated", async () => {
   const chatId = current.meta.id;
   const reconciled = await reconcileHistory(chatId).catch(() => null);
   if (reconciled && reconciled.ok && !reconciled.superseded) _markMainConversationRead(chatId);
-});
+}
+
+document.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+if (document.documentElement.dataset.embedded === "pane" && window.parent !== window) {
+  try {
+    const hostDocument = window.parent.document;
+    hostDocument.addEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    window.addEventListener("pagehide", () => {
+      hostDocument.removeEventListener("agnes:agent-conversations-updated", _onAgentConversationsUpdated);
+    });
+  } catch (_) {}
+}
 
 async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
@@ -9715,7 +9966,7 @@ function _readsNewestFirst(chatId) {
 function _afterHistoryRendered(chatId) {
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
-  if (_historyPaging.has(chatId)) _markMainConversationRead(chatId);
+  if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
 }
 
 function _armOlderHistory(chatId) {
@@ -9915,7 +10166,8 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // rename does not need a turn.
     _syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);
     const agent = _agentById(_currentAgentId);
-    if (agent && agent.greeting) {
+    const topic = _isTopicMeta(_sessionsCache.find(s => s.id === chatId));
+    if (agent && agent.greeting && !topic) {
       hideCapabilities();
       renderMessage({ role: "assistant", content: agent.greeting });
     } else {
@@ -10089,8 +10341,23 @@ function _renderAccessDeniedRestore() {
   showToast("You do not have access to that conversation.", "error", { durationMs: 6000 });
 }
 
+const _EMBEDDED_AGENT_AT_LOAD = document.documentElement.dataset.embedded === "pane"
+  ? new URLSearchParams(window.location.search).get("agent")
+  : null;
+
+function _embeddedAgentRef() {
+  if (document.documentElement.dataset.embedded !== "pane") return null;
+  return (_agentConvDetail && _agentConvDetail.agentId) || _EMBEDDED_AGENT_AT_LOAD;
+}
+
 function _renderRestoreFailure(detail) {
+  const agentRef = _embeddedAgentRef();
   _clearInaccessibleRestore();
+  if (agentRef) {
+    showToast("That conversation isn't available to you, so this is your conversation with the agent instead.", "error", { durationMs: 6000 });
+    _openAgentConversationOrFail(agentRef);
+    return;
+  }
   renderSystemNote(
     "That conversation could not be opened — it may have been deleted, or it " +
       "belongs to someone else. Nothing was lost from it; this is a new chat." +
@@ -10334,6 +10601,10 @@ function _awaitingSubmitAnswer(chatId) {
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  if (currentChatId === chatId && _sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    return;
+  }
   _stopLines.delete(chatId);
   _threadWiped = false;
   _runCards.historyPending();
@@ -10545,6 +10816,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // any more, so make sure none is left over from before it.
   if (restoring) setStatus("");
 
+  if (_sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    renderSystemNote(_sessionReadOnlyNotice(chatId), "warn");
+    return;
+  }
+
   // Mint a fresh WS ticket for THIS chat_id (unless caller already has one).
   let wsUrl = wsUrlOverride;
   // A caller that brought its own ws_url skipped the mint, so it has to bring
@@ -10580,6 +10857,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       _renderResumeFailure(err.message);
       return;
     }
+  }
+  if (_sessionReadOnlyNotice(chatId)) {
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    renderSystemNote(_sessionReadOnlyNotice(chatId), "warn");
+    return;
   }
   // Set the working state BEFORE the socket: attaching can take seconds (a
   // paused sandbox has to resume), and for that whole window a reload
@@ -10640,6 +10922,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   const heartbeat = _armWsHeartbeat(sock, dropSocket);
   let idlePongs = 0;
   sock.onmessage = (ev) => {
+    if (ws !== sock) return;
     const frame = JSON.parse(ev.data);
     heartbeat.heard(frame);
     if (frame && frame.type === "pong") {
@@ -10661,6 +10944,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     // submit waits out its 30 s timeout for a `ready` frame that already
     // arrived), and reconnect a conversation nobody is looking at.
     if (ws !== sock) return;
+    if (_sessionReadOnlyNotice(chatId) || _isSessionReadOnlyKind(ev.reason)) {
+      _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId), ev.reason);
+      return;
+    }
     // Re-arm so the next openSession starts with an unresolved promise —
     // and, for a reconnect of this same conversation, so that whoever is
     // already awaiting the current one is bridged onto the new attach rather
@@ -10968,6 +11255,7 @@ function handleFrame(frame) {
       _collapseFinishedToolCalls();
       break;
     case "error": {
+      if (_isSessionReadOnlyKind(frame.kind)) _markSessionReadOnly(currentChatId, frame.message, frame.kind);
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
       if (currentAssistantArticle) currentAssistantArticle.classList.remove("is-streaming", "is-trailing");
@@ -10984,7 +11272,7 @@ function handleFrame(frame) {
       // submit back — text to the composer, chips re-staged — instead of
       // marking it "not sent" with a Resend that would carry the same
       // unreadable reference again.
-      if (answersSubmit && !frame.persisted && /^(artifact|selection_)/.test(String(frame.kind || ""))) {
+      if (answersSubmit && !frame.persisted && (_isSessionReadOnlyKind(frame.kind) || /^(artifact|selection_)/.test(String(frame.kind || "")))) {
         _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
       }
       if (answersSubmit) {
@@ -14984,7 +15272,7 @@ function _buildToolCard({ tool, args, status, state, result, isError, approval }
   return wrap;
 }
 
-const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/me\/connections\?source=([A-Za-z0-9_.:-]+)/;
+const _NOT_CONNECTED_RE = /You are not connected to '([^']+)'\..*?\/(?:settings|me)\/connections\?source=([A-Za-z0-9_.:-]+)/;
 
 function _notConnectedTarget(result) {
   const text = _unwrapMcpEnvelope(result);
@@ -16860,12 +17148,16 @@ export function fillComposer(text, opts) {
 const _PREWARM_MIN_GAP_MS = 20000;
 const _prewarmLastAskedAt = new Map();
 function prewarmSession(chatId) {
-  if (!chatId) return;
+  if (!chatId || _sessionReadOnlyNotice(chatId)) return;
   const now = Date.now();
   const last = _prewarmLastAskedAt.get(chatId);
   if (last !== undefined && now - last < _PREWARM_MIN_GAP_MS) return;
   _prewarmLastAskedAt.set(chatId, now);
-  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch(() => {
+  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch((err) => {
+    if (err && err.detail && _isSessionReadOnlyKind(err.detail.error)) {
+      _markSessionReadOnly(chatId, err.detail.message, err.detail.error);
+      return;
+    }
     // A request lost to a momentary disconnect must not hold the next attempt
     // off for the rest of the gap.
     if (_prewarmLastAskedAt.get(chatId) === now) _prewarmLastAskedAt.delete(chatId);
@@ -16900,6 +17192,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
 }
 
 async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachments = []) {
+  _requireResumableSession();
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -16961,6 +17254,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, attachme
     else await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
+    _requireResumableSession();
     if (ws && ws.readyState === 1) return;
     await new Promise(r => setTimeout(r, 100));
   }
@@ -17028,6 +17322,7 @@ function _lastPersistedMessageId() {
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
+  if (_sessionReadOnlyNotice()) return;
   // One composer send at a time while the composer is held (TEAG-205): Enter,
   // a chip or a starter would otherwise start a second submit beside it.
   if (_composerHeld && !keepComposer) return;
@@ -17166,10 +17461,29 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const draftText = text;
   // The conversation a held composer's text was written for.
   const heldChatId = currentChatId;
+  const _restoreReadOnlyDraft = (chatId, bubble = null) => {
+    if (!_sessionReadOnlyNotice(chatId)) return false;
+    if (!keepComposer) _saveComposerDraft(draftText, draftOwner);
+    if (currentChatId !== chatId) return true;
+    if (holdComposer) _releaseComposer(ta, null);
+    if (ta && !keepComposer && !ta.value) {
+      ta.value = draftText;
+      autosizeComposer();
+    }
+    if (!keepComposer) ChatAttachments.restore(pendingAttachments);
+    _restoreArtifacts();
+    _restoreSelection();
+    if (echo && bubble) bubble.remove();
+    _localSubmitPending = false;
+    _markSessionReadOnly(chatId, _sessionReadOnlyNotice(chatId));
+    _journeyCancel("chat_first_token", ws, { unlessMarked: true });
+    return true;
+  };
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving, pendingAttachments);
     submitChatId = currentChatId;
+    _requireResumableSession(submitChatId);
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:
@@ -17184,6 +17498,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       return;
     }
     if (pendingAttachments.length) await _carryUploadsToChat(pendingAttachments, submitChatId);
+    _requireResumableSession(submitChatId);
     if (holdComposer) _releaseComposer(ta, text);
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
@@ -17197,6 +17512,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
+    if (_restoreReadOnlyDraft(heldChatId)) return;
     // A held composer still has the text: unlock it and leave it for the retry.
     if (holdComposer) _releaseComposer(ta, null);
     // An expired or refused login is not a broken chat, and it is the one
@@ -17340,6 +17656,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // hides it again.
     hideCapabilities();
   }
+  if (_restoreReadOnlyDraft(submitChatId)) return;
   // The awaits above — attachments settling, the history reconciliation —
   // can outlive a chat switch: the transcript on screen would then be
   // another conversation's, and nothing of this submit may be drawn into
@@ -17432,6 +17749,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     /* onboarding is best-effort — never block the chat on it */
   }
 
+  if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
   _reattachGuessedTurn = false;   // this turn is the submit's, not a reattach's guess
   setTurnInFlight(true, { immediate: true });
   // `_turnInFlight` now stands in for it on the reconciliation guard above.
@@ -17453,6 +17771,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       new Promise((_, rej) => setTimeout(() => rej(new Error("server-ready timeout 30 s")), 30000)),
     ]);
   } catch (err) {
+    if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
     setStatus(`Runner did not become ready: ${err.message}`, "error");
     // The turn never started, so it must not keep reading as one: before
     // #2156 these two paths cleared the dots and left the Stop button up for
@@ -17466,6 +17785,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _neverLeft();
     return;
   }
+  if (_restoreReadOnlyDraft(submitChatId, echoedBubble)) return;
   if (!ws || ws.readyState !== 1) {
     setStatus("WebSocket dropped before runner became ready.", "error");
     setTurnInFlight(false);
@@ -21764,6 +22084,7 @@ if (_recoveredDraftAttachments.length) {
   // the restore awaits it (an empty session's greeting is read from it) rather
   // than the resolved placeholder.
   initAgentSelect();
+  _showAutoNoted();
   _syncMemoryControl();
   // #1973: a `?session=` deep link (which is also what a refresh of an open
   // conversation is) starts restoring HERE — before the sidebar fetch, before

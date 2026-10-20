@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.ci import flakiness_score, recall_slack, shadow_recall
+from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
+from scripts.ci.test_results_upload import Storage, UploadError
+
+
+def write_table(directory: Path, table: str, rows: list[dict[str, str]]) -> None:
+    with (directory / f"{table}.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=TABLE_COLUMNS[table], restval="")
+        writer.writerows(rows)
+
+
+def result(run_id: str, test_id: str, outcome: str, **extra: str) -> dict[str, str]:
+    return {
+        "run_id": run_id,
+        "run_attempt": "1",
+        "event": "schedule",
+        "head_sha": f"sha{run_id}",
+        "job": "test-shard",
+        "shard": "1",
+        "test_id": test_id,
+        "outcome": outcome,
+        "passed_on_rerun": "false",
+        "recorded_at": f"2999-01-01T00:00:0{run_id}Z",
+        **extra,
+    }
+
+
+def run_row(run_id: str, attempt: str = "1", ran: str = "100") -> dict[str, str]:
+    return {
+        "run_id": run_id,
+        "run_attempt": attempt,
+        "event": "schedule",
+        "head_sha": f"sha{run_id}",
+        "job": "test-shard",
+        "shard": "1",
+        "tests_run": ran,
+        "recorded_at": f"2999-01-01T00:00:0{run_id}Z",
+    }
+
+
+def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_change_explains(tmp_path: Path) -> None:
+    results = [
+        result("1", "tests/test_a.py::test_rerun", "passed", passed_on_rerun="true"),
+        result("2", "tests/test_a.py::test_rerun", "passed", passed_on_rerun="true"),
+        result("1", "tests/test_b.py::test_unrelated", "failed"),
+        result("2", "tests/test_b.py::test_unrelated", "failed"),
+        result("1", "tests/test_c.py::test_explained", "failed"),
+    ]
+    write_table(tmp_path, "test_results", results)
+    write_table(tmp_path, "test_runs", [run_row("1"), run_row("2"), run_row("3"), run_row("4", ran="0")])
+    write_table(
+        tmp_path,
+        "changed_files",
+        [
+            {"run_id": "1", "file_path": "src/other.py"},
+            {"run_id": "1", "file_path": "tests/test_c.py"},
+            {"run_id": "2", "file_path": "src/other.py"},
+        ],
+    )
+    report_path = tmp_path / "report.json"
+    flakiness_score.main(
+        [
+            "--from-dir",
+            str(tmp_path),
+            "--json",
+            str(report_path),
+            "--markdown",
+            str(tmp_path / "report.md"),
+            "--min-score",
+            "0.01",
+            "--quarantine",
+            str(tmp_path / "missing.json"),
+        ]
+    )
+    report = json.loads(report_path.read_text())
+    flagged = [item["test_id"] for item in report["top"]]
+    assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
+    assert report["top"][0]["score"] > report["top"][1]["score"]
+    assert [entry["test"] for entry in report["suggested_quarantine"]] == flagged
+
+
+def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest() -> None:
+    def run(run_id: str, event: str, stamp: str, failing: set[str]) -> shadow_recall.Run:
+        return shadow_recall.Run(run_id, event, "a" * 40, "", stamp, failing)
+
+    runs = [
+        run("1", "schedule", "01", {"t/test_x.py::a"}),
+        run("2", "schedule", "02", {"t/test_x.py::a", "t/test_y.py::b"}),
+        run("3", "merge_group", "03", {"t/test_x.py::a"}),
+    ]
+    failures = shadow_recall.new_failures(runs)
+    assert failures == {"1": {"t/test_x.py::a"}, "2": {"t/test_y.py::b"}, "3": set()}
+
+    replayed = [
+        {"failing": {"t/test_x.py::a"}, "selected_set": {"t/test_x.py"}, "share": 0.1, "scope": "impacted"},
+        {
+            "failing": {"t/test_y.py::b", "t/test_z.py::c"},
+            "selected_set": {"t/test_y.py"},
+            "share": 0.3,
+            "scope": "impacted",
+        },
+        {"failing": set(), "selected_set": set(), "share": 1.0, "scope": "full"},
+    ]
+    summary = shadow_recall.summarize(replayed)
+    assert summary["change_level_recall"] == 1.0
+    assert summary["change_level_recall_all_failures"] == 0.5
+    assert summary["test_level_recall"] == 2 / 3
+
+
+def test_slices_without_a_declared_bucket_are_read_only_from_one_bucket_with_the_token() -> None:
+    one = json.dumps({"entries": [{"url": "gs://one/a"}, {"url": "gs://one/b"}]}).encode()
+    mixed = json.dumps({"entries": [{"url": "gs://one/a"}, {"url": "gs://two/b"}]}).encode()
+    requests = slice_requests("t", one, "tok", "")
+    assert [url for url, _ in requests] == [
+        "https://storage.googleapis.com/storage/v1/b/one/o/a?alt=media",
+        "https://storage.googleapis.com/storage/v1/b/one/o/b?alt=media",
+    ]
+    assert all(headers == {"Authorization": "Bearer tok"} for _, headers in requests)
+    with pytest.raises(UploadError):
+        slice_requests("t", mixed, "tok", "")
+    with pytest.raises(UploadError):
+        slice_requests("t", one, "tok", "declared")
+
+
+def test_a_run_counts_the_failures_of_its_latest_complete_attempt_and_keeps_a_cut_short_runs_own() -> None:
+    both = {("j", "1"), ("j", "2")}
+
+    def attempt(run_id: str, number: str, jobs: set[tuple[str, str]]) -> flakiness_score.Attempt:
+        return flakiness_score.Attempt(run_id, number, "schedule", "a" * 40, "", f"0{number}", jobs)
+
+    def failure(run_id: str, number: str) -> flakiness_score.Result:
+        return flakiness_score.Result(run_id, number, "schedule", "a" * 40, "", "j", "1", "failed", False, "01")
+
+    index = flakiness_score.RunIndex(
+        [
+            attempt("1", "1", both),
+            attempt("1", "2", both),
+            attempt("1", "3", {("j", "1")}),
+            attempt("2", "1", {("j", "1")}),
+        ]
+    )
+    by_test = {
+        "t/test_x.py::fixed_by_rerun": [failure("1", "1")],
+        "t/test_y.py::still_failing": [failure("1", "2")],
+        "t/test_z.py::cut_short_rerun": [failure("1", "3")],
+        "t/test_w.py::missing_shard_run": [failure("2", "1")],
+    }
+    collected = {run.run_id: run.failing for run in shadow_recall.collect_runs(by_test, index, frozenset({"schedule"}))}
+    assert collected == {"1": {"t/test_y.py::still_failing"}, "2": {"t/test_w.py::missing_shard_run"}}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example.com",
+        "https://connection.keboola.com.evil.example.com",
+        "http://connection.keboola.com",
+    ],
+)
+def test_storage_refuses_to_send_its_token_to_a_host_outside_keboola(url: str) -> None:
+    with pytest.raises(UploadError):
+        Storage(url, "token", 10)
+    Storage("https://connection.europe-west3.gcp.keboola.com", "token", 10)
+
+
+def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> None:
+    def row(run_id: str, current: set[str], coverage: dict | None) -> dict:
+        return {
+            "run_id": run_id,
+            "event": "schedule",
+            "head_sha": "a" * 40,
+            "failing": {"t/test_x.py::a"},
+            "selected_set": current,
+            "share": 0.2,
+            "scope": "impacted",
+            "coverage": coverage,
+        }
+
+    def nodes(*selected: str) -> dict:
+        return {"scope": "coverage", "share": 0.1, "selected_set": set(), "selected_nodes": set(selected)}
+
+    replayed = [
+        row("1", {"t/test_x.py"}, {"scope": "coverage", "share": 0.1, "selected_set": set()}),
+        row("2", set(), {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}}),
+        row("3", set(), None),
+        {**row("4", set(), nodes("t/test_billing.py::test_refund")), "failing": {"t/test_billing.py::test_charge"}},
+        {
+            **row("5", set(), nodes("t/test_billing.py::test_charge")),
+            "failing": {"t/test_billing.py::test_charge[eur]"},
+        },
+    ]
+    section = shadow_recall.side_by_side(replayed, 5)
+    assert section["runs_not_evaluated"] == 1
+    assert section["overall"]["change_level_recall"] == 0.5
+    assert section["current_selector_on_same_runs"]["change_level_recall"] == 0.25
+    assert [miss["run_id"] for miss in section["misses"]] == ["1", "4"]
+    assert section["missed_run_ids"] == ["1", "4"]
+    assert section["overall"]["runs_with_missed_tests"] == 2
+    assert section["evaluation_errors"] == 0
+    assert shadow_recall.coverage_complete(section)
+
+
+def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unusable_and_not_green(
+    tmp_path: Path,
+) -> None:
+    def row(run_id: str, failing: set[str], coverage: dict | None) -> dict:
+        return {
+            "run_id": run_id,
+            "event": "schedule",
+            "head_sha": "a" * 40,
+            "failing": failing,
+            "selected_set": {"t/test_x.py"},
+            "share": 0.2,
+            "scope": "impacted",
+            "coverage": coverage,
+        }
+
+    good = {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}, "selected_nodes": set()}
+    missing_map = tmp_path / "secret-runner-dir" / "map.json.gz"
+    broken = {"error": shadow_recall.coverage_one(("1", "a" * 40, "b" * 40, str(missing_map)))["error"]}
+    assert broken["error"] == "map_unreadable (FileNotFoundError)"
+    green_only = shadow_recall.side_by_side([row("1", set(), good)], 5)
+    assert shadow_recall.coverage_complete(green_only)
+    defects_skipped = shadow_recall.side_by_side([row("1", set(), good), row("2", {"t/test_x.py::a"}, None)], 5)
+    assert defects_skipped["defect_runs"] == 1
+    assert defects_skipped["defect_runs_evaluated"] == 0
+    assert not shadow_recall.coverage_complete(defects_skipped)
+    with_defect_error = shadow_recall.side_by_side(
+        [row("1", {"t/test_x.py::a"}, good), row("2", {"t/test_x.py::a"}, broken), row("3", set(), broken)], 5
+    )
+    assert with_defect_error["evaluation_errors"] == 2
+    assert with_defect_error["defect_runs_with_errors"] == 1
+    assert with_defect_error["error_reasons"] == {"map_unreadable (FileNotFoundError)": 2}
+    assert with_defect_error["overall"]["runs_with_missed_tests"] == 0
+    assert not shadow_recall.coverage_complete(with_defect_error)
+    nothing_evaluated = shadow_recall.side_by_side([row("1", set(), broken)], 5)
+    assert not shadow_recall.coverage_complete(nothing_evaluated)
+
+    report = {
+        "window_days": 28,
+        "overall": shadow_recall.summarize([row("1", {"t/test_x.py::a"}, None)]),
+        "by_event": {},
+        "misses": [],
+        "missed_run_ids": [],
+        "coverage_selector": {
+            "map_used": True,
+            "green_runs_sampled": 1,
+            "green_sample_cap": 60,
+            **with_defect_error,
+        },
+    }
+    colours = {"green": "#00AA00", "red": "#AA0000"}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["red"]
+    report["coverage_selector"] = {**report["coverage_selector"], **green_only}
+    payload = recall_slack.slack_payload(
+        "o/r", "9", "b" * 40, report, {}, max_misses=5, max_flaky=5, gate_runs=30, **colours
+    )
+    assert payload["attachments"][0]["color"] == colours["green"]

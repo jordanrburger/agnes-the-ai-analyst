@@ -607,7 +607,7 @@ account, a sandbox or a connector token.
 
 The default agent is seeded in `memory_write_mode: auto`, so personal notes
 save automatically unless the user picks **Ask before saving** (`propose`) or
-**Don't remember** (`off`) on `/me/memories`; an agent created any other way
+**Don't remember** (`off`) on `/settings/memory`; an agent created any other way
 still starts in `propose`. Migration `0324` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
@@ -1284,9 +1284,9 @@ Requirements and semantics:
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
-  (`chat_<hex>` id) cannot be resumed after switching the provider —
-  reopening it answers every message with a clear error card; users start a
-  new conversation.
+  (`chat_<hex>` id) reaches the engine through a generation-specific UUID
+  alias while Agnes retains its original ID. See the provider-switching
+  section for workspace preparation and compatibility limits.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
   decision is delivered to the engine's approval endpoint. Which calls ask is
@@ -1915,6 +1915,37 @@ co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
 
+## Switching the provider: prepare existing workspaces first
+
+`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
+messages, uploads and artifact objects. Durable per-chat state tracks runtime
+generations even after a sandbox reference is cleared.
+
+- **kai-agent → docker.** Before cutover, stop source writers and import a complete
+  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+  Native mode performs no Kai recovery requests. A missing, stale or invalid
+  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  and keeps previous host files for recovery. The runner receives a bounded prompt
+  excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
+  message parts and tool-call records.
+- **docker → kai-agent.** Handoff first stops the old native writer through
+  apps-runner; failure blocks the transition. The engine uses a generation-specific
+  UUID in routes, request bodies and token scope while Agnes retains its chat ID.
+  The first engine turn receives a history excerpt, the full transcript at
+  `.agnes/history.md` and supported user workspace files, including `outputs/`,
+  empty directories and Git metadata. The history seed remains pending until an
+  engine answer arrives. Shared and channel workspaces use the same preservation
+  rules. Unsupported user links, missing source directories or archive limits
+  block transfer instead of producing a partial workspace.
+
+Every subsequent Kai-to-native switch requires a fresh complete export. Kai's
+file-browser API omits hidden/internal files and refuses some downloads, so it
+cannot prove a complete export. An operator must obtain the archive through the
+sandbox provider's administrative export facility. Managed roots are preserved
+in the private source archive but regenerated in the active workspace; custom
+skills or changes to managed scripts require explicit migration. Fully automatic
+switching with complete functional parity is not supported by this release.
+
 ## LLM provider: Google Vertex AI
 
 Independent of the sandbox provider above, `chat.llm.provider` selects which
@@ -2047,10 +2078,12 @@ only had the Impress component installed for `.pptx`. Since contract `8` the
 image installs `mcp` 2.x (and `claude-agent-sdk` 0.2.140 or newer, the first
 release that accepts it): the `agnes mcp` stdio server is written against the
 2.x SDK, so on an older image it fails to import and the agent again runs
-without any Agnes tool. After upgrading Agnes,
+without any Agnes tool. Contract `9` requires `claude-agent-sdk` 0.2.163 or
+newer (the runner relies on its hooks and task-stop API) and a Node.js release
+the pinned Claude CLI accepts. After upgrading Agnes,
 rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `8`:
+— and confirm the contract label reads `9`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -2183,3 +2216,33 @@ chat turn a recorded thing instead of an in-memory one. See
   configuration choice, not a hot standby: if the configured provider's
   backing (the engine sidecar, or the Docker daemon/sidecar) is down, chat
   returns 503 until it recovers.
+
+### Bundled native runtime releases
+
+The manually dispatched **Native runtime release variant** workflow takes a
+published application digest and its full revision. It builds the sandbox from
+that image's own context and publishes a separate `native-runtime-<run>-<attempt>`
+application variant containing the sandbox archive and checksum manifest. It
+never moves `stable`, `rapid`, `daily` or another release channel.
+
+Use manual upgrades for this opt-in deployment: older automatic upgraders do not
+refresh the bundle helper or enforce its refusal status. Pin the variant by
+digest and set the existing `chat.docker_image` to the
+`sandbox_tag` from `deployment-release.json`. For the managed Terraform module,
+set its existing `image_tag` to the manifest's `managed_image_tag`, which is
+`native-runtime-<run>-<attempt>@sha256:<digest>`. The existing repository-plus-colon
+construction then produces the valid immutable Docker reference
+`repository:tag@sha256:<digest>`; do not place a bare digest or full repository
+reference in that field. An explicitly requested sandbox tag must match the
+manifest or the helper refuses it. The host image helper verifies the
+archive, application revision, sandbox configuration and filesystem layers before
+loading it. A corrupted bundle fails deployment; it never falls back to rebuilding
+from dependency ranges. An ordinary image with no bundle retains the existing
+build behavior. The same helper works on-premises with Docker and Python, without
+any cloud service; copy its adjacent Python helper when installing host scripts.
+
+The bundle adds the compressed sandbox archive to the application image, so allow
+additional registry transfer and host disk space. SDK import checks in the build
+are not a workload or migration rehearsal. Deploy the same digest through those
+checks before changing an instance's provider, and retain that compatible image
+when handing conversations back to the previous provider.

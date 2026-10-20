@@ -126,6 +126,12 @@ def _gate_voice_calls() -> bool:
     return bool(switch_value("voice_calls")) and _gate_agent_profiles()
 
 
+def _gate_push_notifications() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("push_notifications"))
+
+
 def _gate_agent_conversations() -> bool:
     from app.switches import switch_value
 
@@ -167,6 +173,12 @@ def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("chat_data_overview"))
+
+
+def _gate_product_events() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("product_events"))
 
 
 def _gate_notifications() -> bool:
@@ -243,8 +255,10 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "standing_instructions": _gate_standing_instructions,
     "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
+    "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
+    "product_events": _gate_product_events,
 }
 
 

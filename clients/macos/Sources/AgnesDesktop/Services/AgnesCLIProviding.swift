@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// The subprocess boundary used by the desktop UI.
