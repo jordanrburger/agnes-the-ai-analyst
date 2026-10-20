@@ -208,7 +208,9 @@ def test_side_by_side_scores_each_selector_on_the_runs_both_could_evaluate() -> 
     assert shadow_recall.coverage_complete(section)
 
 
-def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unusable_and_not_green() -> None:
+def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unusable_and_not_green(
+    tmp_path: Path,
+) -> None:
     def row(run_id: str, failing: set[str], coverage: dict | None) -> dict:
         return {
             "run_id": run_id,
@@ -222,15 +224,21 @@ def test_a_coverage_replay_that_errors_on_a_defect_run_makes_the_comparison_unus
         }
 
     good = {"scope": "coverage", "share": 0.1, "selected_set": {"t/test_x.py"}, "selected_nodes": set()}
-    broken = {"error": "BadGzipFile: Not a gzipped file"}
-    green_only = shadow_recall.side_by_side([row("1", set(), good), row("2", {"t/test_x.py::a"}, None)], 5)
+    missing_map = tmp_path / "secret-runner-dir" / "map.json.gz"
+    broken = {"error": shadow_recall.coverage_one(("1", "a" * 40, "b" * 40, str(missing_map)))["error"]}
+    assert broken["error"] == "map_unreadable (FileNotFoundError)"
+    green_only = shadow_recall.side_by_side([row("1", set(), good)], 5)
     assert shadow_recall.coverage_complete(green_only)
+    defects_skipped = shadow_recall.side_by_side([row("1", set(), good), row("2", {"t/test_x.py::a"}, None)], 5)
+    assert defects_skipped["defect_runs"] == 1
+    assert defects_skipped["defect_runs_evaluated"] == 0
+    assert not shadow_recall.coverage_complete(defects_skipped)
     with_defect_error = shadow_recall.side_by_side(
         [row("1", {"t/test_x.py::a"}, good), row("2", {"t/test_x.py::a"}, broken), row("3", set(), broken)], 5
     )
     assert with_defect_error["evaluation_errors"] == 2
     assert with_defect_error["defect_runs_with_errors"] == 1
-    assert with_defect_error["error_reasons"] == {"BadGzipFile: Not a gzipped file": 2}
+    assert with_defect_error["error_reasons"] == {"map_unreadable (FileNotFoundError)": 2}
     assert with_defect_error["overall"]["runs_with_missed_tests"] == 0
     assert not shadow_recall.coverage_complete(with_defect_error)
     nothing_evaluated = shadow_recall.side_by_side([row("1", set(), broken)], 5)

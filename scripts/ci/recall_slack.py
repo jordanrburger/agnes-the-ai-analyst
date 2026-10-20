@@ -131,6 +131,7 @@ def slack_payload(
         gate = (
             (
                 f"Gate for switching selectors: not usable this window. {section['runs_evaluated']} runs evaluated, "
+                f"{section['defect_runs_evaluated']} of {section['defect_runs']} runs with a real defect, "
                 f"{section['defect_runs_with_errors']} runs with a real defect could not be evaluated."
             )
             if incomplete

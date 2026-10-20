@@ -135,7 +135,6 @@ def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[st
 
 
 COVERAGE_ERRORS = (RuntimeError, OSError, ValueError)
-ERROR_TEXT_LIMIT = 160
 _COVERAGE_CACHE: dict[str, tuple[dict | None, dict[str, float]]] = {}
 
 
@@ -148,9 +147,12 @@ def cached_coverage_inputs(map_path: str) -> tuple[dict | None, dict[str, float]
 
 def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
     run_id, base_sha, head_sha, map_path = job
+    stage = "map_unreadable"
     try:
         loaded, durations = cached_coverage_inputs(map_path)
+        stage = "commit_unresolvable"
         repo = coverage_select.Repo(REPO, base_sha, head_sha)
+        stage = "selector_failed"
         selection = coverage_select.Selector(repo, loaded).run()
         nodes: list[str] = []
         if selection.full:
@@ -164,7 +166,7 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
             share = coverage_select.estimate_seconds(selection, durations) / total if total else 0.0
             scope = "coverage" if loaded is not None else "rules"
     except COVERAGE_ERRORS as error:
-        return {"run_id": run_id, "error": f"{type(error).__name__}: {str(error)[:ERROR_TEXT_LIMIT]}"}
+        return {"run_id": run_id, "error": f"{stage} ({type(error).__name__})"}
     return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
 
 
@@ -256,6 +258,8 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
     return {
         "runs_not_evaluated": len(replayed) - len(attempted),
         "runs_evaluated": len(evaluated),
+        "defect_runs": sum(1 for row in replayed if row["failing"]),
+        "defect_runs_evaluated": sum(1 for row in evaluated if row["failing"]),
         "evaluation_errors": len(failed),
         "defect_runs_with_errors": sum(1 for row in failed if row["failing"]),
         "error_reasons": dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0]))),
@@ -271,7 +275,11 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
 
 
 def coverage_complete(section: dict[str, Any]) -> bool:
-    return section["runs_evaluated"] > 0 and section["defect_runs_with_errors"] == 0
+    return (
+        section["runs_evaluated"] > 0
+        and section["defect_runs_with_errors"] == 0
+        and (section["defect_runs"] == 0 or section["defect_runs_evaluated"] > 0)
+    )
 
 
 def percent(value: float | None) -> str:
