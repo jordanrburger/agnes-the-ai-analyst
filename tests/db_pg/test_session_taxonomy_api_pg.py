@@ -185,3 +185,30 @@ def test_the_agent_tool_never_returns_one_persons_conversation_text(world, monke
     assert "conversations" not in detail and detail["conversations_total"] == 3
     assert "late invoices" not in repr(detail) and "pipeline forecast" not in repr(detail)
     assert [n["level"] for n in detail["path"]] == ["theme", "category"]
+
+
+def test_a_rebuild_neither_moves_nor_unparents_a_topic_pinned_while_it_ran(world):
+    from datetime import UTC, datetime
+
+    from src.repositories import session_taxonomy_repo
+
+    client, token = world["client"], world["admin_token"]
+    (category,) = _nodes(client, token, "category")
+    (theme,) = _nodes(client, token, "theme")
+    pinned, loose = _nodes(client, token, "topic")
+    client.post(f"{ROOT}/nodes/{pinned['id']}/rename", json={"name": "Pinned topic"}, headers=_auth(token))
+
+    applied = session_taxonomy_repo().apply_rebuild(
+        run_id="run-1",
+        now=datetime.now(UTC),
+        actor_user_id="admin1",
+        new_nodes=[{"id": "new-cat", "level": "category", "name": "New", "description": "", "parent_id": theme["id"]}],
+        created_events=[{"kind": "created", "node_id": "new-cat", "after": {"level": "category"}}],
+        moves=[(pinned["id"], category["id"], "new-cat"), (loose["id"], category["id"], "new-cat")],
+        retirements=[category["id"]],
+    )
+
+    assert applied["moved"] == 1 and applied["retired_categories"] == 0
+    parents = {n["id"]: n["parent_id"] for n in _nodes(client, token, "topic")}
+    assert parents == {pinned["id"]: category["id"], loose["id"]: "new-cat"}
+

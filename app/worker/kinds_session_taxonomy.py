@@ -399,6 +399,11 @@ def _reconcile(namer: _Namer, run_id: str, parts: list[Induction], existing: Tax
             batch_categories[ref] = (index, key)
             items.append(InductionTopic(ref, category.name, category.description, sizes.get(key, 0)))
         merged.missing += part.missing
+        for topic_ref, category_key in part.assignments.items():
+            if category_key not in part.categories:
+                merged.assignments[topic_ref] = category_key
+    if not items:
+        return merged
     final = _induce(namer, items, existing, f"induction-reconcile:{run_id}")
     merged.themes = final.themes
     merged.categories = final.categories
@@ -489,26 +494,13 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
 @dataclass
 class _Regrouping:
     new_nodes: list[dict[str, Any]] = field(default_factory=list)
-    updates: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-    events: list[dict[str, Any]] = field(default_factory=list)
-    counts: dict[str, int] = field(default_factory=dict)
+    created_events: list[dict[str, Any]] = field(default_factory=list)
+    moves: list[tuple[str, str | None, str]] = field(default_factory=list)
+    retirements: list[str] = field(default_factory=list)
 
-    def bump(self, key: str) -> None:
-        self.counts[key] = self.counts.get(key, 0) + 1
-
-    def move(self, node_id: str, before: str | None, after: str | None) -> None:
-        self.updates.append((node_id, {"parent_id": after}))
-        self.events.append(
-            {"kind": "moved", "node_id": node_id, "before": {"parent_id": before}, "after": {"parent_id": after}}
-        )
-        self.bump("moved")
-
-    def retire(self, node: dict[str, Any]) -> None:
-        self.updates.append((node["id"], {"status": "retired"}))
-        self.events.append(
-            {"kind": "retired", "node_id": node["id"], "before": {"status": node["status"]}, "after": {"status": "retired"}}
-        )
-        self.bump("retired_categories" if node["level"] == "category" else "retired_themes")
+    def create(self, row: dict[str, Any], event: dict[str, Any]) -> None:
+        self.new_nodes.append(row)
+        self.created_events.append(event)
 
 
 def _regroup(
@@ -531,10 +523,7 @@ def _regroup(
             theme_ids[key] = key
             continue
         theme_ids[key] = str(uuid.uuid4())
-        row, event = _created(theme_ids[key], "theme", theme, None)
-        plan.new_nodes.append(row)
-        plan.events.append(event)
-        plan.bump("new_themes")
+        plan.create(*_created(theme_ids[key], "theme", theme, None))
     parents = {node["id"]: node["parent_id"] for node in live}
     category_ids: dict[str, str] = {}
     for key, category in kept.items():
@@ -545,15 +534,12 @@ def _regroup(
         if existing is not None and existing["level"] == "category":
             category_ids[key] = key
             if not existing["name_pinned"] and theme_id is not None and theme_id != existing["parent_id"]:
-                plan.move(key, existing["parent_id"], theme_id)
+                plan.moves.append((key, existing["parent_id"], theme_id))
                 parents[key] = theme_id
             continue
         category_ids[key] = str(uuid.uuid4())
-        row, event = _created(category_ids[key], "category", NewNode(category.name, category.description), theme_id)
-        plan.new_nodes.append(row)
-        plan.events.append(event)
+        plan.create(*_created(category_ids[key], "category", NewNode(category.name, category.description), theme_id))
         parents[category_ids[key]] = theme_id
-        plan.bump("new_categories")
     for ref, topic in by_ref.items():
         choice = induction.assignments.get(ref)
         if choice is None:
@@ -562,14 +548,14 @@ def _regroup(
         if target not in category_ids.values() and by_id.get(target, {}).get("level") != "category":
             continue
         if target != topic["parent_id"]:
-            plan.move(topic["node_id"], topic["parent_id"], target)
+            plan.moves.append((topic["node_id"], topic["parent_id"], target))
             parents[topic["node_id"]] = target
     used_categories = {parents[n["id"]] for n in live if n["level"] == "topic"}
     for node in live:
         if node["level"] == "category" and not node["name_pinned"] and node["id"] not in used_categories:
-            plan.retire(node)
+            plan.retirements.append(node["id"])
             parents.pop(node["id"], None)
-    retired = {node_id for node_id, values in plan.updates if values.get("status") == "retired"}
+    retired = set(plan.retirements)
     used_themes = {
         parents.get(n["id"])
         for n in live
@@ -577,7 +563,7 @@ def _regroup(
     } | {row["parent_id"] for row in plan.new_nodes if row["level"] == "category"}
     for node in live:
         if node["level"] == "theme" and not node["name_pinned"] and node["id"] not in used_themes:
-            plan.retire(node)
+            plan.retirements.append(node["id"])
     return plan
 
 
@@ -616,12 +602,13 @@ def _rebuild(
         now=datetime.now(UTC),
         actor_user_id=payload.get("actor_user_id"),
         new_nodes=plan.new_nodes,
-        updates=plan.updates,
-        events=plan.events,
+        created_events=plan.created_events,
+        moves=plan.moves,
+        retirements=plan.retirements,
     )
-    if not applied:
+    if applied is None:
         return _skip(f"run {run_id} was superseded while the categories were being rebuilt; ask again")
-    return {**result, "unassigned": len(induction.missing), **plan.counts}
+    return {**result, "unassigned": len(induction.missing), **applied}
 
 
 def _backfill_share(run: dict[str, Any]) -> float:

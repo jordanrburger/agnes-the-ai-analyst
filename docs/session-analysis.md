@@ -1346,6 +1346,11 @@ nodes it touches, and writes a taxonomy event with the admin as
   unpinned Categories and Themes left empty are retired. Every change is an
   event naming the admin. A Category or Theme the model invents but assigns
   nothing to is not created.
+  The plan is re-checked in its write transaction: a node an admin pinned
+  or moved meanwhile is left alone, a Category or Theme is retired only if
+  it is still empty after the moves that applied, and only applied changes
+  become events. Batched induction keeps a Topic the model assigned straight
+  to an existing Category.
 - **Cold refit now** is `POST /topics/refit?cold=true` (`agnes admin
   session-analysis taxonomy refit`). Naming follows the fit as usual.
 

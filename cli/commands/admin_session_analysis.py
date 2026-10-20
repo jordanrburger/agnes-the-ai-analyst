@@ -1,5 +1,3 @@
-"""Admin commands for session analysis — ``agnes admin session-analysis ...``."""
-
 import json as _json
 from typing import Optional
 

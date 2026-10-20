@@ -242,3 +242,16 @@ def test_a_topic_the_grouping_misses_stays_unplaced_until_the_follow_up_places_i
     (category,) = _nodes("category")
     assert second["mode"] == "incremental" and second["placed"] == 1
     assert all(t["parent_id"] == category["id"] for t in _nodes("topic"))
+
+
+def test_reconciling_batches_keeps_topics_assigned_to_existing_categories():
+    from app.worker.kinds_session_taxonomy import _Namer, _reconcile
+    from src.session_analysis.naming import Induction, NamingPolicy, TaxonomyView, ViewCategory, ViewTheme
+
+    existing = TaxonomyView(themes=(ViewTheme("th", "Theme", ""),), categories=(ViewCategory("cat", "Cat", "", "th"),))
+    parts = [Induction(assignments={"t1": "cat"}), Induction(assignments={"t2": "cat"})]
+    llm = ScriptedLLM()
+
+    merged = _reconcile(_Namer(llm, NamingPolicy()), "run-1", parts, existing)
+
+    assert merged.assignments == {"t1": "cat", "t2": "cat"} and llm.calls == []

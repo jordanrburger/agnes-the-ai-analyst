@@ -458,23 +458,62 @@ class SessionTaxonomyPgRepository:
         now: datetime,
         actor_user_id: str | None,
         new_nodes: list[dict[str, Any]],
-        updates: list[tuple[str, dict[str, Any]]],
-        events: list[dict[str, Any]],
-    ) -> bool:
+        created_events: list[dict[str, Any]],
+        moves: list[tuple[str, str | None, str]],
+        retirements: list[str],
+    ) -> dict[str, int] | None:
         n = SessionTaxonomyNode
         with self._engine.begin() as conn:
             if not _run_is_active(conn, run_id):
-                return False
+                return None
+            conn.execute(select(n.id).where(n.status.in_(LIVE_STATUSES)).order_by(n.id).with_for_update()).all()
             _insert_nodes(conn, run_id, now, new_nodes)
-            for node_id, values in updates:
-                conn.execute(
+            counts = {"moved": 0, "retired_categories": 0, "retired_themes": 0}
+            events: list[dict[str, Any]] = []
+            for node_id, before, after in moves:
+                moved = conn.execute(
+                    update(n.__table__)
+                    .where(
+                        n.id == node_id,
+                        n.status.in_(LIVE_STATUSES),
+                        n.name_pinned.is_(False),
+                        n.parent_id.is_not_distinct_from(before),
+                    )
+                    .values(parent_id=after, updated_at=now)
+                ).rowcount
+                if moved:
+                    counts["moved"] += 1
+                    events.append(_moved_event(node_id, before, after))
+            kept_new: set[str] = set()
+            for row in sorted(new_nodes, key=lambda r: r["level"] != "category"):
+                if _has_live_children(conn, row["id"]):
+                    kept_new.add(row["id"])
+                else:
+                    conn.execute(sa.delete(n.__table__).where(n.id == row["id"]))
+            for node_id in retirements:
+                if _has_live_children(conn, node_id):
+                    continue
+                retired = conn.execute(
                     update(n.__table__)
                     .where(n.id == node_id, n.status.in_(LIVE_STATUSES), n.name_pinned.is_(False))
-                    .values(updated_at=now, **values)
-                )
-            _record(conn, now, actor_user_id, events, run_id=run_id)
-        return True
-
+                    .values(status="retired", updated_at=now)
+                    .returning(n.level)
+                ).scalar()
+                if retired is not None:
+                    counts["retired_categories" if retired == "category" else "retired_themes"] += 1
+                    events.append(
+                        {
+                            "kind": "retired",
+                            "node_id": node_id,
+                            "before": {"status": "active"},
+                            "after": {"status": "retired"},
+                        }
+                    )
+            created = [e for e in created_events if e["node_id"] in kept_new]
+            counts["new_categories"] = sum(1 for r in new_nodes if r["id"] in kept_new and r["level"] == "category")
+            counts["new_themes"] = sum(1 for r in new_nodes if r["id"] in kept_new and r["level"] == "theme")
+            _record(conn, now, actor_user_id, created + events, run_id=run_id)
+        return counts
 
 def _public_columns() -> list[Any]:
     return [c for c in SessionTaxonomyNode.__table__.columns if c.name not in _VECTOR_COLUMNS]
@@ -518,6 +557,14 @@ def _live_for_update(conn: Connection, node_id: str) -> dict[str, Any]:
 def _update(conn: Connection, node_id: str, values: dict[str, Any]) -> None:
     n = SessionTaxonomyNode
     conn.execute(update(n.__table__).where(n.id == node_id).values(**values))
+
+
+def _has_live_children(conn: Connection, node_id: str) -> bool:
+    n = SessionTaxonomyNode
+    return (
+        conn.execute(select(n.id).where(n.parent_id == node_id, n.status.in_(LIVE_STATUSES)).limit(1)).first()
+        is not None
+    )
 
 
 def _moved_event(node_id: str, before: str | None, after: str | None) -> dict[str, Any]:
