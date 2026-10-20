@@ -52,6 +52,8 @@ _DROP_LOCK_TIMEOUT = "5s"
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
 _PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
+_QUERY_CANCELED = "57014"
+_PURGE_DELETE_CHUNK = 500
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
 _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
@@ -146,7 +148,7 @@ def _partition_lower(table: str, name: str) -> date | None:
 
 
 def _lock_unavailable(exc: sa.exc.DBAPIError) -> bool:
-    return getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE
+    return getattr(exc.orig, "sqlstate", None) in (_LOCK_NOT_AVAILABLE, _QUERY_CANCELED)
 
 
 def _delete_session_events(conn: Connection, sessions: Sequence[Any]) -> None:
@@ -992,19 +994,23 @@ class ClientSessionsPgRepository:
             ).all()
         with conn.begin():
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            conn.execute(sa.text(f"set local statement_timeout = '{timeout}'"))
             if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
                 return None
-            by_day: dict[date, list[int]] = {}
-            for row in candidates:
-                by_day.setdefault(row.received_on, []).append(row.id)
-            for day, ids in sorted(by_day.items()):
-                deleted += conn.execute(
-                    sa.text(
-                        "delete from telemetry_batches where received_on = :day and id = any(cast(:ids as bigint[])) "
-                        "and session_refs && cast(:refs as varchar[])"
-                    ),
-                    {"day": day, "ids": ids, "refs": refs},
-                ).rowcount
+            keys = sorted((row.received_on, row.id) for row in candidates)
+            for start in range(0, len(keys), _PURGE_DELETE_CHUNK):
+                chunk = keys[start : start + _PURGE_DELETE_CHUNK]
+                by_day: dict[date, list[int]] = {}
+                for day, batch_id in chunk:
+                    by_day.setdefault(day, []).append(batch_id)
+                for day, ids in by_day.items():
+                    deleted += conn.execute(
+                        sa.text(
+                            "delete from telemetry_batches where received_on = :day "
+                            "and id = any(cast(:ids as bigint[])) and session_refs && cast(:refs as varchar[])"
+                        ),
+                        {"day": day, "ids": ids, "refs": refs},
+                    ).rowcount
             conn.execute(
                 sa.text(
                     "update private_client_sessions set batches_purged_at = :watermark "
