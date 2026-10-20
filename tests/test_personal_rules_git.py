@@ -26,6 +26,7 @@ def test_outside_a_repository_the_notes_are_written_privately(tmp_path):
     target = tmp_path / ".claude/rules/agnes_memory.md"
     assert target.read_text(encoding="utf-8") == NOTES
     assert target.stat().st_mode & 0o077 == 0
+    assert "agnes_memory.md" in (tmp_path / ".claude/rules/.gitignore").read_text(encoding="utf-8").split()
 
 
 def test_in_a_repository_the_notes_are_never_staged(tmp_path):
@@ -74,6 +75,13 @@ def test_a_symlinked_notes_file_is_refused(tmp_path):
     with pytest.raises(PersonalRulesRefused, match="symlink"):
         write_personal_rules(tmp_path / "ws", NOTES)
     assert outside.read_text(encoding="utf-8") == "keep"
+
+
+def test_the_home_directory_is_never_a_notes_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(PersonalRulesRefused, match="home directory"):
+        write_personal_rules(tmp_path, NOTES)
+    assert not (tmp_path / ".claude").exists()
 
 
 def test_no_notes_removes_an_untracked_copy(tmp_path):

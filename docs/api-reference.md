@@ -7818,7 +7818,8 @@ metered server-side.
   `origin_label`: `organisation` / `organisation` for those items, and the
   caller's own Memory Notes as `personal` / `your note` (no `revision`, never
   recorded as retrieved). Notes are searched for the person's own sign-in or
-  personal access token, and inside a chat session only when it is a Private
+  personal access token (never a connector token, never while an admin views
+  as the person), and inside a chat session only when it is a Private
   Conversation on an agent they own; the session's agent notes come back as
   `agent` / `agent note`. A note never reaches another person's search, and
   admins get no exception.
@@ -8330,9 +8331,12 @@ the page is `/settings/profile`.
   empty: there is no legacy fallback. `?include=personal` adds `personal`:
   `{notes, text}`, the caller's own Memory Notes within the personal share of
   the memory budget, rendered as `agnes_memory.md` for `agnes pull` to write;
-  `null` for a chat session's token, a credential that is not the person's own
-  sign-in or personal access token, a person whose memory is off, or while
-  user memory is unavailable. Without the parameter the response is unchanged.
+  `null` for a chat session's token, a connector token, any other credential
+  that is not the person's own sign-in or personal access token, an admin
+  viewing as the person, a person whose memory is off, or while user memory is
+  unavailable; the key is left out when the notes could not be read, so a
+  client keeps the copy it has. Without the parameter the response is
+  unchanged.
 - /api/memory/checks
 - /api/memory/checks/{check_id}
 - /api/memory/domains
@@ -10110,7 +10114,7 @@ Guards, enforced in every mode: empty/whitespace-only `content` → `422` — th
 
 ### `/api/me/memory/notes` — Memory Notes written from outside a chat
 
-The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (`features.chat_user_memory` off, agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`.
+The caller's own notebook, the one their conversations use (their default agent's), reachable from a laptop: a Claude Code or Codex session asks "shall I remember this in Agnes?" and writes the note once the person says yes (`app/api/me_memory.py`). Every route takes an interactive session or a user PAT, **including the stack-surface PAT `agnes auth login` stores** (`require_session_or_user_pat(allow_stack_surface=True)`); an agent PAT, a restricted principal, a chat-sandbox token (`scope=chat`) and an MCP connector token (`scope=mcp-oauth`) are refused, the last two with `403 {"code": "sandbox_credential_not_allowed"}`, so a prompt-injected sandbox cannot write a note the person never confirmed. While user memory is not available on the instance (`features.chat_user_memory` off, agent profiles off, or the DuckDB app-state backend) every route is `404 {"code": "memory_unavailable"}`; a caller without the chat grant gets `403 {"code": "chat_not_granted"}`. An admin viewing as the person gets `403 view_as_not_allowed` on every route: the notes are the person's alone.
 
 `GET /api/me/memory/notes?status=` — `200 {data: [<memory row, the shape of GET /api/v1/agents/{agent_id}/memories plus client and client_session_id>], has_more: false, next_cursor: null}`. A person who never had a notebook gets an empty list.
 

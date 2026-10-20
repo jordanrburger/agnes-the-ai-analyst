@@ -73,6 +73,11 @@ _DECISION_LEG_DEGRADED_NOTE = (
     "are unaffected. Retry shortly."
 )
 
+_NOTE_LEG_DEGRADED_NOTE = (
+    "Search of saved notes is temporarily unavailable for this query; other results below are unaffected. "
+    "Retry shortly."
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
@@ -450,13 +455,10 @@ async def knowledge_search(
             memory_degraded = True
 
     def _note_search() -> list[dict[str, Any]]:
-        from app.chat.session_memory import NOTE_ORIGIN_LABELS, searchable_notes
+        from app.chat.session_memory import NOTE_ORIGIN_LABELS, own_credential, searchable_notes
         from src.corporate_memory.search import rank_notes
-        from src.source_access.session_origin import origin_for_credential
 
-        found = searchable_notes(
-            user, chat_session_id=chat_session_id, credential_origin=origin_for_credential(request, user)
-        )
+        found = searchable_notes(user, chat_session_id=chat_session_id, own=own_credential(request, user))
         return [
             hit
             for origin, notes in found.items()
@@ -464,11 +466,13 @@ async def knowledge_search(
         ]
 
     note_hits: list[dict[str, Any]] = []
+    note_degraded = False
     if not check_runner:
         try:
             note_hits = await asyncio.to_thread(_note_search)
         except Exception:
             logger.exception("knowledge search: note leg unavailable, degrading to empty")
+            note_degraded = True
     if note_hits:
         memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))[:k]
 
@@ -565,6 +569,9 @@ async def knowledge_search(
     if decision_degraded:
         degraded["decision"] = "search_unavailable"
         degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
+    if note_degraded:
+        degraded["notes"] = "search_unavailable"
+        degraded_notes.append(_NOTE_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)

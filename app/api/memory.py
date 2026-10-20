@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
+
 class MemoryDomainOut(BaseModel):
     id: str
     slug: str
@@ -166,19 +167,15 @@ async def get_bundle(
 
     params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}
     if include == "personal":
-        from app.auth.session_binding import request_chat_session_id
-        from app.chat.session_memory import personal_bundle
-        from src.source_access.session_origin import origin_for_credential
+        from app.chat.session_memory import own_credential, personal_bundle
 
-        bundle = {
-            **bundle,
-            "personal": personal_bundle(
-                user,
-                chat_session_id=request_chat_session_id(request, user),
-                credential_origin=origin_for_credential(request, user),
-            ),
-        }
-        params["personal_count"] = (bundle["personal"] or {}).get("notes", 0)
+        try:
+            personal = personal_bundle(user, own=own_credential(request, user))
+        except Exception:
+            logger.exception("memory bundle: personal notes unavailable; the response leaves them out")
+        else:
+            bundle = {**bundle, "personal": personal}
+            params["personal_count"] = (personal or {}).get("notes", 0)
     user_id, _email = identity_for_audit(user)
     log_safe(user_id=user_id, action="memory.bundle_download", resource="memory:bundle", params=params)
     return bundle
@@ -268,7 +265,9 @@ class PipelineOut(BaseModel):
     check_estimate_usd: float = Field(
         description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
     )
-    check_budget_resets_at: datetime = Field(description="When the daily memory check budget starts again (UTC midnight).")
+    check_budget_resets_at: datetime = Field(
+        description="When the daily memory check budget starts again (UTC midnight)."
+    )
     checks_waiting: int = Field(
         description="Memory proposals waiting for their checks, including those stopped by a spent budget."
     )

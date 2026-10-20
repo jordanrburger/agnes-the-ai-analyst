@@ -330,55 +330,64 @@ def write_agent_notes(session: Any, session_dir: Path, owner: dict | None = None
 
 
 NOTE_ORIGIN_LABELS: Mapping[str, str] = {PERSONAL: "your note", AGENT: "agent note"}
-OWN_CREDENTIAL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat"})
+
+
+def own_credential(request: Any, user: Any) -> bool:
+    from app.auth.dependencies import is_person_token_payload
+    from app.auth.session_binding import request_chat_session_id
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not is_person(user):
+        return False
+    return bool(
+        is_person_token_payload(getattr(request.state, "token_payload", None))
+        and not request_chat_session_id(request, user)
+    )
+
+
+def _readable_person(user: Any) -> str | None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id") or is_view_as(user):
+        return None
+    return str(user["id"])
 
 
 def _own_person_id(user: Any) -> str | None:
-    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.chat.user_memory import chat_user_memory_available, personal_mode
 
-    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
-        return None
-    person_id = str(user["id"])
-    if not chat_user_memory_available() or personal_mode(person_id) == "off":
+    person_id = _readable_person(user)
+    if person_id is None or not chat_user_memory_available() or personal_mode(person_id) == "off":
         return None
     return person_id
 
 
-def searchable_notes(
-    user: Any, *, chat_session_id: str | None, credential_origin: str | None
-) -> dict[str, list[dict]]:
-    from app.auth.session_principal import PRINCIPAL_TYPES
+def searchable_notes(user: Any, *, chat_session_id: str | None, own: bool) -> dict[str, list[dict]]:
+    from src.repositories import chat_session_repo
 
-    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id"):
+    if _readable_person(user) is None:
         return {}
-    try:
-        if not chat_session_id:
-            person_id = _own_person_id(user) if credential_origin in OWN_CREDENTIAL_ORIGINS else None
-            return {PERSONAL: _personal_notes(person_id, None)} if person_id else {}
-        from src.repositories import chat_session_repo
-
-        session = chat_session_repo().get_session(str(chat_session_id))
-        if session is None or str(getattr(session, "user_email", "") or "") != str(user.get("email") or ""):
-            return {}
-        found: dict[str, list[dict]] = {}
-        notes_agent = personal_notes_agent(session, user)
-        if notes_agent is not None:
-            found[PERSONAL] = _personal_notes(str(notes_agent["owner_user_id"]), None)
-        agent_id = getattr(session, "agent_id", None)
-        agent = _agent_row(str(agent_id)) if agent_id else None
-        if agent is not None and _agent_notes_apply(session, agent):
-            found[AGENT] = _agent_notes(session, dict(agent))
-        return found
-    except Exception:
-        logger.exception("session memory: notes could not be searched")
+    if not chat_session_id:
+        person_id = _own_person_id(user) if own else None
+        return {PERSONAL: _personal_notes(person_id, None)} if person_id else {}
+    session = chat_session_repo().get_session(str(chat_session_id))
+    if session is None or str(getattr(session, "user_email", "") or "") != str(user.get("email") or ""):
         return {}
+    found: dict[str, list[dict]] = {}
+    notes_agent = personal_notes_agent(session, user)
+    if notes_agent is not None:
+        found[PERSONAL] = _personal_notes(str(notes_agent["owner_user_id"]), None)
+    agent_id = getattr(session, "agent_id", None)
+    agent = _agent_row(str(agent_id)) if agent_id else None
+    if agent is not None and _agent_notes_apply(session, agent):
+        found[AGENT] = _agent_notes(session, dict(agent))
+    return found
 
 
-def personal_bundle(user: Any, *, chat_session_id: str | None, credential_origin: str | None) -> dict | None:
-    if chat_session_id or credential_origin not in OWN_CREDENTIAL_ORIGINS:
-        return None
-    person_id = _own_person_id(user)
+def personal_bundle(user: Any, *, own: bool) -> dict | None:
+    person_id = _own_person_id(user) if own else None
     if person_id is None:
         return None
     notes = within_share(_personal_notes(person_id, None), PERSONAL)

@@ -83,9 +83,7 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
         ("n_shared", f"agent:{NAMED_AGENT}", SHARED),
     ):
         owner_reader = (
-            MemoryReader.notebook_of_user("analyst1")
-            if scope.startswith("user:")
-            else MemoryReader.notebook_of_agent(NAMED_AGENT)
+            MemoryReader.notebook_of_user("analyst1") if scope.startswith("user:") else MemoryReader.notebook_of_agent(NAMED_AGENT)
         )
         notes.create(
             id=note_id,
@@ -253,9 +251,7 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
                 if viewer == "admin" and url.endswith(f"/agents/{NAMED_AGENT}/memories"):
                     governance_saw = SHARED in response.text
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
-    assert owner_saw == OWNER_READS, (
-        f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
-    )
+    assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
     assert governance_saw, "an admin no longer sees an agent's shared notes"
 
 
@@ -293,7 +289,18 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
     in_session = world.client.get(
         "/api/memory/bundle", headers={"Authorization": f"Bearer {sandbox}"}, params={"include": "personal"}
     )
-    assert in_session.status_code != 200 or in_session.json().get("personal") is None
+    assert in_session.status_code == 200, in_session.text
+    assert in_session.json()["personal"] is None
+
+    connector = {
+        "Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com', extra_claims={'scope': 'mcp-oauth'})}"
+    }
+    searched = world.client.get("/api/knowledge/search", headers=connector, params={"q": "personal private marker"})
+    assert searched.status_code == 200, searched.text
+    assert SECRET not in searched.text
+    pulled = world.client.get("/api/memory/bundle", headers=connector, params={"include": "personal"})
+    assert pulled.status_code == 200, pulled.text
+    assert pulled.json()["personal"] is None
 
 
 def _argument(name, world, conn):

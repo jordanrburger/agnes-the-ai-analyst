@@ -26,12 +26,19 @@ def _inside_repository(path: Path) -> bool:
     return any((parent / ".git").exists() for parent in (path, *path.parents))
 
 
+def _git_answer(args: list[str], rules_dir: Path) -> bool:
+    result = run_git(args, rules_dir)
+    if result.returncode not in (0, 1):
+        raise PersonalRulesRefused(f"git could not check {rules_dir}: {result.stderr.strip() or result.returncode}")
+    return result.returncode == 0
+
+
 def _tracked(rules_dir: Path, name: str) -> bool:
-    return run_git(["ls-files", "--error-unmatch", "--", name], rules_dir).returncode == 0
+    return _git_answer(["ls-files", "--error-unmatch", "--", name], rules_dir)
 
 
 def _ignored(rules_dir: Path, name: str) -> bool:
-    return run_git(["check-ignore", "-q", "--", name], rules_dir).returncode == 0
+    return _git_answer(["check-ignore", "-q", "--", name], rules_dir)
 
 
 def _ensure_ignore_line(rules_dir: Path) -> None:
@@ -56,27 +63,39 @@ def _write_private(target: Path, text: str) -> None:
 
 
 def write_personal_rules(workspace: Path, text: str | None) -> bool:
+    try:
+        return _write_personal_rules(workspace, text)
+    except (OSError, UnicodeError) as exc:
+        raise PersonalRulesRefused(f"the notes file was not written: {exc}") from exc
+
+
+def _write_personal_rules(workspace: Path, text: str | None) -> bool:
+    if workspace.resolve() == Path.home().resolve():
+        raise PersonalRulesRefused(
+            "the workspace is your home directory, whose .claude/rules loads into every project; "
+            "the notes file was not written"
+        )
     rules_dir = workspace / ".claude" / "rules"
     target = rules_dir / USER_NOTES_FILENAME
-    if target.is_symlink():
-        raise PersonalRulesRefused(f"{target} is a symlink; the notes file was not written")
+    for path in (workspace / ".claude", rules_dir, target):
+        if path.is_symlink():
+            raise PersonalRulesRefused(f"{path} is a symlink; the notes file was not written")
     in_repository = _inside_repository(workspace.resolve())
     if text is None:
         if target.exists() and not (in_repository and _tracked(rules_dir, USER_NOTES_FILENAME)):
             target.unlink()
         return False
     rules_dir.mkdir(parents=True, exist_ok=True)
-    if in_repository:
-        if _tracked(rules_dir, USER_NOTES_FILENAME):
-            raise PersonalRulesRefused(
-                f"{target} is tracked by git, so your notes would be committed; untrack it with "
-                f"`git rm --cached {target}` and pull again"
-            )
-        _ensure_ignore_line(rules_dir)
-        if not _ignored(rules_dir, USER_NOTES_FILENAME):
-            raise PersonalRulesRefused(
-                f"git does not ignore {target} (a .gitignore rule re-includes it), so your notes would be "
-                "committed; the notes file was not written"
-            )
+    if in_repository and _tracked(rules_dir, USER_NOTES_FILENAME):
+        raise PersonalRulesRefused(
+            f"{target} is tracked by git, so your notes would be committed; untrack it with "
+            f"`git rm --cached {target}` and pull again"
+        )
+    _ensure_ignore_line(rules_dir)
+    if in_repository and not _ignored(rules_dir, USER_NOTES_FILENAME):
+        raise PersonalRulesRefused(
+            f"git does not ignore {target} (a .gitignore rule re-includes it), so your notes would be "
+            "committed; the notes file was not written"
+        )
     _write_private(target, text)
     return True
