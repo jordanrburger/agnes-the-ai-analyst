@@ -17,9 +17,7 @@ import {
   IndexCardLink,
   KindTile,
   ListRow,
-  OverflowMenu,
   relativeAgo,
-  type QuietRowActions,
 } from '../../patterns'
 import { agentsState } from './AgentsUseIt'
 import {
@@ -48,7 +46,6 @@ export interface LibraryHomeProps {
   ctx: ColumnContext
   q: string | undefined
   searchRef: RefObject<HTMLInputElement | null>
-  cardActions: QuietRowActions<Entry>
   onSearch: (q: string) => void
   onDetails: (entry: Entry) => void
   onOpenView: (view: ViewId) => void
@@ -207,13 +204,11 @@ const plainClick = (event: MouseEvent) =>
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 
 function SectionHead({
-  eyebrow,
   title,
   hint,
   action,
   headingRef,
 }: {
-  eyebrow?: string
   title: string
   hint?: string
   action?: ReactNode
@@ -221,14 +216,13 @@ function SectionHead({
 }) {
   return (
     <div className="library-home__head">
-      <div>
-        {eyebrow && <p className="library-home__eyebrow">{eyebrow}</p>}
+      <div className="library-home__head-row">
         <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
           {title}
         </h2>
-        {hint && <p>{hint}</p>}
+        {action}
       </div>
-      {action}
+      {hint && <p>{hint}</p>}
     </div>
   )
 }
@@ -504,7 +498,6 @@ export function LibraryHome({
   ctx,
   q,
   searchRef,
-  cardActions,
   onSearch,
   onDetails,
   onOpenView,
@@ -586,7 +579,6 @@ export function LibraryHome({
       </div>
       <section className="library-home__hero" aria-label="Summary">
         <div className="library-home__lead" style={rise(1)}>
-          <p className="library-home__eyebrow">{brand} Library</p>
           <p className="library-home__sentence">
             {said.length === 0
               ? `${brand} has nothing to work with yet. Add data, documents or skills to get started.`
@@ -669,7 +661,6 @@ export function LibraryHome({
               aria-label="Popular with your team"
             >
               <SectionHead
-                eyebrow="Recommended"
                 title="Popular with your team"
                 headingRef={picksHead}
                 hint="Skills your colleagues rely on that your agents don't have yet."
@@ -747,7 +738,7 @@ export function LibraryHome({
               className="library-home__block library-home__block--side"
               aria-label="Recently added by your team"
             >
-              <SectionHead eyebrow="From your team" title="Recently added" hint="Last 30 days." />
+              <SectionHead title="Recently added" hint="By your team, last 30 days." />
               <ul className="library-home__rows">
                 {recent.map((entry) => (
                   <li key={entry.key}>
@@ -756,13 +747,6 @@ export function LibraryHome({
                       mark={<EntryMark entry={entry} size={32} />}
                       title={displayName(entry)}
                       sub={`${kindName(entry)} · ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
-                      action={
-                        <OverflowMenu
-                          label={`Actions for ${displayName(entry)}`}
-                          items={cardActions.menu(entry)}
-                          variant="invisible"
-                        />
-                      }
                     />
                   </li>
                 ))}

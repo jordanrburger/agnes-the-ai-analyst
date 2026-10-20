@@ -7493,15 +7493,6 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   }
 }
 
-.library-home__eyebrow {
-  margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ds-text-muted);
-}
-
 .library-home__hero {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -7980,27 +7971,32 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .library-home__head {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.library-home__head-row {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 16px;
 }
 
 .library-home__head h2 {
   margin: 0;
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
 }
 
-.library-home__head p:not(.library-home__eyebrow) {
-  margin: 4px 0 0;
-  font-size: 14px;
+.library-home__head p {
+  margin: 0;
+  font-size: 13.5px;
   color: var(--ds-text-muted);
 }
 
 .library-home__head a {
   flex-shrink: 0;
-  margin-top: 3px;
   font-size: 13px;
 }
 

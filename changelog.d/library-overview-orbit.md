@@ -9,8 +9,8 @@
   each. On an instance with
   its own logo the items float without the Agnes orb. Below, "Popular with
   your team" shows three skills with how many teammates use them and an Add
-  button, next to "Recently added", a list with each item's actions and dates
-  older than a week shown as dates. Adding a skill shows Added, fades its
+  button, next to "Recently added", a plain list that opens each item and shows
+  dates older than a week as dates. Adding a skill shows Added, fades its
   card, updates the summary and sends the skill into the orbit; sections
   settle in on your first visit in a session. Everything is instant with
   reduced motion, and the orbit is hidden below tablet width.

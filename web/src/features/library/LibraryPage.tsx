@@ -1,4 +1,4 @@
-import { StateView, type QuietRowActions } from '../../patterns'
+import { StateView } from '../../patterns'
 import { LibraryHome } from './LibraryHome'
 import { HIDDEN_VIEWS, MULTI_KIND_VIEWS, tabOfSection } from './state'
 import { alwaysLede } from './views'
@@ -750,9 +750,6 @@ export function useLibraryPage({
         ctx={columnContext}
         q={search.q}
         searchRef={homeSearch}
-        cardActions={
-          ('rowActions' in page.body ? page.body.rowActions : undefined) as QuietRowActions<Entry>
-        }
         onSearch={(q) => change({ q: q === '' ? undefined : q })}
         onDetails={(entry) => {
           arriving.current = entry.key
