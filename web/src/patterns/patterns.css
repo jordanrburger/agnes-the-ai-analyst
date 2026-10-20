@@ -7164,7 +7164,13 @@ button.resource-chip:active {
 }
 
 .index-page-frame {
+  max-width: var(--width-page, 1400px);
+  margin-inline: auto;
   margin-bottom: calc(-1 * var(--space-10));
+}
+
+.index-page-frame.is-docked {
+  max-width: calc(var(--width-page, 1400px) + 400px + var(--space-6));
 }
 
 .index-quiet-actions--flush {

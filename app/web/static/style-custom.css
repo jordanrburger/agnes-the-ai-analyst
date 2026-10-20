@@ -105,11 +105,12 @@
     --transition-slow: 320ms ease;
 
     /* Layout — outer chrome widths. Pages should reference these instead
-       of hardcoding 1280 / 1200 / 800 to keep /home and /dashboard in
-       step. */
+       of hardcoding widths. `--width-page` is the one page width every
+       page shares; `--width-app` and `--width-wide` alias it. */
     --width-narrow: 800px;
-    --width-app: 1280px;
-    --width-wide: 1400px;
+    --width-page: 1400px;
+    --width-app: var(--width-page);
+    --width-wide: var(--width-page);
 
     /* Legacy token aliases — keep absorbed style.css rules rendering
        until Task 16 cleanup. Each legacy name maps onto its modern
@@ -254,7 +255,7 @@ body {
        Pages that genuinely need narrower line-length (setup wizards,
        single-form flows) opt in via .container--narrow; wide tables
        opt in via .container--wide. */
-    max-width: var(--width-app);
+    max-width: var(--width-page);
     margin: 0 auto;
     padding: 16px 32px 48px;
 }
@@ -268,7 +269,7 @@ body {
 
 /* Width modifiers — opt-in alternatives to the default page shell. */
 .container--narrow { max-width: var(--width-narrow); }   /* 800px — long-form reading, setup flows */
-.container--wide   { max-width: var(--width-wide); }     /* 1400px — admin index lists, marketplace grids */
+.container--wide   { max-width: var(--width-page); }
 .container--full   { --page-gutter: var(--space-8); max-width: none; padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
 @media (max-width: 640px) { .container--full { --page-gutter: var(--space-4); } }
 
@@ -334,7 +335,7 @@ html body.detail-page { background: var(--ds-surface); }
 }
 .idx-head {
     width: 100%;
-    max-width: var(--width-wide);
+    max-width: var(--width-page);
     margin: 0 auto;
     padding: 32px 32px 0;
 }
@@ -350,7 +351,7 @@ html body.detail-page { background: var(--ds-surface); }
 }
 .idx-band-inner {
     width: 100%;
-    max-width: var(--width-wide);
+    max-width: var(--width-page);
     margin: 0 auto;
     padding: 28px 32px 48px;
 }
@@ -1721,7 +1722,7 @@ footer {
 
 /* Container */
 .container-v2 {
-    max-width: 1400px;
+    max-width: var(--width-page);
     margin: 0 auto;
     padding: var(--space-6) var(--space-5);
 }
@@ -4313,7 +4314,7 @@ a.app-header-logo:focus-visible {
    marketplace detail pages all align. Add `page-shell` to a page's root
    wrapper to opt in. */
 /* `.page-shell` opt-in is now redundant — the canonical `.container`
-   already provides the 1280px max-width + `16px 32px 48px` padding +
+   already provides the page max-width (`--width-page`) + `16px 32px 48px` padding +
    stripped `<main>` defaults that this rule used to add. Kept as a
    no-op marker so existing templates that opt in continue to render
    the same as everything else. */
@@ -4581,7 +4582,6 @@ a.news-cta:hover { background: #0056A3; }
    override <h1>/<pre>/<table> styling on other pages. Dark <pre>
    matches the JSON snippets the guide includes.
    ============================================================== */
-.container:has(.format-guide) { max-width: none; padding: 24px 16px; }
 .format-guide {
     max-width: 880px;
     margin: 0 auto;
@@ -5155,7 +5155,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .page-header--hero {
     padding: 28px 32px 24px;
     /* Spans the parent container width. `.container` already provides
-       the canonical max-width (1280px) + 32px side gutters, so the
+       the canonical max-width (`--width-page`) + 32px side gutters, so the
        hero sits flush with the rest of the page content rather than
        self-constraining. Standalone pages without a `.container`
        wrapper still get a sensible width via `.container--wide` /
@@ -6019,8 +6019,8 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    from the shell's, so the page would shift once loaded.
    ===================================================== */
 body.news-page { background: var(--background); }
-/* max-width intentionally omitted — the shell's `--width-app` is already
-   1280px, and restating it here only invites drift from the canonical value. */
+/* max-width intentionally omitted — the shell already caps at `--width-page`,
+   and restating it here only invites drift from the canonical value. */
 body.news-page .container { padding: 0 var(--space-8) var(--space-10); }
 body.news-page main { color: var(--text-primary); line-height: 1.6; }
 
@@ -6062,7 +6062,6 @@ body.news-page .news-empty h2 {
 /* =====================================================
    /me/profile page — read-only account view
    ===================================================== */
-.container:has(.profile-page) { max-width: 1100px; }
 .profile-page {
     max-width: 1100px;
     margin: 0 auto;
