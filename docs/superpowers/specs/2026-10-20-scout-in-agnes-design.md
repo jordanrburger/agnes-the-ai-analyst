@@ -357,10 +357,16 @@ There is no separate Scout agent (ruling 2). An instance on `kai-agent` runs no 
 
 ### 8.2 The plugin and the sandbox image
 
-**Plugin.** An admin registers `Raven-Scout/Scout` as a marketplace, tracking the `stable` branch Scout's own `marketplace.json` uses. The admin grants the `scout` plugin to the rollout group. The native runner installs it per session as it installs any marketplace plugin. Scout's marketplace uses a `git-subdir` source (`path: plugin`); whether Agnes's marketplace ingest resolves that must be checked in slice A4, and it is fixed there if not.
+**Plugin.** An admin registers `Raven-Scout/Scout` as a marketplace, tracking the `stable` branch Scout's own `marketplace.json` uses. The admin grants the `scout` plugin to the rollout group. The native runner installs it per session as it installs any marketplace plugin. **The spike found that this does not work today.**
+- Scout's `marketplace.json` names the plugin with the object form `{source: git-subdir, url: <the same repository>, path: plugin, ref: stable}`. `src/marketplace_filter.py` treats that as external, so Agnes lists `scout` on the shelf but serves **no files** to any sandbox (`/marketplace.zip` has `"plugins": []`).
+- Agnes also cloned the default branch (`main`), not the entry's `ref: stable`.
+
+**Fix (A4, my call): Agnes resolves a `git-subdir` source whose `url` is the marketplace's own repository** as that subdirectory of a checkout at the entry's `ref`, and serves it like a vendored plugin, executable bits included. That is generic: it serves any monorepo marketplace, not only Scout.
+- **The fallback** is a Scout-side manifest with a string source (`"source": "./plugin"`) on its `stable` branch. With it, the spike saw Agnes serve the whole tree: 680 files, 5.4 MB, `engine/bin/scoutctl` executable.
 
 **Sandbox template `scout`.**
-- A variant of the chat sandbox image, built from this repository, with Python 3.11 and the Scout engine's third-party dependencies (`typer`, `pyyaml`, `jinja2`, `python-ulid`, `rich`, `watchdog`, `requests`).
+- A variant of the chat sandbox image, built from this repository, with the Scout engine's third-party dependencies baked in: `jinja2`, `python-ulid`, `watchdog`, `requests`, the build backend `hatchling`, and `uv` (the base image already has `typer`, `pyyaml` and `rich`).
+- **Why baking is required:** under the default `docker_egress_mode: none` the spike's engine install failed outright. pip cannot reach PyPI, and even an offline `--system-site-packages --no-deps` install needs `hatchling`. An `allowlist` with `pypi.org` would work, but it is slow and fragile on every run, and it is not the default.
 - It carries **no Scout code**. The engine runs from the installed plugin's `plugin/engine` on `PYTHONPATH`, so the engine version is the plugin version and Agnes never vendors Scout.
 - Operators map it in `chat.docker_images` and allow it in `agents.execution.allowed_templates`, as they do any template. On-prem gets the same image.
 
@@ -372,7 +378,21 @@ There is no separate Scout agent (ruling 2). An instance on `kai-agent` runs no 
 4. A commit and push after each phase, so a killed run loses at most one phase.
 5. `post_to_conversation` with the wrap-up, in place of Scout's Slack DM.
 
-The brain file for hosted runs is assembled for the Agnes connector set (§9) at link time and kept in the repository as `SKILL.hosted.md` (and `DREAMING.hosted.md`, `RESEARCH.hosted.md`). It goes through the same three-way merge as the laptop brain files. The spike (S2, in flight) measures time, tools, git and connector gaps for one real mode. Its findings may change this subsection before slice A4 starts.
+The brain file for hosted runs is assembled for the Agnes connector set (§9) at link time and kept in the repository as `SKILL.hosted.md` (and `DREAMING.hosted.md`, `RESEARCH.hosted.md`). It goes through the same three-way merge as the laptop brain files.
+
+**Spike findings, stage 1 (S2, 20 Oct; evidence `~/agnes-reports/scout-integration/spike-sandbox.md`).** These are the requirements on the hosted mode. Stage 2, a real Opus run through `/api/v1/agents/{slug}/responses`, is still running.
+
+| Found | Requirement | Slice |
+|---|---|---|
+| HOME is container-local and empty on every spawn, so plugin and venv are rebuilt each run: 31 s and 149 MB with the default `dev` extras | Hosted mode installs the engine offline into a venv over the image's packages (`--system-site-packages --no-deps --no-build-isolation`), with no `dev` extras | R3 |
+| With no venv, Scout's Stop hooks and its kb-lint pre-commit hook **fail open** ("allowing the commit"). That would skip #486's lint on private links in shared files | A hosted run **refuses to commit** when kb-lint cannot run; failing open is a laptop-only behaviour | R3 |
+| The repository survives only behind a git remote; an agent run's `/work` is fresh each time, and `snapshots/` is not for this | Confirms §8.4: clone and push through the sandbox repository route every run | A4 |
+| The launcher skills (`/scout-briefing` …) are `nohup bash ~/Scout/run-*.sh &`. There is no `~/Scout`, and a paused or removed sandbox freezes or kills a detached child | Hosted mode hides the background launcher skills; runs go only through `/scout-run <mode>` in the session | R3 |
+| The tick's TCP probe of `api.anthropic.com:443` reports `network-offline` under `none` | Hosted mode skips the probe; the model is reached through the broker | R3 |
+| No `gh`; pre-session PR data comes back silently empty | Hosted pre-session uses the GitHub connection tools (§9) and reports a missing connection instead of returning empty | R3 |
+| The container clock is UTC unless `scout-config.yaml` sets a time zone | The link proposal writes the person's Agnes time zone into the hosted config | A5, R3 |
+| `scoutctl setup --yes` has no `--no-jobs` and always installs jobs | Hosted setup uses `bootstrap auto --no-jobs`; doctor is then green | R3 |
+| A uid with no passwd entry, and git with a repo-local identity | Fine as is | — |
 
 ### 8.3 Schedules and Scout's `runtime: remote` slot
 
@@ -673,8 +693,8 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 | A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, enforced per repository from its first lease (§5 → *Rollout*), owner force-release | A1 | On a repository that has had a lease, a push without one is refused `repository_lease_not_held`; on one that never had a lease, a lease-free push still succeeds. Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
 | R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
 | A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, conditions 2 and 7 for repository reads, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent, or in a session whose origin is `cos_thread`, is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
-| S2 | throwaway | **Spike** (in flight): one real Scout mode in a native sandbox; measures time, tools, connector gaps, git | — | Findings note in the shared notes folder; §8.2 updated if needed |
-| A4 | Agnes | **Runtime seams** (§8.2, §8.4, §8.5): the sandbox repository route, server-held lease for runs, `max_run_minutes` with its ceiling, `scout` sandbox template, marketplace `git-subdir` check | A2, A3, S2 | A CoS sandbox clones and pushes its owner's repository with no credential in the sandbox. A run of 45 minutes completes under a 60-minute ceiling. A run on someone else's agent cannot clone |
+| S2 | throwaway | **Spike** (stage 1 done, §8.2; stage 2 running): one real Scout mode in a native sandbox; measures time, tools, connector gaps, git | — | Findings note in the shared notes folder; §8.2 updated if needed |
+| A4 | Agnes | **Runtime seams** (§8.2, §8.4, §8.5): the sandbox repository route, server-held lease for runs, `max_run_minutes` with its ceiling, `scout` sandbox template, marketplace same-repo `git-subdir` resolution at the entry's `ref` (§8.2) | A2, A3, S2 | A CoS sandbox clones and pushes its owner's repository with no credential in the sandbox. A run of 45 minutes completes under a 60-minute ceiling. A run on someone else's agent cannot clone |
 | A5 | Agnes | **Linking and schedules from Scout** (§8.1, §8.3, §9): the link proposal (CoS settings plus remote slots, confirmed once in the browser), Schedule Proposals filed with the owner's PAT for their own CoS, `holds_repository_lease`, no double brief, laptop wrap-ups posted into the CoS conversation with the owner's PAT (§8.8), the switch dependency refusal, tool listing with catalog ids | A4, CS1 | `scoutctl repo link` prints a link. The owner confirms in the browser. The briefing runs in Agnes at 08:00 as the owner and posts into the CoS conversation, and the CoS sends no second brief |
 | R3 | Scout | **Hosted mode**: `/scout-run <mode>`, hosted brain assembly, `connectors.agnes.yaml`, `runtime: remote` dispatch, budget gate on `agent_usage`, health merges Agnes runs, long modes split into rows | A5 | All Scout modes complete in Agnes within 60 minutes each. `scoutctl health` shows Agnes runs next to laptop runs |
 | A6 | Agnes | **Disclosure rule** (§11): condition 7 extended to passthrough reads (§6; repository reads have it from A3), the session mark, the `decide()` deny, cos-seat delivery as "on someone else's behalf", rescope refusal, cos task context without private transcripts; the brief split (excerpt built in a private run, only the owner's answer returns); the isolation sweep extended to CoS seats | CS2, CS3, CS4, CS7, A3 | Bob's CoS asks Alice's CoS something that only Alice's repository answers. Alice's CoS answers from her other sources, says it does not know, or briefs Alice. Bob's side receives only Alice's own answer. The decision row shows `deny / personal_knowledge_repository` whenever the mark is present |
