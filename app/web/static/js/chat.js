@@ -5924,7 +5924,7 @@ async function api(path, init = {}) {
     credentials: "same-origin",
     ...init,
   });
-  _snapshots.noteResponseIdent(r.headers.get("X-Agnes-Ident"));
+  _snapshots.noteResponseIdent(r.headers.get("x-agnes-ident"));
   if (!r.ok) {
     // Carry the server's own error code, not just the status line. Every
     // caller renders `err.message`, and `"429 Too Many Requests"` cannot tell
