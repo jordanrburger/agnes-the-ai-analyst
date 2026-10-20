@@ -450,16 +450,25 @@ def finish(plan):
     return record
 
 
+def validate_boot_installation(plan):
+    for value in (
+        plan["app_dir"],
+        plan["state_dir"],
+        plan["control"],
+        plan["record"].get("data_root", str(plan["state_dir"].parent)),
+    ):
+        if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(value)):
+            raise ValueError("Systemd runtime paths must be absolute and contain no whitespace")
+    configuration = load_runtime_tool(plan["app_dir"], "configure_runtime")
+    configuration.validate_boot_hold_units(plan["record"]["boot_hold_units"])
+
+
 def install_boot_units(plan):
+    validate_boot_installation(plan)
     root = Path(plan.get("systemd_root", SYSTEMD_ROOT))
     app_dir, state_dir, control = plan["app_dir"], plan["state_dir"], plan["control"]
     data_root = plan["record"].get("data_root", str(state_dir.parent))
-    for value in (app_dir, state_dir, control, data_root):
-        if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(value)):
-            raise ValueError("Systemd runtime paths must be absolute and contain no whitespace")
     for unit in [*plan["record"]["boot_hold_units"], "agnes-state-applier.service"]:
-        if not re.fullmatch(r"[A-Za-z0-9_.@-]+\.(service|socket)", unit):
-            raise ValueError("Invalid legacy bootstrap service")
         if unit in {"docker.service", "docker.socket"}:
             continue
         atomic(
@@ -516,6 +525,7 @@ def wait_healthy(plan):
 
 
 def apply(plan, *, verify_stopped, before_transition=None):
+    validate_boot_installation(plan)
     with plan.get("allocation_lock", nullcontext)():
         verify_stopped()
         if before_transition is not None:
@@ -622,14 +632,18 @@ def target_inventory(plan, rows, retired_names=()):
     return projected
 
 
-def load_maintenance(app_dir):
-    module_path = app_dir / "native_runtime/maintenance.py"
+def load_runtime_tool(app_dir, name):
+    module_path = app_dir / "native_runtime" / (name + ".py")
     trusted(module_path)
     sys.path.insert(0, str(module_path.parent))
-    spec = importlib.util.spec_from_file_location("agnes_runtime_maintenance_verifier", module_path)
-    maintenance = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(maintenance)
-    return maintenance
+    spec = importlib.util.spec_from_file_location("agnes_runtime_" + name, module_path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+def load_maintenance(app_dir):
+    return load_runtime_tool(app_dir, "maintenance")
 
 
 def reconcile(*, maintenance_state, configuration, before_transition=None):

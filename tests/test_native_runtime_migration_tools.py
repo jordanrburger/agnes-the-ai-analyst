@@ -443,7 +443,7 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
         "owned_container_names": [],
         "maintenance_memory_bytes": 1024**3,
         "maintenance_cpus": 1,
-        "boot_hold_units": ["example-bootstrap.service"],
+        "boot_hold_units": ["example-bootstrap.service", "example-bootstrap.timer", "example-bootstrap.socket"],
     }
     result = configuration(release, "native-runtime-123-1", "native", **resources)
     assert result["image_tag"] == "native-runtime-123-1@sha256:" + "a" * 64

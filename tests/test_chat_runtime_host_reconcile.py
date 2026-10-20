@@ -29,6 +29,8 @@ def machine(tmp_path, monkeypatch):
     app.mkdir(parents=True)
     state.mkdir(parents=True)
     (app / "scripts/ops").mkdir(parents=True)
+    (app / "native_runtime").mkdir()
+    shutil.copyfile("scripts/ops/native_runtime/configure_runtime.py", app / "native_runtime/configure_runtime.py")
     for name in ("agnes-chat-runtime-reconcile.py", "agnes-native-runtime-bundle.py"):
         (app / "scripts/ops" / name).write_text("release-file")
     services = {
@@ -214,6 +216,7 @@ def plan_for(machine):
 
 
 def test_controlled_switch_preserves_https_and_disables_kai_across_boot(machine):
+    machine.units["example-bootstrap.timer"] = "masked"
     plan = plan_for(machine)
     assert (machine.app / ".env").read_text() == machine.original_env
     assert not (machine.app / "runtime-control").exists()
@@ -326,7 +329,9 @@ def test_trust_check_refuses_application_owned_ancestor(tmp_path, monkeypatch):
 
 def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, monkeypatch):
     source = Path("scripts/ops/native_runtime")
-    shutil.copytree(source, machine.app / "native_runtime", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(
+        source, machine.app / "native_runtime", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True
+    )
     for name, row in machine.rows.items():
         row["Name"] = "/" + name
         row["Config"]["Image"] = "legacy"
@@ -403,7 +408,9 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
     transition = []
     with pytest.raises(ValueError, match="exceed host RAM"):
         host.reconcile(
-            maintenance_state=state, configuration=config, before_transition=lambda: transition.append("started")
+            maintenance_state=state,
+            configuration=config,
+            before_transition=lambda transition=transition: transition.append("started"),
         )
     assert not transition
     assert not (machine.app / "runtime-control").exists()
@@ -411,7 +418,9 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
     compose_path.write_text(yaml.safe_dump(target))
     machine.allocation_probe["enabled"] = True
     record = host.reconcile(
-        maintenance_state=state, configuration=config, before_transition=lambda: transition.append("started")
+        maintenance_state=state,
+        configuration=config,
+        before_transition=lambda transition=transition: transition.append("started"),
     )
     assert transition == ["started"]
     assert ("up", True) in machine.allocation_probe["observations"]
@@ -495,3 +504,22 @@ def test_target_projection_charges_missing_dependencies_replicas_and_unrelated_c
     assert by_name["agnes-planned-agnes-apps-runner-0"] == 64 * 1024**2
     with pytest.raises(ValueError, match="retired container"):
         host.target_inventory(plan, list(machine.rows.values()), retired_names=["app"])
+
+
+def test_invalid_boot_configuration_refuses_before_transition_or_host_writes(machine):
+    for invalid in ({"boot_hold_units": ["../invalid.service"]}, {"data_root": "/path with whitespace"}):
+        plan = plan_for(machine)
+        plan["record"].update(invalid)
+        transition = []
+        before_calls = list(machine.calls)
+        with pytest.raises(ValueError):
+            host.apply(
+                plan,
+                verify_stopped=lambda: None,
+                before_transition=lambda transition=transition: transition.append("started"),
+            )
+        assert not transition
+        assert machine.calls == before_calls
+        assert not (machine.app / "runtime-control").exists()
+        assert (machine.app / ".env").read_text() == machine.original_env
+        assert all(row["HostConfig"]["RestartPolicy"]["Name"] == "always" for row in machine.rows.values())

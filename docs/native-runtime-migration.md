@@ -36,7 +36,9 @@ Host layouts can set `capture_root` (default `/opt/agnes/native-rollouts`),
 `data_root` (`/data`), `lock_root` (`/var/lock`), `compose_project` (`agnes`),
 and `runtime_uid`/`runtime_gid` (`999`). Each path must be absolute. A descriptor
 can supply `scheduled_units` and additional `boot_hold_units`; include any
-provider-specific boot/startup service that could restart writers. Docker's
+provider-specific boot/startup unit that could restart writers. Service, socket
+and timer units use the same validation in descriptor generation, maintenance
+and host installation; invalid units are refused before maintenance changes. Docker's
 service and socket are always held. The descriptor is immutable once a capture
 starts. Keep it and retained evidence private and root-owned. The descriptor,
 capture root and every ancestor must be root-owned, non-symlink paths without
@@ -174,7 +176,9 @@ original applier group. Do not remove these guards to force an update.
 
 The runtime record lives on the host root disk. A replacement VM needs a separate
 recovery plan for this record, its generated topology and persistent application
-data. An in-place machine resize does not change the provider.
+data. An in-place machine resize also needs a reviewed maintenance and resource-rebinding
+procedure: boot refuses RAM or CPU resources that differ from the recorded rehearsal.
+Refreshing preflight evidence cannot change those pinned resources.
 
 ## Capacity evidence and admission
 

@@ -15,6 +15,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from capacity import memory_budget
+from configure_runtime import validate_boot_hold_units
 from migrate_workspaces import atomic_json, sha256
 from rehearsal_gate import digest
 from rehearsal_gate import validate as validate_rehearsal
@@ -692,6 +693,8 @@ def main():
     RUNTIME_GID = int(config.get("runtime_gid", 999))
     if RUNTIME_UID < 0 or RUNTIME_GID < 0:
         raise ValueError("Runtime user and group IDs must be nonnegative")
+    validate_boot_hold_units(config.get("scheduled_units", UNITS))
+    validate_boot_hold_units(config.get("boot_hold_units", []))
     UNITS = tuple(config.get("scheduled_units", UNITS))
     BOOT_HOLD = tuple(dict.fromkeys((*BOOT_HOLD, *config.get("boot_hold_units", []))))
     if not all(path.is_absolute() for path in (ROOT, DATA_ROOT, STATE_ROOT, LOCK_ROOT)):
@@ -919,6 +922,7 @@ def main():
                 raise ValueError("Cannot load installed runtime reconciliation helper")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+
             def before_transition():
                 state["transition_started"] = True
                 atomic_json(state_path, state)

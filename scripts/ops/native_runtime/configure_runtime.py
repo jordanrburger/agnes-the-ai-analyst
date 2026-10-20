@@ -44,6 +44,14 @@ def verify_settings(patch, overlay):
     return {"runtime_settings_verified": True, "sandbox_count": patch["chat"]["docker_max_total_sandboxes"]}
 
 
+def validate_boot_hold_units(units):
+    if not isinstance(units, (list, tuple)) or any(
+        not isinstance(unit, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.(?:service|socket|timer)", unit)
+        for unit in units
+    ):
+        raise ValueError("Boot holds require explicit systemd service, socket or timer names")
+
+
 def configuration(
     release,
     tag,
@@ -97,10 +105,7 @@ def configuration(
         raise ValueError("Expected a verified sandbox tag")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", instance):
         raise ValueError("An explicit instance identity is required")
-    if not isinstance(boot_hold_units, list) or any(
-        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.(?:service|timer)", unit) for unit in boot_hold_units
-    ):
-        raise ValueError("Boot holds require explicit systemd unit names")
+    validate_boot_hold_units(boot_hold_units)
     resources = (sandbox_memory_bytes, sandbox_cpus, host_memory_bytes, host_cpus, reserve_memory_bytes, reserve_cpus)
     if (
         type(sandbox_count) is not int

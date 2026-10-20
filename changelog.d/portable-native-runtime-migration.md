@@ -4,4 +4,5 @@
 - An optional shared host memory admission budget for native chat sandboxes, local engine sandboxes and hosted data apps, including paused containers.
 
 ### Fixed
+- Validate boot holds consistently before maintenance or runtime changes, including timer and socket units, so invalid input cannot strand a transition.
 - Migration capacity checks require explicit sandbox limits and account for hosted data apps and retained sandbox allocations instead of treating turn overlap as allocated capacity.
