@@ -1968,7 +1968,7 @@ def _refuse_batch(user: dict, errors: list[GrantBatchItemError], total: int) -> 
     log_safe(
         user_id=user.get("id"),
         action="resource_grant.batch_applied",
-        result="refused",
+        result="error.refused",
         params={"items": total, "errors": len(errors)},
     )
     raise HTTPException(
@@ -2205,7 +2205,7 @@ def batch_grants(
         log_safe(
             user_id=user.get("id"),
             action="resource_grant.batch_applied",
-            result="conflict",
+            result="error.conflict",
             params={"items": len(payload.items)},
         )
         raise HTTPException(

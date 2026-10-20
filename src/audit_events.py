@@ -1395,8 +1395,8 @@ CATALOG: dict[str, AuditEvent] = {
     "resource_grant.batch_applied": AuditEvent(
         "resource_grant.batch_applied",
         "mutation",
-        "An admin sent a batch of grant creations and revocations; result says whether it was applied, "
-        "refused (nothing written, params.errors items failed their checks) or lost a race (conflict). "
+        "An admin sent a batch of grant creations and revocations; result is success, error.refused "
+        "(nothing written, params.errors items failed their checks) or error.conflict (lost a race, nothing written). "
         "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
     ),
     "access_policy.compile": AuditEvent(
