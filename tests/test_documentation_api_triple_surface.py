@@ -1718,6 +1718,13 @@ _EXEMPT: dict[str, str] = {
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
     ),
+    "/api/admin/session-analysis/taxonomy/health": (
+        "admin-console read behind /admin/session-analysis: per-node health of "
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read planned in SA2-4 is where the CLI and the admin "
+        "MCP read tool will carry it"
+    ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
         "cross-owner inventory an admin opens when offboarding a person; the "
