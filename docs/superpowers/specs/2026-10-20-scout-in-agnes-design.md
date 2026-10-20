@@ -294,12 +294,13 @@ Rules for the tools:
 - **Folder defaults are data.** The indexer loads `.scout-state/privacy-policy.json` from the commit it indexes and applies the precedence of SC2 §5.4. It never encodes folder defaults of its own, and Scout never writes defaults into frontmatter.
 - **Labels.** The index stores SC2's per-file label (§5.5: `visibility`, `federation_scope`, the `*_source` fields, `local_only`) next to each file. It diffs labels between commits, which is how it finds a note that turned private (§12).
 - **Conformance.** The indexer's tests run Scout's checksum-guarded `plugin/engine/tests/fixtures/contract/privacy-corpus.json`. That falls under the "non-obvious logic" test exception, and it makes the two classifiers provably the same.
-- **Principals, as Agnes resolves them** (sent to SC2 for alignment; my call until SC2 agrees):
+- **Principals, as Agnes resolves them.** Agreed with SC2 and written into #486 §3.3; still part of Jordan's D1 decision there:
   - `person:<email>`, matched case-insensitively to an Agnes user;
   - `group:<group id>`, Agnes's group id, so renaming a group changes nothing, as Memory Scopes already do;
   - `org`, the instance's Everyone group.
 
-  A principal Agnes cannot resolve admits nobody. Agnes offers `agnes groups list --json` (id and name) so Scout's tooling writes ids, not names.
+  A principal Agnes cannot resolve admits nobody, and a rename never changes what a note shares.
+- **Where Scout gets group ids.** The lookup is `GET /api/sharing/groups`, the person's share targets (their own groups plus Everyone, with ids and names), which the stdio MCP server already wraps. A1 adds a CLI verb for it, `agnes groups list --json`, if none exists by then; `agnes admin group list` is admin-only and is not the lookup. Using share targets also means a person can name in `federation_scope` only groups they could share a Library item with. That is a natural rule for the later disclosure design, not built here.
 
 **Not in `knowledge_search`** (my call). A repository leg in the general fan-out would make every `knowledge_search` call claim the session private. That would turn shared conversations into refusals and surprise the person. The repository is searched by its own tools, so the private claim is always explicit. This is revisited after the first pilot.
 
