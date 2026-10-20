@@ -4,5 +4,10 @@
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
   "tests/db_pg/test_get_status_parity_sweep.py": "whole_surface_sweep",
   "tests/test_adoption_connector_activity.py": "new_feature",
-  "tests/test_documentation_api_triple_surface.py": "whole_surface_sweep"
+  "tests/test_chat_runtime_host_reconcile.py": "non_obvious_logic",
+  "tests/test_documentation_api_triple_surface.py": "whole_surface_sweep",
+  "tests/test_native_runtime_capacity_tools.py": "non_obvious_logic",
+  "tests/test_native_runtime_migration_tools.py": "non_obvious_logic",
+  "tests/test_runner_memory_budget.py": "non_obvious_logic",
+  "tests/test_server_config_layout.py": "bug"
 }
