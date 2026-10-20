@@ -122,6 +122,7 @@ from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
 from cli.commands.docs import docs_app
+from cli.commands.knowledge_repo import knowledge_repo_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
@@ -616,6 +617,7 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(metrics_app, name="metrics", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)

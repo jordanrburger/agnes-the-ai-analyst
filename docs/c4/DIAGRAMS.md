@@ -829,6 +829,7 @@ flowchart LR
   e_apiSqlGate["SQL gate<br/>[Component in role: api: Python]"]
   e_apiPolicies["Table access policies<br/>[Component in role: api: Python, DuckDB]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
+  e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiAgentAuthority["Agent authority and runs<br/>[Component in role: api: Python]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
@@ -917,6 +918,7 @@ flowchart LR
   e_apiWeb -->|"Resolves the cookie session [in-process]"| e_apiPatResolver
   e_apiWeb -->|"Page gating [in-process]"| e_apiAccess
   e_apiSharepointAccess -->|"Takes the human caller and the admin bypass from the authenticated request…"| e_apiPatResolver
+  e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
   e_gwChatChannels -->|"Chat access and the package-aware reach of every member [in-process]"| e_apiAccess
   e_gwGrounding -->|"Checks RBAC before linking a document [in-process]"| e_apiAccess
   e_gwGrounding -->|"Accessible tables for the data overview [in-process]"| e_apiGrants
@@ -932,7 +934,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiAgentAuthority,e_apiMcp,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkRuntime,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
+  class e_spaAdminData,e_spaAdminStore,e_apiConfig,e_apiMiddleware,e_apiAuthProviders,e_apiGroupSync,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiRepositories,e_apiQuery,e_apiSqlGate,e_apiPolicies,e_apiSharepointAccess,e_apiKnowledgeRepository,e_apiAgentAuthority,e_apiMcp,e_apiArtifacts,e_apiArtifactsReader,e_apiArtifactsLiveData,e_apiContentSystems,e_apiLibraryModels,e_apiMarketplaceServer,e_apiSessionTelemetry,e_apiProductEvents,e_apiWeb,e_gwChatApi,e_gwChatChannels,e_gwGrounding,e_wkRuntime,e_wkCrawler,e_cliAuth,e_cliSharedContracts,e_cliClients,e_cliAdminData component
   class e_appState datastore
   class e_keboola,e_entra,e_googleWorkspace,e_oidcIdp,e_smtpRelay external
   class e_coordination infra
@@ -1266,6 +1268,7 @@ flowchart LR
   e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiPatResolver["Caller resolution<br/>[Component in role: api: Python]"]
+  e_apiIdentityApi["Users, groups and tokens API<br/>[Component in role: api: FastAPI]"]
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
   e_apiSourceConnections["Source connections<br/>[Component in role: api: FastAPI]"]
   e_apiMcp["MCP server<br/>[Component in role: api: Python, MCP]"]
@@ -1305,6 +1308,8 @@ flowchart LR
         e_apiCollectionsIngest["Collections ingestion<br/>[Component: Python]"]
         e_apiKnowledgeSearch["Knowledge search<br/>[Component: Python, Postgres FTS]"]
         e_apiSharepointAccess["SharePoint read scope<br/>[Component: Python]"]
+        e_apiKnowledgeRepositoryGit["Personal Knowledge Repository git<br/>[Component: FastAPI, git]"]
+        e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component: FastAPI]"]
       end
     end
   end
@@ -1351,6 +1356,11 @@ flowchart LR
   e_apiMcp -->|"Scopes the graph tools [in-process]"| e_apiSharepointAccess
   e_gwChatManager -->|"Scopes chat document links and agent ingredients to the user [in-process]"| e_apiSharepointAccess
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
+  e_apiKnowledgeRepositoryGit -->|"The caller's own repository row and Local-Only Paths [in-process]"| e_apiKnowledgeRepository
+  e_apiKnowledgeRepositoryGit -->|"One bare repository per person under DATA_DIR/knowledge-repositories [git]"| e_stateDisk
+  e_apiKnowledgeRepository -->|"knowledge_repositories rows [SQL]"| e_appState
+  e_apiKnowledgeRepository -->|"Creates and erases bare repositories; commits removals of Local-Only Paths [git]"| e_stateDisk
+  e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
   e_gwWorkspace -->|"Active company decisions as .claude/rules/km_decisions.md [in-process]"| e_apiDecisions
@@ -1367,11 +1377,13 @@ flowchart LR
   e_cliQuery -->|"Reuses the server's retrieval scoring [in-process]"| e_apiKnowledgeSearch
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
   e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
+  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]"| e_apiKnowledgeRepository
   e_cliMcp -->|"Collections tools [HTTPS]"| e_apiCollectionsApi
   e_cliMcp -->|"knowledge_search tool [HTTPS]"| e_apiKnowledgeApi
   e_cliStack -->|"agnes library upload creates a collection and uploads its files [HTTPS]"| e_apiCollectionsApi
   e_cliAdminData -->|"SharePoint connections and extraction runs [HTTPS]"| e_apiCollectionsApi
   e_cliAdminContent -->|"Memory, memory domains and digests [HTTPS]"| e_apiKnowledgeApi
+  e_cliAdminContent -->|"Personal Knowledge Repository counts and erase [HTTPS]"| e_apiKnowledgeRepository
   e_cliAdminContent -->|"Fact graph [HTTPS]"| e_apiCollectionsApi
   e_spaAdminStore -->|"Studio domains, authoring suggestions and digests [HTTPS]"| e_apiKnowledgeApi
   e_spaImprovement -->|"Proposals, decisions, retargeting, checks, items, item usage, memory domains…"| e_apiKnowledgeApi
@@ -1379,7 +1391,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiConfig,e_apiPatResolver,e_apiIdentityApi,e_apiRepositories,e_apiSourceConnections,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiSharepointAccess,e_apiKnowledgeRepositoryGit,e_apiKnowledgeRepository,e_apiMcp,e_apiArtifactsService,e_apiLibraryModels,e_apiNotify,e_apiWeb,e_gwChatApi,e_gwChatManager,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint,e_entra external
   class e_coordination infra
@@ -3175,6 +3187,7 @@ flowchart LR
   e_apiDecisions["Company decisions API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
   e_apiKnowledgeSearch["Knowledge search<br/>[Component in role: api: Python, Postgres FTS]"]
+  e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiOnboarding["Onboarding and self-service API<br/>[Component in role: api: FastAPI]"]
   e_cliConverge["Init, update and hooks<br/>[Component in agnes CLI: Python]"]
   e_cliPush["Session and content upload<br/>[Component in agnes CLI: Python]"]
@@ -3208,6 +3221,7 @@ flowchart LR
   e_cliKnowledge -->|"Glossary [HTTPS]"| e_apiCatalog
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
   e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
+  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]"| e_apiKnowledgeRepository
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
   e_cliKnowledge -->|"Connector attachments [HTTPS]"| e_apiManifest
   e_cliKnowledge -->|"Per-user data-source credentials [HTTPS]"| e_apiSourceConnections
@@ -3218,7 +3232,7 @@ flowchart LR
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_apiQuery,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiOnboarding,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliConverge,e_cliPush,e_cliMcp component
+  class e_apiQuery,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiDecisions,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiKnowledgeRepository,e_apiOnboarding,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliConverge,e_cliPush,e_cliMcp component
   class e_claudeCode container
   class e_localAnalytics datastore
   class e_objectStore external
@@ -3369,6 +3383,7 @@ flowchart LR
   e_apiSemanticApi["Semantic layer API<br/>[Component in role: api: FastAPI]"]
   e_apiKnowledgeApi["Corporate memory and knowledge API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
+  e_apiKnowledgeRepository["Personal Knowledge Repository API<br/>[Component in role: api: FastAPI]"]
   e_apiMcpSources["MCP sources<br/>[Component in role: api: FastAPI, MCP]"]
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
   e_apiStackApi["Stack and library API<br/>[Component in role: api: FastAPI]"]
@@ -3410,6 +3425,7 @@ flowchart LR
   e_cliAdminData -->|"agnes admin autodoc-tables prompt and parse core [in-process]"| e_wkProfiler
   e_cliAdminContent -->|"Activity, telemetry, sessions and usage [HTTPS]"| e_apiUsage
   e_cliAdminContent -->|"Memory, memory domains and digests [HTTPS]"| e_apiKnowledgeApi
+  e_cliAdminContent -->|"Personal Knowledge Repository counts and erase [HTTPS]"| e_apiKnowledgeRepository
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
   e_cliAdminContent -->|"Marketplaces, store and contributed skills [HTTPS]"| e_apiMarketplaceApi
   e_cliAdminContent -->|"Fact graph [HTTPS]"| e_apiCollectionsApi
@@ -3424,7 +3440,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_apiAuthProviders,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiMcpSources,e_apiArtifacts,e_apiStackApi,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_wkProfiler,e_wkLlmClient,e_cliAdminData,e_cliAdminContent,e_cliSupport component
+  class e_apiAuthProviders,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiKnowledgeRepository,e_apiMcpSources,e_apiArtifacts,e_apiStackApi,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_wkProfiler,e_wkLlmClient,e_cliAdminData,e_cliAdminContent,e_cliSupport component
   class e_appState,e_localAnalytics datastore
   class e_keboola external
 ```

@@ -502,6 +502,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
   - → `gwChatApi` Chat API — Stops a deleted user's live chat sessions before the purge [in-process]
   - → `apiAuthProviders` Sign-in providers — Sends invite setup and password-reset mail [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — Deleting a user erases their repository [in-process]
 - Used by:
   - ← `cliAuth` Sign-in and tokens — Personal access tokens under /auth/tokens [HTTPS]
   - ← `cliClients` User scope and agent-client adapters — Mints the telemetry token [HTTPS]
@@ -945,6 +946,31 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - ← `gwChatManager` ChatManager — Scopes chat document links and agent ingredients to the user [in-process]
   - ← `wkRuntime` Job runtime — Marks SharePoint-origin files and rechecks folder reindex caller access [in-process]
   - ← `wkCrawler` SharePoint crawler — Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]
+
+##### Personal Knowledge Repository git — `apiKnowledgeRepositoryGit`
+
+*Component · FastAPI, git*
+
+git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits.
+
+- Uses:
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
+  - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+
+##### Personal Knowledge Repository API — `apiKnowledgeRepository`
+
+*Component · FastAPI*
+
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
+
+- Uses:
+  - → `appState` App state — knowledge_repositories rows [SQL]
+  - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+- Used by:
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
+  - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
 #### Agents and MCP
 
@@ -2997,6 +3023,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiVoice` Voice calls — voice_calls, phone numbers and vault secrets [SQL]
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories rows [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3116,6 +3143,8 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiSessionPipeline` Session pipeline — Parses session transcripts [File]
   - ← `apiIssues` Issue reports and support mirror — Attachments and screenshots [File]
   - ← `apiNotify` Notifications and operator mirrors — Reads report files to send; stores attachments fetched from the tracker [File]
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
@@ -3244,6 +3273,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]
@@ -3395,6 +3425,7 @@ agnes admin for activity, analytics, artifacts, telemetry ask, conversations, kn
 - Uses:
   - → `apiUsage` Usage and sessions admin API — Activity, telemetry, sessions and usage [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory, memory domains and digests [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — Personal Knowledge Repository counts and erase [HTTPS]
   - → `apiArtifacts` Artifacts API — Artifacts administration [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Marketplaces, store and contributed skills [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Fact graph [HTTPS]

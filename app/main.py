@@ -749,6 +749,9 @@ from app.api.data_apps_collaborators import router as data_apps_collaborators_ro
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
+from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
+from app.api.knowledge_repository import router as knowledge_repository_router
+from app.api.knowledge_repository_git import router as knowledge_repository_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
@@ -4023,6 +4026,9 @@ def create_app() -> FastAPI:
     # marketplace_git_router, gated on per-app owner/Admin/grant RBAC
     # instead of a per-caller filtered repo. See app/api/data_apps_git.py.
     app.include_router(data_apps_git_router)
+    app.include_router(knowledge_repository_git_router)
+    app.include_router(knowledge_repository_router)
+    app.include_router(knowledge_repository_admin_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.

@@ -399,6 +399,26 @@ Do not restore the short-circuit for these notes: the reads go through a
 (`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
 repository read returns one to anyone else.
 
+### Content exemption: Personal Knowledge Repositories
+
+The second content exemption from the Admin short-circuit. A person's
+Personal Knowledge Repository (the git copy of their Scout vault Agnes hosts
+for them, `/knowledge-repository.git`, `/api/me/knowledge-repository`) is read
+only by its owner. An admin, a paused admin, an admin under view-as, an agent
+token, a chat-sandbox or connector token and a service account all get `404`:
+every route resolves the caller's own repository from the caller's own
+identity, and none names a user. There is no `ResourceType` for it, so there
+is nothing to grant and nothing for god-mode to match. An admin sees counts
+and sizes (`GET /api/admin/knowledge-repositories`, `agnes admin
+knowledge-repo list`) and can erase one person's repository without reading it
+(`DELETE /api/admin/users/{user_id}/knowledge-repository`, `agnes admin user
+knowledge-repo erase`), both audited, and neither returns a path. Do not add an
+admin read: repository data is read through a `RepositoryReader`
+(`src/knowledge_repository/reader.py`) that has an owner reader and a
+counts-only reader and no admin reader, and the isolation sweep
+(`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
+returns repository content to anyone but its owner.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate

@@ -531,3 +531,8 @@ apiWeb -> apiSharepointAccess "Scopes page reads of files and the graph" "in-pro
 apiMcp -> apiSharepointAccess "Scopes the graph tools" "in-process"
 gwChatManager -> apiSharepointAccess "Scopes chat document links and agent ingredients to the user" "in-process"
 wkRuntime -> apiSharepointAccess "Marks SharePoint-origin files and rechecks folder reindex caller access" "in-process"
+apiKnowledgeRepositoryGit -> apiKnowledgeRepository "The caller's own repository row and Local-Only Paths" "in-process"
+apiKnowledgeRepositoryGit -> stateDisk "One bare repository per person under DATA_DIR/knowledge-repositories" "git"
+apiKnowledgeRepository -> appState "knowledge_repositories rows" "SQL"
+apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commits removals of Local-Only Paths" "git"
+apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"

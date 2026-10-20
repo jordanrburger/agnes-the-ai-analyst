@@ -1327,6 +1327,24 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/knowledge-repository": (
+        "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
+        "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
+        "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
+        "and are offered only in a Private Session"
+    ),
+    "/api/me/knowledge-repository/local-only-paths": (
+        "which folders never leave a person's computer is that person's own choice, made with "
+        "`agnes knowledge-repo local-only add|remove|list`; no agent tool may widen what reaches Agnes"
+    ),
+    "/api/admin/knowledge-repositories": (
+        "an admin read of repository counts and sizes is never an agent tool; it is reached by "
+        "`agnes admin knowledge-repo list`"
+    ),
+    "/api/admin/users/{user_id}/knowledge-repository": (
+        "an admin erase of a person's repository is never an agent tool; it is reached by "
+        "`agnes admin user knowledge-repo erase`"
+    ),
     "/api/desktop/macos/latest": (
         "desktop installer discovery and download, CLI-reachable (`agnes desktop download`); a person installs an "
         "app on their own computer, which no agent tool can do for them"

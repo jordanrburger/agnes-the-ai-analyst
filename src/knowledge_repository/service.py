@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from src.knowledge_repository import paths as kr_paths
+from src.knowledge_repository import settings, storage
+from src.knowledge_repository.reader import RepositoryReader
+
+REMOVAL_MESSAGE = "Remove Local-Only Paths from the hosted repository"
+
+
+class RepositoryRefusal(Exception):
+    def __init__(self, code: str, status: int, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.message = message
+
+
+@dataclass(frozen=True)
+class LocalOnlyChange:
+    local_only_paths: list[str]
+    removed_from_head: list[str]
+
+
+def _repo() -> Any:
+    from src.repositories import knowledge_repositories_repo
+
+    return knowledge_repositories_repo()
+
+
+def own(user_id: str) -> dict[str, Any] | None:
+    return _repo().get(reader=RepositoryReader.owner(user_id))
+
+
+def create(user_id: str) -> dict[str, Any]:
+    if not settings.in_rollout_audience(user_id):
+        raise RepositoryRefusal(
+            "knowledge_repository_not_available",
+            403,
+            "Personal Knowledge Repositories are not offered to you on this instance yet",
+        )
+    defaults = kr_paths.valid_entries(
+        settings.setting("default_local_only_paths") or settings.DEFAULT_LOCAL_ONLY_PATHS
+    )
+    if not _repo().create(user_id, defaults):
+        raise RepositoryRefusal("knowledge_repository_exists", 409, "You already have a Personal Knowledge Repository")
+    try:
+        storage.init(user_id)
+    except Exception:
+        _repo().delete(user_id)
+        raise
+    return own(user_id) or {}
+
+
+def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        row_deleted = _repo().delete(user_id)
+    except RequiresPostgresBackend:
+        row_deleted = False
+    size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
+    disk_deleted = storage.erase(user_id)
+    return {"erased": bool(row_deleted or disk_deleted), "size_bytes": size}
+
+
+def record_push(user_id: str) -> dict[str, Any]:
+    head = storage.head(user_id)
+    size = storage.size_bytes(user_id)
+    _repo().record_push(user_id, head_sha=head, size_bytes=size)
+    return {"head_sha": head, "size_bytes": size}
+
+
+def set_local_only_paths(user_id: str, requested: list[object]) -> LocalOnlyChange:
+    try:
+        entries = kr_paths.normalize_entries(requested)
+    except kr_paths.InvalidLocalOnlyPath as exc:
+        raise RepositoryRefusal("invalid_local_only_path", 422, str(exc)) from exc
+    if len(entries) > settings.MAX_LOCAL_ONLY_PATHS:
+        raise RepositoryRefusal(
+            "too_many_local_only_paths", 422, f"Keep at most {settings.MAX_LOCAL_ONLY_PATHS} Local-Only Paths"
+        )
+    if own(user_id) is None:
+        raise RepositoryRefusal("knowledge_repository_not_found", 404, "You have no Personal Knowledge Repository")
+    removed = storage.remove_from_head(user_id, lambda path: kr_paths.is_local_only(path, entries), REMOVAL_MESSAGE)
+    _repo().set_local_only_paths(
+        user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
+    )
+    return LocalOnlyChange(local_only_paths=entries, removed_from_head=removed)
