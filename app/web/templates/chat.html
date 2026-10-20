@@ -42,6 +42,15 @@
   <script src="{{ static_url('js/voice_call.js') }}"></script>
   <script type="application/json" id="ag-voice-config">{{ {'available': voice_state.available if voice_state is defined and voice_state else false, 'ready': voice_state.ready if voice_state is defined and voice_state else false, 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
   {% endif %}
+  <link rel="modulepreload" href="{{ static_url('js/chat.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_dashboard.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_icons.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_fold_comment.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_voice_refresh.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_citation_panel.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_errors.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_onboarding.js') }}" />
+  <link rel="modulepreload" href="{{ static_url('js/chat_turn_status.js') }}" />
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
      before chat.js, which is a module and so runs after every classic script. #}

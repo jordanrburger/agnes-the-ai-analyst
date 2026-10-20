@@ -10590,6 +10590,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // not in openSession, because a reconcile and a `full_refresh` redraw the
   // transcript through this same function.
   window.__agnesPaintedChat = chatId;
+  if (window.parent !== window && document.documentElement.dataset.embedded === "pane") {
+    window.parent.postMessage({ type: "agnes:history-painted", chatId }, window.location.origin);
+  }
   const afterTranscript = () => {
     $("chat-messages")?.removeAttribute("aria-busy");
     document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));

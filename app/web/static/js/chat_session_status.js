@@ -704,7 +704,30 @@
     attentionCount,
   };
 
+  const openedByLink =
+    window.parent === window &&
+    window.location.pathname.replace(/\/$/, "") === "/agents" &&
+    /[?&]open=/.test(window.location.search) &&
+    !/[?&](section|schedule|drawer|tpl|template|new)=/.test(window.location.search);
+  const waiting = [];
+  let released = !openedByLink;
+  function releaseAfterPaint() {
+    if (released) return;
+    released = true;
+    for (const run of waiting.splice(0)) run();
+  }
+  if (!released) {
+    window.addEventListener("message", (e) => {
+      if (e.origin === window.location.origin && e.data && e.data.type === "agnes:history-painted") releaseAfterPaint();
+    });
+    setTimeout(releaseAfterPaint, 2500);
+  }
+  window.agnesAfterEmbeddedPaint = (run) => {
+    if (released) run();
+    else waiting.push(run);
+  };
+
   // `defer` means DOMContentLoaded has not fired yet but the document IS
   // parsed, so the lists exist and there is nothing to wait for.
-  connect();
+  window.agnesAfterEmbeddedPaint(connect);
 })();
