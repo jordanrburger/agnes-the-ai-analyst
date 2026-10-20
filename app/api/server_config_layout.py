@@ -1068,6 +1068,14 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock wait (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "How long erasing a private session's raw telemetry waits for a row another operation "
+        "holds before giving up; the CLI retries on its next push.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",

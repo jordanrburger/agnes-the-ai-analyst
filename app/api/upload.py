@@ -337,12 +337,12 @@ class PrivateSessionResponse(BaseModel):
 
 
 def _queue_batch_purge(session_id: str, user_id: str, mark: PrivateMark | None) -> bool:
-    if mark is None or mark.batches_since is None or not mark.session_ids:
+    if mark is None or mark.batches_since is None:
         return True
     from app.worker.kinds_private_batch_purge import enqueue_batch_purge
 
     try:
-        enqueue_batch_purge(session_id, user_id, mark.batches_since, mark.session_ids)
+        enqueue_batch_purge(session_id, user_id, mark.batches_since)
     except Exception:
         logger.warning("private session %s: could not queue the raw-batch purge", session_id, exc_info=True)
         return False
