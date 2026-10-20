@@ -1015,6 +1015,14 @@ def test_search_narrows_pages_and_counts_over_the_whole_history(api):
     assert c.get("/api/memory/proposals", params={"q": "churn%rate"}, headers=api["admin"]).json()["proposals"] == []
 
 
+def test_search_finds_a_semantic_proposal_by_the_address_it_is_shown_under(api):
+    proposal = _semantic_proposal()
+    found = api["client"].get(
+        "/api/memory/proposals", params={"target_kind": "semantic_model", "q": "orders.status"}, headers=api["admin"]
+    )
+    assert [p["id"] for p in found.json()["proposals"]] == [proposal["id"]]
+
+
 def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
     item_id = api["approve"](["md_finance"])
     detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()

@@ -724,6 +724,7 @@ class ImprovementProposalsPgRepository:
             payload["title"].astext,
             payload["statement"].astext,
             payload["new_text"].astext,
+            payload["address"].astext,
         ]
         return sa.or_(*(sa.func.coalesce(field, "").ilike(pattern, escape="\\") for field in fields))
 
