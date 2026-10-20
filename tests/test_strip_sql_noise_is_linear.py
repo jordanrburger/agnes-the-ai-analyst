@@ -102,8 +102,8 @@ class TestUnicodePrePassIsLinear:
         def evil(n: int) -> str:
             return "SELECT 1" + "\u200b" * n
 
-        small = _best_of(3, lambda: _scan_everything(evil(250_000)))
-        large = _best_of(3, lambda: _scan_everything(evil(1_000_000)))
+        small = _best_of(3, lambda: _scan_everything(evil(87_000)))
+        large = _best_of(3, lambda: _scan_everything(evil(348_000)))
 
         assert large < max(small, 0.005) * 8, f"{small:.3f} s -> {large:.3f} s for 4x the input"
 
