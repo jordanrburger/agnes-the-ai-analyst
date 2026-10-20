@@ -1,6 +1,5 @@
 import { StateView, type QuietRowActions } from '../../patterns'
 import { LibraryHome } from './LibraryHome'
-import type { BrandLogo } from './LibraryOrbit'
 import { HIDDEN_VIEWS, MULTI_KIND_VIEWS, tabOfSection } from './state'
 import { alwaysLede } from './views'
 import { isAlwaysUsed, showsAgentsColumn } from './AgentsUseIt'
@@ -111,7 +110,7 @@ export interface UseLibraryArgs {
   search: LibrarySearch
   user: { id: string; isAdmin: boolean }
   brand: string
-  logo?: BrandLogo
+  branded?: boolean
   instanceName: string
   onSearch: (next: (previous: LibrarySearch) => LibrarySearch) => void
 }
@@ -138,7 +137,7 @@ export function useLibraryPage({
   search,
   user,
   brand,
-  logo,
+  branded,
   instanceName,
   onSearch,
 }: UseLibraryArgs): LibraryView {
@@ -747,7 +746,7 @@ export function useLibraryPage({
       <LibraryHome
         entries={allEntries}
         brand={brand}
-        logo={logo}
+        branded={branded}
         ctx={columnContext}
         q={search.q}
         searchRef={homeSearch}

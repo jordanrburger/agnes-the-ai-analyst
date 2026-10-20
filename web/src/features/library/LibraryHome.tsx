@@ -31,7 +31,7 @@ import {
   type ColumnContext,
 } from './columns'
 import { displayName, isOrganizationOwner } from './display'
-import { LibraryOrbit, orbitItems, prefersReducedMotion, type BrandLogo } from './LibraryOrbit'
+import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
 import { tabOfSection } from './state'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
 
@@ -41,7 +41,7 @@ const CARD_NAMES = 5
 export interface LibraryHomeProps {
   entries: readonly Entry[]
   brand: string
-  logo?: BrandLogo
+  branded?: boolean
   ctx: ColumnContext
   q: string | undefined
   searchRef: RefObject<HTMLInputElement | null>
@@ -479,7 +479,7 @@ const rise = (i: number) => ({ ['--i' as string]: i })
 export function LibraryHome({
   entries,
   brand,
-  logo,
+  branded = false,
   ctx,
   q,
   searchRef,
@@ -528,7 +528,11 @@ export function LibraryHome({
   }`
   return (
     <div
-      className={['library-home', arrive && 'library-home--arrive', logo && 'library-home--brand']
+      className={[
+        'library-home',
+        arrive && 'library-home--arrive',
+        branded && 'library-home--brand',
+      ]
         .filter(Boolean)
         .join(' ')}
     >
@@ -615,8 +619,7 @@ export function LibraryHome({
               items={orbit}
               label={orbitLabel}
               highlight={focusView}
-              brand={brand}
-              logo={logo}
+              floating={branded}
             />
           </div>
         )}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import json
 import logging
@@ -788,15 +787,9 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
-def test_build_bootstrap_tells_a_branded_instance_its_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spa, "get_instance_logo_svg", lambda: "<svg>lockup</svg>")
-    monkeypatch.setattr(spa, "get_instance_logo_mark_svg", lambda: "<svg>mark</svg>")
-    logo = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))["instance"]["logo"]
-    assert logo["mark_src"].startswith("data:image/svg+xml;base64,")
-    assert base64.b64decode(logo["mark_src"].split(",", 1)[1]) == b"<svg>mark</svg>"
-
-    monkeypatch.setattr(spa, "get_instance_logo_mark_svg", lambda: "")
-    assert spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))["instance"]["logo"] == {"mark_src": None}
+    assert spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))["instance"]["has_logo"] is True
 
 
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
