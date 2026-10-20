@@ -1,0 +1,4 @@
+{
+  "tests/db_pg/test_memory_review_api_pg.py": "security",
+  "tests/test_memory_reader_guard.py": "whole_surface_sweep"
+}
