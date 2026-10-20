@@ -2271,6 +2271,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
+    "chat.past_conversations.search": AuditEvent(
+        "chat.past_conversations.search",
+        "read",
+        "A person, or the assistant on their behalf, searched the person's own earlier web chat conversations.",
+    ),
     "source_access.refused": AuditEvent(
         "source_access.refused",
         "read",
@@ -2342,6 +2347,11 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_decide",
         "mutation",
         "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+    ),
+    "memory.proposal_statement_edited": AuditEvent(
+        "memory.proposal_statement_edited",
+        "mutation",
+        "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",

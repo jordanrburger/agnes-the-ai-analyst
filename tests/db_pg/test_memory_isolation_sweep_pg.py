@@ -21,12 +21,14 @@ PREFIXES = (
     "/api/sync",
     "/api/v1/agents/{agent_id}/memories",
     "/api/me/memory",
+    "/api/me/conversations",
     "/api/admin/users/{user_id}/memory",
 )
 
 OWNER_READS = {
     ("GET", "/api/v1/agents/{agent_id}/memories"),
     ("GET", "/api/me/memory/notes"),
+    ("GET", "/api/me/conversations/search"),
 }
 
 SHARED = "Every caller of the helper gets this."
@@ -186,6 +188,14 @@ def isolation_world(tmp_path, monkeypatch, pg_engine):
     memory_item_usage_repo().record(
         source="chat", thread_id="t-secret", kind="retrieved", refs=[("mi_personal", 1)], user_id=SECRET
     )
+    from app.chat.types import Surface
+    from src.repositories import chat_message_repo, chat_session_repo
+
+    chat = chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB, title="Q3 plan")
+    chat_message_repo().append_message(
+        session_id=chat.id, role="user", content=f"Note that the analyst keeps {SECRET} private.", sender_email="analyst@test.com"
+    )
+    chat_message_repo().append_message(session_id=chat.id, role="assistant", content="Understood, it stays private.")
     return SimpleNamespace(
         client=client,
         admin={"Authorization": f"Bearer {admin_token}"},

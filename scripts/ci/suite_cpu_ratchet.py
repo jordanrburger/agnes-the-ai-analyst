@@ -27,11 +27,15 @@ TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*(test_[A-Za-z0
 SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
 
-def git(*args: str, check: bool = True) -> str:
+class UnreadableBlobError(RuntimeError):
+    pass
+
+
+def git(*args: str) -> str:
     result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
-    if check and result.returncode != 0:
+    if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout if result.returncode == 0 else ""
+    return result.stdout
 
 
 def parametrize_width(decorator: ast.expr) -> int:
@@ -91,13 +95,22 @@ def file_cost(path: str, source: str, totals: dict[str, tuple[float, int]]) -> f
 def load_durations(*refs: str) -> dict[str, tuple[float, int]]:
     merged: dict[str, float] = {}
     for ref in refs:
-        text = git("show", f"{ref}:{DURATIONS}", check=False)
+        text = show(ref, DURATIONS)
         merged.update(json.loads(text) if text else {})
     return recorded_seconds(merged)
 
 
 def show(ref: str, path: str) -> str:
-    return git("show", f"{ref}:{path}", check=False)
+    if not git("ls-tree", "--name-only", ref, "--", path).strip():
+        return ""
+    try:
+        return git("show", f"{ref}:{path}")
+    except RuntimeError as error:
+        raise UnreadableBlobError(
+            f"{path} exists at {ref} but its contents could not be read, so its cost cannot be compared. "
+            f"The checkout must hold or be able to fetch that blob (a blob:none partial clone needs its "
+            f"credentials to fetch it). {error}"
+        ) from error
 
 
 def changed_test_files(base: str, head: str) -> list[str]:
@@ -143,8 +156,12 @@ def main(argv: list[str] | None = None) -> int:
         if not SHA.match(sha):
             print(f"{sha!r} does not look like a git SHA", file=sys.stderr)
             return 2
-    per_file, merge_base = growth(args.base, args.head)
-    exceptions = declared_exceptions(args.head)
+    try:
+        per_file, merge_base = growth(args.base, args.head)
+        exceptions = declared_exceptions(args.head)
+    except RuntimeError as error:
+        print(f"::error title=Suite CPU budget::{' '.join(str(error).split())}")
+        return 2
     counted, excused, problems = evaluate(per_file, exceptions)
     print(f"suite CPU growth against {merge_base[:10]}: {sum(per_file.values()):+.1f}s recorded-or-estimated")
     for path, delta in sorted(per_file.items(), key=lambda item: -item[1]):
