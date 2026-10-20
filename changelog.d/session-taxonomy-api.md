@@ -9,4 +9,5 @@
   edit is recorded as a taxonomy event naming the admin, and in the audit log.
   CLI: `agnes admin session-analysis taxonomy
   list|show|events|rename|move|merge|retire|rebuild|refit`. MCP: the
-  admin-only read tool `admin_session_taxonomy`. Postgres app-state only.
+  admin-only read tool `admin_session_taxonomy`, which returns counts and
+  structure but never member conversations. Postgres app-state only.

@@ -1767,7 +1767,9 @@ every active or dormant node with `level`, `parent_id`, `name`,
 taxonomy/nodes/{node_id}?limit=` returns one node (any status, so a merged
 or retired node stays readable) with its `path`, live `children` and up to
 `limit` member `conversations` nearest the Topic centre first; it is
-audited as `session_analysis.taxonomy.node_view`. `GET
+audited as `session_analysis.taxonomy.node_view`. The MCP tool
+`admin_session_taxonomy` reads these routes with `limit=0` and never
+returns member conversations. `GET
 taxonomy/events?since=&until=&kind=&node_id=&limit=` lists taxonomy events
 newest first; `kind` repeats, `since`/`until` are UTC days.
 

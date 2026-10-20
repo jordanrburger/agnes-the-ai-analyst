@@ -141,3 +141,34 @@ def test_rebuild_regroups_unpinned_topics_and_holds_pinned_ones_in_place(world):
     assert topics[loose["id"]]["parent_id"] == categories["Forecast reviews"]["id"]
     moved = client.get(f"{ROOT}/events", params={"kind": "moved", "node_id": loose["id"]}, headers=admin).json()
     assert moved["events"][0]["actor_user_id"] == "admin1"
+
+
+def test_the_agent_tool_never_returns_one_persons_conversation_text(world, monkeypatch):
+    import asyncio
+
+    import httpx
+
+    import app.api.mcp_http as mcp_mod
+    from tests.db_pg.test_session_taxonomy_naming_pg import GROUPS, _vec
+
+    _seed(embedded=True, run_id="run-2", groups={**GROUPS, 3: ("refund requests", _vec(0.5, 0.5, 0.7))})
+    app, real_client = world["client"].app, httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda *a, **k: real_client(transport=httpx.ASGITransport(app=app), base_url="http://t")
+    )
+
+    def call(**kwargs):
+        token = mcp_mod._current_token.set(world["admin_token"])
+        try:
+            return asyncio.run(mcp_mod.admin_session_taxonomy(**kwargs))
+        finally:
+            mcp_mod._current_token.reset(token)
+
+    tree = call(events_since="2000-01-01")
+    unnamed = [n for n in tree["nodes"] if n["level"] == "topic" and n["name"] is None]
+    assert len(unnamed) == 1 and "refund requests" not in repr(tree)
+    assert tree["events"] and all("name" not in (e["after"] or {}) for e in tree["events"])
+    topic = next(n for n in tree["nodes"] if n["level"] == "topic" and n["name"])
+    detail = call(node_id=topic["id"])
+    assert "conversations" not in detail and detail["conversations_total"] == 3
+    assert [n["level"] for n in detail["path"]] == ["theme", "category"]

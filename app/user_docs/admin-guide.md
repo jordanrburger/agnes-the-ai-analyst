@@ -1062,7 +1062,8 @@ written by the model, so an admin can correct them from the CLI:
 Every change is recorded with the admin who made it, both in the
 taxonomy's own history (`events`) and in the [Audit log](/admin/activity).
 The taxonomy needs an instance that keeps its state in Postgres; elsewhere these commands answer that the feature is unavailable. Node ids can be shortened to their first characters. Admin agents read the
-same tree through the `admin_session_taxonomy` tool.
+same tree and history through the `admin_session_taxonomy` tool, without
+the member conversations.
 
 ## Best practices
 

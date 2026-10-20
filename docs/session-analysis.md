@@ -1308,8 +1308,10 @@ the page that shows the taxonomy comes in a later slice.
 the tree, one node with its members, and the events, plus the four admin
 edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
 list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
-`admin_session_taxonomy` reads the tree, one node, or recent events. The
-writes have no MCP tool: curating the taxonomy is an admin's job, not an
+`admin_session_taxonomy` reads the tree, one node, or recent events, and
+returns aggregates only: a node's member conversations (per-person
+summaries) never go to an agent, since its transcript may be read by people
+other than the admin. The writes have no MCP tool: curating the taxonomy is an admin's job, not an
 agent's. Request and response shapes are in
 [`api-reference.md`](api-reference.md).
 
