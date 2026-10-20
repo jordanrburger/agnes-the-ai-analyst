@@ -2166,8 +2166,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
-            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
-            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
+            "the person's main conversation with the agent it is posted in full, checked for access when it is "
+            "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
         ),
     ),

@@ -562,13 +562,18 @@ about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
 **Your daily digest.** Once a day, at the time and in the time zone you choose,
-or your instance's defaults until you choose, your agent sends one notification with what it
-parked for you and a count of the changes it judged not worth a message. Open it
-to read the digest at [Your artifact agent](/me/personal-agent), which also shows
+or your instance's defaults until you choose, your agent sends one digest with what it
+parked for you and a short list of the changes it judged not worth a message.
+When your agent writes to you in a conversation, the digest is posted there in
+full, with links to the artifacts; otherwise you get one notification. You can
+also read it at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
-settings. Everything in a digest is checked against what you can read each time
-you open it: something you lost access to is only counted as no longer
-available. If the agent left alone a change you wanted to hear about, press
+settings. A digest posted in your conversation is checked against what you can
+read at the moment it is posted, and stays in the conversation afterwards. The
+digest on [Your artifact agent](/me/personal-agent) is checked every time you
+open it: something you lost access to is only counted as no longer
+available. Ask your agent "what did you skip?" or to "show the rest" to go
+through what a digest left out. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
 EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
 the same page and pick the time zone from the list (choose the instance default

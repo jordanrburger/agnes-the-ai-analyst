@@ -831,7 +831,9 @@ def test_conversation_delivery_rolls_back_whole_and_redelivers_once(world, pg_en
 
     monkeypatch.setattr(conversation, "post", crash_after_post)
     assert delivery.deliver(outbox["id"]) == {"deferred": "conversation_unavailable"}
-    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[0]
+    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[
+        0
+    ]
     assert stored["inbox_state"] == "pending"
     assert stored["target_client_msg_id"] == f"personal_agent:{outbox['id']}"
     assert _conversation_posts(pg_engine) == []
@@ -869,3 +871,68 @@ def test_fallback_racing_conversation_delivery_leaves_one_notice(world, pg_engin
 
     assert len(_conversation_posts(pg_engine)) == 1
     assert _notices(pg_engine) == []
+
+
+def _posted_contents(pg_engine, prefix):
+    return [
+        row["content"]
+        for row in rows(
+            pg_engine,
+            "SELECT content FROM chat_messages WHERE starts_with(client_msg_id, :prefix)",
+            prefix=prefix,
+        )
+    ]
+
+
+def test_agent_message_in_the_conversation_ends_with_the_artifact_link(world, pg_engine, monkeypatch):
+    from src.personal_agent import conversation
+    from src.personal_agent.delivery import deliver
+
+    _quiet(monkeypatch)
+    monkeypatch.setattr(conversation, "enabled", lambda: True)
+    outbox = _stage_share_message(world, pg_engine, monkeypatch)
+
+    assert deliver(outbox["id"]) == {"delivered": outbox["id"]}
+
+    [content] = _posted_contents(pg_engine, "personal_agent:")
+    assert content.startswith("Shared with you")
+    assert content.endswith(")**")
+    assert "**[Travel policy](https://hub.agnes.example.com/p/" in content
+    assert "[Open]" not in content
+
+
+def _fallback_into_conversation(monkeypatch):
+    from src.personal_agent import conversation
+
+    _quiet(monkeypatch)
+    monkeypatch.setattr(conversation, "enabled", lambda: True)
+    _grant_chat()
+
+
+def test_share_fallback_in_the_conversation_names_who_shared_what(world, pg_engine, monkeypatch):
+    from src.artifacts.share_notify import notify_new_grantees
+    from src.personal_agent.notices import run_fallback
+
+    _fallback_into_conversation(monkeypatch)
+    pub = make_artifact(world)
+    notify_new_grantees(pub, _share(pub), sharer={"id": "pw-owner", "name": "Owner"})
+
+    assert run_fallback(datetime.now(UTC) + timedelta(minutes=10)) == 1
+
+    [content] = _posted_contents(pg_engine, "personal_agent_notice:")
+    assert content.startswith("**pw-owner** shared **[Travel policy](https://hub.agnes.example.com/p/")
+
+
+def test_mention_fallback_in_the_conversation_links_straight_to_the_comment(world, pg_engine, monkeypatch):
+    from src.personal_agent.notices import run_fallback
+
+    _fallback_into_conversation(monkeypatch)
+    pub = make_artifact(world)
+    _mention(world, pg_engine, pub)
+
+    assert run_fallback(datetime.now(UTC) + timedelta(hours=1)) == 1
+
+    [content] = _posted_contents(pg_engine, "personal_agent_notice:")
+    assert content.startswith("**pw-owner** mentioned you in **[Travel policy](https://hub.agnes.example.com/p/")
+    assert "#rv-thread-" in content
+    assert "look" in content
