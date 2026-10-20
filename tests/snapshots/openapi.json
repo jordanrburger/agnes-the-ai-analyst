@@ -40237,6 +40237,14 @@
             },
             "title": "Deleted",
             "type": "array"
+          },
+          "follow_up_failed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Follow Up Failed",
+            "type": "array"
           }
         },
         "required": [
@@ -100569,7 +100577,7 @@
     },
     "/api/admin/grants:batch": {
       "post": {
-        "description": "Create and revoke several grants in one all-or-nothing request.\n\nEvery item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``\ncheck it. When any item is refused nothing is written, and the ``422``\nbody lists each refused item with its index, status and error code. When\nevery item passes, all rows are written, then each one runs the same\nfollow-up work and writes the same audit row as its single-item route.",
+        "description": "Create and revoke several grants in one all-or-nothing request.\n\nEvery item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``\ncheck it, except that an MCP source's last-group rule is checked against the\ngroups left after the whole batch. When any item is refused nothing is\nwritten, and the ``422`` body lists each refused item with its index,\nstatus and error code. When every item passes, all rows are written in one\ntransaction, then each item runs the same follow-up work and writes the\nsame audit row as its single-item route. A grant whose follow-up work\nfailed is listed in ``follow_up_failed``; its row is written.",
         "operationId": "batch_grants_api_admin_grants_batch_post",
         "parameters": [
           {

@@ -257,6 +257,8 @@ class ResourceGrantsPgRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        *,
+        conn: Optional[Connection] = None,
     ) -> str:
         """Insert a new grant. Returns the assigned id.
 
@@ -316,8 +318,11 @@ class ResourceGrantsPgRepository:
             params["scope"] = scope
 
         sql = sa.text(f"INSERT INTO resource_grants ({', '.join(cols)}) VALUES ({', '.join(vals)})")
-        with self._engine.begin() as conn:
+        if conn is not None:
             conn.execute(sql, params)
+            return grant_id
+        with self._engine.begin() as own:
+            own.execute(sql, params)
         return grant_id
 
     def update_requirement(self, grant_id: str, requirement: str) -> Optional[str]:

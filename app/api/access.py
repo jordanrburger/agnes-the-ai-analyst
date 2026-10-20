@@ -1633,9 +1633,6 @@ def create_grant(
     group_id = payload.group_id
     try:
         grant_id = grants.create(
-            # This page IS the source. Recorded rather than left NULL: "an
-            # admin did this here" and "nobody wrote down where this came
-            # from" are different facts, and only one of them is reassuring.
             source=ACCESS_PAGE,
             group_id=group_id,
             resource_type=rt.value,
@@ -1645,11 +1642,6 @@ def create_grant(
             scope=scope,
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Both backends must surface a duplicate as the same 409 — on
-        # Postgres the unique violation arrives as SQLAlchemy IntegrityError,
-        # which previously fell through to a 500 and made batch-granting
-        # clients (e.g. the /admin/linked-apps wizard) misreport an
-        # already-granted row as a failure (Devin Review on #1116).
         raise HTTPException(
             status_code=409,
             detail="Grant already exists for this group/resource_type/resource_id",
@@ -1818,12 +1810,12 @@ async def update_grant_requirement(
     return _grant_to_response(fresh)
 
 
-def _check_delete_grant(grant_id: str, user: dict) -> dict:
+def _check_delete_grant(grant_id: str, user: dict, *, last_group_check: bool = True) -> dict:
     existing = resource_grants_repo().get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
     _refuse_purchased_grant(existing, user, "grant_delete")
-    if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+    if last_group_check and existing["resource_type"] == ResourceType.MCP_SOURCE.value:
         from app.services.mcp_member_access import is_last_group
 
         if is_last_group(existing["resource_id"]):
@@ -1939,6 +1931,7 @@ class GrantBatchItemError(BaseModel):
 class GrantBatchResponse(BaseModel):
     created: list[GrantResponse]
     deleted: list[str]
+    follow_up_failed: list[str] = []
 
 
 def _batch_item_error(index: int, exc: HTTPException) -> GrantBatchItemError:
@@ -1970,29 +1963,112 @@ def _refuse_batch(user: dict, errors: list[GrantBatchItemError], total: int) -> 
 
 
 def _mcp_last_group_errors(
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
     deletes: list[tuple[int, str, dict]],
 ) -> list[GrantBatchItemError]:
     from app.services.mcp_member_access import get_member_access, member_access_group_ids
 
-    by_source: dict[str, list[int]] = {}
+    removed: dict[str, list[tuple[int, str]]] = {}
     for index, _grant_id, existing in deletes:
         if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
-            by_source.setdefault(existing["resource_id"], []).append(index)
-    errors = []
-    for source_id, indexes in by_source.items():
+            removed.setdefault(existing["resource_id"], []).append((index, existing["group_id"]))
+    added: dict[str, set[str]] = {}
+    for _index, request, rt, _scope in creates:
+        if rt == ResourceType.MCP_SOURCE:
+            added.setdefault(request.resource_id.strip(), set()).add(request.group_id)
+    errors: list[GrantBatchItemError] = []
+    for source_id, items in removed.items():
         if get_member_access(source_id) is None:
             continue
-        if len(indexes) >= len(member_access_group_ids(source_id)):
-            errors.extend(
-                GrantBatchItemError(
-                    index=i,
-                    status=409,
-                    error="member_access_last_group",
-                    message="The batch removes every group this MCP source is enabled for.",
-                )
-                for i in indexes
+        remaining = set(member_access_group_ids(source_id)) - {gid for _i, gid in items}
+        if remaining | added.get(source_id, set()):
+            continue
+        errors.extend(
+            GrantBatchItemError(
+                index=i,
+                status=409,
+                error="member_access_last_group",
+                message="After this batch the MCP source would be enabled for no group, which makes it visible to everyone.",
             )
+            for i, _gid in items
+        )
     return errors
+
+
+def _write_batch(
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
+    deletes: list[tuple[int, str, dict]],
+    user: dict,
+) -> list[str]:
+    from src.repositories import use_pg
+
+    grants = resource_grants_repo()
+
+    def write(conn: Any) -> list[str]:
+        created_ids = [
+            grants.create(
+                source=ACCESS_PAGE,
+                group_id=request.group_id,
+                resource_type=rt.value,
+                resource_id=request.resource_id,
+                assigned_by=user.get("email"),
+                requirement=request.requirement,
+                scope=scope,
+                conn=conn,
+            )
+            for _index, request, rt, scope in creates
+        ]
+        for _index, grant_id, _existing in deletes:
+            grants.delete(grant_id, conn=conn)
+        return created_ids
+
+    if use_pg():
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            return write(conn)
+    return _write_batch_compensating(grants, creates, deletes, user)
+
+
+def _write_batch_compensating(
+    grants: Any,
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
+    deletes: list[tuple[int, str, dict]],
+    user: dict,
+) -> list[str]:
+    created_ids: list[str] = []
+    removed: list[dict] = []
+    try:
+        for _index, request, rt, scope in creates:
+            created_ids.append(
+                grants.create(
+                    source=ACCESS_PAGE,
+                    group_id=request.group_id,
+                    resource_type=rt.value,
+                    resource_id=request.resource_id,
+                    assigned_by=user.get("email"),
+                    requirement=request.requirement,
+                    scope=scope,
+                )
+            )
+        for _index, grant_id, existing in deletes:
+            grants.delete(grant_id)
+            removed.append(existing)
+    except Exception:
+        for grant_id in created_ids:
+            grants.delete(grant_id)
+        for row in removed:
+            grants.create(
+                source=row.get("source"),
+                group_id=row["group_id"],
+                resource_type=row["resource_type"],
+                resource_id=row["resource_id"],
+                assigned_by=row.get("assigned_by"),
+                requirement=row.get("requirement"),
+                scope=row.get("scope"),
+            )
+        raise
+    return created_ids
 
 
 @router.post("/grants:batch", response_model=GrantBatchResponse)
@@ -2005,16 +2081,18 @@ def batch_grants(
     """Create and revoke several grants in one all-or-nothing request.
 
     Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
-    check it. When any item is refused nothing is written, and the ``422``
-    body lists each refused item with its index, status and error code. When
-    every item passes, all rows are written, then each one runs the same
-    follow-up work and writes the same audit row as its single-item route.
+    check it, except that an MCP source's last-group rule is checked against the
+    groups left after the whole batch. When any item is refused nothing is
+    written, and the ``422`` body lists each refused item with its index,
+    status and error code. When every item passes, all rows are written in one
+    transaction, then each item runs the same follow-up work and writes the
+    same audit row as its single-item route. A grant whose follow-up work
+    failed is listed in ``follow_up_failed``; its row is written.
     """
     grants = resource_grants_repo()
     errors: list[GrantBatchItemError] = []
     creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]] = []
     deletes: list[tuple[int, str, dict]] = []
-    existing_keys = {(r["group_id"], r["resource_type"], r["resource_id"]) for r in grants.list_all()}
     seen_keys: set[tuple[str, str, str]] = set()
     seen_ids: set[str] = set()
     for index, item in enumerate(payload.items):
@@ -2041,7 +2119,7 @@ def batch_grants(
                 if key in seen_keys:
                     raise HTTPException(status_code=409, detail="duplicate_in_batch")
                 seen_keys.add(key)
-                if key in existing_keys:
+                if grants.has_grant([holder], rt.value, request.resource_id, include_everyone=False):
                     raise HTTPException(status_code=409, detail="grant_exists")
                 creates.append((index, request, rt, scope))
             else:
@@ -2052,44 +2130,16 @@ def batch_grants(
                 if item.grant_id in seen_ids:
                     raise HTTPException(status_code=409, detail="duplicate_in_batch")
                 seen_ids.add(item.grant_id)
-                deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user)))
+                deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user, last_group_check=False)))
         except HTTPException as exc:
             errors.append(_batch_item_error(index, exc))
-    errors.extend(_mcp_last_group_errors(deletes))
+    errors.extend(_mcp_last_group_errors(creates, deletes))
     if errors:
         _refuse_batch(user, sorted(errors, key=lambda e: e.index), len(payload.items))
 
-    created_ids: list[str] = []
-    removed: list[dict] = []
     try:
-        for _index, request, rt, scope in creates:
-            created_ids.append(
-                grants.create(
-                    source=ACCESS_PAGE,
-                    group_id=request.group_id,
-                    resource_type=rt.value,
-                    resource_id=request.resource_id,
-                    assigned_by=user.get("email"),
-                    requirement=request.requirement,
-                    scope=scope,
-                )
-            )
-        for _index, grant_id, existing in deletes:
-            grants.delete(grant_id)
-            removed.append(existing)
+        created_ids = _write_batch(creates, deletes, user)
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        for grant_id in created_ids:
-            grants.delete(grant_id)
-        for row in removed:
-            grants.create(
-                source=row.get("source"),
-                group_id=row["group_id"],
-                resource_type=row["resource_type"],
-                resource_id=row["resource_id"],
-                assigned_by=row.get("assigned_by"),
-                requirement=row.get("requirement"),
-                scope=row.get("scope"),
-            )
         log_safe(
             user_id=user.get("id"),
             action="resource_grant.batch_applied",
@@ -2104,19 +2154,33 @@ def batch_grants(
             },
         )
 
-    created = [
-        _grant_to_response(_finish_create_grant(rt, request, scope, grant_id, user, conn, background_tasks))
-        for (_index, request, rt, scope), grant_id in zip(creates, created_ids)
-    ]
+    created: list[GrantResponse] = []
+    follow_up_failed: list[str] = []
+    for (_index, request, rt, scope), grant_id in zip(creates, created_ids):
+        try:
+            created.append(
+                _grant_to_response(_finish_create_grant(rt, request, scope, grant_id, user, conn, background_tasks))
+            )
+        except Exception:
+            logger.exception("grants:batch: grant %s written but its follow-up work failed", grant_id)
+            follow_up_failed.append(grant_id)
     for _index, grant_id, existing in deletes:
-        _finish_delete_grant(grant_id, existing, user, conn)
+        try:
+            _finish_delete_grant(grant_id, existing, user, conn)
+        except Exception:
+            logger.exception("grants:batch: grant %s removed but its follow-up work failed", grant_id)
+            follow_up_failed.append(grant_id)
     log_safe(
         user_id=user.get("id"),
         action="resource_grant.batch_applied",
         result="success",
-        params={"created": len(created), "deleted": len(deletes)},
+        params={"created": len(created_ids), "deleted": len(deletes), "follow_up_failed": len(follow_up_failed)},
     )
-    return GrantBatchResponse(created=created, deleted=[grant_id for _i, grant_id, _e in deletes])
+    return GrantBatchResponse(
+        created=created,
+        deleted=[grant_id for _i, grant_id, _e in deletes],
+        follow_up_failed=follow_up_failed,
+    )
 
 
 # ---------------------------------------------------------------------------

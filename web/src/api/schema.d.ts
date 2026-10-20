@@ -3649,10 +3649,13 @@ export interface paths {
          * @description Create and revoke several grants in one all-or-nothing request.
          *
          *     Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
-         *     check it. When any item is refused nothing is written, and the ``422``
-         *     body lists each refused item with its index, status and error code. When
-         *     every item passes, all rows are written, then each one runs the same
-         *     follow-up work and writes the same audit row as its single-item route.
+         *     check it, except that an MCP source's last-group rule is checked against the
+         *     groups left after the whole batch. When any item is refused nothing is
+         *     written, and the ``422`` body lists each refused item with its index,
+         *     status and error code. When every item passes, all rows are written in one
+         *     transaction, then each item runs the same follow-up work and writes the
+         *     same audit row as its single-item route. A grant whose follow-up work
+         *     failed is listed in ``follow_up_failed``; its row is written.
          */
         post: operations["batch_grants_api_admin_grants_batch_post"];
         delete?: never;
@@ -46597,6 +46600,11 @@ export interface components {
             created: components["schemas"]["GrantResponse"][];
             /** Deleted */
             deleted: string[];
+            /**
+             * Follow Up Failed
+             * @default []
+             */
+            follow_up_failed: string[];
         };
         /** GrantResponse */
         GrantResponse: {

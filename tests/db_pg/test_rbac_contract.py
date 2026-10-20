@@ -282,6 +282,8 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
         with pytest.raises(RequiresPostgresBackend):
             grants.delete(row["id"], conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=object())
         assert grants.delete(row["id"], conn=None) is True
         return
 
@@ -295,6 +297,7 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
     with pytest.raises(_Rollback):
         with engine.begin() as conn:
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=conn)
             assert grants.delete(row["id"], conn=conn) is True
             raise _Rollback
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
