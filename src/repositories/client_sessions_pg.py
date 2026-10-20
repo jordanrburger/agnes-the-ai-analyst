@@ -994,14 +994,17 @@ class ClientSessionsPgRepository:
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
                 return None
-            deleted += conn.execute(
-                sa.text(
-                    "delete from telemetry_batches t using unnest(cast(:days as date[]), cast(:ids as bigint[])) "
-                    "as c(day, id) where t.received_on = c.day and t.id = c.id "
-                    "and t.session_refs && cast(:refs as varchar[])"
-                ),
-                {"days": [row.received_on for row in candidates], "ids": [row.id for row in candidates], "refs": refs},
-            ).rowcount
+            by_day: dict[date, list[int]] = {}
+            for row in candidates:
+                by_day.setdefault(row.received_on, []).append(row.id)
+            for day, ids in sorted(by_day.items()):
+                deleted += conn.execute(
+                    sa.text(
+                        "delete from telemetry_batches where received_on = :day and id = any(cast(:ids as bigint[])) "
+                        "and session_refs && cast(:refs as varchar[])"
+                    ),
+                    {"day": day, "ids": ids, "refs": refs},
+                ).rowcount
             conn.execute(
                 sa.text(
                     "update private_client_sessions set batches_purged_at = :watermark "
