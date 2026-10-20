@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 import re
@@ -26,11 +27,19 @@ KAI_SERVICES = {"kai-agent", "kai-agent-pg", "kai-agent-migrate"}
 ROOT_UID = 0
 SYSTEMD_ROOT = Path("/etc/systemd/system")
 UPGRADE_PATH = Path("/usr/local/bin/agnes-auto-upgrade.sh")
+METADATA_POLICY = "metadata-firewall.json"
 
 
-def command(args, *, directory, environment=None, timeout=300):
+def command(args, *, directory, environment=None, timeout=300, input_text=None):
     result = subprocess.run(
-        args, cwd=directory, env=environment, capture_output=True, text=True, timeout=timeout, check=False
+        args,
+        cwd=directory,
+        env=environment,
+        input=input_text,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
     )
     if result.returncode:
         raise ValueError("Host runtime command failed: " + " ".join(args[:2]))
@@ -176,6 +185,79 @@ def containers(app_dir, project):
 
 def service(row):
     return (row["Config"].get("Labels") or {}).get("com.docker.compose.service")
+
+
+def metadata_networks(config, chat, record):
+    networks = {entry["name"]: entry for entry in config.get("networks", {}).values()}
+    native = str(chat.get("docker_network") or "agnes-apps")
+    runner = config["services"].get("apps-runner", {}).get("environment") or {}
+    kai = runner.get("KAI_SANDBOX_NETWORK") or "agnes-kai-sandbox"
+    required = {native, *(record or {}).get("metadata_networks", [])}
+    if runner.get("KAI_SANDBOX_GATEWAY_KEY"):
+        required.add(kai)
+    selected = required | ({"agnes-apps", native + "-internal", "agnes-dataapps-internal", kai} & networks.keys())
+    default = config.get("networks", {}).get("default", {}).get("name")
+    if default in selected or any(
+        name not in networks or networks[name].get("driver", "bridge") != "bridge" for name in selected
+    ):
+        raise ValueError("Sandbox metadata protection requires dedicated Compose bridge networks")
+    return sorted(selected)
+
+
+def restore_metadata_firewall(app_dir):
+    path = app_dir / "runtime-control" / METADATA_POLICY
+    trusted(path)
+    policy = json.loads(path.read_text())
+    subnets = policy.get("subnets")
+    if policy.get("schema") != 1 or not isinstance(subnets, list) or not subnets:
+        raise ValueError("Missing managed sandbox metadata firewall policy")
+    parsed = [ipaddress.ip_network(value) for value in subnets]
+    if any(network.prefixlen == 0 for network in parsed):
+        raise ValueError("Metadata firewall cannot cover the default route")
+    chain = "AGNES-METADATA"
+    for version, binary in ((4, "iptables"), (6, "ip6tables")):
+        networks = [network for network in parsed if network.version == version]
+        prefix = [binary, "-w", "10", "-t", "raw"]
+        if not networks:
+            try:
+                command([*prefix, "-S", chain], directory=app_dir)
+            except (OSError, ValueError):
+                continue
+        targets = ["169.254.0.0/16"] if version == 4 else ["fe80::/10", "fd00:ec2::254/128", "fd20:ce::254/128"]
+        rules = [f"-A {chain} -s {network} -d {target} -j DROP" for network in networks for target in targets]
+        command(
+            [binary + "-restore", "--wait", "10", "--noflush"],
+            directory=app_dir,
+            input_text="\n".join(["*raw", f":{chain} - [0:0]", f"-F {chain}", *rules, "COMMIT", ""]),
+        )
+        jump = ["PREROUTING", "-j", chain]
+        try:
+            command([*prefix, "-C", *jump], directory=app_dir)
+        except ValueError:
+            command([*prefix, "-I", *jump], directory=app_dir)
+        command([*prefix, "-C", *jump], directory=app_dir)
+
+
+def protect_metadata_before_start(plan, args):
+    command(
+        [*args, "create", *plan["record"]["selected_services"]],
+        directory=plan["app_dir"],
+        environment=plan["environment"],
+        timeout=600,
+    )
+    names = plan["record"]["metadata_networks"]
+    rows = json.loads(command(["docker", "network", "inspect", *names], directory=plan["app_dir"]))
+    if {row["Name"] for row in rows} != set(names):
+        raise ValueError("Managed sandbox networks are missing")
+    subnets = set()
+    for row in rows:
+        entries = row.get("IPAM", {}).get("Config") or []
+        if row.get("Driver") != "bridge" or not entries:
+            raise ValueError("Sandbox metadata protection requires bridge subnets")
+        for entry in entries:
+            subnets.add(str(ipaddress.ip_network(entry["Subnet"])))
+    atomic(plan["control"] / METADATA_POLICY, json.dumps({"schema": 1, "subnets": sorted(subnets)}) + "\n")
+    restore_metadata_firewall(plan["app_dir"])
 
 
 def prepare(
@@ -331,6 +413,7 @@ def prepare(
         "selected_services": sorted(active),
         "project": project,
         "state_dir": str(state_dir),
+        "metadata_networks": metadata_networks(config, chat, record),
         "kai_overlay": (record or {}).get("kai_overlay", KAI_OVERLAY in env.get("COMPOSE_FILE", "").split(":")),
         "host_files": {name: digest(app_dir / name) for name in host_files},
         "final_overlay": {"services": overlay_services},
@@ -499,6 +582,17 @@ def install_boot_units(plan):
         + "\n[Install]\nWantedBy=multi-user.target\n"
     )
     atomic(root / "agnes-chat-runtime-boot.service", unit, 0o644)
+    atomic(
+        root / "docker.service.d/80-agnes-metadata.conf",
+        "[Unit]\nRequiresMountsFor="
+        + str(app_dir)
+        + "\n[Service]\nExecStartPre=/usr/bin/python3 "
+        + str(helper)
+        + " firewall --app-dir "
+        + str(app_dir)
+        + "\n",
+        0o644,
+    )
     command(["systemctl", "daemon-reload"], directory=app_dir)
     command(["systemctl", "enable", "agnes-chat-runtime-boot.service"], directory=app_dir)
 
@@ -555,13 +649,14 @@ def apply(plan, *, verify_stopped, before_transition=None):
             trusted(upgrade)
             atomic(recovery / "agnes-auto-upgrade.sh", upgrade.read_text())
         atomic(upgrade, (app_dir / "agnes-auto-upgrade.sh").read_text(), 0o755)
-        install_boot_units(plan)
         plan["overlay"] = json.loads(json.dumps(plan["overlay"]))
         for entry in plan["overlay"]["services"].values():
             entry["restart"] = "no"
         args = install(plan)
         if plan["provider"] == "docker":
             stop_kai(plan)
+        protect_metadata_before_start(plan, args)
+        install_boot_units(plan)
         command(
             [*args, "up", "-d", *plan["record"].get("selected_services", [])],
             directory=app_dir,
@@ -758,6 +853,7 @@ def start_recorded_runtime(plan, args, *, restore_standalone=False):
             verify_budget(plan, maintenance, configuration, future_capacity=False)
         if plan["provider"] == "docker":
             stop_kai(plan)
+        protect_metadata_before_start(plan, args)
         command(
             [*args, "up", "-d", *plan["record"].get("selected_services", [])],
             directory=plan["app_dir"],
@@ -808,7 +904,7 @@ def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock"))
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Prepare or restore a controlled host chat-runtime reconciliation")
-    parser.add_argument("action", choices=["prepare", "boot", "finalize"])
+    parser.add_argument("action", choices=["prepare", "boot", "finalize", "firewall"])
     parser.add_argument("--app-dir", type=Path, default=Path("/opt/agnes"))
     parser.add_argument("--state-dir", type=Path, default=Path("/data/state"))
     parser.add_argument("--image")
@@ -817,6 +913,9 @@ def main(argv=None):
     try:
         if os.geteuid() != ROOT_UID:
             raise ValueError("Host runtime reconciliation requires root")
+        if args.action == "firewall":
+            restore_metadata_firewall(args.app_dir)
+            return 0
         if args.action in {"boot", "finalize"}:
             record = boot(args.app_dir, finalize=args.action == "finalize", docker_socket=args.docker_socket)
             print(json.dumps({"reconciled": True, "provider": record["provider"]}))

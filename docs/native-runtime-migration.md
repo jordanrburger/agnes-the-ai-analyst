@@ -166,6 +166,25 @@ restarting with Docker. Ordinary installations without this record keep their
 existing startup behavior. A pending transition refuses automatic boot recovery;
 an operator must inspect the retained capture before completing recovery.
 
+Managed reconciliation creates the Compose containers without starting them,
+resolves the sandbox bridge subnets, and installs source-scoped metadata drops in
+the host's raw `PREROUTING` firewall before starting services. The root-owned
+`runtime-control/metadata-firewall.json` preserves those subnets. A Docker service
+pre-start hook restores the rules before Docker can automatically restart any
+container, without depending on a running Docker daemon. Missing policy or failed
+firewall installation refuses startup. Rules live in an owned chain replaced
+atomically, so a retired sandbox subnet does not remain blocked when reused.
+The application default network remains
+outside the protected set so its cloud identity continues to work.
+
+This covers native and local engine sandbox bridges, including configured custom
+native bridges declared in Compose, and both IPv4 and IPv6 metadata destinations.
+Sandbox network or subnet changes require the same explicit maintenance
+reconciliation as the runtime switch. Do not change `chat.docker_network` and
+restart the app independently, or remove/recreate its Docker networks while the
+managed stack is running. The protection is scoped to sandbox traffic; it does
+not prevent a host administrator from changing networking or firewall rules.
+
 Managed hosts use manual application upgrades. Reconciliation installs the
 guarded auto-upgrade executable before releasing scheduled units, and a systemd
 condition skips the database state-applier while the managed record exists.

@@ -40,7 +40,15 @@ def machine(tmp_path, monkeypatch):
     }
     for entry in services.values():
         entry["mem_limit"] = 64 * 1024**2
-    (app / "docker-compose.yml").write_text(yaml.safe_dump({"name": "agnes", "services": services}))
+    networks = {
+        "default": {"name": "agnes_default"},
+        "agnes-apps": {"name": "agnes-apps"},
+        "agnes-apps-internal": {"name": "agnes-apps-internal", "internal": True},
+        "agnes-kai-sandbox": {"name": "agnes-kai-sandbox"},
+    }
+    (app / "docker-compose.yml").write_text(
+        yaml.safe_dump({"name": "agnes", "services": services, "networks": networks})
+    )
     (app / "docker-compose.kai-agent.yml").write_text(
         yaml.safe_dump(
             {"services": {name: {"image": "kai", "restart": "always"} for name in ("kai-agent", "kai-agent-pg")}}
@@ -119,11 +127,12 @@ def machine(tmp_path, monkeypatch):
             return SimpleNamespace(returncode=1, stdout="", stderr="failed")
         output = ""
         if args[:2] == ["docker", "compose"]:
-            config = {"name": "agnes", "services": {}}
+            config = {"name": "agnes", "services": {}, "networks": {}}
             profiles = []
             for i, arg in enumerate(args):
                 if arg == "-f":
                     document = yaml.safe_load(Path(args[i + 1]).read_text())
+                    config["networks"].update(document.get("networks", {}))
                     for name, entry in document.get("services", {}).items():
                         config["services"].setdefault(name, {}).update(entry)
                 if arg == "--profile":
@@ -177,6 +186,18 @@ def machine(tmp_path, monkeypatch):
             rows[args[-1]]["State"]["Running"] = True
         elif args[:2] == ["docker", "stop"]:
             rows[args[-1]]["State"]["Running"] = False
+        elif args[:3] == ["docker", "network", "inspect"]:
+            output = json.dumps(
+                [
+                    {
+                        "Name": name,
+                        "Driver": "bridge",
+                        "Internal": networks[name].get("internal", False),
+                        "IPAM": {"Config": [{"Subnet": f"172.{20 + list(networks).index(name)}.0.0/16"}]},
+                    }
+                    for name in args[3:]
+                ]
+            )
         elif args[:2] == ["systemctl", "unmask"]:
             for name in args[2:]:
                 units[name] = "loaded"
@@ -258,6 +279,47 @@ def test_provider_change_does_not_apply_on_boot_and_explicit_rollback_preserves_
     assert machine.rows["kai-agent"]["State"]["Running"]
     assert machine.rows["kai-agent-pg"]["HostConfig"]["RestartPolicy"]["Name"] == "always"
     assert host.dotenv(machine.app / ".env")["AGNES_CHAT_PROVIDER"] == "kai-agent"
+
+
+def test_metadata_firewall_precedes_runtime_and_docker_restart(machine):
+    plan = plan_for(machine)
+    host.apply(plan, verify_stopped=lambda: None)
+    policy = json.loads((machine.app / "runtime-control/metadata-firewall.json").read_text())
+    assert "172.21.0.0/16" in policy["subnets"]
+    assert "172.20.0.0/16" not in policy["subnets"]
+    firewall = next(i for i, call in enumerate(machine.calls) if call[0] == "iptables-restore")
+    start = next(i for i, call in enumerate(machine.calls) if call[:2] == ["docker", "compose"] and "up" in call)
+    assert firewall < start
+    unit = configparser.ConfigParser(interpolation=None)
+    unit.read(machine.root / "systemd/docker.service.d/80-agnes-metadata.conf")
+    args = shlex.split(unit["Service"]["ExecStartPre"])[2:]
+    machine.calls.clear()
+    assert host.main(args) == 0
+    assert machine.calls and all(
+        call[0] in {"iptables", "ip6tables", "iptables-restore", "ip6tables-restore"} for call in machine.calls
+    )
+    machine.failures.add("iptables")
+    assert host.main(args) == 78
+
+
+def test_metadata_firewall_failure_prevents_starting_runtime(machine):
+    plan = plan_for(machine)
+    machine.failures.add("iptables")
+    with pytest.raises(ValueError, match="command failed"):
+        host.apply(plan, verify_stopped=lambda: None)
+    assert not any(call[:2] == ["docker", "compose"] and "up" in call for call in machine.calls)
+    assert not (machine.app / "runtime-control" / host.RECORD).exists()
+
+
+@pytest.mark.parametrize("network", ["agnes_default", "undeclared-sandbox"])
+def test_metadata_protection_refuses_uncontrolled_or_application_network(machine, network):
+    document = yaml.safe_load((machine.state / "instance.yaml").read_text())
+    document["chat"]["docker_network"] = network
+    (machine.state / "instance.yaml").write_text(yaml.safe_dump(document))
+    with pytest.raises(ValueError, match="dedicated Compose bridge"):
+        plan_for(machine)
+    assert not (machine.app / "runtime-control").exists()
+    assert not any("up" in call or "create" in call for call in machine.calls)
 
 
 def test_failed_start_leaves_private_recovery_and_cannot_boot_or_finalize(machine):
