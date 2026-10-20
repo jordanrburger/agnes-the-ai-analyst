@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from scripts.ci.nightly_report import bounded
+from scripts.ci.shadow_recall import coverage_complete
 from scripts.ci.test_data import missing_config
 from scripts.rc.slack_message import escape, field, link, message
 
@@ -38,12 +39,26 @@ def miss_lines(misses: list[dict], total_runs: int, repo: str, withhold: bool, l
     return bounded(listed, "runs with misses", extra=max(0, total_runs - len(listed)))
 
 
+def error_lines(section: dict, withhold: bool) -> str:
+    if not section["evaluation_errors"] and section["runs_evaluated"]:
+        return "none"
+    lines = [
+        (
+            f"• {section['evaluation_errors']} runs failed to evaluate, {section['defect_runs_with_errors']} of them "
+            f"with a real defect; {section['runs_evaluated']} runs evaluated"
+        )
+    ]
+    if not withhold:
+        lines += [f"• {count} runs: `{escape(reason)}`" for reason, count in section["error_reasons"].items()]
+    return "\n".join(lines)
+
+
 def flaky_lines(flaky: dict, limit: int, withhold: bool) -> str:
     top = flaky.get("top", [])
     if not top:
         return "none"
     if withhold:
-        return f"{len(top)} candidates; names withheld."
+        return f"{flaky.get('flaky_candidates', len(top))} candidates; names withheld."
     listed = [f"• `{escape(item['test_id'])}` (score {item['score']}, {item['runs']} runs)" for item in top[:limit]]
     return bounded(listed, "candidates", extra=max(0, flaky.get("flaky_candidates", len(top)) - len(listed)))
 
@@ -79,8 +94,15 @@ def slack_payload(
         )
     current = report["overall"]
     section = report.get("coverage_selector")
-    miss_runs = current["runs_with_missed_tests"] + (section["overall"]["runs_with_missed_tests"] if section else 0)
-    colour, verdict = (red, "red") if miss_runs else (green, "green")
+    missed = set(report["missed_run_ids"]) | set(section["missed_run_ids"] if section else ())
+    miss_runs = len(missed)
+    incomplete = bool(section) and not coverage_complete(section)
+    if miss_runs:
+        colour, verdict = red, "red"
+    elif incomplete:
+        colour, verdict = red, "incomplete"
+    else:
+        colour, verdict = green, "green"
     sections = [
         field(f"Current selector, last {report['window_days']} days", event_lines(current, report["by_event"])),
         field(
@@ -97,6 +119,7 @@ def slack_payload(
                 + f"\n• evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
                 f"(cap {section['green_sample_cap']}); the rest not evaluated: {section['runs_not_evaluated']}",
             ),
+            field("Coverage selector evaluation failures", error_lines(section, withhold_details)),
             field(
                 "Coverage selector misses",
                 miss_lines(
@@ -106,10 +129,17 @@ def slack_payload(
         ]
         gate_runs_seen = section["current_selector_on_same_runs"]["runs_with_real_failures"]
         gate = (
-            f"Gate for switching selectors: at least {gate_runs} red runs with a real defect and 0 misses over 2 to 4 weeks. "
-            f"This window: {gate_runs_seen} runs with a real defect on the runs both selectors could evaluate, "
-            f"{section['overall']['runs_with_missed_tests']} coverage misses, "
-            f"{section['current_selector_on_same_runs']['runs_with_missed_tests']} current-selector misses."
+            (
+                f"Gate for switching selectors: not usable this window. {section['runs_evaluated']} runs evaluated, "
+                f"{section['defect_runs_with_errors']} runs with a real defect could not be evaluated."
+            )
+            if incomplete
+            else (
+                f"Gate for switching selectors: at least {gate_runs} red runs with a real defect and 0 misses over 2 to 4 weeks. "
+                f"This window: {gate_runs_seen} runs with a real defect on the runs both selectors could evaluate, "
+                f"{section['overall']['runs_with_missed_tests']} coverage misses, "
+                f"{section['current_selector_on_same_runs']['runs_with_missed_tests']} current-selector misses."
+            )
         )
         sections.append(field("Gate", gate))
     sections.append(field("Top flakiness candidates", flaky_lines(flaky, max_flaky, withhold_details)))

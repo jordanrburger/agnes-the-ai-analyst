@@ -135,6 +135,7 @@ def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[st
 
 
 COVERAGE_ERRORS = (RuntimeError, OSError, ValueError)
+ERROR_TEXT_LIMIT = 160
 _COVERAGE_CACHE: dict[str, tuple[dict | None, dict[str, float]]] = {}
 
 
@@ -151,18 +152,20 @@ def coverage_one(job: tuple[str, str, str, str]) -> dict[str, Any]:
         loaded, durations = cached_coverage_inputs(map_path)
         repo = coverage_select.Repo(REPO, base_sha, head_sha)
         selection = coverage_select.Selector(repo, loaded).run()
+        nodes: list[str] = []
         if selection.full:
             selected = sorted(repo.test_files_under(""))
             share = 1.0
             scope = "full"
         else:
-            selected = sorted(selection.files | {test.split("::", 1)[0] for test in selection.tests})
+            selected = sorted(selection.files)
+            nodes = sorted(selection.tests)
             total = sum(durations.values())
             share = coverage_select.estimate_seconds(selection, durations) / total if total else 0.0
             scope = "coverage" if loaded is not None else "rules"
     except COVERAGE_ERRORS as error:
-        return {"run_id": run_id, "error": type(error).__name__}
-    return {"run_id": run_id, "scope": scope, "selected": selected, "share": share}
+        return {"run_id": run_id, "error": f"{type(error).__name__}: {str(error)[:ERROR_TEXT_LIMIT]}"}
+    return {"run_id": run_id, "scope": scope, "selected": selected, "nodes": nodes, "share": share}
 
 
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
@@ -177,15 +180,27 @@ def percentile(values: list[float], fraction: float) -> float:
     return ordered[min(len(ordered) - 1, int(len(ordered) * fraction))]
 
 
+def is_selected(row: dict[str, Any], test: str) -> bool:
+    return source_file(test) in row["selected_set"] or coverage_map_module.test_id(test) in row.get(
+        "selected_nodes", ()
+    )
+
+
+def missed_tests(row: dict[str, Any]) -> list[str]:
+    return sorted(test for test in row["failing"] if not is_selected(row, test))
+
+
+def missed_run_ids(replayed: list[dict[str, Any]]) -> list[str]:
+    return sorted(row["run_id"] for row in replayed if missed_tests(row))
+
+
 def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
     with_failures = [row for row in replayed if row["failing"]]
-    caught = [row for row in with_failures if any(source_file(test) in row["selected_set"] for test in row["failing"])]
-    strict = [row for row in with_failures if all(source_file(test) in row["selected_set"] for test in row["failing"])]
-    runs_with_misses = sum(
-        1 for row in with_failures if any(source_file(t) not in row["selected_set"] for t in row["failing"])
-    )
+    caught = [row for row in with_failures if any(is_selected(row, test) for test in row["failing"])]
+    strict = [row for row in with_failures if all(is_selected(row, test) for test in row["failing"])]
+    runs_with_misses = sum(1 for row in with_failures if missed_tests(row))
     failing_total = sum(len(row["failing"]) for row in with_failures)
-    failing_hit = sum(1 for row in with_failures for test in row["failing"] if source_file(test) in row["selected_set"])
+    failing_hit = sum(1 for row in with_failures for test in row["failing"] if is_selected(row, test))
     shares = [row["share"] for row in replayed]
     scopes: dict[str, int] = defaultdict(int)
     for row in replayed:
@@ -207,7 +222,7 @@ def summarize(replayed: list[dict[str, Any]]) -> dict[str, Any]:
 def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
     rows = []
     for row in replayed:
-        missed = sorted(test for test in row["failing"] if source_file(test) not in row["selected_set"])
+        missed = missed_tests(row)
         if missed:
             rows.append(
                 {
@@ -231,10 +246,20 @@ def spread(items: list[Any], count: int) -> list[Any]:
 
 
 def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
-    evaluated = [row for row in replayed if row.get("coverage") is not None]
+    attempted = [row for row in replayed if row.get("coverage") is not None]
+    failed = [row for row in attempted if "error" in row["coverage"]]
+    evaluated = [row for row in attempted if "error" not in row["coverage"]]
     swapped = [{**row, **row["coverage"]} for row in evaluated]
+    reasons: dict[str, int] = defaultdict(int)
+    for row in failed:
+        reasons[row["coverage"]["error"]] += 1
     return {
-        "runs_not_evaluated": len(replayed) - len(evaluated),
+        "runs_not_evaluated": len(replayed) - len(attempted),
+        "runs_evaluated": len(evaluated),
+        "evaluation_errors": len(failed),
+        "defect_runs_with_errors": sum(1 for row in failed if row["failing"]),
+        "error_reasons": dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0]))),
+        "missed_run_ids": missed_run_ids(swapped),
         "overall": summarize(swapped),
         "current_selector_on_same_runs": summarize(evaluated),
         "by_event": {
@@ -243,6 +268,10 @@ def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
         },
         "misses": misses(swapped, shown),
     }
+
+
+def coverage_complete(section: dict[str, Any]) -> bool:
+    return section["runs_evaluated"] > 0 and section["defect_runs_with_errors"] == 0
 
 
 def percent(value: float | None) -> str:
@@ -290,7 +319,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             (
                 f"Evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
-                f"(cap {section['green_sample_cap']}); not evaluated: {section['runs_not_evaluated']}."
+                f"(cap {section['green_sample_cap']}); not evaluated: {section['runs_not_evaluated']}; "
+                f"failed to evaluate: {section['evaluation_errors']} ({section['defect_runs_with_errors']} with a real defect)."
             ),
             "",
             "| Selector on the same runs | Runs with real failures | Change-level recall | Test-level recall | Median size |",
@@ -301,6 +331,10 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| {label} | {row['runs_with_real_failures']} | {percent(row['change_level_recall'])} "
                 f"| {percent(row['test_level_recall'])} | {percent(row['selection_share_median'])} |"
             )
+        if not coverage_complete(section):
+            lines += ["", "Coverage comparison incomplete, not usable for the switching gate."]
+        for reason, count in section["error_reasons"].items():
+            lines.append(f"- evaluation error ({count} runs): {reason}")
         for miss in section["misses"]:
             lines.append(
                 f"- coverage miss: run {miss['run_id']} ({miss['event']}, `{miss['head_sha'][:10]}`): "
@@ -356,7 +390,8 @@ def build_report(
     sampled_green = 0
     if evaluate_coverage:
         evaluable = [run for run in kept if run.base_sha and run.head_sha]
-        defect_runs = [run for run in evaluable if counted_by_run[run.run_id]][-max(0, coverage_max_defect_runs) :]
+        defect_runs = [run for run in evaluable if counted_by_run[run.run_id]]
+        defect_runs = defect_runs[len(defect_runs) - min(len(defect_runs), coverage_max_defect_runs) :]
         green_runs = spread([run for run in evaluable if not counted_by_run[run.run_id]], coverage_green_sample)
         sampled_green = len(green_runs)
         chosen = {run.run_id for run in defect_runs + green_runs}
@@ -371,11 +406,14 @@ def build_report(
         counted = counted_by_run[run.run_id]
         found = coverage_outputs.get(run.run_id)
         coverage = None
-        if found is not None and "error" not in found:
+        if found is not None and "error" in found:
+            coverage = {"error": found["error"]}
+        elif found is not None:
             coverage = {
                 "scope": found["scope"],
                 "share": found["share"],
                 "selected_set": set(found["selected"]),
+                "selected_nodes": set(found["nodes"]),
             }
         replayed.append(
             {
@@ -407,6 +445,7 @@ def build_report(
         "overall": summarize(replayed),
         "by_event": {event: summarize(rows) for event, rows in by_event.items()},
         "misses": misses(replayed, shown),
+        "missed_run_ids": missed_run_ids(replayed),
         "source": source_label,
         "coverage_selector": coverage_section,
     }
@@ -418,6 +457,13 @@ def excluded_tests(
     quarantine: list[str],
 ) -> set[str]:
     return {test for test in by_test if test in flaky_ids or is_quarantined(test, quarantine)}
+
+
+def non_negative(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"{value} is negative")
+    return number
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -436,13 +482,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--coverage-max-defect-runs",
-        type=int,
+        type=non_negative,
         default=DEFAULT_COVERAGE_DEFECT_RUNS,
         help="most recent runs with a real defect the coverage selector evaluates",
     )
     parser.add_argument(
         "--coverage-green-sample",
-        type=int,
+        type=non_negative,
         default=DEFAULT_COVERAGE_GREEN_SAMPLE,
         help="runs without a real defect, spread over the window, the coverage selector evaluates for size",
     )
