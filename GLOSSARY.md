@@ -522,12 +522,16 @@ A person's own Memory Notes, as their Private Conversations with their default a
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:
-A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
+A conversation the person started with memory off: it loads none of their Memory Notes, the agent proposes none, and it neither searches earlier conversations nor is found by a Past Conversation Search. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
 **Private Conversation**:
 A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent delegated to another is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
 _Avoid_: solo session, personal chat, private chat
+
+**Past Conversation Search**:
+The agent's keyword search over a person's own earlier plain web chats, used when their Memory Notes do not answer a question about an earlier chat. It runs only where the person alone reads the answer and follows User Memory, so it is off where User Memory is off and in a Conversation without memory.
+_Avoid_: Chat history (the list of conversations), session search (the admin search over sessions), recall, memory (alone)
 
 **Standing Instruction**:
 A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
