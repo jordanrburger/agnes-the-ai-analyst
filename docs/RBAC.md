@@ -314,7 +314,7 @@ and manage other collaborators. Changing the app's data identity stays
 owner/Admin (403 `collaborator_cannot_change_data_identity`). Changing the data
 packages an owner-identity app declares, by `PATCH` or in `agnes-config/tables.json` at deploy,
 is owner/Admin too (403 `collaborator_cannot_change_data_packages`; a deploy applies its tables and reports
-`data_packages_refused`); in viewer mode and on a linked app a collaborator may. One definition decides it: `can_edit_data_app` in
+`data_packages_refused`); in viewer mode and on a linked app a collaborator may. A linked app's collaborators must hold `data_app_authoring` themselves or through a group (422 `collaborator_needs_authoring`); viewing and view-sharing never need it. One definition decides it: `can_edit_data_app` in
 `app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
 member of a collaborator group), used by `_require_app_editor` on every
 control-plane route and by the git surface for pushes; `_require_owner_or_admin`

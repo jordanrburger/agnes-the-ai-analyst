@@ -21,7 +21,7 @@ const STATE_BADGE_COLOR: Record<string, BadgeColor> = {
 }
 
 function stateBadge(row: DataAppRow) {
-  if (row.kind === 'linked') return <Badge color="gray-inverse">linked</Badge>
+  if (row.kind === 'linked') return <Badge color="gray-inverse">External link</Badge>
   return <Badge color={STATE_BADGE_COLOR[row.state] ?? 'gray-inverse'}>{row.state}</Badge>
 }
 
@@ -67,7 +67,7 @@ export const dataAppColumns: Column<DataAppRow>[] = [
 ]
 
 export function stateLabel(row: DataAppRow): string {
-  return row.kind === 'linked' ? 'linked' : row.state
+  return row.kind === 'linked' ? 'External link' : row.state
 }
 
 export const STATE_TONE: Record<string, StatusTone> = {
