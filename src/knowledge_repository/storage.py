@@ -118,15 +118,16 @@ def remove_from_head(user_id: str, matches: Callable[[str], bool], message: str)
     if not doomed:
         return []
     with tempfile.TemporaryDirectory(prefix=".index-", dir=path) as scratch:
-        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), **_SERVER_IDENTITY}
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index"), "GIT_LITERAL_PATHSPECS": "1", **_SERVER_IDENTITY}
         steps = (
             git(path, "read-tree", parent, env=env),
             git(
                 path,
-                "update-index",
-                "--force-remove",
-                "-z",
-                "--stdin",
+                "rm",
+                "--cached",
+                "-q",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
                 input=b"".join(p.encode("utf-8", errors="surrogateescape") + b"\x00" for p in doomed),
                 env=env,
             ),

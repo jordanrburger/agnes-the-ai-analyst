@@ -8,7 +8,8 @@ from cli.client import api_delete, api_get, api_post, api_put
 from cli.error_render import render_error
 
 knowledge_repo_app = typer.Typer(
-    help="Your Personal Knowledge Repository: the private git copy of your Scout vault that Agnes hosts for you alone.",
+    help="Your Personal Knowledge Repository, the private copy of your Scout vault.\n\n"
+    "Agnes hosts it for you alone: only you fetch and push it.",
     no_args_is_help=True,
 )
 local_only_app = typer.Typer(
@@ -69,7 +70,10 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
 
 @knowledge_repo_app.command("create")
 def create(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """Create your Personal Knowledge Repository, an empty git repository only you can fetch and push."""
+    """Create your Personal Knowledge Repository.
+
+    It starts as an empty git repository that only you can fetch and push.
+    """
     resp = api_post(_PATH)
     if resp.status_code != 201:
         _fail(resp)
@@ -83,7 +87,10 @@ def create(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
 
 @knowledge_repo_app.command("delete")
 def delete(yes: bool = typer.Option(False, "--yes", help="Confirm the delete; it cannot be undone")):
-    """Delete your repository in Agnes for good. The vault on your computer is not touched."""
+    """Delete your repository in Agnes for good.
+
+    The vault on your computer is not touched.
+    """
     if not yes:
         typer.echo("Deleting your repository in Agnes cannot be undone; pass --yes to confirm.", err=True)
         raise typer.Exit(2)
@@ -134,7 +141,10 @@ def local_only_add(
     path: str = typer.Argument(..., help="A folder ending in / or a file, relative to the vault root"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Keep a folder or file on your computer. Files already in the repository under it are removed from its main branch."""
+    """Keep a folder or file on your computer.
+
+    Files already in the repository under it are removed from its main branch.
+    """
     current = _status()
     if not current["exists"]:
         _print_status(current)

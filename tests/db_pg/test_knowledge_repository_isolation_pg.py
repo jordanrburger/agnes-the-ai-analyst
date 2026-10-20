@@ -248,6 +248,26 @@ def test_nobody_but_the_owner_reaches_a_repository(world):
     own = world.client.get("/api/me/knowledge-repository", headers=_bearer(world.tokens.owner)).json()
     assert own["head_sha"] == head and SECRET_FOLDER in own["local_only_paths"]
     assert b"PACK" in _want(world, _basic(world.tokens.owner), head).content
+    world.client.cookies.update({"access_token": world.tokens.owner_session})
+    assert world.client.get("/api/me/knowledge-repository").json()["head_sha"] == head
+
+
+def test_a_new_local_only_path_removes_its_files_from_main_in_a_server_commit(world):
+    _create(world, world.tokens.owner)
+    head = _commit(world.work, {"notes/keep.md": "keep", "trading/positions.md": "secret"}, "first")
+    assert b"ok refs/heads/main" in _push(world, world.tokens.owner, ZERO, head).content
+
+    response = world.client.put(
+        "/api/me/knowledge-repository/local-only-paths",
+        json={"paths": ["trading/"]},
+        headers=_bearer(world.tokens.owner),
+    )
+
+    assert response.status_code == 200 and response.json()["removed_from_head"] == ["trading/positions.md"]
+    status = world.client.get("/api/me/knowledge-repository", headers=_bearer(world.tokens.owner)).json()
+    assert status["head_sha"] != head
+    _git(world.work, "fetch", "-q", str(Path(world.work.parent / "knowledge-repositories" / "analyst1.git")), "main")
+    assert _git(world.work, "ls-tree", "-r", "--name-only", "FETCH_HEAD").decode().split() == ["notes/keep.md"]
 
 
 def test_every_repository_read_takes_a_repository_reader():
