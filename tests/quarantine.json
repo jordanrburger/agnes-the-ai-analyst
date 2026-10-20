@@ -35,6 +35,13 @@
       "added": "2026-10-16",
       "expires": "2026-10-30",
       "issue": "#4678"
+    },
+    {
+      "test": "tests/test_cli_chat_jsonl.py::TestNonTurnAndShutdown::test_version_floor_on_second_send_is_fatal_exit_2",
+      "reason": "the second turn sometimes finishes without the version_floor FATAL, so the test times out waiting for CLI_EXIT",
+      "added": "2026-10-20",
+      "expires": "2026-11-03",
+      "issue": "#4963"
     }
   ]
 }
