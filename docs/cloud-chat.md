@@ -607,7 +607,7 @@ account, a sandbox or a connector token.
 
 The default agent is seeded in `memory_write_mode: auto`, so personal notes
 save automatically unless the user picks **Ask before saving** (`propose`) or
-**Don't remember** (`off`) on `/me/memories`; an agent created any other way
+**Don't remember** (`off`) on `/settings/memory`; an agent created any other way
 still starts in `propose`. Migration `0324` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
@@ -2236,3 +2236,33 @@ chat turn a recorded thing instead of an in-memory one. See
   configuration choice, not a hot standby: if the configured provider's
   backing (the engine sidecar, or the Docker daemon/sidecar) is down, chat
   returns 503 until it recovers.
+
+### Bundled native runtime releases
+
+The manually dispatched **Native runtime release variant** workflow takes a
+published application digest and its full revision. It builds the sandbox from
+that image's own context and publishes a separate `native-runtime-<run>-<attempt>`
+application variant containing the sandbox archive and checksum manifest. It
+never moves `stable`, `rapid`, `daily` or another release channel.
+
+Use manual upgrades for this opt-in deployment: older automatic upgraders do not
+refresh the bundle helper or enforce its refusal status. Pin the variant by
+digest and set the existing `chat.docker_image` to the
+`sandbox_tag` from `deployment-release.json`. For the managed Terraform module,
+set its existing `image_tag` to the manifest's `managed_image_tag`, which is
+`native-runtime-<run>-<attempt>@sha256:<digest>`. The existing repository-plus-colon
+construction then produces the valid immutable Docker reference
+`repository:tag@sha256:<digest>`; do not place a bare digest or full repository
+reference in that field. An explicitly requested sandbox tag must match the
+manifest or the helper refuses it. The host image helper verifies the
+archive, application revision, sandbox configuration and filesystem layers before
+loading it. A corrupted bundle fails deployment; it never falls back to rebuilding
+from dependency ranges. An ordinary image with no bundle retains the existing
+build behavior. The same helper works on-premises with Docker and Python, without
+any cloud service; copy its adjacent Python helper when installing host scripts.
+
+The bundle adds the compressed sandbox archive to the application image, so allow
+additional registry transfer and host disk space. SDK import checks in the build
+are not a workload or migration rehearsal. Deploy the same digest through those
+checks before changing an instance's provider, and retain that compatible image
+when handing conversations back to the previous provider.

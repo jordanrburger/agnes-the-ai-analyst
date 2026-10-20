@@ -237,17 +237,23 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
     }
 
 
+_INSERT_EVENT_SQL = sa.text(
+    f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) "
+    f"VALUES ({','.join(f':{c}' for c in _EVENT_COLS)}) ON CONFLICT (id) DO NOTHING"
+)
+
+
 def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
     if not rows:
         return
-    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    params = []
     for r in rows:
-        params = {c: r.get(c) for c in _EVENT_COLS}
-        if params.get("is_error") is None:
-            params["is_error"] = False
-        params["processor_version"] = processor_version
-        conn.execute(sa.text(sql), params)
+        row = {c: r.get(c) for c in _EVENT_COLS}
+        if row.get("is_error") is None:
+            row["is_error"] = False
+        row["processor_version"] = processor_version
+        params.append(row)
+    conn.execute(_INSERT_EVENT_SQL, params)
 
 
 class UsagePgRepository:

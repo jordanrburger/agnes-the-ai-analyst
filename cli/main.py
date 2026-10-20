@@ -114,6 +114,7 @@ from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
 from cli.commands.decision import decision_app
 from cli.commands.decision_request import decision_request_app
+from cli.commands.metrics import metrics_app
 from cli.commands.describe import describe
 from cli.commands.content_system import content_system_app
 from cli.commands.design_system import design_system_app
@@ -142,6 +143,7 @@ from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
+from cli.commands.push_devices import push_devices_app
 from cli.commands.query import query_command
 from cli.commands.refresh_marketplace import refresh_marketplace_app
 from cli.commands.sample import sample
@@ -567,6 +569,7 @@ from cli.commands.auth import whoami as _whoami
 app.command("whoami", rich_help_panel=_PANEL_GETTING_STARTED)(_whoami)
 app.add_typer(status_app, name="status", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
@@ -615,6 +618,7 @@ app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(metrics_app, name="metrics", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 

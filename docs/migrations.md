@@ -237,11 +237,26 @@ that adds a revision without rewriting it, and a conflict resolved by keeping
 your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
-To resolve it, merge `main` and run:
+`scripts/dev/pr_next_step.py` reports such a pull request as
+`migration-parent-taken` and prints the steps below. When a migration lands on
+`main`, the `migration-reparent-notice` workflow
+(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
+every open, non-draft pull request it left on an old parent. It reads the
+revision files as data and never runs a pull request's code, and it edits its
+comment instead of adding one until the author pushes. To resolve it, merge
+`main` and run:
 
 ```bash
 python3 scripts/dev/renumber_migration.py
 ```
+
+Before resolving anything, list the conflicts (`git diff --name-only
+--diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
+the same id. The script cannot fix that: abort the merge and get a person to
+decide, because a database this branch's image already migrated may carry the
+id that now names `main`'s different revision (see *A database stranded by a
+renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
+by hand, then run the script.
 
 A revision `origin/main` already has is never touched: every released image
 carries it, and renumbering one strands production databases (next section).
@@ -251,7 +266,8 @@ renumbered after `main`'s highest number, keeping its name: the file,
 marker, every mention of the old id in files your branch changed, and
 `migrations/HEAD`. A revision whose parent changes always gets a new id, and a
 new id never reuses an old id of the same branch. The script then checks that
-Alembic sees a single head and stages the result for you to review and commit.
+the chain has a single head, reading the revision files without importing them,
+and stages the result for you to review and commit.
 `--dry-run` prints the plan; `--base <ref>` targets a branch other than
 `origin/main`. It refuses a branch whose own revisions are not one linear
 chain.
@@ -712,6 +728,33 @@ CI matrices that want higher fidelity should set `container` explicitly.
 | _(unset)_ / `pgserver` | userland-bundled Postgres 16 from the `pgserver` PyPI package | default — works on any dev box, no install needed |
 | `container` | testcontainers boots `postgres:16-alpine` via Docker | CI or local fidelity runs with Docker |
 | `embedded` | pytest-postgresql + system `postgres` binary | dev laptop with Postgres installed |
+
+The `pgserver` cluster is disposable, so `tests/db_pg/conftest.py` turns its
+durability off (`fsync`, `synchronous_commit` and `full_page_writes` are
+`off`) and sizes `max_connections` to 32 per xdist worker, never below the
+Postgres default of 100. At 32 workers the default 100 produced about 2,300
+`too many clients` errors in one full run. Only the shared run server
+loses durability: a server from `_start_dedicated_pgserver` keeps the Postgres
+defaults, so a test that needs crash-safe writes starts one of those.
+
+`AGNES_TEST_PGDATA_ROOT=/dev/shm` is a test-harness setting, read by the pytest
+fixtures like `AGNES_TEST_PG_BACKEND` and never by the application. It puts only the Postgres data directory on a
+RAM disk (Linux). Pytest's own temp directory stays on disk because some tests
+refuse `/dev/shm` paths. The session-start reaper sweeps orphaned data dirs
+from this root as well as from the temp dir. On macOS leave it unset or point
+it at any writable directory.
+
+Every test that takes `pg_engine`, `pg_engine_at_head` or the `pg` leg of
+`state_backend` gets a database of its own. Each xdist worker builds
+`<worker db>_tmpl` at alembic head with the baseline seeds once, and each test
+gets `CREATE DATABASE … TEMPLATE …` of it (or of `template1` when the test asked
+for an empty `public`), with `STRATEGY FILE_COPY` on Postgres 15 and later,
+dropped `WITH (FORCE)` at teardown
+(`tests/db_pg/_clone_db.py`). Commits, locks, isolation levels and separate
+connections stay real. `pg_engine_with_schema` and fixtures that take
+`_pg_url` or `_pg_engine_session` directly still share the worker database.
+`build_seeded_client` reuses one app per worker; a test that changes the app's
+routes, middleware or anything `create_app()` reads passes `fresh_app=True`.
 
 ## Future improvements
 

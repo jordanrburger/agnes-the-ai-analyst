@@ -52,6 +52,7 @@ from app.auth.dependencies import (
     is_local_dev_mode,
     require_session_token,
 )
+from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
@@ -76,12 +77,15 @@ from app.web.admin_nav import resolve_section_tabs
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
+    _artifacts_nav_enabled,
     _build_context,
     _company_decisions_available,
     _data_apps_nav_enabled,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
+    _notifications_nav_enabled,
+    _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
     instance_initialized,
@@ -130,6 +134,12 @@ def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
     from src.corporate_memory.curation import memory_reviewer_visible
 
     return memory_reviewer_visible(user)
+
+
+def _memory_proposal_reviewer_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return _memory_reviewer_visible(user) or bool(metric_owner_scope(user))
 
 
 def _artifacts_available() -> bool:
@@ -218,6 +228,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet_settings": wallet_settings_visible,
     "user_memory": _user_memory_page_visible,
     "memory_reviewer": _memory_reviewer_visible,
+    "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
@@ -241,7 +252,7 @@ def _connections_when_named(request: Request) -> str | None:
     if selected.startswith("mcp_source:"):
         params["source"] = selected.removeprefix("mcp_source:")
     params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
-    return "/me/connections" + (f"?{urlencode(params)}" if params else "")
+    return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
 
 
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -679,6 +690,16 @@ def _decision_request_readable(request_id: str, user: dict[str, Any]) -> bool:
     return True
 
 
+def _schedule_proposal_owned(proposal_id: str, user: dict[str, Any]) -> bool:
+    from app.api.agent_schedule_proposals import owned_proposal
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return owned_proposal(proposal_id, str(user["id"])) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -700,11 +721,16 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, sees_proposal
+    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
     from src.repositories import improvement_proposals_repo
+    from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
-    return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
+    if row is None:
+        return "not_a_curator"
+    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+        return None
+    return "not_a_curator"
 
 
 def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:
@@ -753,6 +779,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_company_decision_readable,
     ),
     "decision_request": EntityLookup(exists=_decision_request_readable, not_found="request_not_found"),
+    "schedule_proposal": EntityLookup(exists=_schedule_proposal_owned, not_found="proposal_not_found"),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "chat_channel": EntityLookup(exists=_chat_channel_member, not_found="channel_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
@@ -1240,6 +1267,7 @@ def build_bootstrap(
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
+    request: Request | None = None,
 ) -> dict[str, Any]:
     user = user or {}
     uid = user.get("id")
@@ -1263,15 +1291,25 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    if uid is not None and route.path.startswith("/settings/"):
+        bootstrap["settings"] = _settings_flags(request, user)
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if route.path.startswith("/admin/improvement") and uid is not None:
+        bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
-        bootstrap["password"] = {"has_password": _has_password(str(uid))}
+        bootstrap["password"] = {"has_password": has_password(str(uid))}
     return bootstrap
+
+
+def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
+    from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
+
+    return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
 
 
 def _standing_instructions_enabled() -> bool:
@@ -1280,11 +1318,28 @@ def _standing_instructions_enabled() -> bool:
     return settings.enabled()
 
 
-def _has_password(user_id: str) -> bool:
-    from src.repositories import users_repo
+def _settings_flags(request: Request | None, user: dict[str, Any]) -> dict[str, Any]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
 
-    row = users_repo().get_by_id(user_id) or {}
-    return bool(row.get("password_hash")) and not _sso_forced(str(row.get("email") or ""))
+    return {
+        "memory": safe(lambda: _chat_user_memory_available() and _user_memory_page_visible(user)),
+        "watches": safe(_artifacts_nav_enabled),
+        "personal_agent": safe(lambda: request is not None and _personal_agent_available(request, user)),
+        "personal_agent_href": _personal_agent_href(user),
+        "inbox": safe(lambda: _notifications_nav_enabled(user)),
+    }
+
+
+def _personal_agent_href(user: dict[str, Any]) -> str:
+    try:
+        agent_id = _personal_agent_conversation_agent_id(user)
+    except Exception:
+        agent_id = None
+    return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
 
 
 def _artifact_settings() -> dict[str, Any]:
@@ -1361,6 +1416,7 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
                 siblings,
                 can_chat=bool(ctx.get("can_chat")),
                 chat_return=ctx.get("chat_return"),
+                request=request,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),

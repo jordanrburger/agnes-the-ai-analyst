@@ -440,7 +440,7 @@ function WatchForm({
                         value="agnes"
                         description={
                           <>
-                            The bell icon (top right) and the agent's conversation history —{' '}
+                            Your Inbox and the agent's conversation history —{' '}
                             <a href="/chats" target="_blank" rel="noopener">
                               see your conversations
                             </a>

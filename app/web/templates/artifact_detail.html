@@ -366,6 +366,8 @@
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
   .pd-access .pd-access__add input:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .pd-access__password { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .pd-access__password .ds-drawer__field { margin: 0; }
   /* One rule per row: the plain-language choices are long, and a two-up
      grid truncated them inside the select. */
   .pd-access__rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
@@ -691,6 +693,16 @@
       </div>
       {% endfor %}
     </fieldset>
+    {% if not _public_off %}
+    <div class="pd-access__password" id="pd-access-password"{% if _reach_choice != 'public' %} hidden{% endif %}>
+      {{ ds.drawer_checkbox(id='pd-access-password-on', label='Require a password to open the link', checked=pub.has_password,
+           hint='Anyone opening the public link enters it first; you and Editors skip it.') }}
+      <div class="pd-access__add" id="pd-access-password-field"{% if not pub.has_password %} hidden{% endif %}>
+        <input type="password" id="pd-access-password-input" autocomplete="new-password" aria-label="Password for the public link"
+               placeholder="{{ 'Password is set; type a new one to change it' if pub.has_password else 'Enter a password' }}">
+      </div>
+    </div>
+    {% endif %}
     {% else %}
     {% for c in _reach_choices if c.value == _reach_choice %}
     <p class="pd-access__value">{{ c.title }}</p>

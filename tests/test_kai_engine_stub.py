@@ -191,11 +191,12 @@ def test_stub_rejects_a_token_it_cannot_verify(stub_env):
     assert "401" in err["message"], f"expected an auth refusal, got {err['message']!r}"
 
 
-def test_every_non_blocking_scenario_completes_a_turn(stub_env):
+def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
     """A scenario that desyncs from the provider (unknown event type, missing
     id) would strand a turn. Cheap insurance that the catalogue stays live.
     `approval` is excluded by construction — it is SUPPOSED to block until a
     decision arrives, which the test above supplies."""
+    monkeypatch.setattr(stub_env, "_APPROVAL_TIMEOUT_SECONDS", 0.0)
     for keyword in sorted(stub_env.SCENARIOS):
         if keyword == "approval":
             continue

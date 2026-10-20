@@ -142,6 +142,7 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "corpus-extraction-shard": 25,
     "sharepoint-facts-extraction": 25,
     "sp-content-delta": 25,
+    "sp-directory-delta": 5,
 }
 
 

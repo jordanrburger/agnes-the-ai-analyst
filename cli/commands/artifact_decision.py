@@ -6,9 +6,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 
-decision_app = typer.Typer(
-    help="Decisions recorded on an artifact: the paper trail of what was decided", no_args_is_help=True
-)
+decision_app = typer.Typer(help="Record the decisions made on an artifact.", no_args_is_help=True)
 
 
 def _artifact_mod():
@@ -169,7 +167,10 @@ def decision_suggest(
     version: int | None = typer.Option(None, "--version", help="The version to read (default: the head)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Draft decisions for a version with the server-side model (Editors). Saves nothing."""
+    """Draft decisions for a version with the model (Editors); saves nothing.
+
+    Draft decisions for a version with the server-side model (Editors). Saves nothing.
+    """
     number = version
     if number is None:
         head = api_get(f"/api/artifacts/{artifact_id}")

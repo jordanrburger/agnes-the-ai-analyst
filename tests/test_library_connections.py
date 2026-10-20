@@ -138,13 +138,29 @@ def test_a_reachable_shared_source_is_a_member_row_with_no_actions(seeded_app):
     assert row["description"] == "1 tool · Shared connection"
     assert row["backing"] == {"service": "mcp", "type": "mcp_source"}
     assert row["detail_path"] == f"/connections/{SHARED}"
-    assert row["connection"] == {"scope": "shared", "state": None, "connect_path": None}
+    assert row["connection"] == {
+        "scope": "shared",
+        "state": None,
+        "connect_path": None,
+        "catalog_slug": None,
+        "catalog_name": None,
+    }
     access = row["access"]
     assert access["member"] is True
     assert access["requirement"] == "required"
     assert access["label"] == "Agents can use this"
     assert access["actions"]["add"] == {"available": False, "reason": "unsupported_kind", "label": None}
     assert access["actions"]["remove"] == {"available": False, "reason": "unsupported_kind", "label": None}
+
+
+def test_a_source_at_a_catalog_endpoint_carries_its_catalog_logo(seeded_app):
+    _seed()
+    mcp_sources_repo().upsert(
+        id=SHARED, name="Tracker", transport="http", url="https://mcp.linear.app/mcp/", scope="shared"
+    )
+    row = _connection_rows(_listing(seeded_app))[SHARED]
+    assert row["connection"]["catalog_slug"] == "linear"
+    assert row["connection"]["catalog_name"] == "Linear"
 
 
 def test_a_source_with_no_granted_tool_is_not_listed(seeded_app):
@@ -156,7 +172,13 @@ def test_a_personal_source_without_a_credential_asks_for_sign_in(seeded_app):
     _seed()
     row = _connection_rows(_listing(seeded_app))[PERSONAL]
     assert row["description"] == "1 tool · You sign in yourself"
-    assert row["connection"] == {"scope": "per_user", "state": "sign_in_needed", "connect_path": "/me/connections"}
+    assert row["connection"] == {
+        "scope": "per_user",
+        "state": "sign_in_needed",
+        "connect_path": "/settings/connections",
+        "catalog_slug": None,
+        "catalog_name": None,
+    }
 
 
 def test_connections_count_as_used_by_agents(seeded_app):

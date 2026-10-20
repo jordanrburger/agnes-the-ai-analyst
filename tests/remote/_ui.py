@@ -58,7 +58,7 @@ PAGES: tuple[tuple[str, str, str], ...] = (
     ("chat", "/chat", ANALYST),
     ("agents", "/agents", ANALYST),
     ("agent_builder", "/agents?open={agent_id}", ANALYST),
-    ("profile", "/me/profile", ANALYST),
+    ("profile", "/settings/profile", ANALYST),
     ("whats_new", "/whats-new", ANALYST),
     ("admin_users", "/admin/users", ADMIN),
     ("admin_server_config", "/admin/server-config", ADMIN),
@@ -112,6 +112,12 @@ HSCROLL_OFFENDERS_JS = """(args) => {
 }"""
 
 _SECRET_QUERY = re.compile(r"(token|code|jwt|session|sig|key|password)=[^&\s\"']+", re.IGNORECASE)
+
+
+_SIGN_IN_FORM = "form:has(input[type=password])"
+_SIGN_IN_EMAIL = f"#email-signin, {_SIGN_IN_FORM} input[type=email]"
+_SIGN_IN_PASSWORD = f"{_SIGN_IN_FORM} input[type=password]"
+_SIGN_IN_SUBMIT = f"#signin-tab button[type=submit], {_SIGN_IN_FORM} button[type=submit]"
 
 
 class UiSetupError(RuntimeError):
@@ -356,9 +362,9 @@ class UiRunner:
             try:
                 page = context.new_page()
                 page.goto(self.base_url + "/login/password", wait_until="domcontentloaded", timeout=nav_timeout_ms())
-                page.locator("#email-signin").fill(creds.email)
-                page.locator("#password").fill(creds.password)
-                page.locator("#signin-tab button[type=submit]").click()
+                page.locator(_SIGN_IN_EMAIL).fill(creds.email)
+                page.locator(_SIGN_IN_PASSWORD).fill(creds.password)
+                page.locator(_SIGN_IN_SUBMIT).click()
                 page.wait_for_url(lambda url: "/login" not in url, timeout=nav_timeout_ms())
                 self._states[key] = context.storage_state()
             finally:

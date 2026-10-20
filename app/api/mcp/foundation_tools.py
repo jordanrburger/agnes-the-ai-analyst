@@ -798,6 +798,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_task_list",
     "ask_contact",
     "remember_standing_instruction",
+    "agent_schedule_propose",
     "apify_search_actors",
     "apify_fetch_actor_details",
     "apify_call_actor",
@@ -1490,6 +1491,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_session_file_download",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
+        "agent_schedule_propose",
     }
 )
 
@@ -3563,6 +3565,42 @@ def register_foundation_tools(
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
+    @tool(read_only=False, idempotent=False)
+    async def agent_schedule_propose(name: str, cadence: str, prompt: str, timezone: str = "") -> dict:
+        """Propose a recurring run of this agent for the person you are working for. Use it only when that person asked, in this conversation, for something to run repeatedly ("warn me every working day at 9:00"). It records a proposal and nothing else: no schedule exists until the person opens the returned link and presses Create schedule on that page. Give them the link in your reply, state the exact terms you proposed, and say the schedule exists only after they press Create; never say it is created or running. Runs without a prompt.
+
+        Write `cadence` in the person's local time: `daily HH:MM` (several times: `daily 09:00,15:00`), `cron m h dom mon dow` with 0 for Sunday (weekdays at 9:00 is `cron 0 9 * * 1-5`), or `every Nm` / `every Nh`. Leave `timezone` empty to use the person's own time zone, else the instance default; pass an IANA name such as `Europe/Prague` only when the person named a place. `prompt` is what the agent is asked on every run, written as a complete instruction because nobody is there to answer questions.
+
+        Args:
+            name: Short name of the schedule, up to 64 characters.
+            cadence: When it runs, in the grammar above.
+            prompt: The instruction sent to the agent on every run.
+            timezone: IANA time zone of the cadence; empty for the person's own.
+
+        Returns `{"status": "proposed", "confirm_url", "expires_at", "timezone", "schedule_label", "next_runs"}`. When refused (`{"status": "denied", "reason", "message"}`) tell the person the message: for example the chat is not their own web chat with this agent, the agent is still a draft, or too many proposals are waiting. Mirrors ``POST /api/v1/agent-schedule-proposals``.
+        """
+        payload: dict[str, Any] = {"name": name, "schedule": cadence, "prompt": prompt}
+        if timezone.strip():
+            payload["timezone"] = timezone.strip()
+        status, data = await _wallet_call("POST", "/api/v1/agent-schedule-proposals", json_body=payload)
+        if status in (200, 201):
+            return {
+                "status": "proposed",
+                "confirm_url": data.get("confirm_url"),
+                "expires_at": data.get("expires_at"),
+                "timezone": data.get("timezone"),
+                "schedule_label": data.get("schedule_label"),
+                "next_runs": data.get("next_runs"),
+            }
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            return {
+                "status": "denied",
+                "reason": detail.get("code") or f"http_{status}",
+                "message": detail.get("message") or "",
+            }
+        return {"status": "denied", "reason": data.get("error") or f"http_{status}", "message": ""}
+
     @tool(read_only=True)
     async def wallet_access_usage(access_id: str, since: str = "", group_by: str = "user") -> dict:
         """Count the calls made through a Purchased Access you manage, grouped by user, agent, group or tool, with how many succeeded, were denied or failed. Free and read-only.
@@ -4933,7 +4971,7 @@ def register_foundation_tools(
         (Notion, Slack, …) are never listed here, so an absent one does not
         mean it is unconnected or missing: a connected MCP source reaches you
         as its own tools, and the person manages it on their My connections
-        page (``/me/connections``). A connected source with no tools yet
+        page (``/settings/connections``). A connected source with no tools yet
         needs an admin to enable its tools on ``/admin/mcp-sources``.
         """
         async with httpx.AsyncClient() as c:
@@ -4953,7 +4991,7 @@ def register_foundation_tools(
         destinations the rail offers you (``can_agent_conversations``,
         ``can_agent_topics``, ``can_chat_channels``, ``can_agent_panel``, ``can_notifications``,
         ``can_personal_agent``, ``can_artifacts``, ``can_wallet``,
-        ``can_user_memory``; booleans from the same checks the web rail
+        ``can_user_memory``, ``can_review_memory``; booleans from the same checks the web rail
         uses), the instance's brand and
         externally reachable ``web_url``, and your onboarding journey
         progress. Useful for an agent turn that needs to know its own
@@ -7966,12 +8004,14 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def agent_conversation_runs(agent: str, session_id: str) -> dict:
+    async def agent_conversation_runs(agent: str, session_id: str | None = None) -> dict:
         """List the scheduled and Run now results that landed in one conversation with an agent.
 
         Args:
             agent: Agent slug or id (from ``agent_list``).
-            session_id: A conversation id from ``agent_conversations_list``.
+            session_id: A conversation id from ``agent_conversations_list``. Leave
+                it out before the first conversation with the agent to get the runs
+                that conversation will start with.
 
         Returns ``{"items": [{run_id, schedule_id, schedule_name, status,
         report_kind, headline, summary, started_at, finished_at, error,
@@ -7983,7 +8023,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/chat/agents/{_path_segment(agent)}/runs",
-                params={"session_id": session_id},
+                params={"session_id": session_id} if session_id else {},
                 headers=headers_fn(),
                 timeout=30,
             )

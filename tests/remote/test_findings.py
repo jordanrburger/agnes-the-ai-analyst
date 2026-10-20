@@ -15,7 +15,6 @@ from tests.remote._findings import (
     create_agent,
     create_group,
     feature_flag,
-    find_element,
     grant,
     js_function_body,
     overlay_value,
@@ -30,7 +29,6 @@ pytestmark = pytest.mark.remote
 DENIED_STATUSES = (403, 404)
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLLECTION_ID = re.compile(r"\bcol_[0-9a-f]{12,}\b")
-CLI_COMMAND = re.compile(r"\bagnes\s+(auth|login|init)\b")
 FULL_DATA_ROUTES = ("agnes pull", "agnes query", "/download")
 HEAD_PATHS = ("/", "/login", "/api/health")
 EVERYONE = "everyone"
@@ -181,29 +179,6 @@ def test_access_policy_on_collection_table_serves_schema(admin, seeder, remote_c
     assert schema.status_code == 200, (
         "C2-F2: every server-side read must apply the access policy of a collection table; /api/v2/schema fails "
         f"because the policy names the registry name while the view is named by table id; {brief(schema)}"
-    )
-
-
-def test_new_token_reveal_is_visible(analyst_a):
-    response = analyst_a.get("/me/profile")
-    assert response.status_code == 200, f"W2B-01 setup: /me/profile; {brief(response)}"
-    banner = find_element(response.text, "reveal-banner")
-    assert banner.found, "W2B-01 setup: /me/profile has no #reveal-banner"
-    closed = [attrs.get("id") or tag for tag, attrs in banner.ancestors if tag == "details" and "open" not in attrs]
-    opens_section = re.search(r"getElementById\(\s*['\"]tokens['\"]\s*\)[^;]*\.open\s*=\s*true", response.text)
-    assert not closed or opens_section, (
-        f"W2B-01: the one-time token reveal sits inside the collapsed <details> {closed} and nothing opens it on "
-        "create, so the new token is never shown"
-    )
-
-
-def test_token_reveal_gives_cli_guidance(analyst_a):
-    response = analyst_a.get("/me/profile")
-    assert response.status_code == 200, f"W2B-22 setup: /me/profile; {brief(response)}"
-    banner = find_element(response.text, "reveal-banner")
-    assert banner.found, "W2B-22 setup: /me/profile has no #reveal-banner"
-    assert CLI_COMMAND.search(banner.text), (
-        "W2B-22: the token reveal must say how to use the PAT with the agnes CLI (e.g. agnes auth import-token)"
     )
 
 

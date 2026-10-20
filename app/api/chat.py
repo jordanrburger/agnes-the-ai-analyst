@@ -108,7 +108,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
-from src.request_memo import request_memo_scope
+from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
@@ -116,6 +116,7 @@ from src.repositories import (
     use_pg,
     user_journey_repo,
 )
+from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
@@ -754,6 +755,7 @@ class RunCard(BaseModel):
     files: list[RunCardFile]
     session_id: str | None = None
     can_cancel: bool = False
+    cancel_requested: bool = False
     task: RunCardTask | None = None
 
 
@@ -850,7 +852,7 @@ def _agent_run_cards(
             detailed.add(row["id"])
     first_success: dict[str, list[dict]] = {}
     for row in sorted(rows, key=lambda r: (r["started_at"], r["id"])):
-        if row["status"] == "succeeded" and row.get("trigger_ref"):
+        if row["status"] == "succeeded" and row.get("report_kind") != "question" and row.get("trigger_ref"):
             first_success.setdefault(row["trigger_ref"], []).append(row)
     issue: list[Any] = []
 
@@ -896,6 +898,7 @@ def _agent_run_cards(
             )
         )
         items[-1]["can_cancel"] = cancel_enabled and items[-1]["live"] and row.get("cancel_requested_at") is None
+        items[-1]["cancel_requested"] = items[-1]["live"] and row.get("cancel_requested_at") is not None
     return items
 
 
@@ -911,12 +914,16 @@ def _conversation_windows(rows: list[Any]) -> dict[str, tuple[Any, Any]]:
 async def list_agent_conversation_runs(
     agent_ref: str,
     request: Request,
-    session_id: str = Query(..., min_length=1, max_length=128),
+    session_id: str | None = Query(None, min_length=1, max_length=128),
     user: dict = Depends(require_chat_access),
 ):
     """The owner's scheduled and Run now runs of an agent that belong to one of their
     conversations with it: those that finished (or started, while live) inside the
-    conversation's window. Anyone else the agent is shared with gets an empty list."""
+    conversation's window. Without ``session_id``: the runs the first conversation will
+    hold once it starts, while the caller has no conversation with the agent yet (an
+    empty list once they have one). Anyone else the agent is shared with gets an
+    empty list."""
+    from app.chat import agent_run_cards
     from src.repositories import agent_runs_repo
 
     _reject_restricted_principal(user, "list agent runs")
@@ -924,16 +931,20 @@ async def list_agent_conversation_runs(
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     windows = _conversation_windows(rows)
-    if session_id not in windows:
+    if session_id is not None and session_id not in windows:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-    if not _owned_agent_runs(agent, user):
-        return {"items": [], "live": session_id == live_id}
-    start, end = windows[session_id]
+    is_live = session_id is not None and session_id == live_id
+    if not _owned_agent_runs(agent, user) or (session_id is None and windows):
+        return {"items": [], "live": is_live}
+    if session_id is None:
+        start, end = datetime.now(UTC) - agent_run_cards.FIRST_WINDOW_LOOKBACK, None
+    else:
+        start, end = windows[session_id]
     run_rows = await asyncio.to_thread(
         lambda: agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]), start=start, end=end)
     )
     items = await asyncio.to_thread(_agent_run_cards, agent, run_rows, user)
-    return {"items": items, "live": session_id == live_id}
+    return {"items": items, "live": is_live}
 
 
 @router.get("/agents/{agent_ref}/runs/{run_id}", response_model=RunCard)
@@ -2051,6 +2062,14 @@ async def submit_feedback(
         user_email=user["email"],
         action="chat.feedback",
         details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+    )
+    product_events.record(
+        "chat.answer_rated",
+        actor=user,
+        object_id=chat_id,
+        source_ref=("chat_feedback", str(row["id"])),
+        upsert=True,
+        attrs={"verdict": body.verdict, "turn_id": body.turn_id},
     )
     logger.info(
         "chat feedback",

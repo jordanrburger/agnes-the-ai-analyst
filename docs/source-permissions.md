@@ -133,7 +133,7 @@ default connection's project, or its own `bq_fqn`.
 Three things have no table to decide from, so they turn on as soon as any
 BigQuery connection or table is `passthrough`, including a passthrough
 connection with no tables yet: the BigQuery data scope in the Google sign-in
-consent, the BigQuery card on [My connections](/me/connections), and the
+consent, the BigQuery card on [My connections](/settings/connections), and the
 user guide's page on connecting a BigQuery account.
 
 ## Turning passthrough on
@@ -532,7 +532,7 @@ never loops.
 
 Anyone reconnecting, or who skipped that step, uses the explicit connect flow:
 
-- **Web:** [My connections](/me/connections) → the BigQuery card →
+- **Web:** [My connections](/settings/connections) → the BigQuery card →
   **Connect Google account**. The card shows *Connected*, *Expired* or *Not
   connected*, the connected account, and a **Disconnect** button.
 - **CLI:** `agnes sources connect bigquery` prints the connect URL and, in a
@@ -939,7 +939,7 @@ query.
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
 | `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
 | `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
-| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
+| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/settings/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |

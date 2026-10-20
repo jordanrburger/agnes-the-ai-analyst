@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 # Mirrors ``src.repositories.session_processor_state._MTIME_SKEW_WINDOW``.
 _MTIME_SKEW_WINDOW = timedelta(milliseconds=50)
+_SETTLE_MIN_AGE = timedelta(seconds=1)
 
 # Mirrors ``src.repositories.session_processor_state._VERSIONED_HASH_RE`` —
 # a declared processor version is recorded inside the stored file_hash as
@@ -34,6 +35,10 @@ def _md5_file(path: Path) -> str:
 
 def _compose_versioned_hash(file_hash: str, version: int | None) -> str:
     return file_hash if version is None else f"v{version}:{file_hash}"
+
+
+def _settled_processed_at(mtime: datetime) -> datetime:
+    return mtime + _MTIME_SKEW_WINDOW + timedelta(microseconds=1)
 
 
 def _split_versioned_hash(stored: str | None) -> tuple[int | None, str | None]:
@@ -235,6 +240,7 @@ class SessionProcessorStatePgRepository:
         results: list[tuple[str, Path]] = []
         if not session_dir.exists():
             return results
+        scan_started_at = datetime.now(UTC)
 
         known: dict[str, tuple[datetime | None, str]] = {}
         with self._engine.connect() as conn:
@@ -247,6 +253,7 @@ class SessionProcessorStatePgRepository:
             ).all()
         for sf, pa, fh in rows:
             known[sf] = (pa, fh)
+        settled: list[tuple[str, str, datetime]] = []
 
         for user_dir in session_dir.iterdir():
             if not user_dir.is_dir():
@@ -284,6 +291,26 @@ class SessionProcessorStatePgRepository:
                     try:
                         if _md5_file(jsonl_file) != stored_content_hash:
                             results.append((username, jsonl_file))
+                        elif scan_started_at - mtime >= _SETTLE_MIN_AGE:
+                            settled.append((key, stored_hash, _settled_processed_at(mtime)))
                     except OSError:
                         results.append((username, jsonl_file))
+        self._settle(processor_name, settled)
         return results
+
+    def _settle(self, processor_name: str, settled: list[tuple[str, str, datetime]]) -> None:
+        if not settled:
+            return
+        files, hashes, times = (list(column) for column in zip(*settled, strict=True))
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """UPDATE session_processor_state AS s
+                       SET processed_at = v.settled_at
+                       FROM unnest(CAST(:files AS text[]), CAST(:hashes AS text[]),
+                                   CAST(:times AS timestamptz[])) AS v(session_file, file_hash, settled_at)
+                       WHERE s.processor_name = :p AND s.session_file = v.session_file
+                         AND s.file_hash = v.file_hash AND s.processed_at < v.settled_at"""
+                ),
+                {"p": processor_name, "files": files, "hashes": hashes, "times": times},
+            )

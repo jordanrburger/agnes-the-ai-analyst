@@ -31,6 +31,24 @@ describe('SplitView', () => {
     expect(screen.getByText('The aside')).toBeInTheDocument()
   })
 
+  it('keeps the aside in place and only marks it closed, so the record is not rebuilt', () => {
+    setWidth(false)
+    const { rerender } = render(
+      <SplitView list={<p>The list</p>} pane={<p>The record</p>} aside={<p>The aside</p>} />,
+    )
+    const record = screen.getByText('The record')
+    rerender(
+      <SplitView
+        list={<p>The list</p>}
+        pane={<p>The record</p>}
+        aside={<p>The aside</p>}
+        asideOpen={false}
+      />,
+    )
+    expect(screen.getByText('The record')).toBe(record)
+    expect(screen.getByText('The aside').closest('[aria-hidden="true"]')).not.toBeNull()
+  })
+
   it('shows the empty message beside the list while nothing is open', () => {
     setWidth(false)
     render(<SplitView list={<p>The list</p>} pane={null} empty={<p>Pick one</p>} />)

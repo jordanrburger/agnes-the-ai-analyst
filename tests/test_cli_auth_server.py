@@ -214,3 +214,82 @@ class TestCliAuthExchange:
             json={"port": 54321, "state": "s" * 24},
         )
         assert r.status_code in (401, 403)
+
+
+def _native_body(challenge: str, **overrides) -> dict:
+    body = {"redirect": "ios", "state": "s" * 24, "code_challenge": challenge, "code_challenge_method": "S256"}
+    body.update(overrides)
+    return body
+
+
+class TestCliAuthNativeRedirect:
+    def test_authorize_then_exchange_with_verifier(self, seeded_app, monkeypatch):
+        from app.auth.jwt import verify_token
+
+        monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+        client = seeded_app["client"]
+        verifier, challenge = new_pkce()
+        r = client.post(
+            "/cli/auth/start",
+            json=_native_body(challenge, state="a b&c=" + "s" * 20),
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        redirect_url = r.json()["redirect_url"]
+        assert redirect_url.startswith("com.keboola.agnes.ios:/auth/callback?")
+        query = loopback_query(redirect_url)
+        assert query["state"] == "a b&c=" + "s" * 20
+        assert query["iss"] == "https://agnes.example.com"
+
+        ex = client.post(
+            "/cli/auth/exchange",
+            json={"code": query["code"], "name": "Agnes iPhone", "code_verifier": verifier},
+        )
+        assert ex.status_code == 200, ex.text
+        body = ex.json()
+        payload = verify_token(body["token"])
+        assert payload is not None
+        assert body["token_id"] == payload["jti"]
+
+        tokens = client.get("/auth/tokens", headers=_auth(body["token"]))
+        assert tokens.status_code == 200
+        assert any(t["name"] == "Agnes iPhone" for t in tokens.json())
+
+    def test_wrong_verifier_is_refused(self, seeded_app):
+        client = seeded_app["client"]
+        verifier, challenge = new_pkce()
+        wrong, _ = new_pkce()
+        r = client.post("/cli/auth/start", json=_native_body(challenge), headers=_auth(seeded_app["admin_token"]))
+        code = loopback_query(r.json()["redirect_url"])["code"]
+
+        assert client.post("/cli/auth/exchange", json={"code": code, "code_verifier": wrong}).status_code == 400
+        assert client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier}).status_code == 200
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"port": 54321},
+            {"redirect": None},
+            {"redirect": "android"},
+            {"redirect": "IOS"},
+            {"redirect": ""},
+            {"redirect": "ios", "port": 80},
+        ],
+    )
+    def test_exactly_one_destination_is_required(self, seeded_app, overrides):
+        client = seeded_app["client"]
+        _, challenge = new_pkce()
+        r = client.post(
+            "/cli/auth/start",
+            json=_native_body(challenge, **overrides),
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 400
+        assert "redirect_url" not in r.json()
+
+    def test_loopback_exchange_response_also_carries_token_id(self, seeded_app):
+        client = seeded_app["client"]
+        verifier, challenge = new_pkce()
+        code = _confirm_and_get_code(client, seeded_app["admin_token"], challenge)
+        body = client.post("/cli/auth/exchange", json={"code": code, "code_verifier": verifier}).json()
+        assert body["token_id"]

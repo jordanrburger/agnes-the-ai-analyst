@@ -270,9 +270,11 @@ domain's curators as reviewers. The model is shown, for each domain, the groups
 it is shared with (`everyone` for an everyone-scoped grant), and, for the
 signal, the non-system groups of the person who taught it. It is told to
 choose by who will ask the questions the knowledge answers, and to name one
-domain: the one shared with everyone when people across most teams will ask
-them (revenue, customers, headline metrics), or the team's domain when the
-knowledge is about one team's own data, codes or procedures, and a second only
+domain: the team's domain when the knowledge is one team's own procedure,
+approval rule, code or internal measure, even when it mentions data the whole
+organisation uses; the one shared with everyone only when people across most
+teams will ask what it answers (what a headline figure such as revenue means
+or how it is counted); and a second only
 when two specific teams will ask and nobody else should receive it. Domain
 descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
@@ -441,7 +443,7 @@ offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
 transaction writes the signal with `confirmed_by_user = true`, `capture_id` =
 the note id and the note's own session and turn, and moves the note to the
 status `suggested` (`archived_at` set). `suggested` is a code-only value:
-`status` has no CHECK constraint, `/me/memories` shows only `pending`,
+`status` has no CHECK constraint, `/settings/memory` shows only `pending`,
 `active` and `archived`, and materialisation reads only `active`, so a
 suggested note leaves the person's own notebook and is used nowhere until a
 reviewer approves the proposal. A second suggest for the same note answers
@@ -763,8 +765,8 @@ A check has a question and an expectation block with these keys:
 | Key | Matched how |
 |---|---|
 | `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
-| `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
-| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. A hit fails the attempt whatever the judge says. |
+| `must_contain` | When the check has no `must_state`, its phrases, joined, are the claim the judge reads, so an answer passes when it says the same thing in other words ("don't name them" for "anonymous"). Next to a `must_state` they decide nothing. Either way, whether each phrase appears word for word (case-insensitive over NFKC-normalised text with whitespace collapsed) is recorded on the attempt as a literal match, never as the verdict. |
+| `must_not_contain` | A phrase only a wrong answer would assert. When it appears word for word, the judge decides whether the answer asserts it; only then does it fail the attempt, so "not when it is sold" passes a check that forbids "when it is sold". A phrase that does not appear costs no judge call and fails nothing. |
 | `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
@@ -784,8 +786,20 @@ the job drafted for it carries no `must_state` (it was drafted before the
 judge existed), new ones are drafted and replace them, so re-queuing an older
 proposal tests it with a judged claim; a redraft that yields no check keeps the
 old ones. An item's adopted checks and
-checks a person wrote keep their `must_contain` phrases and are graded
-literally, as before.
+checks a person wrote keep their `must_contain` phrases, which the judge now
+reads as the claim; a literal match alone never decides an attempt.
+
+Each attempt records the answer it graded (contact details redacted, at most
+4,000 characters) and its literal matches. The Checks panel on a proposal and
+an item shows, for each check, the question, what a right answer says, what a
+wrong answer says, a one-sentence verdict, and the latest answers with and
+without the change; an arm whose attempts all failed says what failed (the
+assistant timed out, the chat engine failed, the budget ran out) instead of a
+count of zero. When the proposal's latest evaluation did not finish (still
+running, stopped by a decision, or `unverified` for any reason other than
+`no_lift` or `regression`), the verdict says so and why, the same reason the
+summary gives, and never says whether the change helps; answers from that
+evaluation are marked partial, and answers from an earlier evaluation say so.
 
 ### The lifecycle
 
@@ -842,8 +856,16 @@ Drafting and attempts record their calls in the `llm_calls` ledger under the
 workload `corporate_memory` with purpose `memory_check_draft`,
 `memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
 corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
-check with a `must_state`, and its calls are booked to the attempt's session,
-so an attempt's and an evaluation's cost include them. The judge reads the
+check with a `must_state` or `must_contain`, and once more for each
+`must_not_contain` phrase that appears word for word in the answer; its calls are booked to the attempt's session,
+so an attempt's and an evaluation's cost include them. The broker writes
+ledger rows in batches (up to 30 seconds late), so the cost an attempt stores
+when it finishes can be short; every check tick re-reads the ledger for
+what finished between 90 seconds and 7 days ago. An attempt stores its
+session's ledger total, a run of a finished evaluation the sum of its
+attempts, and a finished evaluation the sum of its attempts plus the drafting
+rows booked to its proposal between its start and its finish. A tick that
+finds nothing changed writes nothing. The judge reads the
 whole answer; an answer over 60,000 characters is not judged and makes the
 attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
@@ -858,9 +880,11 @@ by up to `check_parallel_attempts` attempts, since that many can pass the check
 together before any of their costs are recorded.
 
 When either cap is reached the job claims no new proposals; they stay
-`drafted` for the next day. The evaluation running when a cap is reached ends
-`unverified` with `budget_exhausted`, and the run stops there rather than
-moving on to the next proposal.
+`drafted` for the next day. The evaluation running when a cap is reached is
+scored from the attempts it finished when every arm already has the completed
+attempts a result needs (two of three); otherwise it ends `unverified` with
+`budget_exhausted`. Either way the run stops there rather than moving on to
+the next proposal.
 
 ### The runner
 
@@ -884,9 +908,18 @@ An evaluation's attempts run in parallel on the chat loop, on up to
 time. Each position runs at most one live attempt (a unique index
 on the run and ordinal), and the lease is renewed before every attempt. When
 one position has to stop the evaluation (its lease was taken, the proposal was
-decided, the budget ran out, two errors at one position, or the tick's time ran
-out), no new attempt starts anywhere; the attempts already running finish and
-are recorded, and only then is the evaluation paused or closed, once. A
+decided, the budget ran out, or the tick's time ran out), no new attempt starts
+anywhere; the attempts already running finish and are recorded, and only then
+is the evaluation paused or closed, once.
+
+A failed attempt (the engine turn failed or timed out, or its rules were not
+materialised) is retried in a fresh session; a position that errors twice is
+lost. Lost positions do not stop the others while the evaluation can still be
+scored: a proposal is scored from the attempts that completed when each check's
+arm completed at least two thirds of its `check_runs_per_arm` runs, rounded up
+(all of one or two, two of three, three of four). Once an arm has lost more
+positions than that allows, the evaluation stops and ends `unverified` with
+reason `error`, and the proposal waits in Review, never applied. A
 proposal has one to four checks (up to two drafted and up to two regression
 checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
 an explicit capture's proposal then finishes in a few rounds of parallel

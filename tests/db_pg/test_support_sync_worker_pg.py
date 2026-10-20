@@ -662,6 +662,7 @@ def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
 
     _quiet_write_path(monkeypatch)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
 
     sent: list[str] = []
@@ -697,6 +698,7 @@ def test_the_screenshot_wait_is_bounded(state_backend, seeded_app_both, configur
 
     _quiet_write_path(monkeypatch)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
 
     # Age the report past the give-up window. The upload never came.

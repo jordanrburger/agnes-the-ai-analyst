@@ -11,10 +11,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.instance_config import MEMORY_CHECK_RUNS_BOUNDS
 from scripts.bench_memory.cbb_corpus import POLICIES, Epoch, Tier, Upload, load_tier
 from scripts.bench_memory.run import _reap_until
 
-AUTO_SETTINGS = {"min_distinct_users": 1, "check_runs_per_arm": 1, "check_daily_budget_usd": 20.0}
+AUTO_SETTINGS = {
+    "min_distinct_users": 1,
+    "check_runs_per_arm": MEMORY_CHECK_RUNS_BOUNDS[0],
+    "check_daily_budget_usd": 20.0,
+}
 IMPROVE_ROUNDS = 6
 DEFAULT_JUDGE = "claude-opus-5-5"
 STATE_FILE = "state.json"

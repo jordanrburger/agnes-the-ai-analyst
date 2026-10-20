@@ -12,7 +12,7 @@ from connectors.sharepoint.access.walk import access_http, load_connection
 from connectors.sharepoint.drive_paths import connection_collection_ids
 from connectors.sharepoint.graph_batch import batch_get
 from connectors.sharepoint.settings import resolve_sharepoint_settings
-from src.sharepoint_access import read_model
+from src.sharepoint_access import membership_tracking, read_model
 from src.sharepoint_access.connection_removal import prune_removed_connections
 from src.sharepoint_access.settings import FAILED_RETRY_BACKOFF, AccessSettings, access_settings
 from src.sharepoint_access.store_types import UnverifiedBinding
@@ -130,7 +130,10 @@ def run_dispatch() -> dict[str, Any]:
                 intent.connection_id,
                 intent.drive_id,
             )
-    sync_webhook_plumbing(sorted({str(row["connection_id"]) for row in rows}), document_mode=document_mode)
+    connection_ids = sorted({str(row["connection_id"]) for row in rows})
+    sync_webhook_plumbing(connection_ids, document_mode=document_mode)
+    directory_reads = membership_tracking.tick(connection_ids, now) if document_mode else {}
+    stood_down = {} if document_mode else membership_tracking.stand_down()
     walk_triggers = [i.trigger for i in intents if i.trigger]
     return {
         "drives": len(rows),
@@ -138,6 +141,8 @@ def run_dispatch() -> dict[str, Any]:
         "failed": failed,
         "walk_triggers": walk_triggers,
         "removed_connections": removed,
+        "directory_reads": directory_reads,
+        "directory_subscriptions_removed": stood_down,
     }
 
 

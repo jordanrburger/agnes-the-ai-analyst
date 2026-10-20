@@ -202,7 +202,7 @@ export function overviewSections(overview: DashboardOverview, api: ApiClient): D
     {
       id: 'needs-fixing',
       title: 'Needs fixing',
-      meta: 'Sync, marketplaces, and tool errors',
+      meta: 'Sync, marketplaces, tool errors and memory checks',
       body: <NeedsFixing api={api} />,
     },
   )

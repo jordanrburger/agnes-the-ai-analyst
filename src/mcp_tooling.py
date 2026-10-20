@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 import pydantic_core
@@ -996,6 +996,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
+    "agent_schedule_propose": "Propose A Recurring Run For The Owner",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
@@ -1163,6 +1164,31 @@ def progressive_tool(
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+def _payload_is_error(payload: Mapping) -> bool:
+    return bool(payload.get("error") or payload.get("is_error") or payload.get("isError"))
+
+
+def tool_result_is_error(result: Any) -> bool:
+    if isinstance(result, Mapping):
+        return _payload_is_error(result)
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
+        return True
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, Mapping):
+        return _payload_is_error(structured)
+    content = getattr(result, "content", None)
+    if not isinstance(content, list) or len(content) != 1:
+        return False
+    text = getattr(content[0], "text", None)
+    if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(payload, Mapping) and _payload_is_error(payload)
 
 
 _EVERYONE_SENTINEL = "everyone"

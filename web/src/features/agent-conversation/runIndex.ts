@@ -2,6 +2,7 @@ import type { AgentRun } from '../agents-list/api'
 import { plainError } from '../agents-list/errors'
 import { isFailed, runStuck } from '../agents-list/RunDrawer'
 import {
+  FINISHED_WORD,
   RUN_FILTER_WORDS,
   runStatus,
   STATUS_WORDS,
@@ -17,7 +18,7 @@ export const runTone = (run: IndexRun) =>
     ? { tone: 'stuck' as const, label: STATUS_WORDS.stuck }
     : runStatus(run.status, run.report_kind)
 
-const FILTER_WORDS: readonly string[] = RUN_FILTER_WORDS
+const FILTER_WORDS: readonly string[] = [...RUN_FILTER_WORDS, FINISHED_WORD]
 
 export const SCHEDULE_FACET = 'schedule'
 
@@ -30,7 +31,7 @@ export function runFacets(
     label: 'Result',
     values: (r) => [runTone(r).label].filter((word) => FILTER_WORDS.includes(word)),
     options: RUN_FILTER_WORDS,
-    order: RUN_FILTER_WORDS,
+    order: FILTER_WORDS,
   }
   if (scheduleNames.length < 2) return [result]
   return [
@@ -68,7 +69,7 @@ export function runHeadline(run: IndexRun): string {
   if (run.summary) return firstSentence(run.summary)
   if (run.status === 'running' || run.status === 'queued') return 'Working on it'
   if (run.report_kind === 'none') return 'Nothing new'
-  return 'Finished'
+  return FINISHED_WORD
 }
 
 export function runMoment(run: IndexRun): string | null {
