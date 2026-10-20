@@ -848,9 +848,11 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
 - Uses:
   - → `apiRepositories` App-state repositories — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - → `apiNotify` Notifications and operator mirrors — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Deciding a memory-conflict request applies or rejects its proposal in the same transaction [in-process]
 - Used by:
   - ← `apiKnowledgeSearch` Knowledge search — Active decisions in the caller's audience as binding results [in-process]
   - ← `gwWorkspace` Workspace and profile staging — Active company decisions as .claude/rules/km_decisions.md [in-process]
+  - ← `wkMemoryCapture` Corporate memory capture — Opens a decision request for a contradiction whose author does not own the contradicted knowledge, and closes it when the proposal is decided in memory review [in-process]
   - ← `cliPull` Pull and distribution sync — Decisions bundle, written to .claude/rules/km_decisions.md [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — /api/decisions, /api/decision-requests [HTTPS]
 
@@ -2594,8 +2596,10 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - → `wkAnonymize` Anonymization — Redacts contact details before storing [in-process]
   - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
+  - → `apiDecisions` Company decisions API — Opens a decision request for a contradiction whose author does not own the contradicted knowledge, and closes it when the proposal is decided in memory review [in-process]
 - Used by:
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
+  - ← `apiDecisions` Company decisions API — Deciding a memory-conflict request applies or rejects its proposal in the same transaction [in-process]
   - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]

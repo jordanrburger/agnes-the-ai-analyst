@@ -31254,6 +31254,21 @@
             ],
             "title": "Link Decision Id"
           },
+          "memory_conflict_choice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "new",
+                  "current"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Conflict Choice"
+          },
           "rationale": {
             "anyOf": [
               {
@@ -51251,6 +51266,12 @@
             "title": "Audience",
             "type": "string"
           },
+          "disputed": {
+            "default": false,
+            "description": "An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+            "title": "Disputed",
+            "type": "boolean"
+          },
           "domain_ids": {
             "items": {
               "type": "string"
@@ -51385,6 +51406,12 @@
             "description": "Deprecated: the same value as scope; removed in the next release.",
             "title": "Audience",
             "type": "string"
+          },
+          "disputed": {
+            "default": false,
+            "description": "An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+            "title": "Disputed",
+            "type": "boolean"
           },
           "domain_ids": {
             "items": {
@@ -63759,6 +63786,12 @@
           },
           "dismissed": {
             "title": "Dismissed",
+            "type": "boolean"
+          },
+          "disputed": {
+            "default": false,
+            "description": "A newer statement contradicts this item and a person has not decided which one holds yet.",
+            "title": "Disputed",
             "type": "boolean"
           },
           "domain_ids": {
@@ -145273,7 +145306,7 @@
     },
     "/api/decision-requests/{request_id}/decision": {
       "post": {
-        "description": "Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).\n\nA decision recorded for another decider stays pending, and the request stays open until they confirm it.",
+        "description": "Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).\n\nA decision recorded for another decider stays pending, and the request stays open until they confirm it.\nA request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the\nnewer statement to corporate memory, `current` keeps the item and rejects the change. The decision's statement is\nthe chosen one (leave `statement` out, or give the same text). Such a request is decided by its decider\nthemselves with a new decision, never recorded on someone else's behalf or answered by a linked decision.",
         "operationId": "decide_decision_request_api_decision_requests__request_id__decision_post",
         "parameters": [
           {

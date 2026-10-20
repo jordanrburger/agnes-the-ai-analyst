@@ -1,6 +1,6 @@
-import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { StatusLabel, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
+import { DISPUTED_LABEL, domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'
@@ -38,7 +38,12 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       id: 'title',
       header: 'Item',
       cell: (row) => (
-        <TitleCell href={itemPath(row.id)} title={row.title} description={row.statement} />
+        <TitleCell
+          href={itemPath(row.id)}
+          title={row.title}
+          description={row.statement}
+          badge={row.disputed ? <StatusLabel status="warning" label={DISPUTED_LABEL} /> : undefined}
+        />
       ),
     },
     {
