@@ -1002,9 +1002,9 @@ class ClientSessionsPgRepository:
         for row in candidates:
             by_day.setdefault(row.received_on, []).append(row.id)
         chunks = [
-            (day, sorted(ids)[start : start + _PURGE_DELETE_CHUNK])
-            for day, ids in sorted(by_day.items())
-            for start in range(0, len(ids), _PURGE_DELETE_CHUNK)
+            (day, ordered[start : start + _PURGE_DELETE_CHUNK])
+            for day, ordered in ((day, sorted(ids)) for day, ids in sorted(by_day.items()))
+            for start in range(0, len(ordered), _PURGE_DELETE_CHUNK)
         ]
         for day, ids in chunks:
             with conn.begin():
