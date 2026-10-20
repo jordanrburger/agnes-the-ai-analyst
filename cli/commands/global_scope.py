@@ -26,8 +26,6 @@ from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.user_scope import (
-    GLOBAL_CONTEXT_HOOK_CMD,
-    GLOBAL_UPDATE_HOOK_CMD,
     global_context_hook_cmd,
     global_update_hook_cmd,
     install_user_session_hook,
@@ -1028,13 +1026,14 @@ def enable(
     anchor_state, anchor = _workspace_anchor_state()
     if anchor_state == "missing":
         typer.echo(
-            "note: no anchored workspace yet — local-data MCP tools resolve nothing until `agnes init` runs.",
+            "note: no anchored workspace yet — outside a workspace, local-data MCP tools find nothing until "
+            "`agnes init` runs.",
             err=True,
         )
     elif anchor_state == "drifted":
         typer.echo(
-            f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — local-data MCP tools "
-            "resolve nothing until `agnes init` runs in the workspace's current folder.",
+            f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — outside a workspace, "
+            "local-data MCP tools find nothing until `agnes init` runs in the workspace's current folder.",
             err=True,
         )
 
