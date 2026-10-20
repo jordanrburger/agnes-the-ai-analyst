@@ -114,16 +114,22 @@ class AccessSubscription(BaseModel):
 
 class MembershipTrackingResource(BaseModel):
     resource: Literal["groups", "users"]
-    state: Literal["live", "off"]
+    state: Literal["live", "delayed", "off"]
     last_ok_at: datetime | None
     last_error: str | None
     consent_denied_until: datetime | None
 
 
+class MembershipTrackingSubscription(BaseModel):
+    resource: Literal["groups", "users"]
+    expires_at: datetime | None
+
+
 class MembershipChangeTracking(BaseModel):
-    state: Literal["live", "off"]
+    state: Literal["live", "delayed", "off"]
     last_ok_at: datetime | None
     resources: list[MembershipTrackingResource]
+    subscriptions: list[MembershipTrackingSubscription]
 
 
 class ConnectionAccessStatus(BaseModel):
@@ -407,12 +413,14 @@ async def _probe(name: str, call: Any) -> dict[str, Any]:
 
 @router.post("/connections/{connection_id}/access/consent-check", response_model=ConsentCheckReport)
 async def check_consent(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
-    """Live, read-only probes of the permissions the document model needs: Graph content read and
+    """Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and
     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
-    feeds Membership Change Tracking reads, and SharePoint REST site groups. Nothing is stored."""
+    feeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends
+    that feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff."""
     from connectors.sharepoint.access.walk import access_http, drive_site, drives_for_connection
     from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
     from connectors.sharepoint.sp_rest import SpRest
+    from src.sharepoint_access import membership_tracking
 
     row, settings = await run_in_threadpool(_connection_and_settings, connection_id)
     known = await run_in_threadpool(_known_drives, connection_id)
@@ -438,14 +446,18 @@ async def check_consent(connection_id: str, _user: dict = Depends(require_admin)
             )
         else:
             checks.append({"check": "graph_directory_read", "ok": None, "status": None, "detail": "no linked user"})
+        delta_granted: list[str] = []
         for name, resource in (("graph_group_delta", "groups"), ("graph_user_delta", "users")):
             latest = {"$select": "id", "$deltatoken": "latest"}
             checks.append(await _probe(name, http.get_json(f"{GRAPH_BASE}/{resource}/delta", params=latest)))
+            if checks[-1]["ok"]:
+                delta_granted.append(resource)
         try:
             site = await drive_site(http, drives[0])
             checks.append(await _probe("sharepoint_rest_site_groups", SpRest(http, site.site_url).site_groups()))
         except (SharePointGraphError, LookupError) as exc:
             checks.append({"check": "sharepoint_rest_site_groups", "ok": False, "status": None, "detail": str(exc)})
+    await run_in_threadpool(membership_tracking.consent_confirmed, connection_id, delta_granted, datetime.now(UTC))
     return {"connection_id": connection_id, "drive_id": drives[0], "checks": checks}
 
 

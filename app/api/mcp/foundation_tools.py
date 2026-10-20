@@ -4991,7 +4991,7 @@ def register_foundation_tools(
         destinations the rail offers you (``can_agent_conversations``,
         ``can_agent_topics``, ``can_chat_channels``, ``can_agent_panel``, ``can_notifications``,
         ``can_personal_agent``, ``can_artifacts``, ``can_wallet``,
-        ``can_user_memory``; booleans from the same checks the web rail
+        ``can_user_memory``, ``can_review_memory``; booleans from the same checks the web rail
         uses), the instance's brand and
         externally reachable ``web_url``, and your onboarding journey
         progress. Useful for an agent turn that needs to know its own

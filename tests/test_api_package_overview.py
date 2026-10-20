@@ -70,6 +70,28 @@ class TestOverviewEndpointExists:
 
 
 class TestOverviewShape:
+    def test_a_server_only_table_reads_differently_from_a_synced_one(self, seeded_app):
+        from src.repositories import data_packages_repo, table_registry_repo
+
+        c = seeded_app["client"]
+        pkg_id = _mk_pkg(seeded_app, "Server Only Mode")
+        synced_id = _register_table("server_only_mode_synced")
+        data_packages_repo().add_table(pkg_id, synced_id, added_by="test")
+        server_only_id = "app_server_only_mode_orders"
+        table_registry_repo().register(
+            id=server_only_id,
+            name=server_only_id,
+            source_type="data_app",
+            bucket="app_server_only_mode",
+            query_mode="local",
+            server_only=True,
+        )
+        data_packages_repo().add_table(pkg_id, server_only_id, added_by="test")
+        body = c.get(f"/api/admin/data-packages/{pkg_id}/overview", headers=_auth(seeded_app["admin_token"])).json()
+        modes = {t["id"]: t["mode"] for t in body["tables"]}
+        assert modes[server_only_id]["label"] != modes[synced_id]["label"]
+        assert modes[server_only_id]["word"] == modes[synced_id]["word"] == "local"
+
     def test_tables_and_sharing_and_delivery(self, seeded_app):
         from src.repositories import (
             data_packages_repo,

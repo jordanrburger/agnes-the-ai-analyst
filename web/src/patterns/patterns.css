@@ -4263,6 +4263,17 @@ button.resource-chip:active {
   color: var(--ds-text-primary);
 }
 
+.pattern-code__line[data-diff='added'] {
+  display: block;
+  background: var(--ds-accent-success-bg);
+}
+
+.pattern-code__line[data-diff='removed'] {
+  display: block;
+  background: var(--ds-accent-danger-bg);
+  text-decoration: line-through;
+}
+
 .pattern-code__pre code {
   padding: 0;
   border: 0;
@@ -5006,6 +5017,12 @@ button.resource-chip:active {
   z-index: 40;
   display: flex;
   justify-content: center;
+  pointer-events: none;
+}
+
+.bulk-bar__clearance {
+  box-sizing: content-box;
+  padding-bottom: 32px;
   pointer-events: none;
 }
 

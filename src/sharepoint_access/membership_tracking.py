@@ -1,23 +1,54 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from src.models.sharepoint_access import DIRECTORY_RESOURCES
 
 logger = logging.getLogger(__name__)
 
-TrackingState = Literal["live", "off"]
+TrackingState = Literal["live", "delayed", "off"]
+
+UNPROCESSED_LIMIT = timedelta(minutes=5)
+STALE_READ_LIMIT = timedelta(minutes=15)
 
 
 def tracking_state(row: dict[str, Any], now: datetime) -> TrackingState:
     until = row.get("consent_denied_until")
-    return "off" if until is not None and until > now else "live"
+    if until is not None and until > now:
+        return "off"
+    if _request_overdue(row, now) or _read_stale(row, now):
+        return "delayed"
+    return "live"
+
+
+def _request_overdue(row: dict[str, Any], now: datetime) -> bool:
+    oldest = row.get("oldest_unprocessed_at")
+    behind = int(row.get("requested_gen") or 0) > int(row.get("completed_gen") or 0)
+    if not behind or oldest is None:
+        return False
+    denied_until = row.get("consent_denied_until")
+    waiting_since = max(oldest, denied_until) if denied_until is not None else oldest
+    return bool(waiting_since < now - UNPROCESSED_LIMIT)
+
+
+def _read_stale(row: dict[str, Any], now: datetime) -> bool:
+    last_ok = row.get("last_ok_at")
+    if last_ok is None:
+        return False
+    denied_until = row.get("consent_denied_until")
+    if denied_until is not None and last_ok <= denied_until:
+        return False
+    return bool(last_ok < now - STALE_READ_LIMIT)
 
 
 def connection_state(rows: dict[str, dict[str, Any]], now: datetime) -> TrackingState:
-    return "off" if any(tracking_state(row, now) == "off" for row in rows.values()) else "live"
+    states = {tracking_state(row, now) for row in rows.values()}
+    for state in ("off", "delayed"):
+        if state in states:
+            return state
+    return "live"
 
 
 def tick(connection_ids: list[str], now: datetime) -> dict[str, list[str]]:
@@ -32,10 +63,69 @@ def tick(connection_ids: list[str], now: datetime) -> dict[str, list[str]]:
             if behind:
                 enqueue_directory_delta(connection_id)
                 reads[connection_id] = behind
+            _escalate_delayed(connection_id, now)
             _requeue_pending_requests(connection_id, now)
         except Exception:
             logger.exception("sharepoint membership change tracking tick failed for connection %s", connection_id)
     return reads
+
+
+def stand_down() -> dict[str, dict[str, str]]:
+    from connectors.sharepoint.directory_subscriptions import remove_for_connection
+    from src.repositories import sharepoint_directory_sync_repo, source_connections_repo, use_pg
+
+    if not use_pg():
+        return {}
+    removed: dict[str, dict[str, str]] = {}
+    for connection_id in sharepoint_directory_sync_repo().connections_with_subscriptions():
+        connection = source_connections_repo().get(connection_id)
+        if connection is None:
+            continue
+        try:
+            removed[connection_id] = remove_for_connection(connection)
+        except Exception:
+            logger.exception("sharepoint directory subscriptions of connection %s were not removed", connection_id)
+    return removed
+
+
+def _escalate_delayed(connection_id: str, now: datetime) -> None:
+    from app.worker.kinds_sharepoint_access import enqueue_directory_delta, enqueue_users_refresh
+    from src.repositories import sharepoint_directory_sync_repo, source_connections_repo
+    from src.sharepoint_access.membership_refresh import connection_tenant
+
+    repo = sharepoint_directory_sync_repo()
+    delayed = [r for r, row in repo.rows(connection_id).items() if tracking_state(row, now) == "delayed"]
+    if not delayed:
+        return
+    connection = source_connections_repo().get(connection_id)
+    tenant_id = connection_tenant(connection) if connection else ""
+    if not tenant_id:
+        return
+    marked = repo.escalate(connection_id, delayed, tenant_id=tenant_id, now=now)
+    if marked is None:
+        return
+    logger.warning(
+        "sharepoint membership change tracking of connection %s is delayed (%s); marked %d people due",
+        connection_id,
+        ", ".join(delayed),
+        marked,
+    )
+    enqueue_directory_delta(connection_id)
+    enqueue_users_refresh(connection_id, run_after=now)
+
+
+def consent_confirmed(connection_id: str, resources: list[str], now: datetime) -> list[str]:
+    from app.worker.kinds_sharepoint_access import enqueue_directory_delta
+    from src.repositories import sharepoint_directory_sync_repo, use_pg
+    from src.sharepoint_access.membership_refresh import document_access_on
+
+    if not resources or not use_pg() or not document_access_on():
+        return []
+    repo = sharepoint_directory_sync_repo()
+    ended = repo.end_consent_backoff(connection_id, resources, now)
+    if ended and repo.request_read(connection_id, ended, now):
+        enqueue_directory_delta(connection_id)
+    return ended
 
 
 def _requeue_pending_requests(connection_id: str, now: datetime) -> None:
@@ -76,6 +166,11 @@ def status(connection_id: str, now: datetime) -> dict[str, Any] | None:
                 "consent_denied_until": rows.get(resource, {}).get("consent_denied_until"),
             }
             for resource in DIRECTORY_RESOURCES
+        ],
+        "subscriptions": [
+            {"resource": resource, "expires_at": rows[resource].get("subscription_expires_at")}
+            for resource in DIRECTORY_RESOURCES
+            if rows.get(resource, {}).get("subscription_id")
         ],
     }
 

@@ -54,3 +54,24 @@ def test_tracking_is_off_only_while_consent_is_denied():
     assert tracking_state({"consent_denied_until": now - timedelta(seconds=1)}, now) == "live"
     rows = {"groups": {"consent_denied_until": now + timedelta(hours=1)}, "users": {}}
     assert connection_state(rows, now) == "off"
+
+
+def test_tracking_is_delayed_when_a_requested_read_is_overdue_or_the_last_read_is_stale():
+    now = datetime(2026, 10, 19, 12, tzinfo=UTC)
+    pending = {"requested_gen": 2, "completed_gen": 1, "last_ok_at": now - timedelta(minutes=2)}
+    assert tracking_state({**pending, "oldest_unprocessed_at": now - timedelta(minutes=4)}, now) == "live"
+    assert tracking_state({**pending, "oldest_unprocessed_at": now - timedelta(minutes=6)}, now) == "delayed"
+    first_read = {"requested_gen": 1, "completed_gen": 0, "last_ok_at": None}
+    assert tracking_state({**first_read, "oldest_unprocessed_at": now - timedelta(minutes=1)}, now) == "live"
+    assert tracking_state({**first_read, "oldest_unprocessed_at": now - timedelta(minutes=6)}, now) == "delayed"
+    after_backoff = {**first_read, "oldest_unprocessed_at": now - timedelta(hours=1)}
+    assert tracking_state({**after_backoff, "consent_denied_until": now - timedelta(minutes=1)}, now) == "live"
+    assert tracking_state({**after_backoff, "consent_denied_until": now - timedelta(minutes=6)}, now) == "delayed"
+    stale = {"requested_gen": 3, "completed_gen": 3, "last_ok_at": now - timedelta(minutes=16)}
+    assert tracking_state(stale, now) == "delayed"
+    assert tracking_state({**stale, "consent_denied_until": now - timedelta(minutes=1)}, now) == "live"
+    assert tracking_state({**stale, "consent_denied_until": now - timedelta(minutes=20)}, now) == "delayed"
+    assert connection_state({"groups": {}, "users": stale}, now) == "delayed"
+    assert (
+        connection_state({"groups": {"consent_denied_until": now + timedelta(hours=1)}, "users": stale}, now) == "off"
+    )

@@ -41665,12 +41665,32 @@
             "title": "Items Delivered",
             "type": "integer"
           },
+          "proposals_applied": {
+            "description": "Decided proposals that were approved.",
+            "title": "Proposals Applied",
+            "type": "integer"
+          },
+          "proposals_checked": {
+            "description": "Proposals made in the window whose memory checks have finished.",
+            "title": "Proposals Checked",
+            "type": "integer"
+          },
           "proposals_created": {
             "title": "Proposals Created",
             "type": "integer"
           },
+          "proposals_decided": {
+            "description": "Proposals made in the window that someone has approved or rejected.",
+            "title": "Proposals Decided",
+            "type": "integer"
+          },
           "proposals_open": {
             "title": "Proposals Open",
+            "type": "integer"
+          },
+          "proposals_verified": {
+            "description": "Checked proposals whose checks showed a clear lift.",
+            "title": "Proposals Verified",
             "type": "integer"
           },
           "share_approved": {
@@ -41708,6 +41728,10 @@
           "corpus",
           "proposals_created",
           "proposals_open",
+          "proposals_decided",
+          "proposals_applied",
+          "proposals_checked",
+          "proposals_verified",
           "share_approved",
           "share_verified",
           "items_delivered",
@@ -49872,16 +49896,25 @@
           "state": {
             "enum": [
               "live",
+              "delayed",
               "off"
             ],
             "title": "State",
             "type": "string"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipTrackingSubscription"
+            },
+            "title": "Subscriptions",
+            "type": "array"
           }
         },
         "required": [
           "state",
           "last_ok_at",
-          "resources"
+          "resources",
+          "subscriptions"
         ],
         "title": "MembershipChangeTracking",
         "type": "object"
@@ -49959,6 +49992,7 @@
           "state": {
             "enum": [
               "live",
+              "delayed",
               "off"
             ],
             "title": "State",
@@ -49973,6 +50007,36 @@
           "consent_denied_until"
         ],
         "title": "MembershipTrackingResource",
+        "type": "object"
+      },
+      "MembershipTrackingSubscription": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "resource": {
+            "enum": [
+              "groups",
+              "users"
+            ],
+            "title": "Resource",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource",
+          "expires_at"
+        ],
+        "title": "MembershipTrackingSubscription",
         "type": "object"
       },
       "MemoryActionRequest": {
@@ -51657,12 +51721,32 @@
       },
       "MemoryProposalListResponse": {
         "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to get the next page; null on the last page.",
+            "title": "Next Cursor"
+          },
           "proposals": {
             "items": {
               "$ref": "#/components/schemas/MemoryProposalSummaryOut"
             },
             "title": "Proposals",
             "type": "array"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.",
+            "title": "Status Counts",
+            "type": "object"
           }
         },
         "required": [
@@ -51692,6 +51776,12 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "can_decide": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
+            "title": "Can Decide",
+            "type": "boolean"
           },
           "check_wait": {
             "anyOf": [
@@ -51993,6 +52083,12 @@
               }
             ],
             "title": "Audience Hint"
+          },
+          "can_decide": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
+            "title": "Can Decide",
+            "type": "boolean"
           },
           "check_wait": {
             "anyOf": [
@@ -59349,6 +59445,11 @@
           "kai": {
             "$ref": "#/components/schemas/KaiOut"
           },
+          "proposals_open": {
+            "description": "Distinct memory proposals created in the window that are still open, each counted once.",
+            "title": "Proposals Open",
+            "type": "integer"
+          },
           "signals": {
             "$ref": "#/components/schemas/SignalVolumeOut"
           },
@@ -59375,6 +59476,7 @@
           "check_budget_resets_at",
           "checks_waiting",
           "signals",
+          "proposals_open",
           "judgement",
           "embeddings",
           "kai",
@@ -59962,6 +60064,98 @@
         "title": "PolicyBody",
         "type": "object"
       },
+      "PolicyBuilderColumn": {
+        "properties": {
+          "distinct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pii": {
+            "default": false,
+            "title": "Pii",
+            "type": "boolean"
+          },
+          "samples": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "PolicyBuilderColumn",
+        "type": "object"
+      },
+      "PolicyBuilderColumnsResponse": {
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyBuilderColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "columns_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns Error"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "mapping_tables": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mapping Tables",
+            "type": "array"
+          },
+          "profiling": {
+            "default": false,
+            "title": "Profiling",
+            "type": "boolean"
+          },
+          "schema_available": {
+            "title": "Schema Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "eligible",
+          "schema_available"
+        ],
+        "title": "PolicyBuilderColumnsResponse",
+        "type": "object"
+      },
       "PolicyCompileRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/compile`` (plan Task 3)\n-- the structured spec the builder UI assembles from Task 2's column\nlist plus its own mask/row-rule pickers. Deliberately has NO ``table``\nfield: the compiled SQL always names the REGISTRY row's own ``name``,\nresolved server-side, so a stale or tampered client can never smuggle\na different table into the generated SQL.",
         "properties": {
@@ -59987,6 +60181,80 @@
         "title": "PolicyCompileRequest",
         "type": "object"
       },
+      "PolicyCompileResponse": {
+        "properties": {
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "PolicyCompileResponse",
+        "type": "object"
+      },
+      "PolicyGroupPreview": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "rows_visible": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Visible"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "title": "PolicyGroupPreview",
+        "type": "object"
+      },
+      "PolicyPreviewColumn": {
+        "properties": {
+          "hidden": {
+            "default": false,
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PolicyPreviewColumn",
+        "type": "object"
+      },
       "PolicyPreviewGroupsRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/preview-groups`` (review\nplan P1.4). ``sql`` is optional, same meaning as\n:class:`PolicyPreviewRequest` -- omitted previews the stored policy,\ngiven previews a candidate body first.",
         "properties": {
@@ -60003,6 +60271,44 @@
           }
         },
         "title": "PolicyPreviewGroupsRequest",
+        "type": "object"
+      },
+      "PolicyPreviewGroupsResponse": {
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyGroupPreview"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "mapping_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Warning"
+          },
+          "rows_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Total"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "PolicyPreviewGroupsResponse",
         "type": "object"
       },
       "PolicyPreviewMatrixRequest": {
@@ -60087,6 +60393,188 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PolicyPreviewResponse": {
+        "properties": {
+          "base_sample_comparable": {
+            "title": "Base Sample Comparable",
+            "type": "boolean"
+          },
+          "base_sample_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Base Sample Rows",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyPreviewColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "mapping_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapping Warning"
+          },
+          "rows_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Total"
+          },
+          "rows_visible": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows Visible"
+          },
+          "sample_rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sample Rows",
+            "type": "array"
+          },
+          "transpiled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyTranspiled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "columns",
+          "sample_rows",
+          "base_sample_rows",
+          "base_sample_comparable"
+        ],
+        "title": "PolicyPreviewResponse",
+        "type": "object"
+      },
+      "PolicyRevision": {
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Id"
+          },
+          "policy_mapping": {
+            "default": false,
+            "title": "Policy Mapping",
+            "type": "boolean"
+          },
+          "policy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Note"
+          },
+          "policy_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Sql"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          },
+          "saved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved By"
+          }
+        },
+        "required": [
+          "id",
+          "saved_at",
+          "cleared"
+        ],
+        "title": "PolicyRevision",
+        "type": "object"
+      },
+      "PolicyRevisionsResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id",
+          "count",
+          "limit",
+          "revisions"
+        ],
+        "title": "PolicyRevisionsResponse",
+        "type": "object"
+      },
       "PolicyRule": {
         "properties": {
           "argument": {
@@ -60150,6 +60638,24 @@
           "constraints"
         ],
         "title": "PolicyTool",
+        "type": "object"
+      },
+      "PolicyTranspiled": {
+        "properties": {
+          "dialect": {
+            "title": "Dialect",
+            "type": "string"
+          },
+          "relation_sql": {
+            "title": "Relation Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dialect",
+          "relation_sql"
+        ],
+        "title": "PolicyTranspiled",
         "type": "object"
       },
       "PreferredLanguage": {
@@ -111050,7 +111556,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyBuilderColumnsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111123,7 +111631,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyCompileResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111196,7 +111706,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyPreviewResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111269,7 +111781,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyPreviewGroupsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -111417,7 +111931,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyRevisionsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -118092,7 +118608,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
       "post": {
-        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta\nfeeds Membership Change Tracking reads, and SharePoint REST site groups. Nothing is stored.",
+        "description": "Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta\nfeeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends\nthat feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff.",
         "operationId": "check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post",
         "parameters": [
           {
@@ -157601,7 +158117,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics\nthey own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every\nproposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the\n`next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose\ntitle, statement or subject contains the text, and `status_counts` gives the true total per status for the\nsame filters. Each row's\n`can_decide` says whether the signed-in reviewer may reject it.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -157612,6 +158128,7 @@
               "anyOf": [
                 {
                   "enum": [
+                    "open",
                     "drafted",
                     "evaluating",
                     "unverified",
@@ -157638,6 +158155,40 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -183791,7 +184342,7 @@
     },
     "/api/webhooks/sharepoint/{connection_id}": {
       "post": {
-        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. Always ``200``/``202``/``413``;\nnever a status that reveals whether ``connection_id`` names a real\nSharePoint connection or a configured secret.",
+        "description": "Graph validation handshake + change-notification delivery \u2014 see the\nmodule docstring for the full contract. ``200``/``202``/``413``, or ``503``\nwhen a notification that passed the ``clientState`` check could not be\nrecorded (Graph retries it); never a status that reveals whether\n``connection_id`` names a real SharePoint connection or a configured secret.",
         "operationId": "receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post",
         "parameters": [
           {

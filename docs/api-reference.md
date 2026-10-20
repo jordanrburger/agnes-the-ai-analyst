@@ -2487,10 +2487,14 @@ organization links and their distinct redeemers); site-group snapshot statuses
 and how many site groups had their last refresh fail (`last_attempt_failed`);
 per-site role-definition flags; membership snapshot counts;
 `membership_change_tracking` (`null` unless the `document` read model is on;
-otherwise `state` `live` or `off`, `last_ok_at` of the older of the two directory
-delta feeds, and per feed `groups`/`users` its `state`, `last_ok_at`,
-`last_error` and `consent_denied_until`: a feed is `off` for an hour after Graph
-answered `403`); `not_walked_scopes`
+otherwise `state` `live`, `delayed` or `off` (the worst of the two feeds),
+`last_ok_at` of the older of the two directory delta feeds, and per feed
+`groups`/`users` its `state`, `last_ok_at`, `last_error` and
+`consent_denied_until`: a feed is `off` for an hour after Graph answered `403`,
+and `delayed` when a requested read has not finished within 5 minutes or its
+last successful read is older than 15 minutes; `subscriptions` lists the `/groups` and `/users` change
+notification subscriptions with their `resource` and `expires_at`, empty when
+the instance has no webhook secret or public HTTPS URL); `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
 classification pending, every drive walked and fresh, SharePoint files with no
 binding, and `files_not_ready`: SharePoint files hidden in the `document` read
@@ -2512,8 +2516,9 @@ permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
 job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, `graph_group_delta` and `graph_user_delta` for the directory
-delta feeds of Membership Change Tracking, SharePoint REST site groups) and stores
-nothing. CLI: `agnes
+delta feeds of Membership Change Tracking, SharePoint REST site groups). It
+stores nothing, except that a delta probe that succeeds in the `document` read
+model ends that feed's `403` backoff and queues `sp-directory-delta`. CLI: `agnes
 admin sharepoint access status|walk|membership-refresh [--user <id>]|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does
@@ -2800,7 +2805,13 @@ Two request shapes on the same route, matching Graph's own contract:
   (still `202`) when the `sharepoint` switch is off, so a webhook burst never
   queues a job doomed to fail. The `webhook.sharepoint_received` audit row
   records `subscription_ids`, `resources`, `change_types`, `decision`,
-  `reasons` and `cursor_held`. Hard 1 MiB request-body cap, enforced by streaming rather than
+  `reasons` and `cursor_held`. A verified directory notification (resource
+  `Groups/…` or `Users/…`, or a lifecycle notification such as
+  `reauthorizationRequired`) never reaches that path: before the `202` it
+  records a directory read request for the connection and queues
+  `sp-directory-delta` (Membership Change Tracking, `document` read model
+  only), audited with `decision` `directory`; if the request cannot be
+  recorded the answer is `503` and Graph retries. Hard 1 MiB request-body cap, enforced by streaming rather than
   buffering first (`413` on overflow).
 
 Admin-only wizard/system-to-system bookkeeping with no analyst CLI/MCP
@@ -8110,7 +8121,7 @@ through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 route refuses), the destinations the rail offers this caller
 (`can_agent_conversations`, `can_agent_topics`, `can_chat_channels`, `can_agent_panel`,
 `can_notifications`, `can_personal_agent`, `can_artifacts`, `can_wallet`,
-`can_user_memory` — booleans from `app.web.router.rail_capabilities`, the one
+`can_user_memory`, `can_review_memory` — booleans from `app.web.router.rail_capabilities`, the one
 function the web rail's chrome context also reads, so the two cannot disagree;
 topics and channels are false whenever agent conversations are; never an
 allowlist or a setting; a client that finds a key absent is talking to an older

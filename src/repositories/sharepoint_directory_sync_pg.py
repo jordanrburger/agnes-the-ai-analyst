@@ -65,6 +65,82 @@ class SharePointDirectorySyncPgRepository:
             ).scalars()
             return [str(r) for r in behind]
 
+    def request_read(self, connection_id: str, resources: Iterable[str], now: datetime) -> list[str]:
+        t = self._rows
+        wanted = sorted(set(resources) & set(DIRECTORY_RESOURCES))
+        if not wanted:
+            return []
+        ready = sa.or_(t.c.consent_denied_until.is_(None), t.c.consent_denied_until <= now)
+        with self._engine.begin() as conn:
+            conn.execute(
+                pg_insert(t)
+                .values([{"connection_id": connection_id, "resource": r} for r in wanted])
+                .on_conflict_do_nothing(index_elements=["connection_id", "resource"])
+            )
+            bumped = conn.execute(
+                sa.update(t)
+                .where(t.c.connection_id == connection_id, t.c.resource.in_(wanted), ready)
+                .values(
+                    requested_gen=sa.func.greatest(t.c.requested_gen, t.c.completed_gen) + 1,
+                    oldest_unprocessed_at=sa.func.coalesce(t.c.oldest_unprocessed_at, now),
+                )
+                .returning(t.c.resource)
+            ).scalars()
+            return sorted(str(r) for r in bumped)
+
+    def subscription_resource(self, connection_id: str, subscription_id: str) -> str | None:
+        t = self._rows
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.select(t.c.resource).where(
+                    t.c.connection_id == connection_id, t.c.subscription_id == subscription_id
+                )
+            ).scalar_one_or_none()
+        return str(found) if found is not None else None
+
+    def request_renewal(self, connection_id: str, subscription_id: str, now: datetime) -> None:
+        t = self._rows
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(t)
+                .where(t.c.connection_id == connection_id, t.c.subscription_id == subscription_id)
+                .values(subscription_expires_at=sa.func.least(t.c.subscription_expires_at, now))
+            )
+
+    def store_subscription(
+        self, connection_id: str, resource: str, *, subscription_id: str, expires_at: datetime, client_state_fp: str
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(self._rows)
+                .where(self._key(connection_id, resource))
+                .values(
+                    subscription_id=subscription_id,
+                    subscription_expires_at=expires_at,
+                    client_state_fp=client_state_fp,
+                )
+            )
+
+    def clear_subscription(self, connection_id: str, resource: str, subscription_id: str | None = None) -> None:
+        t = self._rows
+        where = self._key(connection_id, resource)
+        if subscription_id is not None:
+            where = sa.and_(where, t.c.subscription_id == subscription_id)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(t)
+                .where(where)
+                .values(subscription_id=None, subscription_expires_at=None, client_state_fp=None)
+            )
+
+    def connections_with_subscriptions(self) -> list[str]:
+        t = self._rows
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.select(t.c.connection_id).where(t.c.subscription_id.is_not(None)).distinct()
+            ).scalars()
+        return sorted(str(r) for r in found)
+
     def commit_page(
         self,
         connection_id: str,
@@ -130,6 +206,44 @@ class SharePointDirectorySyncPgRepository:
             values["consent_denied_until"] = consent_denied_until
         with self._engine.begin() as conn:
             conn.execute(sa.update(self._rows).where(self._key(connection_id, resource)).values(**values))
+
+    def escalate(self, connection_id: str, resources: Iterable[str], *, tenant_id: str, now: datetime) -> int | None:
+        t = self._rows
+        wanted = sorted(set(resources) & set(DIRECTORY_RESOURCES))
+        if not wanted:
+            return None
+        with self._engine.begin() as conn:
+            escalated = (
+                conn.execute(
+                    sa.update(t)
+                    .where(
+                        t.c.connection_id == connection_id,
+                        t.c.resource.in_(wanted),
+                        t.c.escalated_gen < t.c.requested_gen,
+                    )
+                    .values(escalated_gen=t.c.requested_gen)
+                    .returning(t.c.resource)
+                )
+                .scalars()
+                .all()
+            )
+            if not escalated:
+                return None
+            return int(conn.execute(mark_due_statement(tenant_id, None, now)).rowcount or 0)
+
+    def end_consent_backoff(self, connection_id: str, resources: Iterable[str], now: datetime) -> list[str]:
+        t = self._rows
+        wanted = sorted(set(resources) & set(DIRECTORY_RESOURCES))
+        if not wanted:
+            return []
+        with self._engine.begin() as conn:
+            ended = conn.execute(
+                sa.update(t)
+                .where(t.c.connection_id == connection_id, t.c.resource.in_(wanted), t.c.consent_denied_until > now)
+                .values(consent_denied_until=now)
+                .returning(t.c.resource)
+            ).scalars()
+            return sorted(str(r) for r in ended)
 
     def delete_connection(self, connection_id: str) -> None:
         t = self._rows

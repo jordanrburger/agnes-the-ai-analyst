@@ -4829,6 +4829,19 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    try:
+        from app.auth.access import is_admin_session
+        from src.corporate_memory.curation import memory_review_reachable
+
+        return not is_admin_session(user) and memory_review_reachable(user)
+    except Exception:
+        logger.warning("memory review nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4851,6 +4864,7 @@ def rail_capabilities(user: dict | None) -> dict[str, bool]:
         "can_artifacts": bool(_artifacts_nav_enabled()),
         "can_wallet": bool(_wallet_nav_enabled(user)),
         "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+        "can_review_memory": _memory_review_nav_enabled(user),
     }
 
 

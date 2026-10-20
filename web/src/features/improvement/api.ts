@@ -16,6 +16,7 @@ import type {
   Pipeline,
   Proposal,
   ProposalListParams,
+  ProposalPage,
   PromoteBody,
   ProposalSummary,
   RetargetBody,
@@ -25,6 +26,8 @@ import type {
 
 export function improvementApi(api: ApiClient) {
   return {
+    proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
+      unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
       (
         await unwrap(

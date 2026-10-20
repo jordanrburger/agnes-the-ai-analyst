@@ -255,6 +255,9 @@ class PipelineOut(BaseModel):
         description="Memory proposals waiting for their checks, including those stopped by a spent budget."
     )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
@@ -282,6 +285,10 @@ class ImpactOut(BaseModel):
     corpus: Literal["chat"]
     proposals_created: int
     proposals_open: int
+    proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
+    proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
+    proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int

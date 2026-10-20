@@ -152,7 +152,7 @@ change.
 | file permission changed, file moved under other permissions | drive security webhook → `sp-delta` | within about a minute of the notification | 5-minute dispatch if the notification is lost |
 | folder, library or site permission changed | webhook → `sp-delta`, change log or path re-read, re-walk as fallback | minutes | the re-walk: about 45 minutes per million items |
 | person added to or removed from a SharePoint **site group** | drive security webhook → site-group refresh of that site; 15-minute site-group refresh as backstop | about 1–2 minutes | notification delay + 30 s + job pickup; 15 minutes without a subscription |
-| person added to or removed from an **Entra or Microsoft 365 group**, account disabled or deleted | Membership Change Tracking: the 5-minute directory delta read marks the people affected due, refreshed 30 s later; an admin Refresh Now or the person's own *Refresh my access* applies it at once | about 3 minutes; seconds after a refresh by hand | about **5.5 minutes** (5-minute read + 30 s + the refresh); without `GroupMember.Read.All`, or in the `collection` read model: `membership_refresh_interval_hours` + one 15-minute tick, about 2 h 15 min |
+| person added to or removed from an **Entra or Microsoft 365 group**, account disabled or deleted | Membership Change Tracking: a Graph change notification on `/groups` or `/users` starts the directory delta read at once, and the 5-minute read is the safety net; the people affected are refreshed 30 s after the read; an admin Refresh Now or the person's own *Refresh my access* applies it at once | about 1–2 minutes with change notifications; seconds after a refresh by hand | about **5.5 minutes** when a notification is lost or the instance has no public HTTPS URL; without `GroupMember.Read.All`, or in the `collection` read model: `membership_refresh_interval_hours` + one 15-minute tick, about 2 h 15 min |
 | new person signs in through SSO for the first time, or signs in with a missing or stale snapshot | the sign-in marks the snapshot due and starts the users refresh (#4671, `document` read model) | seconds | 15 minutes in the `collection` read model |
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
@@ -182,8 +182,8 @@ test). It needs no new consent; the cost is one site-group read plus one
 members read per group of that site, at most once per site every 30 seconds.
 In the collection model this does not run.
 
-**Entra and Microsoft 365 group changes** do not come through those webhooks:
-Microsoft sends no drive notification for them. Membership Change Tracking
+**Entra and Microsoft 365 group changes** do not come through the drive
+webhooks: Microsoft sends no drive notification for them. Membership Change Tracking
 (below) tells Agnes *who* changed; the new membership itself is always read
 from Graph by the membership job `sp-membership-refresh`, which, like the
 scheduled site-group backstop, runs every 15 minutes per connection and
@@ -264,22 +264,61 @@ changes in between are unknown. A stale page link (`400` or `410` on a stored
 `next_link`) is dropped and the read resumes from the last complete cursor.
 A `403` means the app lacks the consent: tracking for that feed is **off** and
 retried after an hour, and it turns live again by itself once the consent is
-granted. The groups feed needs Graph application `GroupMember.Read.All` (new
+granted. An admin's `consent-check` whose delta probe succeeds ends that hour
+at once and queues a read, so tracking is live again within seconds of the
+grant. The groups feed needs Graph application `GroupMember.Read.All` (new
 for this feature); the users feed needs `User.Read.All`, which the document
 model already has. Each connection reads its own feeds, also when several
 connections share a tenant. The state is per connection and feed in
 `sp_directory_sync`, and `access status` shows it as
-`membership_change_tracking` (`live` or `off`, last successful read). While a
-connection's tracking is off, admins get one Notification, *Membership Change
-Tracking needs attention on N connections*, which resolves itself once every
-connection is live; it is sent only while the `document` read model is on. In
+`membership_change_tracking` (`live`, `delayed` or `off`, last successful
+read). A feed is **delayed** when a read it was asked for (by a notification or
+the 5-minute dispatcher) has not finished within 5 minutes, also the first
+read of a new connection, or when its last successful read is older than 15
+minutes; a feed coming back from `off` is not delayed for its old last read,
+and the 5 minutes of a request that waited out a backoff count from the end of
+the backoff.
+The next 5-minute dispatch after a feed turns delayed marks every linked
+person of the tenant due once, since the changes it missed are unknown, and
+queues the read and the users part again; it does not mark everyone again for
+the same unfinished request. While a connection's tracking is delayed or off,
+admins get one Notification, *Membership Change Tracking needs attention on N
+connections*, which resolves itself once every connection is live; it is sent
+only while the `document` read model is on. In
 the `collection` read model tracking does not run. Cost on an idle tenant: two
 delta reads per connection every 5 minutes, about 24 Graph requests (48 resource units) an hour.
 
-So an Entra or Microsoft 365 group change is applied within about 5.5
-minutes: up to 5 minutes until the next delta read, Microsoft's own delay of
-2–17 seconds before the delta shows it, the 30-second wait, and the refresh
-itself. Without the consent, or in the `collection` read model, it is applied
+**Change notifications.** Each connection also keeps two Graph change
+notification subscriptions, on `/groups` and on `/users` (`changeType`
+`updated,deleted`), pointed at the same receiver as the drive webhooks
+(`POST /api/webhooks/sharepoint/{connection_id}`) with the same `clientState`.
+A notification only starts the directory delta read: the receiver checks the
+`clientState`, records the read request in `sp_directory_sync` and queues
+`sp-directory-delta` before it answers `202`, and the delta feed, never the
+notification, says who changed. If the request cannot be recorded, the
+receiver answers `503` and Graph sends the notification again. A directory
+notification never starts a content crawl. The read job creates the
+subscriptions when they are missing, renews them within 3 days of expiry
+(they are asked for 25 days, `AGNES_SP_SUBSCRIPTION_DAYS`), and re-creates
+them after a webhook secret rotation. Before it creates one, it deletes this
+connection's directory subscriptions that Graph still has but Agnes does not
+know about (after a lost database or a failed run); it never touches drive
+subscriptions. A `reauthorizationRequired` lifecycle notification renews the
+subscription in the next read, a `subscriptionRemoved` one makes the next
+read create a new one. Subscriptions need the webhook secret, `sharepoint.
+enabled`, and a public HTTPS origin (`AGNES_BASE_URL` or `SERVER_URL`): without
+them only the 5-minute read runs. They are removed when the `document` read
+model is switched off (at the next 5-minute dispatch) and when the connection
+is deleted. `access status` lists them under
+`membership_change_tracking.subscriptions` (resource and expiry).
+
+So an Entra or Microsoft 365 group change is applied within about 1–2 minutes
+with change notifications: Microsoft's notification delay (13–67 seconds
+measured on the test tenant), the delta read, the 30-second wait, and the
+refresh itself. When a notification is lost, or the instance has no public
+HTTPS URL, it is applied within about 5.5 minutes: up to 5 minutes until the
+next delta read, Microsoft's own delay of 2–17 seconds before the delta shows
+it, the 30-second wait, and the refresh itself. Without the consent, or in the `collection` read model, it is applied
 at that person's next due refresh: after up to
 `membership_refresh_interval_hours` plus one 15-minute tick. Measured on a dev
 instance in the R1 rehearsal (2026-10-15), before tracking, at the default 2
@@ -318,14 +357,6 @@ connection reads), `agnes auth sharepoint-refresh`, or `POST
 `429` with `retry_after_seconds`. The limit is a coordination lease per person,
 so it holds across replicas; without a coordination backend it falls back to a
 per-process limit. The audit record is `sharepoint.membership_refresh_self`.
-
-Planned improvements:
-
-- #4639 ("pick up Entra group membership changes within minutes"), next
-  slices: `/groups` and `/users` webhooks that start the directory delta read
-  at once instead of on the 5-minute dispatch (measured on a test tenant,
-  notifications arrive within 13–67 seconds), and a `delayed` state with a
-  catch-up when a read does not finish.
 
 Background research on push and delta for group membership is in issue #4639.
 
@@ -483,10 +514,10 @@ connection passes the document-model check:
 Delete a kept collection in the Library when you no longer need it. Known gap:
 the knowledge graph still shows facts and citations from a soft-deleted
 collection to admins and, in the collection model, to holders of an
-admin-made grant on it (#4663). Delete the subscriptions (`DELETE
+admin-made grant on it (#4663). Delete the drive subscriptions (`DELETE
 /api/admin/sharepoint/connections/{id}/subscriptions`) and the webhook secret
 (`agnes admin sharepoint webhook-secret delete <id>`) before you remove the
-connection.
+connection; its `/groups` and `/users` subscriptions are deleted with it.
 
 ## Errors
 
@@ -521,8 +552,10 @@ admin credential with the `all` surface.
    older than `max_age_hours`, is hidden from everyone.
 
 **One user sees too much or too little after a group change.** Group changes
-in Entra or Microsoft 365 take up to about 5.5 minutes while
-`membership_change_tracking` in `access status` is `live`, and up to about
+in Entra or Microsoft 365 take about 1–2 minutes while
+`membership_change_tracking` in `access status` is `live` and lists its
+`subscriptions`, up to about 5.5 minutes when it lists none (no webhook secret
+or public HTTPS URL), and up to about
 2 h 15 min at default settings while it is `off` (no `GroupMember.Read.All`;
 the line says which permission is missing) or in the `collection` read model.
 Site group changes take about 1–2 minutes when the library has a security

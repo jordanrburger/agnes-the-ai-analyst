@@ -852,7 +852,7 @@ def _agent_run_cards(
             detailed.add(row["id"])
     first_success: dict[str, list[dict]] = {}
     for row in sorted(rows, key=lambda r: (r["started_at"], r["id"])):
-        if row["status"] == "succeeded" and row.get("trigger_ref"):
+        if row["status"] == "succeeded" and row.get("report_kind") != "question" and row.get("trigger_ref"):
             first_success.setdefault(row["trigger_ref"], []).append(row)
     issue: list[Any] = []
 

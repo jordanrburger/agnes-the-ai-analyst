@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink, dayAndClock } from '../../patterns'
+import { AppLink, dayAndClock, InfoTip } from '../../patterns'
 import { useCanOpenAccess } from './access'
 import type { Domain, ProposalSummary } from './types'
 
@@ -272,11 +272,12 @@ export function CheckBadge({
 }) {
   const state = checkState(proposal)
   return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={state.detail}>
-      <span>
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:inline-flex tw:items-center tw:gap-1">
         <Badge variant="pill" color={state.color}>
           {state.label}
         </Badge>
+        {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}
     </span>
@@ -376,6 +377,58 @@ export function nextStep(
   }
 }
 
+export type DecisionWarningCode =
+  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+
+export interface DecisionWarning {
+  code: DecisionWarningCode
+  text: string
+}
+
+export function decisionWarnings(
+  proposal: Pick<
+    ProposalSummary,
+    'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
+  >,
+): DecisionWarning[] {
+  const warnings: DecisionWarning[] = []
+  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
+  if (proposal.directive_findings.length > 0)
+    warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
+  const shared = proposal.shared_with
+  if (
+    proposal.target_kind === 'memory' &&
+    shared.kind === 'admins_only' &&
+    shared.unshared_domains.length > 0
+  )
+    warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
+  return warnings
+}
+
+function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarning[] {
+  const check = checkState(proposal)
+  if (check.failed)
+    return [
+      {
+        code: 'check_failed',
+        text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+      },
+    ]
+  if (check.label === "Couldn't check")
+    return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
+  if (check.label === 'Checking' || check.label === 'Not checked yet')
+    return [{ code: 'check_pending', text: 'The checks have not finished yet.' }]
+  return []
+}
+
+export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {
+  check_failed: (n) => `${n} failed their checks`,
+  check_incomplete: (n) => `${n} could not be checked`,
+  check_pending: (n) => `${n} have not finished checking`,
+  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  admins_only: (n) => `${n} will reach only admins`,
+}
+
 export function NextStepCell({
   proposal,
   domains,
@@ -385,11 +438,42 @@ export function NextStepCell({
 }) {
   const step = nextStep(proposal, domains, useCanOpenAccess())
   if (!step) return null
-  if (step.href)
-    return (
-      <AppLink href={step.href} title={step.detail}>
-        {step.label}
-      </AppLink>
-    )
-  return <span title={step.detail}>{step.label}</span>
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {step.href ? <AppLink href={step.href}>{step.label}</AppLink> : <span>{step.label}</span>}
+      <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
+    </span>
+  )
+}
+
+export const JOB_LABELS: Record<string, string> = {
+  'session-facets': 'Conversation analysis',
+  'corporate-memory-improve': 'Improvement agent',
+  'corporate-memory-check': 'Memory checks',
+  'corporate-memory-recheck': 'Memory re-checks',
+}
+
+export const COST_PURPOSE_LABELS: Record<string, string> = {
+  memory_signal: 'Finding signals in conversations',
+  memory_improvement: 'Improvement agent writing proposals',
+  memory_check_draft: 'Writing memory checks',
+  memory_check_run: 'Running memory checks',
+  memory_check_grade: 'Grading memory check answers',
+  personal_signal_pass: 'Finding personal notes',
+  personal_capture_gate: 'Deciding which personal notes to keep',
+}
+
+export const OTHER_MEMORY_WORK = 'Other memory work'
+
+function spaced(id: string): string {
+  return id.replace(/[_-]+/g, ' ')
+}
+
+export function jobLabel(kind: string): string {
+  return JOB_LABELS[kind] ?? spaced(kind)
+}
+
+export function purposeLabel(purpose: string | null | undefined): string {
+  if (!purpose) return OTHER_MEMORY_WORK
+  return COST_PURPOSE_LABELS[purpose] ?? spaced(purpose)
 }

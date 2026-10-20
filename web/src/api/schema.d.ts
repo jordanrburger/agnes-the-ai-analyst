@@ -8894,9 +8894,10 @@ export interface paths {
         put?: never;
         /**
          * Check Consent
-         * @description Live, read-only probes of the permissions the document model needs: Graph content read and
+         * @description Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and
          *     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
-         *     feeds Membership Change Tracking reads, and SharePoint REST site groups. Nothing is stored.
+         *     feeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends
+         *     that feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff.
          */
         post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
         delete?: never;
@@ -22967,7 +22968,12 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
+         *     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
+         *     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
+         *     same filters. Each row's
+         *     `can_decide` says whether the signed-in reviewer may reject it.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -30586,9 +30592,10 @@ export interface paths {
         /**
          * Receive Sharepoint Webhook
          * @description Graph validation handshake + change-notification delivery — see the
-         *     module docstring for the full contract. Always ``200``/``202``/``413``;
-         *     never a status that reveals whether ``connection_id`` names a real
-         *     SharePoint connection or a configured secret.
+         *     module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+         *     when a notification that passed the ``clientState`` check could not be
+         *     recorded (Graph retries it); never a status that reveals whether
+         *     ``connection_id`` names a real SharePoint connection or a configured secret.
          */
         post: operations["receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post"];
         delete?: never;
@@ -47142,10 +47149,30 @@ export interface components {
             days: number;
             /** Items Delivered */
             items_delivered: number;
+            /**
+             * Proposals Applied
+             * @description Decided proposals that were approved.
+             */
+            proposals_applied: number;
+            /**
+             * Proposals Checked
+             * @description Proposals made in the window whose memory checks have finished.
+             */
+            proposals_checked: number;
             /** Proposals Created */
             proposals_created: number;
+            /**
+             * Proposals Decided
+             * @description Proposals made in the window that someone has approved or rejected.
+             */
+            proposals_decided: number;
             /** Proposals Open */
             proposals_open: number;
+            /**
+             * Proposals Verified
+             * @description Checked proposals whose checks showed a clear lift.
+             */
+            proposals_verified: number;
             /** Share Approved */
             share_approved: number | null;
             /** Share Verified */
@@ -50359,7 +50386,9 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "live" | "off";
+            state: "live" | "delayed" | "off";
+            /** Subscriptions */
+            subscriptions: components["schemas"]["MembershipTrackingSubscription"][];
         };
         /** MembershipRefreshStarted */
         MembershipRefreshStarted: {
@@ -50385,7 +50414,17 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "live" | "off";
+            state: "live" | "delayed" | "off";
+        };
+        /** MembershipTrackingSubscription */
+        MembershipTrackingSubscription: {
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
         };
         /** MemoryActionRequest */
         MemoryActionRequest: {
@@ -50904,8 +50943,20 @@ export interface components {
         };
         /** MemoryProposalListResponse */
         MemoryProposalListResponse: {
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to get the next page; null on the last page.
+             */
+            next_cursor?: string | null;
             /** Proposals */
             proposals: components["schemas"]["MemoryProposalSummaryOut"][];
+            /**
+             * Status Counts
+             * @description How many proposals the reviewer can list in each status, for the same target kind and action; unaffected by `status`, `limit` and `cursor`.
+             */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** MemoryProposalOut */
         MemoryProposalOut: {
@@ -50918,6 +50969,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51005,6 +51062,12 @@ export interface components {
             audience: string;
             /** Audience Hint */
             audience_hint?: string | null;
+            /**
+             * Can Decide
+             * @description Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.
+             * @default false
+             */
+            can_decide: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -53413,6 +53476,11 @@ export interface components {
             /** Judgement */
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
+            /**
+             * Proposals Open
+             * @description Distinct memory proposals created in the window that are still open, each counted once.
+             */
+            proposals_open: number;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
@@ -53629,6 +53697,46 @@ export interface components {
             /** Refresh On Open */
             refresh_on_open?: boolean | null;
         };
+        /** PolicyBuilderColumn */
+        PolicyBuilderColumn: {
+            /** Distinct */
+            distinct?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Pii
+             * @default false
+             */
+            pii: boolean;
+            /**
+             * Samples
+             * @default []
+             */
+            samples: string[];
+            /** Type */
+            type: string;
+        };
+        /** PolicyBuilderColumnsResponse */
+        PolicyBuilderColumnsResponse: {
+            /** Columns */
+            columns: components["schemas"]["PolicyBuilderColumn"][];
+            /** Columns Error */
+            columns_error?: string | null;
+            /** Eligible */
+            eligible: boolean;
+            /**
+             * Mapping Tables
+             * @default []
+             */
+            mapping_tables: string[];
+            /**
+             * Profiling
+             * @default false
+             */
+            profiling: boolean;
+            /** Schema Available */
+            schema_available: boolean;
+        };
         /**
          * PolicyCompileRequest
          * @description Body for ``POST /registry/{table_id}/policy/compile`` (plan Task 3)
@@ -53653,6 +53761,35 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** PolicyCompileResponse */
+        PolicyCompileResponse: {
+            /** Sql */
+            sql: string;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+        };
+        /** PolicyGroupPreview */
+        PolicyGroupPreview: {
+            /** Error */
+            error?: string | null;
+            /** Group */
+            group: string;
+            /** Rows Visible */
+            rows_visible?: number | null;
+        };
+        /** PolicyPreviewColumn */
+        PolicyPreviewColumn: {
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /** Name */
+            name: string;
+        };
         /**
          * PolicyPreviewGroupsRequest
          * @description Body for ``POST /registry/{table_id}/policy/preview-groups`` (review
@@ -53663,6 +53800,15 @@ export interface components {
         PolicyPreviewGroupsRequest: {
             /** Sql */
             sql?: string | null;
+        };
+        /** PolicyPreviewGroupsResponse */
+        PolicyPreviewGroupsResponse: {
+            /** Groups */
+            groups: components["schemas"]["PolicyGroupPreview"][];
+            /** Mapping Warning */
+            mapping_warning?: string | null;
+            /** Rows Total */
+            rows_total?: number | null;
         };
         /**
          * PolicyPreviewMatrixRequest
@@ -53714,6 +53860,62 @@ export interface components {
             /** Sql */
             sql?: string | null;
         };
+        /** PolicyPreviewResponse */
+        PolicyPreviewResponse: {
+            /** Base Sample Comparable */
+            base_sample_comparable: boolean;
+            /** Base Sample Rows */
+            base_sample_rows: {
+                [key: string]: unknown;
+            }[];
+            /** Columns */
+            columns: components["schemas"]["PolicyPreviewColumn"][];
+            /** Mapping Warning */
+            mapping_warning?: string | null;
+            /** Rows Total */
+            rows_total?: number | null;
+            /** Rows Visible */
+            rows_visible?: number | null;
+            /** Sample Rows */
+            sample_rows: {
+                [key: string]: unknown;
+            }[];
+            transpiled?: components["schemas"]["PolicyTranspiled"] | null;
+        };
+        /** PolicyRevision */
+        PolicyRevision: {
+            /** Cleared */
+            cleared: boolean;
+            /** Id */
+            id: string | number;
+            /**
+             * Policy Mapping
+             * @default false
+             */
+            policy_mapping: boolean;
+            /** Policy Note */
+            policy_note?: string | null;
+            /** Policy Sql */
+            policy_sql?: string | null;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+            /** Saved By */
+            saved_by?: string | null;
+        };
+        /** PolicyRevisionsResponse */
+        PolicyRevisionsResponse: {
+            /** Count */
+            count: number;
+            /** Limit */
+            limit: number;
+            /** Revisions */
+            revisions: components["schemas"]["PolicyRevision"][];
+            /** Table Id */
+            table_id: string;
+        };
         /** PolicyRule */
         PolicyRule: {
             /** Argument */
@@ -53736,6 +53938,13 @@ export interface components {
             tool: string;
             /** Tool Id */
             tool_id: string;
+        };
+        /** PolicyTranspiled */
+        PolicyTranspiled: {
+            /** Dialect */
+            dialect: string;
+            /** Relation Sql */
+            relation_sql: string;
         };
         /**
          * PreferredLanguage
@@ -77893,7 +78102,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyBuilderColumnsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -77944,7 +78153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyCompileResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -77995,7 +78204,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyPreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -78046,7 +78255,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyPreviewGroupsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -78146,7 +78355,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["PolicyRevisionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -109215,8 +109424,10 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
+                cursor?: string | null;
+                q?: string | null;
                 target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };

@@ -10,12 +10,27 @@ def remove_connection_state(connection: dict[str, Any]) -> dict[str, list[str]]:
     from src.repositories import RequiresPostgresBackend
 
     connection_id = str(connection["id"])
+    _remove_directory_subscriptions(connection)
     outcome = _release_collections(connection_id, connection.get("config") or {})
     try:
         purge_connection_state(connection_id)
     except RequiresPostgresBackend:
         pass
     return outcome
+
+
+def _remove_directory_subscriptions(connection: dict[str, Any]) -> None:
+    from connectors.sharepoint.directory_subscriptions import remove_for_connection
+    from src.repositories import RequiresPostgresBackend, sharepoint_directory_sync_repo
+
+    try:
+        rows = sharepoint_directory_sync_repo().rows(str(connection["id"]))
+        if any(row.get("subscription_id") for row in rows.values()):
+            remove_for_connection(connection)
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.exception("sharepoint directory subscriptions of connection %s were not removed", connection["id"])
 
 
 def purge_connection_state(connection_id: str) -> None:

@@ -133,6 +133,7 @@ def run_dispatch() -> dict[str, Any]:
     connection_ids = sorted({str(row["connection_id"]) for row in rows})
     sync_webhook_plumbing(connection_ids, document_mode=document_mode)
     directory_reads = membership_tracking.tick(connection_ids, now) if document_mode else {}
+    stood_down = {} if document_mode else membership_tracking.stand_down()
     walk_triggers = [i.trigger for i in intents if i.trigger]
     return {
         "drives": len(rows),
@@ -141,6 +142,7 @@ def run_dispatch() -> dict[str, Any]:
         "walk_triggers": walk_triggers,
         "removed_connections": removed,
         "directory_reads": directory_reads,
+        "directory_subscriptions_removed": stood_down,
     }
 
 
