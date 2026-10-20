@@ -1678,6 +1678,7 @@ class ScanTranscriber:
 _NON_ADDITIVE_USAGE = frozenset({"concurrency"})
 
 _USAGE_LOCK = threading.Lock()
+_CONDITION_LOCK = threading.Lock()
 _LAST_USAGE: dict[str, int | str] = dict(_empty_usage())
 _RUN_USAGE: dict[str, int] = _empty_usage()
 
@@ -1804,48 +1805,52 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
     so the prefix would only be noise there.
     """
     global _RUN_DISABLED
-    with _USAGE_LOCK:
-        if _RUN_DISABLED is not None:
-            return
-        _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
-    logger.warning(
-        "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
-        reason,
-        message,
-    )
-    try:
-        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
-
-        record_provider_limit_condition(
-            reason=f"ocr_{reason}",
-            provider=provider,
-            model=model,
-            region=region,
-            message=message,
-            retry_after_s=None,
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_DISABLED is not None:
+                return
+            _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
+        logger.warning(
+            "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
+            reason,
+            message,
         )
-    except Exception:  # noqa: BLE001 — observability, never load-bearing
-        logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+        try:
+            from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+
+            record_provider_limit_condition(
+                reason=f"ocr_{reason}",
+                provider=provider,
+                model=model,
+                region=region,
+                message=message,
+                retry_after_s=None,
+            )
+        except Exception:  # noqa: BLE001 — observability, never load-bearing
+            logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
 
 
 def _note_provider_answered(provider: str) -> None:
-    """Clear the ``ocr_``-prefixed ``provider_limit`` conditions for
-    ``provider`` the first time it answers a scan-OCR call this run, unless
-    the run has already paused itself (:func:`_mark_run_disabled`). Without
-    this an OCR condition clears only at the end of a clean FACTS pass, so
-    an instance whose facts stage is idle keeps it forever.
-    """
     global _RUN_ANSWERED_PROVIDER
     with _USAGE_LOCK:
         if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
             return
-        _RUN_ANSWERED_PROVIDER = provider
-    try:
-        from connectors.sharepoint.facts_extraction import clear_provider_limit_conditions
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+                return
+        try:
+            from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
 
-        clear_provider_limit_conditions(provider, reason_prefix="ocr_")
-    except Exception:  # noqa: BLE001
-        logger.debug("scan OCR: could not clear the provider_limit conditions — continuing", exc_info=True)
+            try:
+                extraction_conditions_repo().clear_for_provider(provider, reason_prefix="ocr_")
+            except RequiresPostgresBackend:
+                pass
+        except Exception:  # noqa: BLE001
+            logger.debug("scan OCR: could not clear the provider_limit conditions — retrying", exc_info=True)
+            return
+        with _USAGE_LOCK:
+            _RUN_ANSWERED_PROVIDER = provider
 
 
 def _log_provider_once(*, provider: str, model: str, region: Optional[str]) -> None:

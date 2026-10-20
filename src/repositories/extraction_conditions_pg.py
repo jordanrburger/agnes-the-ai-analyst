@@ -123,8 +123,6 @@ class ExtractionConditionsPgRepository:
     def clear_for_provider(self, provider: str, *, reason_prefix: Optional[str] = None) -> int:
         """Mark every active condition for ``provider`` cleared — called
         once a pass for that provider completes without hitting one.
-        ``reason_prefix`` narrows the clear to the conditions whose reason
-        starts with it (scan OCR clears only its own ``ocr_`` rows).
         Returns how many rows were cleared (0 is the common case: nothing
         was active)."""
         prefix_clause = " AND starts_with(reason, :reason_prefix)" if reason_prefix else ""

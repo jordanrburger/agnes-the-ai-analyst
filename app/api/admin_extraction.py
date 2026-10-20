@@ -910,16 +910,6 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
 
 
 def _active_provider_limit_conditions() -> List[Dict[str, Any]]:
-    """Every ``provider_limit`` condition (TCRD-296 synthesis F.25) that
-    still suppresses work — uncleared AND within its cooldown, the same
-    filter the streamed enqueue applies, so no surface says "paused" about
-    a row that pauses nothing. Best-effort: a broken read here must never
-    break the whole fleet view, only omit the banner. Delegates to
-    ``connectors.sharepoint.facts_extraction`` (which already fails clean
-    to ``[]`` on a DuckDB-backed instance), never
-    ``extraction_conditions_repo()`` directly — same layering as every
-    other cross-module read in this file.
-    """
     try:
         from connectors.sharepoint.facts_extraction import (
             active_provider_limit_conditions,
