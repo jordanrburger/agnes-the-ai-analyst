@@ -8,3 +8,9 @@ export type ConnectionTables = components['schemas']['ConnectionTablesListing']
 export type RegisterTableBody = components['schemas']['RegisterTableRequest']
 export type RegisteredTable = components['schemas']['RegisteredTable']
 export type RegistryRow = components['schemas']['TableRegistryRow']
+export type Group = components['schemas']['GroupResponse']
+export type Requirement = 'available' | 'required'
+export interface PackageOption {
+  id: string
+  name: string
+}
