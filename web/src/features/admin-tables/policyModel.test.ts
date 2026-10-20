@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileBody, parseTiers, previewTable } from './policyModel'
+import { compileBody, parseTiers, policyAuditRows, previewTable } from './policyModel'
 
 describe('policy model', () => {
   it('turns rules and masks into the compile body, dropping half-filled rows', () => {
@@ -84,5 +84,35 @@ describe('policy model', () => {
     })
     expect(table.dropped).toBe(0)
     expect([...table.changed]).toEqual(['0:0'])
+  })
+
+  it('shows one audit row per policy save even when both action families recorded it', () => {
+    const rows = policyAuditRows(
+      [
+        {
+          id: 'a',
+          action: 'access_policy.set',
+          user_id: 'u1',
+          timestamp: '2026-10-20T10:00:00.500Z',
+        },
+      ],
+      [
+        {
+          id: 'b',
+          action: 'update_table',
+          user_id: 'u1',
+          timestamp: '2026-10-20T10:00:00.400Z',
+          params: { updated_fields: ['access_policy_sql'] },
+        },
+        {
+          id: 'c',
+          action: 'update_table',
+          user_id: 'u1',
+          timestamp: '2026-10-01T09:00:00Z',
+          params: { updated_fields: ['access_policy_note'] },
+        },
+      ],
+    )
+    expect(rows.map((row) => row.id)).toEqual(['a', 'c'])
   })
 })

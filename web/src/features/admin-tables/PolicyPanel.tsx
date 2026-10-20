@@ -144,10 +144,11 @@ export function PolicyPanel({
   const confirmFor = (values: FormValues): SubmitConfirm | null => {
     const sql = String(values.sql ?? '').trim()
     if (!sql) return null
+    const changesNothing = filtersNothing(sql) && sql !== stored.trim()
     if (!eligible && !remote)
       return {
         title: 'Make this table server only and attach the policy?',
-        body: 'From now on agnes pull no longer downloads this table and the policy applies to every server-side read. Copies people already pulled stay on their machines unfiltered.',
+        body: `From now on agnes pull no longer downloads this table and the policy applies to every server-side read. Copies people already pulled stay on their machines unfiltered.${changesNothing ? ' This policy also filters no rows and masks no columns, so everyone with access sees everything.' : ''}`,
         label: 'Make server only and save',
       }
     if (draft.origin === 'rules' && stored && sql !== stored.trim())
@@ -156,7 +157,7 @@ export function PolicyPanel({
         body: 'The SQL built from your rules replaces the policy saved on this table. It is overwritten, not merged; the previous version stays in History.',
         label: 'Replace policy',
       }
-    if (filtersNothing(sql) && sql !== stored.trim())
+    if (changesNothing)
       return {
         title: 'Save a policy that changes nothing?',
         body: 'This policy filters no rows and masks no columns, so everyone with access to this table sees everything.',

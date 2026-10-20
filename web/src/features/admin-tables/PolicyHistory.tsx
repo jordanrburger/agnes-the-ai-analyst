@@ -10,7 +10,7 @@ import {
   type ActivityItem,
 } from '../../patterns'
 import type { PolicyClient, PolicyRevision } from './policyApi'
-import { isPolicyAudit, policyAuditEntry, revisionSummary } from './policyModel'
+import { policyAuditEntry, policyAuditRows, revisionSummary } from './policyModel'
 
 const DIFF_LINES = 400
 
@@ -127,11 +127,7 @@ function AuditFallback({ tableId, client }: { tableId: string; client: PolicyCli
         client.activity(tableId, 'access_policy.'),
         client.activity(tableId, 'update_table'),
       ])
-      return [...direct, ...legacy]
-        .filter(isPolicyAudit)
-        .sort((a, b) => String(b.timestamp ?? '').localeCompare(String(a.timestamp ?? '')))
-        .slice(0, 5)
-        .map(policyAuditEntry)
+      return policyAuditRows(direct, legacy).slice(0, 5).map(policyAuditEntry)
     },
   })
   if (audit.isPending) return <StateView state="loading" message="Loading policy changes…" />

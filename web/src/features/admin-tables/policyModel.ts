@@ -270,3 +270,28 @@ export function policyAuditEntry(row: Record<string, unknown>, index: number): P
       : text(params.access_policy_note) || 'Updated the policy (no note recorded)',
   }
 }
+
+const SAME_WRITE_MS = 5000
+
+function auditTime(row: Record<string, unknown>): number {
+  const time = Date.parse(text(row.timestamp))
+  return Number.isNaN(time) ? 0 : time
+}
+
+export function policyAuditRows(
+  direct: Record<string, unknown>[],
+  legacy: Record<string, unknown>[],
+): Record<string, unknown>[] {
+  const policy = direct.filter(isPolicyAudit)
+  const older = legacy
+    .filter(isPolicyAudit)
+    .filter(
+      (row) =>
+        !policy.some(
+          (p) =>
+            text(p.user_id) === text(row.user_id) &&
+            Math.abs(auditTime(p) - auditTime(row)) <= SAME_WRITE_MS,
+        ),
+    )
+  return [...policy, ...older].sort((a, b) => auditTime(b) - auditTime(a))
+}
