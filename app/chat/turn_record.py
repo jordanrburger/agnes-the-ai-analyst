@@ -40,18 +40,13 @@ def _corporate_memory_subjects(session: Any) -> list[str]:
     return [f"{item_id}:{revision}" for item_id, revision in delivered_memory_refs(session)]
 
 
-def _agent_memory_subjects(session: Any) -> list[str]:
-    agent_id = getattr(session, "agent_id", None)
-    if not agent_id:
+def _note_subjects(session: Any) -> list[str]:
+    if not getattr(session, "agent_id", None):
         return []
-    from app.chat import agent_profile
-    from src.repositories import agents_repo
+    from app.chat.session_memory import selection_for
 
-    agent_row = agents_repo().get_by_id(agent_id)
-    if not agent_row:
-        return []
-    memories = agent_profile.active_memories_for_readers(agent_row, agent_profile.memory_reader_ids(session))
-    return [str(memory["id"]) for memory in memories]
+    selection = selection_for(session)
+    return [str(note["id"]) for note in [*(selection.personal or []), *selection.agent]]
 
 
 def _push_not_tracked(session: Any) -> bool:
@@ -65,7 +60,7 @@ def pushed_content(session: Any) -> PushedContent:
         return UNKNOWN_PUSH
     try:
         files = set(dependencies.file_rows(SubjectKind.MEMORY_REVISION, _corporate_memory_subjects(session)))
-        files.update(dependencies.file_rows(SubjectKind.AGENT_MEMORY, _agent_memory_subjects(session)))
+        files.update(dependencies.file_rows(SubjectKind.AGENT_MEMORY, _note_subjects(session)))
     except Exception:
         logger.warning("sharepoint turn record: pushed content unreadable for session %s", session.id, exc_info=True)
         return UNKNOWN_PUSH

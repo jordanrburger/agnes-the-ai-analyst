@@ -260,6 +260,10 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     )
 
 
+def selection_for(session: Any, owner: dict | None = None) -> SessionMemory:
+    return select_session_memory(session, _person(session, owner))
+
+
 def delivered_refs(selection: SessionMemory) -> list[tuple[str, int]]:
     return [(item["id"], item["revision"]) for item in selection.organisation or [] if "revision" in item]
 
@@ -296,7 +300,7 @@ def session_memory_members(
 
 def write_agent_notes(session: Any, session_dir: Path, owner: dict | None = None) -> int:
     try:
-        selection = select_session_memory(session, _person(session, owner))
+        selection = selection_for(session, owner)
         rendered = render_agent_notes(selection.agent)
         claude_dir = session_dir / ".claude"
         if rendered is None:
