@@ -1006,6 +1006,8 @@ class _PermanentProviderRefusal(RuntimeError):
 #: piece of module-level run state this file publishes).
 _RUN_DISABLED: Optional[dict[str, str]] = None
 
+_RUN_ANSWERED_PROVIDER: Optional[str] = None
+
 #: Whether :func:`_log_provider_once` has already logged for this run —
 #: reset alongside :data:`_RUN_DISABLED` by :func:`reset_run_usage`.
 _PROVIDER_LOGGED = False
@@ -1271,6 +1273,7 @@ class ScanTranscriber:
                 continue
 
             self._record(response)
+            _note_provider_answered(self._resolved_provider or "anthropic")
             return _reply_text(response).strip()
 
         if last_error is not None:
@@ -1825,6 +1828,26 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
         logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
 
 
+def _note_provider_answered(provider: str) -> None:
+    """Clear the ``ocr_``-prefixed ``provider_limit`` conditions for
+    ``provider`` the first time it answers a scan-OCR call this run, unless
+    the run has already paused itself (:func:`_mark_run_disabled`). Without
+    this an OCR condition clears only at the end of a clean FACTS pass, so
+    an instance whose facts stage is idle keeps it forever.
+    """
+    global _RUN_ANSWERED_PROVIDER
+    with _USAGE_LOCK:
+        if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+            return
+        _RUN_ANSWERED_PROVIDER = provider
+    try:
+        from connectors.sharepoint.facts_extraction import clear_provider_limit_conditions
+
+        clear_provider_limit_conditions(provider, reason_prefix="ocr_")
+    except Exception:  # noqa: BLE001
+        logger.debug("scan OCR: could not clear the provider_limit conditions — continuing", exc_info=True)
+
+
 def _log_provider_once(*, provider: str, model: str, region: Optional[str]) -> None:
     """One line naming the provider/model/region THIS run's scan OCR uses —
     logged the first time a client is built (:meth:`ScanTranscriber.
@@ -1843,12 +1866,13 @@ def reset_run_usage() -> None:
     """Zero the run totals (token/call usage, triage decision counters, AND
     the permanent-refusal pause state). A crawl calls this once, before its
     first file."""
-    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED
+    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED, _RUN_ANSWERED_PROVIDER
     with _USAGE_LOCK:
         _RUN_USAGE = _empty_usage()
         _LAST_USAGE = dict(_empty_usage())
         _TRIAGE_RUN = _empty_triage_usage()
         _RUN_DISABLED = None
+        _RUN_ANSWERED_PROVIDER = None
         _PROVIDER_LOGGED = False
 
 

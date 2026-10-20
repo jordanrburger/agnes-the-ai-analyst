@@ -595,16 +595,16 @@ def record_provider_limit_condition(
         logger.debug("facts extraction: could not persist the provider_limit condition (%s) — continuing", exc)
 
 
-def clear_provider_limit_conditions(provider: str) -> None:
-    """Clear every active ``provider_limit`` condition for ``provider`` —
-    called once a pass for that provider completes WITHOUT hitting one,
-    the signal the provider is answering again. Same best-effort, fail-
-    clean posture as :func:`record_provider_limit_condition`.
+def clear_provider_limit_conditions(provider: str, *, reason_prefix: Optional[str] = None) -> None:
+    """Clear every active ``provider_limit`` condition for ``provider`` (only
+    those whose reason starts with ``reason_prefix``, when given) — called
+    once a pass for that provider completes WITHOUT hitting one, the signal
+    it answers again. Fail-clean, as :func:`record_provider_limit_condition`.
     """
     try:
         from src.repositories import extraction_conditions_repo
 
-        extraction_conditions_repo().clear_for_provider(provider)
+        extraction_conditions_repo().clear_for_provider(provider, reason_prefix=reason_prefix)
     except Exception as exc:  # noqa: BLE001 — observability, never load-bearing
         logger.debug(
             "facts extraction: could not clear provider_limit conditions for %s (%s) — continuing", provider, exc
@@ -627,7 +627,7 @@ def active_provider_limit_conditions() -> List[Dict[str, Any]]:
         return []
 
 
-def _condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+def condition_still_cooling_down(condition: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
     """Whether ``condition`` (one row from :func:`active_provider_limit_conditions`)
     is still within its cooldown window — its own ``retry_after_s`` past
     ``last_seen`` when the provider gave one, else :data:`PROVIDER_LIMIT_COOLDOWN_S`.
@@ -663,7 +663,7 @@ def streamed_pass_suppressed_by_provider_limit() -> Optional[Dict[str, Any]]:
     :data:`PROVIDER_LIMIT_COOLDOWN_S`.
     """
     for condition in active_provider_limit_conditions():
-        if _condition_still_cooling_down(condition):
+        if condition_still_cooling_down(condition):
             return condition
     return None
 
