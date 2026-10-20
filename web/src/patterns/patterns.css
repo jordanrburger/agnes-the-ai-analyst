@@ -6860,13 +6860,6 @@ button.resource-chip:active {
   }
 }
 
-.index-page-frame.is-docked {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
-  column-gap: var(--space-6);
-  align-items: start;
-}
-
 .index-page-frame__list {
   min-width: 0;
 }
@@ -7182,7 +7175,13 @@ button.resource-chip:active {
 }
 
 .index-page-frame {
+  max-width: var(--width-page, 1400px);
+  margin-inline: auto;
   margin-bottom: calc(-1 * var(--space-10));
+}
+
+.index-page-frame.is-docked {
+  max-width: calc(var(--width-page, 1400px) + 400px + var(--space-8));
 }
 
 .index-quiet-actions--flush {
