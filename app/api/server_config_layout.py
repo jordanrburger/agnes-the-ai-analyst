@@ -1068,6 +1068,15 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock and statement limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -2477,6 +2486,36 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",
@@ -3454,6 +3493,45 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
+    "knowledge_repository.enabled": {
+        "label": "Host Personal Knowledge Repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "knowledge_repository.include_groups": {
+        "label": "Offer a repository to these groups",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Only members of these groups may create a Personal Knowledge Repository. Empty means nobody.",
+    },
+    "knowledge_repository.max_repository_mb": {
+        "label": "Largest repository",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push that would make a repository larger than this is refused.",
+    },
+    "knowledge_repository.max_blob_mb": {
+        "label": "Largest file",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push carrying a file larger than this is refused.",
+    },
+    "knowledge_repository.default_local_only_paths": {
+        "label": "Default Local-Only Paths",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

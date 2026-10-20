@@ -63,9 +63,9 @@ def shared_agent(state_backend, seeded_app_both):
 
 
 def _notebook(session) -> str:
-    from app.api.kai import _agent_workspace_members
+    from app.chat.session_memory import note_files, select_session_memory
 
-    return _agent_workspace_members(session).get(".claude/rules/agent_memory.md", b"").decode("utf-8")
+    return note_files(select_session_memory(session)).get(".claude/rules/agent_memory.md", "")
 
 
 @pytest.mark.pg_only

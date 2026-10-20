@@ -169,6 +169,12 @@ def _gate_standing_instructions() -> bool:
     return bool(switch_value("standing_instructions"))
 
 
+def _gate_knowledge_repository() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge_repository"))
+
+
 def _gate_chat_data_overview() -> bool:
     from app.switches import switch_value
 
@@ -259,6 +265,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
     "product_events": _gate_product_events,
+    "knowledge_repository": _gate_knowledge_repository,
 }
 
 
