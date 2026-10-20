@@ -9845,10 +9845,9 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     _dev_preview = _resolve_dev_preview(request)
     _forced = _dev_preview_tokens(_dev_preview)
 
-    embedded_agent = request.query_params.get("agent") if _embedded_view(request) is not None else None
     admin_notice = None
     admin_setup = None
-    if "member" not in _forced and not embedded_agent and is_user_admin(user["id"], conn):
+    if "member" not in _forced and is_user_admin(user["id"], conn):
         try:
             from app.services.admin_dashboard import resolve_journey
 
@@ -10110,7 +10109,7 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     # resolvers gate on it, and it is a member scan plus a grant join.
     _pkgs = _chat_accessible_packages(user=user, conn=conn)
     ctx["chat_agent_reach"] = _chat_agent_reach(
-        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs, only=embedded_agent
+        user, _ready, conn=conn, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
     # The plain chat's own entry, under a reserved key — its reach is the
     # caller's reach, so it takes the same shape as a named agent's.
@@ -11119,7 +11118,6 @@ def _chat_agent_reach(
     status: dict[str, str] | None = None,
     tools: frozenset[str] | None = None,
     accessible=_CHAT_UNRESOLVED,
-    only: str | None = None,
 ) -> dict:
     """What each of the caller's agents REACHES, and the starters that follow.
 
@@ -11206,6 +11204,14 @@ def _chat_agent_reach(
     # …and one `agent_scope` read per agent at most, shared by both hydration
     # helpers below rather than one each.
     _scope_cache: dict = {}
+    try:
+        _agent_ids = [r["id"] for r in rows if r.get("id")]
+        _batched_scopes = agents_repo().get_scope_for_agents(_agent_ids) if _agent_ids else {}
+        for _agent_id in _agent_ids:
+            _scope_cache[_agent_id] = _batched_scopes.get(_agent_id, [])
+    except Exception:
+        logger.debug("chat empty state: batched agent scopes unavailable", exc_info=True)
+        _scope_cache.clear()
     # `(granter_id, axis) -> ids that granter can reach`, for the delegated
     # rows above. Several scope rows commonly name one granter.
     _granter_reach: dict = {}
@@ -11442,9 +11448,6 @@ def _chat_agent_reach(
     for row in rows:
         slug = (row.get("slug") or "").strip()
         if not slug:
-            continue
-        if only and only not in (slug, str(row.get("id"))):
-            out[slug] = {}
             continue
         reach: list = []
         pools: list[tuple[str, list[str]]] = []
