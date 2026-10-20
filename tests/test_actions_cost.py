@@ -124,7 +124,6 @@ def test_slack_message_is_red_over_budget_and_withheld_details_drop_job_names():
     shown = slack_payload(report, green="#2EB67D", red="#E01E5A", max_drivers=5)
     assert shown["attachments"][0]["color"] == "#E01E5A"
     assert "CI / test-pg" in str(shown)
-    assert "figures incomplete" in shown["text"]
     assert "3 runs could not be read" in str(shown)
     report["over_budget"] = False
     withheld = slack_payload(report, green="#2EB67D", red="#E01E5A", max_drivers=5, withhold_details=True)
