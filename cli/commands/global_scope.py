@@ -39,6 +39,7 @@ from cli.lib.user_scope import (
     user_claude_md_path,
     user_session_hook_state,
 )
+from cli.lib.workspace_resolve import is_workspace_shaped, workspace_anchor
 
 global_app = typer.Typer(help="Manage the user-scope (all-repositories) Agnes layer")
 
@@ -950,6 +951,15 @@ def _print_report(report: list[dict], *, as_json: bool, trailer: str | None = No
         typer.echo(trailer)
 
 
+def _workspace_anchor_state() -> tuple[str, Path | None]:
+    anchor = workspace_anchor()
+    if anchor is None:
+        return "missing", None
+    if not is_workspace_shaped(anchor):
+        return "drifted", anchor
+    return "ok", anchor
+
+
 @global_app.command("enable")
 def enable(
     client: list[str] | None = typer.Option(
@@ -1015,9 +1025,16 @@ def enable(
         )
         raise typer.Exit(1)
 
-    if not load_config().get("workspace_root"):
+    anchor_state, anchor = _workspace_anchor_state()
+    if anchor_state == "missing":
         typer.echo(
             "note: no anchored workspace yet — local-data MCP tools resolve nothing until `agnes init` runs.",
+            err=True,
+        )
+    elif anchor_state == "drifted":
+        typer.echo(
+            f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — local-data MCP tools "
+            "resolve nothing until `agnes init` runs in the workspace's current folder.",
             err=True,
         )
 
@@ -1073,6 +1090,11 @@ def enable(
             )
         ),
     )
+    if anchor_state == "ok" and not as_json:
+        typer.echo(
+            f"Your workspace at {anchor} stays as it is: other folders read its local data, and only sessions "
+            "run in it are uploaded. If you move it, run `agnes init` in its new place."
+        )
     if failed:
         raise typer.Exit(1)
 
@@ -1345,6 +1367,18 @@ def status(
         artifacts.extend(
             {"artifact": f"{cid}/{r.capability}", "state": r.state, "detail": r.detail or r.hint} for r in rows
         )
+    anchor_state, anchor = _workspace_anchor_state()
+    artifacts.append(
+        {
+            "artifact": "workspace",
+            "state": anchor_state,
+            "detail": {
+                "ok": str(anchor),
+                "missing": "no anchored workspace — run `agnes init` in your workspace folder",
+                "drifted": f"{anchor} is no longer an Agnes workspace — run `agnes init` in its current folder",
+            }[anchor_state],
+        }
+    )
     artifacts.append(
         {
             "artifact": "flag",
@@ -1359,5 +1393,5 @@ def status(
         width = max(8, *(len(r["artifact"]) for r in artifacts))
         for row in artifacts:
             typer.echo(f"  {row['artifact']:<{width}} {row['state']:<10} {row['detail']}")
-        if any(r["state"] not in ("ok", "disabled") for r in artifacts):
+        if any(r["state"] not in ("ok", "disabled") for r in artifacts if r["artifact"] != "workspace"):
             typer.echo("Repair: agnes global enable")

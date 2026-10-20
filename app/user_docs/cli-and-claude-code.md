@@ -381,6 +381,10 @@ kept.
   folder on this computer. The data tools let your assistant do what the
   commands above do without a terminal: query, pull, and work with snapshots
   (estimate, create, list, drop) and see how much disk they use.
+  Your workspace folder stays as it is: the other folders read its data,
+  and only sessions you run in it are uploaded. If you move it, run
+  `agnes init` in its new place; `agnes global status` shows which folder
+  it is and warns once it is gone.
 - **Using Codex as well, or instead?** `agnes global enable --client codex`
   sets Codex up the same way: your plugins, the data tools and the
   {{ brand }} instructions in every folder. Restart Codex afterwards and run

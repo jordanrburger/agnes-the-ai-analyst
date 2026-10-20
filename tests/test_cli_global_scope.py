@@ -37,6 +37,8 @@ def env(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+    (tmp_path / "ws" / ".claude").mkdir(parents=True)
+    (tmp_path / "ws" / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
 
     claude_md = tmp_path / "user-claude" / "CLAUDE.md"
     settings = tmp_path / "user-claude" / "settings.json"
@@ -230,6 +232,20 @@ def test_status_reports_each_artifact(env):
     assert rows["flag"] == "ok"
     assert rows["mcp"] == "ok"
     assert "plugins" in rows
+
+
+def test_status_names_the_anchored_workspace_and_flags_it_once_gone(env, tmp_path):
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+
+    def workspace_row() -> dict:
+        result = CliRunner().invoke(gs_module.global_app, ["status", "--json"])
+        return next(r for r in json.loads(result.output)["artifacts"] if r["artifact"] == "workspace")
+
+    row = workspace_row()
+    assert row["state"] == "ok"
+    assert row["detail"] == str((tmp_path / "ws").resolve())
+    (tmp_path / "ws" / ".claude" / "init-complete").unlink()
+    assert workspace_row()["state"] == "drifted"
 
 
 def test_same_name_foreign_mcp_with_mcp_args_is_not_ours(env):
@@ -1139,7 +1155,7 @@ def _recorded_workspace(env, monkeypatch, tmp_path):
     from tests._upload_recorder import install_recorder
 
     workspace = tmp_path / "ws"
-    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude").mkdir(parents=True, exist_ok=True)
     (workspace / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
     (workspace / ".claude" / "CLAUDE.local.md").write_text("notes\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
