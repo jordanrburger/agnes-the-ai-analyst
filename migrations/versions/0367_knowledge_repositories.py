@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("last_push_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("indexed_sha", sa.String(), nullable=True),
         sa.Column("local_only_paths", JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False),
+        sa.Column("lease_enforced_at", sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint("user_id", name="pk_knowledge_repositories"),
     )
 

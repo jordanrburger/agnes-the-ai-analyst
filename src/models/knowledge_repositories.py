@@ -22,3 +22,4 @@ class KnowledgeRepository(Base):
     last_push_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     indexed_sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     local_only_paths: Mapped[Any] = mapped_column(JSONB, server_default=sa.text("'[]'::jsonb"), nullable=False)
+    lease_enforced_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
