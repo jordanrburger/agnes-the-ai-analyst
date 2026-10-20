@@ -1372,6 +1372,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
