@@ -237,11 +237,21 @@ that adds a revision without rewriting it, and a conflict resolved by keeping
 your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
-To resolve it, merge `main` and run:
+`scripts/dev/pr_next_step.py` reports such a pull request as
+`migration-parent-taken` and prints the steps below. To resolve it, merge
+`main` and run:
 
 ```bash
 python3 scripts/dev/renumber_migration.py
 ```
+
+Before resolving anything, list the conflicts (`git diff --name-only
+--diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
+the same id. The script cannot fix that: abort the merge and get a person to
+decide, because a database this branch's image already migrated may carry the
+id that now names `main`'s different revision (see *A database stranded by a
+renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
+by hand, then run the script.
 
 A revision `origin/main` already has is never touched: every released image
 carries it, and renumbering one strands production databases (next section).
@@ -251,7 +261,8 @@ renumbered after `main`'s highest number, keeping its name: the file,
 marker, every mention of the old id in files your branch changed, and
 `migrations/HEAD`. A revision whose parent changes always gets a new id, and a
 new id never reuses an old id of the same branch. The script then checks that
-Alembic sees a single head and stages the result for you to review and commit.
+the chain has a single head, reading the revision files without importing them,
+and stages the result for you to review and commit.
 `--dry-run` prints the plan; `--base <ref>` targets a branch other than
 `origin/main`. It refuses a branch whose own revisions are not one linear
 chain.
