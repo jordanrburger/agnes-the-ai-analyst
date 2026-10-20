@@ -44,6 +44,7 @@ from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
@@ -150,7 +151,16 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
-    admin_user_app, name="user", help="Inspect or erase one user's personal memory.", rich_help_panel=_SECTION_USERS
+    admin_user_app,
+    name="user",
+    help="Inspect or erase one user's personal memory or Personal Knowledge Repository.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_knowledge_repo_app,
+    name="knowledge-repo",
+    help="Counts and sizes of Personal Knowledge Repositories, never their content.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
     admin_agents_app,

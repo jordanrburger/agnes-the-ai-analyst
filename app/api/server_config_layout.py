@@ -3494,6 +3494,45 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
     },
+    "knowledge_repository.enabled": {
+        "label": "Host Personal Knowledge Repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "knowledge_repository.include_groups": {
+        "label": "Offer a repository to these groups",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Only members of these groups may create a Personal Knowledge Repository. Empty means nobody.",
+    },
+    "knowledge_repository.max_repository_mb": {
+        "label": "Largest repository",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push that would make a repository larger than this is refused.",
+    },
+    "knowledge_repository.max_blob_mb": {
+        "label": "Largest file",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push carrying a file larger than this is refused.",
+    },
+    "knowledge_repository.default_local_only_paths": {
+        "label": "Default Local-Only Paths",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
+    },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",

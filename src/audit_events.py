@@ -2339,6 +2339,45 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.user_erase": AuditEvent(
         "memory.user_erase", "mutation", "An admin erased one person's personal memory."
     ),
+    "knowledge_repository.created": AuditEvent(
+        "knowledge_repository.created",
+        "mutation",
+        "A person created their own Personal Knowledge Repository; params count its Local-Only Paths, never name them.",
+    ),
+    "knowledge_repository.deleted": AuditEvent(
+        "knowledge_repository.deleted", "mutation", "A person deleted their own Personal Knowledge Repository."
+    ),
+    "knowledge_repository.erased": AuditEvent(
+        "knowledge_repository.erased",
+        "mutation",
+        "An admin erased one person's Personal Knowledge Repository without reading it.",
+    ),
+    "knowledge_repository.pushed": AuditEvent(
+        "knowledge_repository.pushed",
+        "mutation",
+        "A person pushed to their own Personal Knowledge Repository; params carry SHAs, counts and sizes, never paths.",
+    ),
+    "knowledge_repository.push_refused": AuditEvent(
+        "knowledge_repository.push_refused",
+        "mutation",
+        "A push to a Personal Knowledge Repository was refused by its checks (Local-Only Path, secret file, ref, size); "
+        "params carry the refusal code, never a path.",
+    ),
+    "knowledge_repository.fetched": AuditEvent(
+        "knowledge_repository.fetched",
+        "read",
+        "A person fetched (cloned or pulled) their own Personal Knowledge Repository over git smart-HTTP.",
+    ),
+    "knowledge_repository.local_only_paths_set": AuditEvent(
+        "knowledge_repository.local_only_paths_set",
+        "mutation",
+        "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
+    ),
+    "knowledge_repository.metadata_read": AuditEvent(
+        "knowledge_repository.metadata_read",
+        "read",
+        "An admin read the counts and sizes of every Personal Knowledge Repository; no content and no paths.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",
