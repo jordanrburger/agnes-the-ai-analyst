@@ -1900,8 +1900,27 @@ def delete_grant(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     existing = _check_delete_grant(grant_id, user)
-    resource_grants_repo().delete(grant_id)
+    _delete_one_grant(grant_id, existing)
     _finish_delete_grant(grant_id, existing, user, conn)
+
+
+def _delete_one_grant(grant_id: str, existing: dict) -> None:
+    from src.repositories import use_pg
+
+    grants = resource_grants_repo()
+    guarded = _member_access_sources([existing])
+    if not (guarded and use_pg()):
+        grants.delete(grant_id)
+        return
+    from src.db_pg import get_engine
+
+    try:
+        with get_engine().begin() as tx:
+            grants.lock_for_resource(ResourceType.MCP_SOURCE.value, guarded[0], conn=tx)
+            grants.delete(grant_id, conn=tx)
+            _refuse_ungated_sources(grants, guarded, tx)
+    except McpSourceLeftUngated:
+        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE)
 
 
 _BATCH_STATUS_ERRORS = {400: "invalid", 404: "not_found", 409: "conflict", 422: "invalid"}
@@ -1995,6 +2014,32 @@ def _mcp_last_group_errors(
     return errors
 
 
+class McpSourceLeftUngated(Exception):
+    pass
+
+
+def _member_access_sources(rows: Any) -> list[str]:
+    from app.services.mcp_member_access import get_member_access
+
+    ids = sorted({r["resource_id"] for r in rows if r["resource_type"] == ResourceType.MCP_SOURCE.value})
+    return [sid for sid in ids if get_member_access(sid) is not None]
+
+
+def _refuse_ungated_sources(grants: Any, source_ids: list[str], conn: Any) -> None:
+    for source_id in source_ids:
+        if grants.lock_for_resource(ResourceType.MCP_SOURCE.value, source_id, conn=conn) == 0:
+            raise McpSourceLeftUngated(source_id)
+
+
+_LAST_GROUP_RACE = {
+    "error": "member_access_last_group",
+    "message": (
+        "Another change removed this MCP source's other groups first; this one would leave it enabled for no "
+        "group, which makes it visible to everyone. Nothing was changed."
+    ),
+}
+
+
 def _write_batch(
     creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
     deletes: list[tuple[int, str, dict]],
@@ -2025,8 +2070,13 @@ def _write_batch(
     if use_pg():
         from src.db_pg import get_engine
 
+        guarded = _member_access_sources(existing for _i, _g, existing in deletes)
         with get_engine().begin() as conn:
-            return write(conn)
+            for source_id in guarded:
+                grants.lock_for_resource(ResourceType.MCP_SOURCE.value, source_id, conn=conn)
+            created_ids = write(conn)
+            _refuse_ungated_sources(grants, guarded, conn)
+            return created_ids
     return _write_batch_compensating(grants, creates, deletes, user)
 
 
@@ -2139,6 +2189,17 @@ def batch_grants(
 
     try:
         created_ids = _write_batch(creates, deletes, user)
+    except McpSourceLeftUngated:
+        _refuse_batch(
+            user,
+            [
+                GrantBatchItemError(index=i, status=409, **_LAST_GROUP_RACE)
+                for i, _g, existing in deletes
+                if existing["resource_type"] == ResourceType.MCP_SOURCE.value
+            ],
+            len(payload.items),
+        )
+        raise
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         log_safe(
             user_id=user.get("id"),

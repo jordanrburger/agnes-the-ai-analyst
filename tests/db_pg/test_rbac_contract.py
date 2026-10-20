@@ -284,6 +284,8 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
             grants.delete(row["id"], conn=object())
         with pytest.raises(RequiresPostgresBackend):
             grants.create(grp["id"], "artifact", "a-3", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.lock_for_resource("artifact", "a-1", conn=object())
         assert grants.delete(row["id"], conn=None) is True
         return
 
@@ -304,8 +306,10 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
     assert ids == {"a-1"}  # the insert and the delete both rolled back
 
     with engine.begin() as conn:
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 1
         grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
         assert grants.delete(row["id"], conn=conn) is True
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 0
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-2"}
 

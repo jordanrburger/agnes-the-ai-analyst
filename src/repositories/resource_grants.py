@@ -411,6 +411,10 @@ class ResourceGrantsRepository:
         ).fetchall()
         return len(rows)
 
+    def lock_for_resource(self, resource_type: str, resource_id: str, *, conn: Any) -> int:
+        """Postgres-only: see ``ResourceGrantsPgRepository.lock_for_resource``."""
+        raise RequiresPostgresBackend("resource_grants transactional write")
+
     def delete(self, grant_id: str, *, conn: Any = None) -> bool:
         """Remove a grant by id. Returns True iff a row was removed.
 

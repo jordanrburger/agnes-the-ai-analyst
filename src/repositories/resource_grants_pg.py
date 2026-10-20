@@ -480,6 +480,16 @@ class ResourceGrantsPgRepository:
             )
         return int(res.rowcount or 0)
 
+    def lock_for_resource(self, resource_type: str, resource_id: str, *, conn: Connection) -> int:
+        """Lock every grant on one resource in the caller's transaction and
+        return how many there are, so a writer can refuse a change that
+        leaves none while concurrent writers wait for it."""
+        rows = conn.execute(
+            sa.text("SELECT id FROM resource_grants WHERE resource_type = :rt AND resource_id = :ri FOR UPDATE"),
+            {"rt": resource_type, "ri": resource_id},
+        ).all()
+        return len(rows)
+
     def delete(self, grant_id: str, *, conn: Optional[Connection] = None) -> bool:
         """Remove a grant by id. ``conn`` runs it in the caller's transaction
         (see :meth:`ensure_grant`)."""
