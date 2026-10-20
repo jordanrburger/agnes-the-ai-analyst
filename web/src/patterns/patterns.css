@@ -83,6 +83,10 @@
   margin-top: var(--space-5);
 }
 
+.index-cards__footer > :first-child {
+  margin-top: 0;
+}
+
 .index-card {
   display: flex;
   flex-direction: column;
