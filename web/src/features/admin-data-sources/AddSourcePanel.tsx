@@ -1,6 +1,6 @@
 import { Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import {
   AppLink,
@@ -15,6 +15,24 @@ import {
 import { TreePicker, type TreeNode, type TreePick } from '../../patterns/TreePicker'
 import type { AdminDataSourcesClient } from './api'
 import {
+  LEAVE_OUT,
+  commitBundle,
+  existingValue,
+  planOf,
+  seedByBucket,
+  seedExisting,
+  seedNone,
+  seedOne,
+  unnamedProblem,
+  writeGrants,
+  type Board,
+  type Bundled,
+  type BundleTable,
+  type Plan,
+  type Shares,
+  type Tray,
+} from './bundle'
+import {
   ConnectError,
   EMPTY_KEBOOLA_FORM,
   checkKeboolaForm,
@@ -22,6 +40,7 @@ import {
   type Connected,
   type KeboolaForm,
 } from './connect'
+import { BundleBody, PackagesOutcome, ShareBody, type Seed } from './PackageSteps'
 import {
   QUERY_MODES,
   bucketNodes,
@@ -65,13 +84,32 @@ export interface AddSourcePanelProps {
   initial: Choice
   brand: string
   uploadsShared: boolean
+  fromPackageBuilder: boolean
 }
+
+interface Settled {
+  table: BundleTable
+  label: string
+}
+
+const PACKAGE_BUILDER_HREF = '/admin/data-packages/new'
 
 const projectChoice = (id: string): Choice => `project:${id}`
 const projectId = (choice: Choice) =>
   choice.startsWith('project:') ? choice.slice('project:'.length) : null
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+function bundleLabel(plan: Plan | null): string {
+  const made = plan?.trays.length ?? 0
+  const added = plan?.existing.length ?? 0
+  if (made === 0 && added === 0) return 'Continue'
+  const parts = [
+    made > 0 ? `Create ${made === 1 ? '1 package' : `${made} packages`}` : '',
+    added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
+  ].filter(Boolean)
+  return `${parts.join(' · ')} & continue`
+}
 
 function tablesCount(source: DataSource | undefined): string {
   const n = source?.tables?.count ?? 0
@@ -212,6 +250,7 @@ export function AddSourcePanel({
   initial,
   brand,
   uploadsShared,
+  fromPackageBuilder,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -224,6 +263,17 @@ export function AddSourcePanel({
   const [picks, setPicks] = useState<Map<string, TablePick>>(new Map())
   const [registered, setRegistered] = useState<Registered | null>(null)
   const [earlier, setEarlier] = useState<Registered>(NOTHING_REGISTERED)
+  const [done, setDone] = useState<Map<string, Settled>>(new Map())
+  const [board, setBoard] = useState<Board | null>(null)
+  const [trays, setTrays] = useState<Tray[]>([])
+  const [assign, setAssign] = useState<Record<string, string>>({})
+  const [committedKeys, setCommittedKeys] = useState<ReadonlySet<string>>(new Set())
+  const [bundled, setBundled] = useState<Bundled | null>(null)
+  const [shares, setShares] = useState<Shares>({})
+  const [shareErrors, setShareErrors] = useState<string[]>([])
+  const [existingChoice, setExistingChoice] = useState('')
+  const committed = useRef(new Map<string, { id: string; name: string }>())
+  const trayCounter = useRef(0)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -239,7 +289,21 @@ export function AddSourcePanel({
       setPicks(new Map())
       setRegistered(null)
       setEarlier(NOTHING_REGISTERED)
+      startOver()
     }
+  }
+
+  function startOver() {
+    setDone(new Map())
+    setBoard(null)
+    setTrays([])
+    setAssign({})
+    setCommittedKeys(new Set())
+    setBundled(null)
+    setShares({})
+    setShareErrors([])
+    setExistingChoice('')
+    committed.current = new Map()
   }
 
   const projects = useQuery({
@@ -325,6 +389,7 @@ export function AddSourcePanel({
       setConnected(result)
       setPicks(new Map())
       setEarlier(NOTHING_REGISTERED)
+      startOver()
       return null
     } catch (error) {
       if (error instanceof ConnectError) {
@@ -363,15 +428,33 @@ export function AddSourcePanel({
   }
 
   const hasEarlier = earlier.ok.length + earlier.already.length > 0
+  const pending = [...picks.values()].filter((p) => !done.has(p.key))
+
+  const applyBoard = (next: Board) => {
+    setBoard(next)
+    setTrays(next.trays)
+    setAssign(next.assign)
+  }
+
+  const enterBundle = (settled: ReadonlyMap<string, Settled>) => {
+    const tables = [...settled.values()].map((d) => d.table)
+    if (board && board.tables.length === tables.length) return
+    applyBoard({
+      trays,
+      tables,
+      assign: Object.fromEntries(tables.map((t) => [t.id, assign[t.id] ?? LEAVE_OUT])),
+    })
+  }
 
   const register = async (): Promise<string | null> => {
     if (!connectionId) return 'Connect a project first.'
-    const ready = [...picks.values()]
-    if (ready.length === 0 && hasEarlier) {
+    if (pending.length === 0) {
+      if (!hasEarlier) return 'Select at least one table.'
       setRegistered(earlier)
+      enterBundle(done)
       return null
     }
-    const unnamed = ready.find((p) => !passesRegisterCheck(p.name))
+    const unnamed = pending.find((p) => !passesRegisterCheck(p.name))
     if (unnamed)
       return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
     const outcome: Registered = {
@@ -381,14 +464,16 @@ export function AddSourcePanel({
       syncError: earlier.syncError,
     }
     const fresh: string[] = []
-    const settled = new Set<string>()
+    const settled = new Map(done)
     const taken: TablePick[] = []
     let registry: RegistryRow[] | null = null
-    for (const pick of ready) {
+    const settle = (pick: TablePick, id: string) =>
+      settled.set(pick.key, { table: { id, bucket: pick.bucket }, label: pick.name })
+    for (const pick of pending) {
       try {
         const row = await client.register(registerBody(pick, connectionId))
         fresh.push(row.id)
-        settled.add(pick.key)
+        settle(pick, row.id)
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) {
           outcome.failed.push({ name: pick.name, error: detailOf(error) })
@@ -402,11 +487,12 @@ export function AddSourcePanel({
           existing.source_table === pick.table
         if (same) {
           outcome.already.push(pick.name)
-          settled.add(pick.key)
+          settle(pick, existing.id)
         } else taken.push(pick)
       }
     }
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    setDone(settled)
     outcome.ok.push(...fresh)
     if (fresh.length > 0)
       outcome.syncError =
@@ -414,20 +500,74 @@ export function AddSourcePanel({
           () => null,
           (error: unknown) => detailOf(error),
         )) ?? outcome.syncError
+    setEarlier(outcome)
     if (taken.length > 0) {
-      setEarlier(outcome)
       setPicks((current) => {
         const next = new Map<string, TablePick>()
         for (const [key, pick] of current)
-          if (!settled.has(key)) next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
+          next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
         return next
       })
       const names = taken.map((t) => `“${t.name}”`).join(', ')
-      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again, or untick ${taken.length === 1 ? 'it' : 'them'} to finish with the tables already registered.`
+      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again, or untick ${taken.length === 1 ? 'it' : 'them'} to continue with the tables already registered.`
     }
     if (outcome.ok.length === 0 && outcome.already.length === 0)
       return `No table was registered. ${outcome.failed.map((f) => `${f.name}: ${f.error}`).join(' · ')}`
     setRegistered(outcome)
+    enterBundle(settled)
+    return null
+  }
+
+  const packagesQuery = useQuery({
+    queryKey: ['admin-data-sources', 'packages'],
+    queryFn: client.packages,
+    enabled: open && board !== null,
+  })
+  const groupsKey = ['admin-data-sources', 'groups'] as const
+  const groupsQuery = useQuery({
+    queryKey: groupsKey,
+    queryFn: client.groups,
+    enabled: open && (bundled?.created.length ?? 0) > 0,
+  })
+
+  const plan = board ? planOf(trays, board.tables, assign) : null
+  const labels = new Map([...done.values()].map((d) => [d.table.id, d.label]))
+
+  const nextTrayKey = () => `new-${++trayCounter.current}`
+
+  const bundle = async (): Promise<string | null> => {
+    if (!plan) return 'Register tables first.'
+    const problem = unnamedProblem(plan)
+    if (problem) return problem
+    const outcome = await commitBundle(client, plan, packagesQuery.data ?? [], committed.current)
+    setCommittedKeys(new Set(committed.current.keys()))
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    if (outcome.error) return outcome.error
+    setBundled(outcome.bundled)
+    return null
+  }
+
+  const share = async (): Promise<string | null> => {
+    const failed = bundled ? await writeGrants(client, bundled.created, shares) : []
+    setShareErrors(failed)
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    return null
+  }
+
+  const createGroup = async (name: string): Promise<string | null> => {
+    let group
+    try {
+      group = await client.createGroup(name)
+    } catch (error) {
+      return `Could not create the group: ${detailOf(error)}`
+    }
+    const only = bundled?.created.length === 1 ? bundled.created[0] : undefined
+    if (only)
+      setShares((current) => ({
+        ...current,
+        [only.id]: { ...current[only.id], [group.id]: 'available' },
+      }))
+    await queryClient.invalidateQueries({ queryKey: groupsKey })
     return null
   }
 
@@ -475,6 +615,7 @@ export function AddSourcePanel({
             setChoice(next)
             setPicks(new Map())
             setEarlier(NOTHING_REGISTERED)
+            startOver()
           }}
         />
         {projects.isPending && (
@@ -576,13 +717,108 @@ export function AddSourcePanel({
         )}
       </>
     ),
-    validate: () => (picks.size > 0 || hasEarlier ? null : 'Select at least one table.'),
+    ...(fromPackageBuilder
+      ? {
+          validate: () => (pending.length > 0 || hasEarlier ? null : 'Select at least one table.'),
+          alternative: { label: 'Register only', busyLabel: 'Registering…', run: register },
+        }
+      : {
+          submitLabel:
+            pending.length === 0
+              ? hasEarlier
+                ? 'Continue'
+                : 'Register & continue'
+              : `Register ${pending.length === 1 ? '1 table' : `${pending.length} tables`} & continue`,
+          busyLabel: 'Registering…',
+          validate: register,
+          alternative: {
+            label: 'Register only & finish',
+            busyLabel: 'Registering…',
+            run: register,
+          },
+        }),
+  }
+
+  const seed = (kind: Seed) => {
+    const tables = board?.tables ?? []
+    setExistingChoice('')
+    if (kind === 'none') applyBoard(seedNone(tables))
+    else if (kind === 'one') applyBoard(seedOne(tables, projectName, nextTrayKey()))
+    else applyBoard(seedByBucket(tables, nextTrayKey))
+  }
+
+  const bundleStep: PanelStep = {
+    label: 'Bundle',
+    body: board ? (
+      <BundleBody
+        board={board}
+        trays={trays}
+        assign={assign}
+        labels={labels}
+        packages={packagesQuery}
+        committed={committedKeys}
+        newTrayKey={nextTrayKey}
+        onSeed={seed}
+        existingChoice={existingChoice}
+        onSeedExisting={(id) => {
+          setExistingChoice(id)
+          applyBoard(seedExisting(board.tables, trays, id))
+        }}
+        onTrays={setTrays}
+        onAssign={(next) => {
+          setAssign(next)
+          if (
+            existingChoice &&
+            Object.values(next).some((value) => value !== existingValue(existingChoice))
+          )
+            setExistingChoice('')
+        }}
+      />
+    ) : (
+      <StateView state="failed" message="Register tables first." />
+    ),
+    submitLabel: bundleLabel(plan),
+    busyLabel: 'Creating packages…',
+    validate: bundle,
+    alternative: {
+      label: 'Finish without packages',
+      run: () => {
+        setBundled(null)
+        return null
+      },
+    },
+  }
+
+  const created = bundled?.created.length ?? 0
+  const shareStep: PanelStep = {
+    label: 'Share',
+    body: (
+      <ShareBody
+        bundled={bundled}
+        groups={groupsQuery}
+        shares={shares}
+        onShares={setShares}
+        onCreateGroup={createGroup}
+      />
+    ),
+    ...(created > 0
+      ? {
+          alternative: {
+            label: 'Skip sharing',
+            run: () => {
+              setShares({})
+              return null
+            },
+          },
+        }
+      : {}),
   }
 
   const tableFlow = choice === 'keboola' || chosenProject !== null
+  const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
   const steps: PanelStep[] =
     choice === 'keboola'
-      ? [sourceStep, connectStep, tablesStep]
+      ? [sourceStep, connectStep, tablesStep, ...packageSteps]
       : chosenProject
         ? [
             {
@@ -590,22 +826,27 @@ export function AddSourcePanel({
               validate: () => (projectName ? null : 'Pick a project to add tables from.'),
             },
             tablesStep,
+            ...packageSteps,
           ]
         : [sourceStep]
 
-  const count = picks.size
   const finishLabel = tableFlow
-    ? count === 0
-      ? hasEarlier
-        ? 'Finish'
-        : 'Register & sync'
-      : `Register ${count === 1 ? '1 table' : `${count} tables`} & sync`
+    ? fromPackageBuilder
+      ? 'Register & back to the package'
+      : created > 0
+        ? 'Share & finish'
+        : 'Finish'
     : choice === 'csv'
       ? 'Upload a file'
       : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
-    if (tableFlow) return register()
+    if (tableFlow && fromPackageBuilder)
+      return register().then((error) => {
+        if (!error) window.location.assign(PACKAGE_BUILDER_HREF)
+        return error
+      })
+    if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
     return null
   }
@@ -641,10 +882,30 @@ export function AddSourcePanel({
             : 'Sync started — pulling the newly registered tables.'}
         </Note>
       )}
-      <p>
-        People get these tables once they are in a data package that is shared with them. Bundle
-        them in <AppLink href="/admin/data-packages">Data packages</AppLink>.
-      </p>
+      {bundled && (
+        <PackagesOutcome
+          bundled={bundled}
+          shares={shares}
+          groups={groupsQuery.data ?? []}
+          shareErrors={shareErrors}
+        />
+      )}
+      {fromPackageBuilder ? (
+        <p>
+          The tables are registered. Add them to your package in the{' '}
+          <AppLink href={PACKAGE_BUILDER_HREF}>package builder</AppLink>.
+        </p>
+      ) : bundled ? (
+        <p>
+          Change packages and who gets them any time in{' '}
+          <AppLink href="/admin/data-packages">Data packages</AppLink>.
+        </p>
+      ) : (
+        <p>
+          People get these tables once they are in a data package that is shared with them. Bundle
+          them in <AppLink href="/admin/data-packages">Data packages</AppLink>.
+        </p>
+      )}
     </>
   ) : null
 
@@ -653,11 +914,15 @@ export function AddSourcePanel({
       open={open}
       onOpenChange={onOpenChange}
       title="Add source"
-      subtitle="Connect a project and choose its tables — stop after any step."
+      subtitle={
+        fromPackageBuilder
+          ? 'Connect a project and choose its tables for your package.'
+          : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
+      }
       label="Add source steps"
       steps={steps}
       finishLabel={finishLabel}
-      busyLabel="Registering…"
+      busyLabel={fromPackageBuilder ? 'Registering…' : 'Sharing…'}
       onFinish={onFinish}
       {...(tableFlow ? { result: { label: 'Done', body: result } } : {})}
     />
