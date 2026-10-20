@@ -7,7 +7,7 @@ import { displayName } from './display'
 import { tabOfSection } from './state'
 import { isChild, IN_STACK, type Entry, type ViewId } from './types'
 
-const MAX_ITEMS = 11
+const MAX_ITEMS = 7
 const TURN_SECONDS = 90
 const TILT = (-6 * Math.PI) / 180
 const RINGS = [
@@ -16,6 +16,8 @@ const RINGS = [
 ] as const
 const ASPECT = 2.2
 const ORDER: ViewId[] = ['skills', 'data', 'connections', 'files', 'apps']
+
+const PARTICLE_TONES = ['skill', 'data', 'app', 'agent', 'connection', 'memory'] as const
 
 const FLOAT_SPOTS: readonly [number, number, number][] = [
   [9, 52, 0.55],
@@ -80,11 +82,11 @@ function OrbitMark({ entry }: { entry: Entry }) {
         <McpIcon
           slug={entry.connection?.catalog_slug}
           name={entry.connection?.catalog_name || entry.name}
-          size={18}
+          size={24}
         />
       </span>
     )
-  return <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={32} />
+  return <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={44} />
 }
 
 interface Node {
@@ -319,6 +321,16 @@ export function LibraryOrbit({
           <AgnesOrb />
         </>
       )}
+      {!floating &&
+        PARTICLE_TONES.map((tone, i) => (
+          <span
+            key={`particle-${tone}`}
+            data-orbit-key={`~particle-${i}`}
+            className="library-orbit__tile library-orbit__particle"
+            style={{ ['--particle-color' as string]: `var(--ds-kind-${tone})` }}
+            aria-hidden
+          />
+        ))}
       {items.map(({ entry, waiting }) => (
         <span
           key={entry.key}

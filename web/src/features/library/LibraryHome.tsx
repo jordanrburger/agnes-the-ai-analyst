@@ -9,13 +9,15 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Button, ButtonInline, HoverCard, Popover } from '@keboola/design'
+import { Button, ButtonInline, HoverCard, Kbd, Popover } from '@keboola/design'
+import { ArrowRightIcon, CheckIcon, PlusIcon, UsersIcon } from '@keboola/design/icons'
 import {
   AppLink,
   DebouncedSearchInput,
   IndexCardLink,
   KindTile,
   ListRow,
+  OverflowMenu,
   relativeAgo,
   type QuietRowActions,
 } from '../../patterns'
@@ -213,11 +215,13 @@ const plainClick = (event: MouseEvent) =>
   !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 
 function SectionHead({
+  eyebrow,
   title,
   hint,
   action,
   headingRef,
 }: {
+  eyebrow?: string
   title: string
   hint?: string
   action?: ReactNode
@@ -226,6 +230,7 @@ function SectionHead({
   return (
     <div className="library-home__head">
       <div>
+        {eyebrow && <p className="library-home__eyebrow">{eyebrow}</p>}
         <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
           {title}
         </h2>
@@ -309,6 +314,17 @@ function SummaryCard({
       </AppLink>
     </div>
   )
+}
+
+function isAdded(entry: Entry): boolean {
+  const state = agentsState(entry)
+  return state.mode === 'toggle' && state.on
+}
+
+function usedBy(entry: Entry): string {
+  const n = people(entry)
+  if (n === 0) return 'New to your team'
+  return `Used by ${n} ${n === 1 ? 'teammate' : 'teammates'}`
 }
 
 const ARRIVED_KEY = 'agnes.library-home.arrived'
@@ -492,11 +508,26 @@ export function LibraryHome({
   const arrive = useFirstVisit(entries.length > 0)
   const canHover = useCanHover()
   const picksHead = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      )
+        return
+      event.preventDefault()
+      searchRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [searchRef])
   const [focusView, setFocusView] = useState<ViewId | null>(null)
   const signIn = needsSignIn(entries)
   const columns = ledger(entries)
   const said = columns.filter((c) => c.count > 0)
-  const toAdd = useMemo(() => skillsToAdd(entries, 4), [entries])
+  const toAdd = useMemo(() => skillsToAdd(entries, 3), [entries])
   const popular = useLeaving(toAdd, entries, (keys, remaining) => {
     const active = document.activeElement
     const inLeaving =
@@ -545,18 +576,19 @@ export function LibraryHome({
           placeholder="Search everything in the library…"
           onCommit={onSearch}
         />
+        <Kbd className="library-home__kbd" aria-hidden>
+          /
+        </Kbd>
       </div>
       {signIn.length > 0 && (
         <section className="library-home__needs" aria-label="Needs your sign-in" style={rise(0)}>
           <span className="library-home__attention-text">
             <span className="library-home__dot" aria-hidden />
             <span>
-              <strong>
-                {signIn.length === 1
-                  ? `${displayName(signIn[0]!)} needs your sign-in.`
-                  : `${signIn.length} tools need your sign-in.`}
-              </strong>{' '}
-              Agents can&apos;t use {signIn.length === 1 ? 'it' : 'them'} until you do.
+              <strong>Connect your tools so agents can use them.</strong>{' '}
+              {signIn.length === 1
+                ? `${displayName(signIn[0]!)} is waiting for your sign-in.`
+                : `${signIn.length} are waiting for your sign-in.`}
             </span>
           </span>
           <span className="library-home__actions">
@@ -565,10 +597,11 @@ export function LibraryHome({
                 key={entry.key}
                 variant="secondary"
                 size="small"
+                aria-label={`Sign in to ${displayName(entry)}`}
                 onClick={() => onDetails(entry)}
               >
                 {connectionMark(entry, 16)}
-                Sign in to {displayName(entry)}
+                {displayName(entry)}
               </Button>
             ))}
           </span>
@@ -576,6 +609,7 @@ export function LibraryHome({
       )}
       <section className="library-home__hero" aria-label="Summary">
         <div className="library-home__lead" style={rise(1)}>
+          <p className="library-home__eyebrow">{brand} Library</p>
           <p className="library-home__sentence">
             {said.length === 0
               ? `${brand} has nothing to work with yet. Add data, documents or skills to get started.`
@@ -613,6 +647,14 @@ export function LibraryHome({
           {said.length > 0 && (
             <p className="library-home__scope">Each agent uses only what you attach to it.</p>
           )}
+          <span className="library-home__cta">
+            <Button variant="secondary" asChild>
+              <AppLink href="/how-it-works">
+                Learn how agents use your data
+                <ArrowRightIcon aria-hidden size={16} />
+              </AppLink>
+            </Button>
+          </span>
         </div>
         {orbit.length > 0 && (
           <div className="library-home__visual" style={rise(2)}>
@@ -634,16 +676,17 @@ export function LibraryHome({
               aria-label="Popular with your team"
             >
               <SectionHead
+                eyebrow="Recommended"
                 title="Popular with your team"
                 headingRef={picksHead}
-                hint="Skills colleagues rely on that your agents don't have yet."
+                hint="Skills your colleagues rely on that your agents don't have yet."
                 action={
                   <AppLink
                     href="/library?view=skills"
                     className="library-home__link"
                     onClick={go('skills')}
                   >
-                    All {skillCount} skills →
+                    View all {skillCount} skills →
                   </AppLink>
                 }
               />
@@ -660,23 +703,46 @@ export function LibraryHome({
                     inert={leaving || undefined}
                   >
                     <article className="index-card index-card--activatable library-home__pick-card">
-                      <IndexCardLink
-                        href={ctx.detailsHref(entry)}
-                        onActivate={() => onDetails(entry)}
-                        title={
-                          <span className="library-home__pick-top">
-                            <EntryMark entry={entry} size={32} />
-                            <span className="library-home__pick-name">
-                              <span>{displayName(entry)}</span>
-                              <span className="library-home__pick-kind">{cardKind(entry)}</span>
+                      <div className="index-card__body">
+                        <IndexCardLink
+                          href={ctx.detailsHref(entry)}
+                          onActivate={() => onDetails(entry)}
+                          title={
+                            <span className="library-home__pick-top">
+                              <EntryMark entry={entry} size={40} />
+                              <span className="library-home__pick-name">
+                                <span>{displayName(entry)}</span>
+                                <span className="library-home__pick-kind">{cardKind(entry)}</span>
+                              </span>
                             </span>
-                          </span>
-                        }
-                        description={
-                          <span className="library-home__pick-text">{whatItDoes(entry)}</span>
-                        }
-                        actions={cardActions.quick?.(entry, 'cards')}
-                      />
+                          }
+                          description={
+                            <span className="library-home__pick-text">{whatItDoes(entry)}</span>
+                          }
+                        />
+                      </div>
+                      <div className="index-card__actions library-home__pick-foot">
+                        <span className="library-home__proof">
+                          <UsersIcon aria-hidden size={14} />
+                          {usedBy(entry)}
+                        </span>
+                        {isAdded(entry) ? (
+                          <Button variant="invisible" block disabled>
+                            <CheckIcon aria-hidden size={16} />
+                            Added
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            block
+                            aria-label={`Add ${displayName(entry)} to your agents`}
+                            onClick={() => ctx.onToggleAgents(entry, true)}
+                          >
+                            <PlusIcon aria-hidden size={16} />
+                            Add
+                          </Button>
+                        )}
+                      </div>
                     </article>
                   </li>
                 ))}
@@ -688,7 +754,7 @@ export function LibraryHome({
               className="library-home__block library-home__block--side"
               aria-label="Recently added by your team"
             >
-              <SectionHead title="Recently added" hint="By your team, last 30 days." />
+              <SectionHead eyebrow="From your team" title="Recently added" hint="Last 30 days." />
               <ul className="library-home__rows">
                 {recent.map((entry) => (
                   <li key={entry.key}>
@@ -697,6 +763,13 @@ export function LibraryHome({
                       mark={<EntryMark entry={entry} size={32} />}
                       title={displayName(entry)}
                       sub={`${kindName(entry)} · ${entry.page.owner_label} · ${relativeAgo(entry.page.added_iso!)}`}
+                      action={
+                        <OverflowMenu
+                          label={`Actions for ${displayName(entry)}`}
+                          items={cardActions.menu(entry)}
+                          variant="invisible"
+                        />
+                      }
                     />
                   </li>
                 ))}
