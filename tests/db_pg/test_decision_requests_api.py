@@ -240,3 +240,112 @@ def test_retiring_the_answering_decision_reopens_its_question(env):
     )
     listed = client.get("/api/memory/open-questions", headers=_h(tokens["admin"])).json()["questions"]
     assert [(q["question_id"], q["status"]) for q in listed] == [(question_id, "open")]
+
+
+MEMORY_AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
+
+
+def _contradiction(monkeypatch, author: str, *domains: str) -> tuple[str, str]:
+    from src.corporate_memory import delivery, review
+    from src.repositories import improvement_proposals_repo
+
+    monkeypatch.setattr(review, "get_memory_config", lambda: MEMORY_AUTO)
+    monkeypatch.setattr(delivery, "get_memory_config", lambda: MEMORY_AUTO)
+    proposals = improvement_proposals_repo()
+    base = {"title": "Flights", "entities": [], "scope": "all", "conflict_item_ids": []}
+    note = proposals.create(
+        action="create",
+        subject="Flights",
+        payload={**base, "statement": "Book business class on any flight.", "domain_ids": list(domains)},
+    )
+    item_id = review.decide(note["id"], decision="approve", actor_id="admin1")["item"]["id"]
+    newer = "Book economy class on flights under 6 hours."
+    conflict = proposals.create(
+        action="resolve_conflict",
+        subject="Flights",
+        target_id=item_id,
+        payload={**base, "statement": newer, "domain_ids": [domains[0]], "conflict_aware": True},
+        created_by="improvement-agent",
+        evidence=[
+            {"evidence_kind": "signal", "source": "chat", "thread_id": f"t-{author}", "user_id": author, "statement": newer}
+        ],
+        status="verified",
+    )
+    return item_id, conflict["id"]
+
+
+def test_a_contradiction_its_owner_taught_applies_with_the_owner_as_decider(env, monkeypatch):
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    client, tokens, finance = env
+    item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance)
+    request = file_for_proposal(proposal_id)
+
+    applied = auto_apply_if_allowed(proposal_id)
+
+    assert applied is not None
+    assert applied["proposal"]["status"] == "applied"
+    assert applied["proposal"]["decided_by"] == "owner1"
+    assert applied["proposal"]["policy_decision"] == "auto"
+    item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
+    assert item["statement"] == "Book economy class on flights under 6 hours."
+    closed = client.get(f"{BASE}/{request['id']}", headers=_h(tokens["owner"])).json()
+    assert closed["status"] == "withdrawn" and closed["closed_by"] == "owner1"
+
+
+def test_a_contradiction_from_someone_else_is_disputed_until_its_owner_decides(env, monkeypatch):
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    client, tokens, finance = env
+    item_id, proposal_id = _contradiction(monkeypatch, "reader1", finance)
+
+    assert auto_apply_if_allowed(proposal_id) is None
+    request = file_for_proposal(proposal_id)
+    assert request["origin"] == "memory_conflict" and request["domain_id"] == finance
+    assert [r["statement"] for r in request["readings"]] == [
+        "Book economy class on flights under 6 hours.",
+        "Book business class on any flight.",
+    ]
+    assert "decision_request_routed" in _inbox_kinds("owner1")
+    received = client.get("/api/memory/received", headers=_h(tokens["reader"])).json()["items"]
+    assert [(i["id"], i["disputed"]) for i in received] == [(item_id, True)]
+    bundle = client.get("/api/memory/bundle", headers=_h(tokens["reader"])).json()
+    assert [i.get("disputed") for i in bundle["approved"]] == [True]
+
+    url = f"{BASE}/{request['id']}/decision"
+    answer = {"title": "Travel class", "statement": "Economy class for flights under 6 hours."}
+    assert client.post(url, json=answer, headers=_h(tokens["owner"])).status_code == 422
+    decided = client.post(url, json={**answer, "memory_conflict_choice": "new"}, headers=_h(tokens["owner"]))
+
+    assert decided.status_code == 200, decided.text
+    assert decided.json()["request"]["status"] == "decided"
+    proposal = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
+    assert proposal["status"] == "applied" and proposal["decided_by"] == "owner1"
+    item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
+    assert item["statement"] == "Book economy class on flights under 6 hours."
+    received = client.get("/api/memory/received", headers=_h(tokens["reader"])).json()["items"]
+    assert [i["disputed"] for i in received] == [False]
+
+
+def test_an_owner_of_only_one_of_the_items_domains_waits_for_the_admins(env, monkeypatch):
+    from src.company_decisions.memory_conflicts import file_for_proposal
+    from src.corporate_memory.review import auto_apply_if_allowed
+    from src.repositories import memory_domains_repo
+
+    client, tokens, finance = env
+    legal = memory_domains_repo().create(
+        name="Legal", slug="legal", description=None, icon=None, color=None, created_by="admin1"
+    )
+    _item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance, legal)
+
+    assert auto_apply_if_allowed(proposal_id) is None
+    request = file_for_proposal(proposal_id)
+    assert request["domain_id"] is None
+    shown = client.get(f"{BASE}/{request['id']}", headers=_h(tokens["admin"])).json()
+    assert shown["unowned"] is True

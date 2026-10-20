@@ -3,7 +3,8 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy.engine import Connection
@@ -11,6 +12,7 @@ from sqlalchemy.engine import Connection
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.checks import request_item_rechecks
+from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
@@ -152,6 +154,25 @@ def _verification_after_approval(proposal_id: str, payload: dict[str, Any]) -> s
     return VERIFICATION_UNVERIFIED
 
 
+@contextmanager
+def _within(conn: Connection | None) -> Iterator[Connection]:
+    if conn is not None:
+        yield conn
+        return
+    with memory_items_repo().transaction() as own:
+        yield own
+
+
+def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None) -> bool:
+    owner = conflict_owner(proposal, conn=conn)
+    if is_conflict(proposal) and (owner is None or actor_id != owner):
+        return False
+    verdict = decide_policy(
+        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+    )
+    return verdict == "auto"
+
+
 def decide(
     proposal_id: str,
     *,
@@ -162,6 +183,7 @@ def decide(
     policy_decision: str = "review",
     curated: set[str] | None = None,
     owned_metric_ids: frozenset[str] = frozenset(),
+    conn: Connection | None = None,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -172,7 +194,8 @@ def decide(
     item = None
     semantic = None
     recheck: str | None = None
-    with items.transaction() as conn:
+    closed_request: dict[str, Any] | None = None
+    with _within(conn) as conn:
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
@@ -216,9 +239,8 @@ def decide(
                 "directive_findings": findings,
                 "evidence": proposals.evidence_rows(proposal_id, conn=conn, reader=MemoryReader.organisation()),
             }
-            if policy_decision == "auto":
-                if decide_policy(rechecked, get_memory_config(), manifest_unknown=manifest_blocks_auto(rechecked)) != "auto":
-                    raise ReviewError("policy_declined", 409)
+            if policy_decision == "auto" and not _policy_allows(conn, rechecked, actor_id):
+                raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
                 item = _apply(conn, proposal, payload, actor_id, curated)
@@ -240,6 +262,10 @@ def decide(
                 directive_findings=findings,
                 conn=conn,
             )
+            if is_conflict(proposal):
+                closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
+    if closed_request is not None:
+        _announce_closed(closed_request, actor_id)
     if semantic is not None:
         annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
@@ -248,8 +274,28 @@ def decide(
         "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
-        "decided_as": _decided_as(actor_id, as_owner),
+        "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
     }
+
+
+def _close_conflict_request(
+    conn: Connection, proposal_id: str, decision: str, actor_id: str | None, policy_decision: str
+) -> dict[str, Any] | None:
+    from src.repositories import decision_requests_repo
+
+    if policy_decision == "auto":
+        note = "Applied automatically: the newer statement came from the knowledge's owner."
+    elif decision == "approve":
+        note = "Resolved in memory review: the newer statement was applied."
+    else:
+        note = "Resolved in memory review: the item in memory was kept."
+    return decision_requests_repo().close_memory_conflict(conn, proposal_id, actor_id=actor_id, note=note)
+
+
+def _announce_closed(request: dict[str, Any], actor_id: str | None) -> None:
+    from src.company_decisions import request_notify
+
+    request_notify.resolved(request, None, actor_id)
 
 
 def _decided_as(actor_id: str | None, as_owner: bool) -> str:
@@ -321,11 +367,15 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
     if proposal is None:
         logger.info("memory auto-apply declined for %s: proposal_not_found", proposal_id)
         return None
-    if decide_policy(proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal)) != "auto":
+    owner = conflict_owner(proposal)
+    verdict = decide_policy(
+        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+    )
+    if verdict != "auto":
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     try:
-        return decide(proposal_id, decision="approve", actor_id=None, policy_decision="auto")
+        return decide(proposal_id, decision="approve", actor_id=owner, policy_decision="auto")
     except ReviewError as exc:
         logger.info("memory auto-apply declined for %s: %s", proposal_id, exc.code)
         return None

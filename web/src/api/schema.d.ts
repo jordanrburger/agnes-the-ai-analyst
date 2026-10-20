@@ -18586,6 +18586,9 @@ export interface paths {
          * @description Answer a request with a company decision: record a new one, or link an active one (`link_decision_id`).
          *
          *     A decision recorded for another decider stays pending, and the request stays open until they confirm it.
+         *     A request that comes from a conflict in corporate memory also needs `memory_conflict_choice`: `new` applies the
+         *     newer statement to corporate memory, `current` keeps the item and rejects the change. Such a request is decided
+         *     by its decider themselves, never recorded on someone else's behalf.
          */
         post: operations["decide_decision_request_api_decision_requests__request_id__decision_post"];
         delete?: never;
@@ -43599,6 +43602,8 @@ export interface components {
             decided_by_user_id?: string | null;
             /** Link Decision Id */
             link_decision_id?: string | null;
+            /** Memory Conflict Choice */
+            memory_conflict_choice?: ("new" | "current") | null;
             /** Rationale */
             rationale?: string | null;
             /** Review By */
@@ -50752,6 +50757,12 @@ export interface components {
              * @description Deprecated: the same value as scope; removed in the next release.
              */
             audience: string;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Entities */
@@ -50796,6 +50807,12 @@ export interface components {
              * @description Deprecated: the same value as scope; removed in the next release.
              */
             audience: string;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Entities */
@@ -54861,6 +54878,12 @@ export interface components {
             audience: string;
             /** Dismissed */
             dismissed: boolean;
+            /**
+             * Disputed
+             * @description A newer statement contradicts this item and a person has not decided which one holds yet.
+             * @default false
+             */
+            disputed: boolean;
             /** Domain Ids */
             domain_ids: string[];
             /** Domain Names */

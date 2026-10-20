@@ -24,6 +24,7 @@ ORIGIN_OPEN_QUESTION = "open_question"
 ORIGIN_PERSON = "person"
 ORIGIN_AGENT = "agent"
 ORIGIN_DECISION_REVIEW = "decision_review"
+ORIGIN_MEMORY_CONFLICT = "memory_conflict"
 VIAS = ("web", "cli", "mcp", "chat")
 TEXT_FIELDS = frozenset({"context", "readings"})
 SCOPES = ("mine", "routed", "all")
@@ -154,12 +155,13 @@ class DecisionRequestsPgRepository:
                 ).first()
                 if inserted is not None:
                     created = dict(inserted._mapping)
-                    self._vote(conn, created["id"], requester, row["requested_via"])
+                    if requester is not None:
+                        self._vote(conn, created["id"], requester, row["requested_via"])
                     return created, True, True
                 existing = self._open_for_key(conn, row["question_key"])
                 if existing is None:
                     continue
-                voted = self._vote(conn, existing["id"], requester, row["requested_via"])
+                voted = requester is not None and self._vote(conn, existing["id"], requester, row["requested_via"])
                 return existing, False, voted
         raise RequestStateError("filing_did_not_settle")
 
@@ -348,6 +350,37 @@ class DecisionRequestsPgRepository:
             return self._update(
                 conn, request_id, status=status, closed_by=actor_id, closed_at=sa.func.now(), close_note=note
             )
+
+    def open_memory_conflict(self, proposal_id: str) -> dict[str, Any] | None:
+        stmt = sa.select(self._t).where(
+            self._t.c.origin == ORIGIN_MEMORY_CONFLICT, self._t.c.origin_ref == proposal_id, self._t.c.status == OPEN
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().first()
+            return dict(row) if row else None
+
+    def close_memory_conflict(
+        self, conn: Connection, proposal_id: str, *, actor_id: str | None, note: str
+    ) -> dict[str, Any] | None:
+        stmt = (
+            sa.update(self._t)
+            .where(
+                self._t.c.origin == ORIGIN_MEMORY_CONFLICT,
+                self._t.c.origin_ref == proposal_id,
+                self._t.c.status == OPEN,
+            )
+            .values(
+                status=WITHDRAWN,
+                closed_by=actor_id,
+                closed_at=sa.func.now(),
+                close_note=note,
+                pending_decision_id=None,
+                updated_at=sa.func.now(),
+            )
+            .returning(*self._t.c)
+        )
+        row = conn.execute(stmt).mappings().first()
+        return dict(row) if row else None
 
     def delete_draft(self, request_id: str) -> bool:
         with self._engine.begin() as conn:

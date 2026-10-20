@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 AUTO_ACTIONS = frozenset({"create", "update"})
+OWNER_ACTIONS = AUTO_ACTIONS | {"resolve_conflict"}
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
@@ -29,7 +30,28 @@ def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config:
     )
 
 
-def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None, *, manifest_unknown: bool = False) -> str:
+def _owner_resolves(proposal: dict[str, Any], payload: dict[str, Any], config: dict[str, Any]) -> bool:
+    return bool(
+        config.get("approval_policy") == "auto"
+        and proposal.get("action") in OWNER_ACTIONS
+        and proposal.get("status") == "verified"
+        and not proposal.get("directive_findings")
+        and len(payload.get("domain_ids") or []) == 1
+        and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
+    )
+
+
+def _contradicts(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
+    return proposal.get("action") == "resolve_conflict" or bool(payload.get("conflict_item_ids"))
+
+
+def policy_decision(
+    proposal: dict[str, Any],
+    config: dict[str, Any] | None,
+    *,
+    manifest_unknown: bool = False,
+    conflict_owner: str | None = None,
+) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
         return "review"
     if not config:
@@ -41,6 +63,8 @@ def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None, *, 
         return "review"
     if _legacy_agent_update(proposal, payload):
         return "review"
+    if _contradicts(proposal, payload):
+        return "auto" if conflict_owner and _owner_resolves(proposal, payload, config) else "review"
     if _trusted_upstream(proposal, payload, config):
         return "auto"
     if config.get("approval_policy") != "auto":

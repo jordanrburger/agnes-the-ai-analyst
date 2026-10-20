@@ -22,6 +22,7 @@ export const Route = createFileRoute('/decisions/requests/$request_id/decide')({
 
 const RECORD = 'record'
 const LINK = 'link'
+const MEMORY_CONFLICT = 'memory_conflict'
 const REVIEW_DATE = { regex: '^\\d{4}-\\d{2}-\\d{2}$', message: 'Use a date like 2027-01-31.' }
 
 interface FormData {
@@ -32,6 +33,32 @@ interface FormData {
 function optional(value: unknown): string | null {
   const trimmed = String(value ?? '').trim()
   return trimmed === '' ? null : trimmed
+}
+
+function isConflict(request: DecisionRequest): boolean {
+  return request.origin === MEMORY_CONFLICT
+}
+
+function conflictFields(request: DecisionRequest): FormSection['fields'] {
+  if (!isConflict(request)) return []
+  return [
+    {
+      kind: 'select',
+      name: 'memory_conflict_choice',
+      label: 'Corporate memory keeps',
+      required: true,
+      options: [
+        { value: 'new', label: 'The newer statement' },
+        { value: 'current', label: 'What it says now' },
+      ],
+      help: 'The newer statement replaces the item in corporate memory; keeping what it says now rejects the change. Either way the item stops being disputed.',
+    },
+  ]
+}
+
+function conflictChoice(values: FormValues): DecisionRequestDecideInput {
+  const choice = values.memory_conflict_choice
+  return choice === 'new' || choice === 'current' ? { memory_conflict_choice: choice } : {}
 }
 
 function decidedText(result: DecisionRequestDecided): string {
@@ -73,13 +100,14 @@ function DecideRequestRoute() {
   const submit = async (values: FormValues) => {
     const body: DecisionRequestDecideInput =
       values.mode === LINK
-        ? { link_decision_id: String(values.link_decision_id ?? '') }
+        ? { link_decision_id: String(values.link_decision_id ?? ''), ...conflictChoice(values) }
         : {
             title: String(values.title ?? '').trim(),
             statement: String(values.statement ?? '').trim(),
             rationale: optional(values.rationale),
             decided_by_user_id: optional(values.decided_by_user_id),
             review_by: optional(values.review_by),
+            ...conflictChoice(values),
           }
     let result: DecisionRequestDecided
     try {
@@ -101,6 +129,7 @@ function DecideRequestRoute() {
     title: 'Decision',
     fields: [
       { kind: 'readonly', name: 'question', label: 'Question', value: data.request.question },
+      ...conflictFields(data.request),
       {
         kind: 'select',
         name: 'mode',
@@ -151,7 +180,7 @@ function DecideRequestRoute() {
         name: 'decided_by_user_id',
         label: 'Decided by (user id)',
         placeholder: 'Leave empty if you decided it',
-        visibleWhen: recording,
+        visibleWhen: (values) => recording(values) && !isConflict(data.request),
         help: 'Someone else decided it? Name them; the decision stays pending, and the request open, until they confirm.',
       },
       {
@@ -172,6 +201,7 @@ function DecideRequestRoute() {
       rationale: '',
       decided_by_user_id: '',
       review_by: '',
+      memory_conflict_choice: '',
     },
     submitLabel: 'Decide',
     submitDisabled: !data.request.can_decide,

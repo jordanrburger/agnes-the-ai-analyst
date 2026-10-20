@@ -148,3 +148,33 @@ def test_a_missing_key_means_review():
 )
 def test_an_agent_update_from_before_conflicts_were_separated_waits_for_a_person(proposal, config, expected):
     assert policy_decision(proposal, config) == expected
+
+
+def _conflict(**overrides):
+    return _proposal(**{"action": "resolve_conflict", "support_distinct_users": 1, **overrides})
+
+
+def test_a_contradiction_its_owner_taught_is_auto():
+    assert policy_decision(_conflict(), AUTO, conflict_owner="u_owner") == "auto"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "owner", "config"),
+    [
+        ({}, None, AUTO),
+        ({}, "u_owner", {**AUTO, "approval_policy": "review"}),
+        ({"status": "unverified"}, "u_owner", AUTO),
+        ({"directive_findings": [{"kind": "slash_command"}]}, "u_owner", AUTO),
+        ({"payload": {"domain_ids": ["md_finance", "md_data"], "conflict_item_ids": []}}, "u_owner", AUTO),
+        ({"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": [], "audience_hint": "team"}}, "u_owner", AUTO),
+        ({"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": [], "admin_only": True}}, "u_owner", AUTO),
+    ],
+)
+def test_a_contradiction_waits_for_a_person_unless_its_owner_meets_every_gate(overrides, owner, config):
+    assert policy_decision(_conflict(**overrides), config, conflict_owner=owner) == "review"
+
+
+def test_an_update_that_names_conflicting_items_needs_their_owner_too():
+    proposal = _proposal(payload={"domain_ids": ["md_finance"], "conflict_item_ids": ["mem_2"]})
+    assert policy_decision(proposal, AUTO) == "review"
+    assert policy_decision(proposal, AUTO, conflict_owner="u_owner") == "auto"

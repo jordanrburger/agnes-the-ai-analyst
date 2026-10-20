@@ -35,6 +35,14 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
     facts: [
       { label: 'Revision', value: String(item.revision) },
       { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
+      ...(item.disputed
+        ? [
+            {
+              label: 'Disputed',
+              value: 'A newer statement contradicts it and waits for a decision',
+            },
+          ]
+        : []),
       { label: 'Updated', value: <Timestamp value={item.updated_at} /> },
     ],
     menu: menu.length ? menu : undefined,
