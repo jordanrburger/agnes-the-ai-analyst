@@ -27,7 +27,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.observability.llm_context import PERSONAL_PURPOSES
+from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
 
 #: Columns :meth:`insert_batch` writes, in statement order — exactly
 #: ``LlmCallRecord.to_row()``'s keys (``src/observability/llm_record.py``),
@@ -77,12 +77,14 @@ _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_c
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
 #: ``ValueError`` before any query is built.
+_PERSONAL_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(PERSONAL_PURPOSES))
+
 _GROUP_EXPR: dict[str, str] = {
     "workload": "workload",
     "agent": "agent_id",
     "user": "user_id",
     "model": "COALESCE(model_response, model_requested)",
-    "purpose": "purpose",
+    "purpose": f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' ELSE purpose END",
 }
 
 

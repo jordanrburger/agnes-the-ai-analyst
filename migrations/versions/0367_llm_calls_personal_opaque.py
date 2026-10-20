@@ -17,7 +17,7 @@ down_revision: str | Sequence[str] | None = "0366_agent_schedule_proposals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-PERSONAL_PURPOSES = ("personal_signal_pass", "personal_capture_gate", "standing_instruction_capture")
+PERSONAL_PURPOSES = ("personal_signal_pass", "personal_capture_gate")
 
 
 def upgrade() -> None:

@@ -220,8 +220,8 @@ class TestLlmCalls:
         client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
         ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
 
-        def recorded(**labels):
-            with llm_context(user_id="u-person", **labels):
+        def recorded(user_id="u-person", **labels):
+            with llm_context(user_id=user_id, **labels):
                 context = current_llm_context()
             return build_record(
                 kind="generation",
@@ -245,12 +245,10 @@ class TestLlmCalls:
             recorded(
                 workload="corporate_memory", purpose="personal_capture_gate", subject_id="personal_signal/sig-secret"
             ),
-            recorded(
-                workload="chat", purpose="standing_instruction_capture", session_id="thread-secret", turn_id="t-secret"
-            ),
             recorded(workload="session_analysis", purpose="session_facets", subject_id="chat/thread-plain"),
         ]
-        llm_calls_repo().insert_batch([r.to_row() for r in records])
+        own = recorded(user_id="admin1", workload="corporate_memory", purpose="personal_signal_pass", subject_id="x")
+        llm_calls_repo().insert_batch([r.to_row() for r in [*records, own]])
 
         listed = client.get(
             "/api/admin/telemetry/llm-calls", params={"user_id": "u-person"}, headers=_auth(admin_token)
@@ -270,13 +268,21 @@ class TestLlmCalls:
         assert "secret" not in queried.text
         assert [row[0] for row in queried.json()["rows"]] == ["session_facets"]
 
+        mine = client.get("/api/admin/telemetry/llm-calls", params={"user_id": "admin1"}, headers=_auth(admin_token))
+        assert [row["id"] for row in mine.json()["rows"]] == [own.id]
+
         by_user = client.get(
             "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}, headers=_auth(admin_token)
         ).json()
         spent = round(sum(r.cost_usd for r in records), 6)
         assert {g["key"]: g["cost_usd"] for g in by_user["groups"]}["u-person"] == spent
         assert {g["key"]: g["calls"] for g in by_user["groups"]}["u-person"] == len(records)
-        assert by_user["totals"]["cost_usd"] == spent
+        assert by_user["totals"]["cost_usd"] == round(spent + own.cost_usd, 6)
+
+        by_purpose = client.get(
+            "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "purpose"}, headers=_auth(admin_token)
+        ).json()
+        assert {g["key"]: g["calls"] for g in by_purpose["groups"]} == {"personal_memory": 3, "session_facets": 1}
 
 
 class TestFeedback:

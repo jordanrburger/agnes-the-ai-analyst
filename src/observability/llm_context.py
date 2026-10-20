@@ -53,13 +53,9 @@ WORKLOADS: frozenset[str] = frozenset(
 )
 
 
-PERSONAL_PURPOSES: frozenset[str] = frozenset(
-    {
-        "personal_signal_pass",
-        "personal_capture_gate",
-        "standing_instruction_capture",
-    }
-)
+PERSONAL_PURPOSES: frozenset[str] = frozenset({"personal_signal_pass", "personal_capture_gate"})
+
+PERSONAL_MEMORY_PURPOSE = "personal_memory"
 
 OPAQUE_SUBJECT_PREFIX = "personal:"
 
@@ -134,6 +130,7 @@ def llm_context(**fields_: Any) -> Iterator[LlmCallContext]:
 
 
 __all__ = [
+    "PERSONAL_MEMORY_PURPOSE",
     "PERSONAL_PURPOSES",
     "WORKLOADS",
     "LlmCallContext",
