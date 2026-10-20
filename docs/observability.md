@@ -677,7 +677,7 @@ an admin, so an admin summing that table gets less than `llm-cost`. The
 aggregates still count every call: `llm-cost` per user, per workload, per model
 and in total is exact, and `by=purpose` (with the memory pipeline view) shows
 the two purposes as one `personal_memory` group, so it gives cost and volume
-but not how far a statement got. Migration `0368_llm_calls_personal_opaque`
+but not how far a statement got. Migration `0370_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.
 
