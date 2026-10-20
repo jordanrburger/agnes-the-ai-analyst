@@ -136,7 +136,7 @@ Scout keeps "vault" as its own word; the Scout repository's docs say "the vault,
 
 | Check | Refusal |
 |---|---|
-| The pusher holds the current Repository Writer Lease (§5). Enforced from A2 on; A1 ships before the lease exists and accepts the owner's fast-forward pushes without it, which is safe while only the laptop writes | `409 repository_lease_not_held` / `repository_lease_lost` |
+| The pusher holds the current Repository Writer Lease (§5). Enforced per repository once any client has acquired a lease on it (§5 → *Rollout*); before that, including on A1 before the lease exists, owner fast-forward pushes are accepted without it, which is safe while only the laptop writes | `409 repository_lease_not_held` / `repository_lease_lost` |
 | Only `refs/heads/main`, fast-forward only, no tags | `422 repository_ref_refused` |
 | No path under the person's Local-Only Paths (§4.2) | `422 local_only_path_pushed` with the path's top folder |
 | No file that is a known secret carrier: `.mcp.json`, `.env*`, `*.pem`, `id_rsa*`, `.scout-secrets/` | `422 secret_file_pushed` |
@@ -185,6 +185,13 @@ One row per repository, Postgres-only: `knowledge_repository_leases (user_id PK,
 **Renew and release.** Renew is `POST …/lease/renew`; release is `DELETE …/lease`. The TTL is `knowledge_repository.lease_ttl_minutes` (default 20).
 
 **Fencing.** Every push carries the lease token and generation; the laptop sends them in an `http.extraHeader`. A push with an old generation is refused `409 repository_lease_lost`, so a holder that lost its lease cannot write afterwards.
+
+**Rollout.** Enforcement is switched on per repository, not by deploying A2. A repository records `lease_enforced_at` the first time any client acquires a lease on it, and only from then on is every push refused without one. So:
+- a laptop whose `scoutctl` predates leases keeps syncing after A2 deploys;
+- the first lease-aware client, a lease-aware `scoutctl repo sync` or an Agnes run, turns enforcement on for that repository;
+- `lease_enforced_at` is never cleared, so a client cannot turn enforcement off again by not asking.
+
+**Who takes the lease on the laptop.** `scoutctl repo sync` itself acquires the lease as the laptop holder before it pushes, and releases it afterwards unless a local Scout Run on the same laptop already holds it. A manual sync therefore never needs lease credentials of its own, and the runners (R2) take the lease for the length of a run.
 
 **Laptop holder.** Scout's runner acquires the lease before a local Scout Run, renews it every five minutes, and releases it at the end. When the lease is held elsewhere, the run is skipped and recorded with `failure_class: lease_held`, like Scout's existing skips. When Agnes cannot be reached, a linked vault skips the run too (`lease_unavailable`). A laptop run already needs the network for Claude, so this adds little. Unlinking the vault (`scoutctl repo unlink`) returns to today's lease-free behaviour.
 
@@ -655,8 +662,8 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 |---|---|---|---|---|
 | P1 | Scout | **= Scout card SC1. Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
 | A1 | Agnes | **Repository hosting** (§3, §4.2, §6 reader, admin counts and erase, `RBAC.md` exemption, `agnes groups list --json` over the share targets if missing (§7), isolation sweep for the git route, user docs page `app/user_docs/` "Your Personal Knowledge Repository") | — | A person creates and pushes a repository. A second person, an admin, a paused admin, an agent PAT and view-as all get `404` on fetch. A push touching a plumbing path from §4.2 (for example `.scout-cache/`), or a path the person added such as a trading folder, is refused `local_only_path_pushed`, while a push of `knowledge-base/personal/` is accepted. `GET /api/admin/knowledge-repositories` shows counts and no paths |
-| R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1; #453 build plan Task 11 (writes `.scout-state/privacy-policy.json` and the label manifest on each sync, refuses Local-Only paths) | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
-| A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing (switched on for every push from this slice), owner force-release | A1 | A push without the lease is refused `repository_lease_not_held`. Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
+| R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, the sync command taking and releasing the lease once A2 exists (§5), OTLP content off for the vault | A1; #453 build plan Task 11 (writes `.scout-state/privacy-policy.json` and the label manifest on each sync, refuses Local-Only paths) | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
+| A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, enforced per repository from its first lease (§5 → *Rollout*), owner force-release | A1 | On a repository that has had a lease, a push without one is refused `repository_lease_not_held`; on one that never had a lease, a lease-free push still succeeds. Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
 | R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
 | A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, conditions 2 and 7 for repository reads, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent, or in a session whose origin is `cos_thread`, is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
 | S2 | throwaway | **Spike** (in flight): one real Scout mode in a native sandbox; measures time, tools, connector gaps, git | — | Findings note in the shared notes folder; §8.2 updated if needed |
@@ -693,7 +700,7 @@ These are the builder's calls, recorded so a reader can change them:
 
 1. **The pilot instance.** Which instance pilots this, and does it run `chat.provider: docker` on Postgres? A4, A5 and R3 cannot be checked anywhere until one does.
 2. **CS1 landing.** A5 and A6 assume CS1–CS4 and CS7 land on `main` roughly as specified. If CS1 changes shape (an `agents.role` marker against the binding), A5 hosts Scout Runs on whatever CS1 marks as the CoS. If CS1 does not land, A1–A4 still ship and Scout runs only on the laptop.
-3. **Condition 7 ownership.** It changes code CS2 touches. Agreement is needed with Matyáš on whether it lands in his CS2 PR or in A6 ahead of it.
+3. **Condition 7 coordination.** A3 owns condition 7 for repository reads, and A6 extends it to passthrough reads. Both change `session_audience.py`, which CS2 also touches. Matyáš needs to agree that CS2 adds `cos_thread` and `cos_helper` to the refused origins, and never to the repository's origin list, whether CS2 lands before or after A3.
 
 4. **Principals a person can type.** Nobody writing frontmatter in Obsidian will type a 32-hex group id. Two options:
    - **Likely resolution:** the note carries a human handle, a group's name or an email. Scout's link and sync step resolves it against Agnes (`GET /api/sharing/groups`) into the effective policy in `.scout-state/privacy-policy.json`, as ids, and fails closed: a handle it cannot resolve admits nobody. The id stays the access key; the handle is only what the person types.
