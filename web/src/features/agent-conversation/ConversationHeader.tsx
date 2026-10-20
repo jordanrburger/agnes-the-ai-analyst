@@ -370,9 +370,10 @@ export function ConversationHeader({
               topics={topics}
               done={doneQuery.data ?? []}
               history={conversations}
-              onTopicsChanged={() =>
+              onTopicsChanged={() => {
                 void queryClient.invalidateQueries({ queryKey: [TOPICS_KEY, detail.agentId] })
-              }
+                pageDocument()?.dispatchEvent(new CustomEvent('agnes:agent-conversations-updated'))
+              }}
             />
             {line && !detail.topic ? <p className="agent-conv-header__line">{line}</p> : null}
           </div>

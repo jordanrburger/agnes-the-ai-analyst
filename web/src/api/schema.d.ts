@@ -41890,6 +41890,11 @@ export interface components {
             agent_post_seq: number;
             /** Last Message At */
             last_message_at?: string | null;
+            /**
+             * Memory Off
+             * @default false
+             */
+            memory_off: boolean;
             /** Message Count */
             message_count: number;
             /** Read Seq */
@@ -44904,6 +44909,11 @@ export interface components {
             created: boolean;
             /** Last Message At */
             last_message_at?: string | null;
+            /**
+             * Memory Off
+             * @default false
+             */
+            memory_off: boolean;
             /** Message Count */
             message_count: number;
             /** Read Seq */

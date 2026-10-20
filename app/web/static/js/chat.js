@@ -1161,6 +1161,7 @@ const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);
  *  error and must keep its own message. */
 function handleExpiredSession(err) {
   const status = err && err.status;
+  if (status === 401) _snapshots.clear();
   if (status === 403) {
     // Two 403s reach here. `require_chat_access` refuses a reader with no
     // grant; the read-only view-as middleware refuses every WRITE while an
@@ -5529,6 +5530,283 @@ function _acceptHistoryEnvelope(chatId, data) {
   return Array.isArray(data.messages) ? data.messages : [];
 }
 
+const SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
+const SNAPSHOT_MAX_ENTRIES = 20;
+const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
+const PREFETCH_MAX_CONCURRENT = 2;
+const PREFETCH_FRESH_MS = 15 * 1000;
+const PREFETCH_MESSAGE = "agnes:prefetch";
+const IDENTITY_CHANNEL = "agnes-identity";
+
+function _stableStringify(value) {
+  return JSON.stringify(value, (_key, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const sorted = {};
+      for (const key of Object.keys(v).sort()) sorted[key] = v[key];
+      return sorted;
+    }
+    return v;
+  });
+}
+
+const _snapshots = (() => {
+  const viewer = document.body.dataset.viewerId || "";
+  const reader = document.body.dataset.readerId || "";
+  const viewAs = document.body.dataset.viewAs === "1";
+  const ident = document.body.dataset.ident || "";
+  const entries = new Map();
+  const hints = new Map();
+  let bytes = 0;
+  let killed = false;
+  let epoch = 0;
+
+  const keyOf = (sessionId) => `${viewer}|${reader}|${viewAs ? 1 : 0}|${sessionId}`;
+  const hintKey = (agentId) => `${reader}|${agentId}`;
+  const cookieIdent = () => {
+    const match = document.cookie.match(/(?:^|;\s*)agnes_ident=([^;]*)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  };
+  const enabled = () => {
+    if (killed) return false;
+    if (!ident || cookieIdent() !== ident) {
+      api.kill();
+      return false;
+    }
+    return (
+      !!viewer &&
+      !!reader &&
+      !viewAs &&
+      document.documentElement.dataset.embedded === "pane" &&
+      _agentConversationsOn()
+    );
+  };
+
+  function removeKey(key) {
+    const entry = entries.get(key);
+    if (!entry) return;
+    bytes -= entry.bytes;
+    entries.delete(key);
+  }
+
+  function evict() {
+    while (entries.size > SNAPSHOT_MAX_ENTRIES || bytes > SNAPSHOT_MAX_BYTES) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      removeKey(oldest);
+    }
+  }
+
+  const api = {
+    enabled,
+    epoch: () => epoch,
+    get(sessionId) {
+      if (!enabled() || !sessionId) return null;
+      const key = keyOf(sessionId);
+      const entry = entries.get(key);
+      if (!entry) return null;
+      if (Date.now() - entry.storedAt > SNAPSHOT_MAX_AGE_MS) {
+        removeKey(key);
+        return null;
+      }
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry;
+    },
+    put(sessionId, envelope) {
+      if (!enabled() || !sessionId || !envelope || !Array.isArray(envelope.messages)) return null;
+      const canon = _stableStringify(envelope.messages);
+      const key = keyOf(sessionId);
+      removeKey(key);
+      const entry = { sessionId, envelope, canon, storedAt: Date.now(), bytes: canon.length * 4 };
+      entries.set(key, entry);
+      bytes += entry.bytes;
+      evict();
+      return entry;
+    },
+    drop(sessionId) {
+      if (!sessionId) return;
+      removeKey(keyOf(sessionId));
+      for (const [key, hint] of hints) {
+        if (hint.sessionId === sessionId) hints.delete(key);
+      }
+    },
+    setHint(agentIds, sessionId) {
+      if (!enabled() || !sessionId) return;
+      for (const id of agentIds) {
+        if (id) hints.set(hintKey(id), { sessionId, at: Date.now() });
+      }
+    },
+    hintFor(ref) {
+      if (!enabled() || !ref) return null;
+      const candidates = [ref];
+      const agent = _agentFromRef(ref);
+      if (agent && agent.id) candidates.push(agent.id);
+      for (const id of candidates) {
+        const hint = hints.get(hintKey(id));
+        if (hint && Date.now() - hint.at <= SNAPSHOT_MAX_AGE_MS) return hint.sessionId;
+      }
+      return null;
+    },
+    dropHint(ref) {
+      if (!ref) return;
+      const agent = _agentFromRef(ref);
+      hints.delete(hintKey(ref));
+      if (agent && agent.id) hints.delete(hintKey(agent.id));
+    },
+    clear() {
+      entries.clear();
+      hints.clear();
+      bytes = 0;
+      epoch += 1;
+    },
+    kill() {
+      api.clear();
+      killed = true;
+    },
+    noteResponseIdent(value) {
+      if (value && ident && value !== ident) api.kill();
+    },
+  };
+  return api;
+})();
+
+try {
+  const identityChannel = new BroadcastChannel(IDENTITY_CHANNEL);
+  identityChannel.onmessage = (e) => {
+    if (e.data && e.data.type === "changed") _snapshots.kill();
+  };
+} catch (_err) {
+  _snapshots.kill();
+}
+
+const _mainSessionIds = new Set();
+const _inflightGets = new Map();
+const _prefetching = new Map();
+let _provisional = null;
+
+function _sharedGet(path) {
+  const pending = _inflightGets.get(path);
+  if (pending) return pending;
+  const request = api(path).finally(() => {
+    if (_inflightGets.get(path) === request) _inflightGets.delete(path);
+  });
+  _inflightGets.set(path, request);
+  return request;
+}
+
+function _newestPagePath(chatId) {
+  return `/api/chat/sessions/${chatId}/messages?direction=backward&limit=50`;
+}
+
+function _snapshotsEligible(chatId) {
+  return _snapshots.enabled() && _mainSessionIds.has(chatId) && _readsNewestFirst(chatId);
+}
+
+function _snapshotFailed(chatId, err) {
+  const status = err && err.status;
+  if (status === 401) _snapshots.clear();
+  else if (status === 403 || status === 404) _snapshots.drop(chatId);
+}
+
+function _lookupFailed(agentRef, err) {
+  const status = err && err.status;
+  if (status === 401) _snapshots.clear();
+  else if (status === 403 || status === 404) _snapshots.dropHint(agentRef);
+}
+
+function _plainRows(rows) {
+  return rows.every((m) => {
+    if (Array.isArray(m.tool_calls) && m.tool_calls.length) return false;
+    if (Array.isArray(m.parts) && m.parts.some((part) => !part || part.type !== "text")) return false;
+    if (Array.isArray(m.files) && m.files.length) return false;
+    if (Array.isArray(m.standing_instruction_events) && m.standing_instruction_events.length) return false;
+    if (Array.isArray(m.attached_artifacts) && m.attached_artifacts.length) return false;
+    return !m.agent_question;
+  });
+}
+
+function _markRevalidating(host, on) {
+  host.classList.toggle("is-revalidating", on);
+  host.inert = on;
+  if (on) host.setAttribute("aria-busy", "true");
+}
+
+function _resetTranscriptDom() {
+  const host = $("chat-messages");
+  host.innerHTML = "";
+  _markRevalidating(host, false);
+  host.removeAttribute("aria-busy");
+  _clearTranscriptItems();
+  document.dispatchEvent(new CustomEvent("agnes:decision-records-clear"));
+  _flushUserNoteDismissals();
+  _resetUserNoteIndex();
+  _endToolGroup();
+  clearThinkingPlaceholder();
+}
+
+function _dropProvisionalPaint() {
+  if (!_provisional) return;
+  _provisional = null;
+  _resetTranscriptDom();
+}
+
+function _readerOwnsAgent(ref) {
+  const agent = _agentFromRef(ref);
+  return !!agent && agent.mine === true;
+}
+
+function _paintProvisional(agentRef) {
+  if (!_readerOwnsAgent(agentRef)) return false;
+  const sessionId = _snapshots.hintFor(agentRef);
+  const entry = sessionId ? _snapshots.get(sessionId) : null;
+  const host = $("chat-messages");
+  if (!entry || !host || !entry.envelope.messages.length) return false;
+  const rows = entry.envelope.messages;
+  _resetTranscriptDom();
+  hideCapabilities();
+  lastAssistantArticle = null;
+  lastUserText = "";
+  const view = rows.map((m) => (m.files ? { ...m, files: [] } : m));
+  const deferred = _renderHistoryTail(host, view);
+  host.scrollTop = host.scrollHeight;
+  noteSelfScroll(host);
+  _markRevalidating(host, true);
+  _provisional = {
+    chatId: sessionId,
+    canon: entry.canon,
+    tailCount: rows.length - deferred,
+    reusable: _plainRows(rows),
+  };
+  return true;
+}
+
+function _prefetchAgent(agentId) {
+  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return;
+  if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return;
+  const known = _snapshots.hintFor(agentId);
+  const cached = known ? _snapshots.get(known) : null;
+  if (cached && Date.now() - cached.storedAt < PREFETCH_FRESH_MS) return;
+  const epoch = _snapshots.epoch();
+  const job = (async () => {
+    const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentId)}/conversation`);
+    if (!lean || !lean.session_id || epoch !== _snapshots.epoch()) return;
+    const envelope = await _sharedGet(_newestPagePath(lean.session_id));
+    if (epoch !== _snapshots.epoch() || !_snapshots.enabled()) return;
+    if (_snapshots.put(lean.session_id, envelope)) {
+      _mainSessionIds.add(lean.session_id);
+      _snapshots.setHint([agentId, lean.agent_id], lean.session_id);
+    }
+  })()
+    .catch((err) => {
+      if (epoch === _snapshots.epoch()) _lookupFailed(agentId, err);
+    })
+    .finally(() => {
+      _prefetching.delete(agentId);
+    });
+  _prefetching.set(agentId, job);
+}
+
+
 async function api(path, init = {}) {
   const historyChatId = init.method ? null : _historyChatIdOf(path);
   if (historyChatId && _readsNewestFirst(historyChatId)) path = `${path}?direction=backward&limit=50`;
@@ -5537,6 +5815,7 @@ async function api(path, init = {}) {
     credentials: "same-origin",
     ...init,
   });
+  _snapshots.noteResponseIdent(r.headers.get("x-agnes-ident"));
   if (!r.ok) {
     // Carry the server's own error code, not just the status line. Every
     // caller renders `err.message`, and `"429 Too Many Requests"` cannot tell
@@ -8742,7 +9021,9 @@ function _switchAgentConversation({ agentRef = null, sessionId = null, agentId =
   if (!target && (agentRef || agentId)) _agentsLoaded = _refreshAgents();
   const current = _agentConvDetail;
   const sameAgent = !!(target && current && current.agentId === target.id);
+  _provisional = null;
   if (!sameAgent) {
+    ++_openGeneration;
     _beginAgentLoad();
     if (ws) { ws.close(); ws = null; }
     _resetStreamingState();
@@ -8751,7 +9032,7 @@ function _switchAgentConversation({ agentRef = null, sessionId = null, agentId =
     setThreadTitle(null);
     setStatus("");
     _clearHistoryLoading();
-    _paintHistoryLoading();
+    if (!(agentRef && !sessionId && _paintProvisional(agentRef))) _paintHistoryLoading();
     _threadWiped = true;
   }
   if (sessionId) {
@@ -8767,7 +9048,9 @@ window.addEventListener("message", (e) => {
   if (e.origin !== window.location.origin || window.parent === window || e.source !== window.parent) return;
   const data = e.data;
   if (!data || typeof data !== "object") return;
-  if (data.type === "agnes:open-agent-conversation" && typeof data.agentRef === "string" && data.agentRef) {
+  if (data.type === PREFETCH_MESSAGE) {
+    _prefetchAgent(data.agentId);
+  } else if (data.type === "agnes:open-agent-conversation" && typeof data.agentRef === "string" && data.agentRef) {
     _switchAgentConversation({ agentRef: data.agentRef });
   } else if (data.type === "agnes:open-session" && typeof data.sessionId === "string" && data.sessionId) {
     if (data.topic === true && typeof data.agentId === "string" && data.agentId) {
@@ -8979,19 +9262,36 @@ async function _syncAgentConversation(chatId) {
   });
 }
 
+async function _resolveAgentSession(agentRef) {
+  if (_agentConversationsOn()) {
+    try {
+      const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentRef)}/conversation`);
+      if (lean && lean.session_id && lean.agent_id) {
+        return { id: lean.session_id, agent_id: lean.agent_id, title: null, memory_off: lean.memory_off === true };
+      }
+    } catch (_err) {}
+  }
+  const data = await api(`/api/chat/agents/${encodeURIComponent(agentRef)}/conversation`);
+  return data.session;
+}
+
 async function openAgentConversation(agentRef, isStale) {
   _flushUserNoteDismissals();
-  let data;
+  let session;
   try {
-    data = await api(`/api/chat/agents/${encodeURIComponent(agentRef)}/conversation`);
+    session = await _resolveAgentSession(agentRef);
   } catch (err) {
+    _lookupFailed(agentRef, err);
     if (!_isNoConversationYet(err)) throw err;
     if (isStale && isStale()) return null;
     return _openAgentLanding(agentRef, _agentConversationsOn(), isStale);
   }
   if (isStale && isStale()) return null;
-  const session = data.session;
-  if (session.id === currentChatId && !_threadWiped) {
+  if (_snapshots.enabled() && _readerOwnsAgent(session.agent_id || agentRef)) {
+    _mainSessionIds.add(session.id);
+    _snapshots.setHint([agentRef, session.agent_id], session.id);
+  }
+  if (session.id === currentChatId && !_threadWiped && !_provisional) {
     if (!_agentConvDetail || _agentConvDetail.sessionId !== session.id || _agentConvDetail.readOnly) {
       _agentConvHint = { agentId: session.agent_id, sessionId: session.id };
       _syncAgentConversation(session.id);
@@ -9003,6 +9303,7 @@ async function openAgentConversation(agentRef, isStale) {
   _agentConversationRowsFor(session.id, session.agent_id, {
     title: session.title || null,
     memory_off: session.memory_off === true,
+    ...(_agentConversationsOn() ? { agent_thread: "main" } : {}),
   });
   _agentConvHint = { agentId: session.agent_id, sessionId: session.id };
   setThreadTitle(null);
@@ -9022,6 +9323,7 @@ function _isNoConversationYet(err) {
 }
 
 async function _openAgentLanding(agentRef, main, isStale) {
+  _dropProvisionalPaint();
   await _releaseEmptyCurrentSession();
   await _agentsLoaded;
   if (isStale && isStale()) return null;
@@ -9109,6 +9411,7 @@ async function _openAgentConversationOrFail(agentRef, isStale) {
   } catch (err) {
     if (isStale && isStale()) return;
     console.error("chat: could not open the agent conversation", err);
+    _dropProvisionalPaint();
     _endAgentLoad();
     if (_threadWiped) showCapabilities();
     const refused = _isAgentRefusal(err);
@@ -9934,25 +10237,8 @@ async function _loadOlderHistory(chatId) {
     const older = Array.isArray(body.messages) ? body.messages : [];
     _historyPaging.set(chatId, { hasMore: !!body.next_cursor, nextCursor: body.next_cursor || null });
     _clearOlderHistoryNote();
-    const firstBefore = el.firstElementChild;
-    const lastBefore = el.lastElementChild;
-    const heightBefore = el.scrollHeight;
-    const topBefore = el.scrollTop;
-    const keepArticle = lastAssistantArticle;
-    const keepUserText = lastUserText;
-    _endToolGroup();
-    for (const m of older) renderMessage(m);
-    _endToolGroup();
-    const added = [];
-    for (let n = lastBefore ? lastBefore.nextElementSibling : el.firstElementChild; n; n = n.nextElementSibling) {
-      added.push(n);
-    }
-    for (const n of added) el.insertBefore(n, firstBefore);
-    if (keepArticle) _markLatestAssistant(keepArticle);
-    lastAssistantArticle = keepArticle;
-    lastUserText = keepUserText;
-    el.scrollTop = topBefore + (el.scrollHeight - heightBefore);
-    noteSelfScroll(el);
+    _flushProgressiveRender();
+    _prependRenderedMessages(el, older);
     document.dispatchEvent(new CustomEvent(OLDER_HISTORY_RENDERED_EVENT, { detail: { chatId } }));
   } catch (err) {
     if (!handleExpiredSession(err) && chatId === currentChatId && gen === _openGeneration) {
@@ -9965,6 +10251,107 @@ async function _loadOlderHistory(chatId) {
       requestAnimationFrame(() => _loadOlderHistory(chatId));
     }
   }
+}
+
+const PROGRESSIVE_MIN_TAIL = 2;
+const PROGRESSIVE_MAX_TAIL = 12;
+const PROGRESSIVE_CHUNK = 1;
+const PROGRESSIVE_FRAME_BUDGET_MS = 10;
+let _progressive = null;
+
+function _prependRenderedMessages(el, messages) {
+  const firstBefore = el.firstElementChild;
+  const lastBefore = el.lastElementChild;
+  const heightBefore = el.scrollHeight;
+  const topBefore = el.scrollTop;
+  const keepArticle = lastAssistantArticle;
+  const keepUserText = lastUserText;
+  _endToolGroup();
+  _autoScrollSuppressed = true;
+  try {
+    for (const m of messages) renderMessage(m);
+  } finally {
+    _autoScrollSuppressed = false;
+  }
+  _endToolGroup();
+  const added = [];
+  for (let n = lastBefore ? lastBefore.nextElementSibling : el.firstElementChild; n; n = n.nextElementSibling) {
+    added.push(n);
+  }
+  for (const n of added) el.insertBefore(n, firstBefore);
+  if (keepArticle) _markLatestAssistant(keepArticle);
+  lastAssistantArticle = keepArticle || lastAssistantArticle;
+  lastUserText = keepUserText;
+  if (firstBefore) {
+    el.scrollTop = topBefore + (el.scrollHeight - heightBefore);
+    noteSelfScroll(el);
+  }
+}
+
+function _progressiveLive(job) {
+  return _progressive === job && job.chatId === currentChatId && job.gen === _openGeneration && !!$("chat-messages");
+}
+
+function _cancelProgressiveRender() {
+  _progressive = null;
+}
+
+function _finishProgressive(job) {
+  if (_progressive === job) _progressive = null;
+  job.onDone();
+}
+
+function _drainProgressive(job, budgetMs) {
+  if (!_progressiveLive(job)) {
+    if (_progressive === job) _progressive = null;
+    return;
+  }
+  const el = $("chat-messages");
+  const started = performance.now();
+  while (job.end > 0) {
+    const from = Math.max(0, job.end - PROGRESSIVE_CHUNK);
+    _prependRenderedMessages(el, job.history.slice(from, job.end));
+    job.end = from;
+    if (performance.now() - started >= budgetMs) break;
+  }
+  if (job.end > 0) _scheduleProgressive(job);
+  else _finishProgressive(job);
+}
+
+function _scheduleProgressive(job) {
+  let ran = false;
+  const run = () => {
+    if (ran) return;
+    ran = true;
+    _drainProgressive(job, PROGRESSIVE_FRAME_BUDGET_MS);
+  };
+  requestAnimationFrame(() => setTimeout(run, 0));
+  setTimeout(run, 150);
+}
+
+function _flushProgressiveRender() {
+  const job = _progressive;
+  if (job) _drainProgressive(job, Infinity);
+}
+
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) _flushProgressiveRender();
+  },
+  true,
+);
+window.addEventListener("beforeprint", _flushProgressiveRender);
+
+function _renderHistoryTail(el, history) {
+  let rendered = 0;
+  const minimum = Math.min(PROGRESSIVE_MIN_TAIL, history.length);
+  while (rendered < history.length && rendered < PROGRESSIVE_MAX_TAIL) {
+    _prependRenderedMessages(el, [history[history.length - 1 - rendered]]);
+    rendered += 1;
+    if (rendered >= minimum && el.clientHeight > 0 && el.scrollHeight >= el.clientHeight + 40) break;
+  }
+  return history.length - rendered;
 }
 
 async function _agentForGreeting(agentId) {
@@ -9985,13 +10372,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // while our fetch is in flight, the transcript below is no longer ours to
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
-  $("chat-messages").innerHTML = "";
-  _clearTranscriptItems();
-  document.dispatchEvent(new CustomEvent("agnes:decision-records-clear"));
-  _flushUserNoteDismissals();
-  _resetUserNoteIndex();
-  _endToolGroup();
-  clearThinkingPlaceholder();
+  const provisional = prefetched === null && _provisional && _provisional.chatId === chatId ? _provisional : null;
+  if (prefetched === null) _provisional = null;
+  if (!provisional) _resetTranscriptDom();
   // The reader just clicked a different conversation and nothing has told
   // them yet — #chat-messages collapses to `display:none` the instant it's
   // empty (it's `:empty`), so whatever was on screen before (the "Ask
@@ -10001,7 +10384,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // Harmless to call every time: for the `prefetched` path below there is no
   // `await` between this paint and the clear further down, so the browser
   // never gets a frame in which to show it.
-  if (switching) {
+  if (switching && !provisional) {
     hideCapabilities();
     _paintHistoryLoading();
   }
@@ -10028,19 +10411,38 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   _historyDraft = "";
   _historyBrowsing = false;
   let history = [];
+  let envelope = null;
+  let reuse = false;
+  let deferredCount = 0;
+  _cancelProgressiveRender();
   try {
     if (prefetched !== null) {
       history = prefetched;
+    } else if (_snapshotsEligible(chatId)) {
+      envelope = await _sharedGet(_newestPagePath(chatId));
+      if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+      history = _acceptHistoryEnvelope(chatId, envelope);
     } else {
       history = await api(`/api/chat/sessions/${chatId}/messages`);
     }
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    if (envelope !== null) {
+      const stored = _snapshots.put(chatId, envelope);
+      reuse = !!(provisional && provisional.reusable && stored && stored.canon === provisional.canon);
+    }
+    if (provisional && !reuse) _resetTranscriptDom();
+    if (reuse) _markRevalidating($("chat-messages"), false);
     // This payload is what the rest of the function draws — the identity
     // `reconcileHistory` compares its own fetch against.
     _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
     _historyLoadedFor = chatId;
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    _snapshotFailed(chatId, err);
+    if (provisional) {
+      _resetTranscriptDom();
+      if (switching) _paintHistoryLoading();
+    }
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
@@ -10116,14 +10518,14 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       showCapabilities();
     }
   } else {
-    if (switching) _clearHistoryLoading();
+    if (switching && !reuse) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
     _claimComposerDraft(chatId);
-    lastAssistantArticle = null;
+    if (!reuse) lastAssistantArticle = null;
     lastUserText = "";
+    _cancelProgressiveRender();
     for (const m of history) {
-      renderMessage(m);
       if (m.role === "user") {
         lastUserText = m.content || "";
         const recalled = ChatAttachments.splitUploadLines(lastUserText).rest;
@@ -10144,6 +10546,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
         }
       }
     }
+    deferredCount = reuse
+      ? Math.max(0, history.length - provisional.tailCount)
+      : _renderHistoryTail($("chat-messages"), history);
     // The artifacts strip, from the same payload the live turn would have
     // stamped it from (the last assistant row carries the server's list).
     _syncArtifactsStrip(_artifactsFromHistory(history));
@@ -10185,8 +10590,19 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // not in openSession, because a reconcile and a `full_refresh` redraw the
   // transcript through this same function.
   window.__agnesPaintedChat = chatId;
-  document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
-  if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
+  const afterTranscript = () => {
+    $("chat-messages")?.removeAttribute("aria-busy");
+    document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
+    if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
+  };
+  if (deferredCount > 0) {
+    const job = { chatId, gen, history, end: deferredCount, onDone: afterTranscript };
+    _progressive = job;
+    $("chat-messages").setAttribute("aria-busy", "true");
+    _scheduleProgressive(job);
+  } else {
+    afterTranscript();
+  }
   // TEAG-126: what the reload's OWN persisted tail says the last user turn
   // was — `null` when there is none. Informational: the bounded page cannot
   // decide whether a submit landed (past 500 rows its tail is not the
@@ -12224,13 +12640,19 @@ function maybeMakeCollapsible(article) {
   if (!body) return;
   const bubble = article.querySelector(".msg-bubble");
   if (!bubble) return;
-  // Run AFTER the next paint so scrollHeight reflects the rendered
-  // content. requestAnimationFrame is enough for marked-rendered
-  // markdown which doesn't paint async.
-  requestAnimationFrame(() => {
-    if (body.scrollHeight <= COLLAPSE_THRESHOLD_PX) return;
+  _collapseQueue.push({ body, bubble });
+  if (_collapseQueue.length === 1) requestAnimationFrame(_flushCollapseQueue);
+}
+
+let _collapseQueue = [];
+
+function _flushCollapseQueue() {
+  const items = _collapseQueue;
+  _collapseQueue = [];
+  const tall = items.filter(({ body }) => body.scrollHeight > COLLAPSE_THRESHOLD_PX);
+  for (const { body, bubble } of tall) {
     bubble.classList.add("is-collapsible");
-    if (bubble.querySelector(".msg-toggle-collapse")) return;
+    if (bubble.querySelector(".msg-toggle-collapse")) continue;
 
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -12243,14 +12665,8 @@ function maybeMakeCollapsible(article) {
       toggle.textContent = expanded ? "Show less" : "Show more";
       toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
     };
-    // The toggle sits DIRECTLY under the clipped body, not in the tail. It
-    // used to go before the actions row, which put it under the sources and
-    // assumptions rows — two rows and ~150px below the fade it undoes, where
-    // it read as a control of the assumptions list, and a reader reported the
-    // clipped answer as having "no way to expand". A control belongs next to
-    // the thing it controls: the cut is here, so the button is here.
     body.insertAdjacentElement("afterend", toggle);
-  });
+  }
 }
 
 // ---------- Code-block enhancement ---------------------------------------
@@ -12434,7 +12850,10 @@ function onMessagesScroll() {
 }
 
 /** Follow the newest content — unless the reader has scrolled off it. */
+let _autoScrollSuppressed = false;
+
 function maybeScrollToBottom() {
+  if (_autoScrollSuppressed) return;
   const el = $("chat-messages");
   if (!el) return;
   // The drift check. See the section comment: this, and not the scroll event,
@@ -17297,6 +17716,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (_composerHeld && !keepComposer) return;
   if (_agentConvDetail && _agentConvDetail.readOnly) return;
   _flushUserNoteDismissals();
+  if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the

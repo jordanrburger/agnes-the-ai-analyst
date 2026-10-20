@@ -14,6 +14,8 @@ import type { ScheduleRow } from '../agent-schedules/types'
 export const CONVERSATION_EVENT = 'agnes:agent-conversation'
 export const OPEN_SESSION_EVENT = 'agnes:open-session'
 export const OPEN_AGENT_EVENT = 'agnes:open-agent-conversation'
+export const PREFETCH_MESSAGE = 'agnes:prefetch'
+export const PREFETCH_HOVER_MS = 80
 export const OPEN_TOPIC_EVENT = 'agnes:open-topic'
 export const TOPIC_ACTION_EVENT = 'agnes:topic-action'
 

@@ -7528,3 +7528,13 @@ body[data-agent-topic] #chat-agent-reach,
 body[data-agent-topic] #chat-agent-skills {
   display: none;
 }
+
+#chat-messages.is-revalidating {
+  opacity: var(--ds-provisional-opacity);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #chat-messages.is-revalidating {
+    transition: opacity 120ms ease;
+  }
+}
