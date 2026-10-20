@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
-import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -12,6 +11,7 @@ from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.capture_gate import Gate
 from src.corporate_memory.retrieval import lexical_score
+from src.corporate_memory.signal_routing import Notebook, route_batch, route_counts
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import ConversationRecord
@@ -22,8 +22,6 @@ PERSONAL_LOOKBACK_DAYS = 14
 
 NEAR_DUPLICATE_SCORE = 0.8
 
-TEMPORARY_REFUSALS = frozenset({"memory_rate_limited", "memory_pending_full"})
-
 TYPED_ORIGINS = frozenset({"session", "slack_dm"})
 
 
@@ -31,10 +29,6 @@ def personal_capture_on() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
     return bool(switch_value("personal_memory_capture")) and chat_user_memory_available()
-
-
-def content_hash(text: str) -> str:
-    return hashlib.sha256(normalise_statement(text).encode("utf-8")).hexdigest()
 
 
 def _lookback_start() -> datetime:
@@ -97,7 +91,7 @@ def route_personal(owner_user_id: str, *, extractor: StructuredExtractor | None 
 def _route_personal(owner_user_id: str, gate: Gate) -> dict[str, int]:
     from app.api.agent_memory import current_memory_config
 
-    counts = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+    counts = route_counts()
     signals = memory_signals_repo()
     signals.delete_stale_personal_signals(before=_lookback_start())
     with signals.personal_routing_lock(owner_user_id):
@@ -110,14 +104,13 @@ def _route_personal(owner_user_id: str, gate: Gate) -> dict[str, int]:
             if not pending:
                 return counts
             agent = agent or agents_repo().get_or_create_default(owner_user_id)
-            deferred = _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate)
-            if deferred:
+            if route_batch(signals, pending, _notebook(signals, agent, owner_user_id), cfg, counts, gate):
                 return counts
 
 
 def route_pending_personal(*, extractor: StructuredExtractor | None = None) -> dict[str, int]:
     gate = Gate(extractor)
-    totals = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+    totals = route_counts()
     if not personal_capture_on():
         return totals
     try:
@@ -140,48 +133,10 @@ def route_pending_personal(*, extractor: StructuredExtractor | None = None) -> d
     return totals
 
 
-def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: Gate) -> bool:
-    from app.api.agent_memory import MemoryWriteRefused, write_memory
-    for row in pending:
-        statement = str(row.get("statement") or "")
-        if _duplicate(statement, owner_user_id):
-            counts["duplicate"] += 1
-            signals.mark_personal_routed(row["id"], note_id=None)
-            continue
-        if signals.personal_declined(
-            owner_user_id=owner_user_id,
-            content_hash=content_hash(statement),
-            reader=MemoryReader.personal_router(owner_user_id),
-        ):
-            counts["declined"] += 1
-            signals.mark_personal_routed(row["id"], note_id=None)
-            continue
-        when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
-        try:
-            note = write_memory(
-                user_id=owner_user_id,
-                agent=agent,
-                session=None,
-                session_id=row["thread_id"] if row["source"] == "chat" else None,
-                content=statement,
-                cfg=cfg,
-                origin="observed",
-                reason=f"From your conversation on {when}",
-                captured_signal_id=row["id"],
-                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(
-                    statement, f"personal_signal/{signal_id}"
-                ),
-            )
-        except MemoryWriteRefused as refusal:
-            if refusal.code in TEMPORARY_REFUSALS:
-                counts["deferred"] += 1
-                logger.info("personal-capture: %s, deferring the rest for %s", refusal.code, owner_user_id)
-                return True
-            counts["refused"] += 1
-            signals.mark_personal_routed(row["id"], note_id=None)
-            continue
-        counts["written"] += 1
-        signals.mark_personal_routed(row["id"], note_id=note["id"])
+def _notebook(signals, agent, owner_user_id: str) -> Notebook:
+    reader = MemoryReader.personal_router(owner_user_id)
+
+    def written(row: dict, note: dict) -> None:
         log_safe(
             user_id=owner_user_id,
             action="memory.personal_capture",
@@ -194,4 +149,18 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts, gate: Gate
             },
             result="success",
         )
-    return False
+
+    return Notebook(
+        label="personal-capture",
+        writer_user_id=owner_user_id,
+        agent=agent,
+        check_key="personal_signal",
+        reason="From your conversation on {when}",
+        known=lambda statement: _duplicate(statement, owner_user_id),
+        declined=lambda digest: signals.personal_declined(
+            owner_user_id=owner_user_id, content_hash=digest, reader=reader
+        ),
+        mark_routed=signals.mark_personal_routed,
+        session_id=lambda row: row["thread_id"] if row["source"] == "chat" else None,
+        on_written=written,
+    )

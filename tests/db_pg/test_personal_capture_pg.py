@@ -34,7 +34,7 @@ def world(pg_engine, monkeypatch, tmp_path):
 
 
 def _store(thread, *statements):
-    from src.corporate_memory.personal_capture import content_hash
+    from src.corporate_memory.signal_routing import content_hash
     from src.repositories import memory_signals_repo
 
     rows = [
@@ -213,3 +213,76 @@ def test_only_a_conversation_the_person_typed_is_read_for_personal_notes(world, 
     assert personal_capture.personal_owner(record(scripted.id), arrived_at=END) is None
     assert personal_capture.personal_owner(record(legacy_api.id), arrived_at=END) is None
     assert personal_capture.personal_owner(record("upload-1", source="analyst"), arrived_at=END) is None
+
+
+def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and_every_signal_keeps_a_fate(
+    world, monkeypatch, pg_engine
+):
+    import json
+
+    import sqlalchemy as sa
+
+    import src.corporate_memory.capture as capture
+    from app.chat.user_memory import set_personal_mode
+    from src.corporate_memory.scope import MemoryReader
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
+    from src.session_analysis.signals import KnowledgeSignalRef
+
+    statements = {"user_taught": "The user only reads EMEA numbers.", "user_stated_self": "The user leads the EMEA desk."}
+
+    def draft(ordinal, ref, owner=None):
+        return MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, statements[ref.subject], "q q q", ref.turn_ids, "personal", (), (),
+            owner_user_id=owner,
+        )
+
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(capture, "capturing_agent", lambda record, *, arrived_at: None)
+    monkeypatch.setattr(capture, "draft_or_drop", lambda record, ref, ordinal, extractor, **kw: draft(ordinal, ref))
+    monkeypatch.setattr(
+        capture,
+        "run_personal_signal_pass",
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: draft(ordinal, ref, owner_user_id),
+    )
+    refs = (
+        KnowledgeSignalRef("user_taught", "user_taught", (0,)),
+        KnowledgeSignalRef("user_stated_self", "user_stated_self", (0,)),
+    )
+
+    def capture_as(thread_id, owner):
+        monkeypatch.setattr(capture, "personal_owner", lambda record, *, arrived_at: owner)
+        record = ConversationRecord(
+            source="chat", thread_id=thread_id, conversation_start=END, conversation_end=END, transcript="",
+            messages=(), turn_count=1, message_count=2, tool_call_count=0, tool_names=(), tool_error_count=0,
+            last_run_status=None, error_types=(), explicit_feedback_rating=None, total_tokens=0,
+            total_cost=None, primary_model=None, user_id="u1",
+        )
+        capture.capture_signals(record, refs, None, prompt_version=SIGNALS_PROMPT_VERSION, model="m")
+        with pg_engine.connect() as conn:
+            ledger = conn.execute(
+                sa.text("SELECT knowledge_signals FROM memory_signal_captures WHERE thread_id = :t"), {"t": thread_id}
+            ).scalar_one()
+        organisation = memory_signals_repo().signals_for_conversation(
+            source="chat", thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+        )
+        entries = json.loads(ledger) if isinstance(ledger, str) else ledger
+        return [(entry["kind"], entry["outcome"], "subject" in entry) for entry in entries], organisation
+
+    set_personal_mode("u1", "propose")
+    assert capture_as("private", "u1") == (
+        [("user_taught", "note:pending", True), ("user_stated_self", "note:pending", False)],
+        [],
+    )
+    assert sorted(note["content"] for note in _pending(world)) == sorted(statements.values())
+
+    assert capture_as("private-again", "u1")[0] == [
+        ("user_taught", "dropped:duplicate", True),
+        ("user_stated_self", "dropped:duplicate", False),
+    ]
+    assert capture_as("shared", None) == (
+        [("user_taught", "dropped:personal_audience", True), ("user_stated_self", "dropped:no_personal_owner", False)],
+        [],
+    )
+    assert len(_pending(world)) == 2

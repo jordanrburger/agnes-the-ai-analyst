@@ -17627,6 +17627,11 @@
             "title": "Dropped",
             "type": "object"
           },
+          "notes": {
+            "description": "References offered to the person as personal notes: offered, applied or waiting for them.",
+            "title": "Notes",
+            "type": "integer"
+          },
           "pending": {
             "description": "References on captures waiting for a retry.",
             "title": "Pending",
@@ -17662,6 +17667,7 @@
           "refs",
           "stored",
           "questions",
+          "notes",
           "dropped",
           "pending",
           "abandoned",

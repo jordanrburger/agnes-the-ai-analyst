@@ -239,18 +239,14 @@ def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_rea
         "content_hash": "c1",
     }
     assert _replace(repo, [_row(0, "active customer")], version=4) is True
-    assert (
-        repo.record_personal_signals(
-            source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
-        )
-        == 1
+    first = repo.record_personal_signals(
+        source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
     )
-    assert (
-        repo.record_personal_signals(
-            source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
-        )
-        == 0
+    again = repo.record_personal_signals(
+        source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
     )
+    assert [(row["inserted"], row["routed"]) for row in first] == [(True, False)]
+    assert [(row["id"], row["inserted"]) for row in again] == [(first[0]["id"], False)]
     assert _replace(repo, [_row(0, "active customer")], version=4) is True
     repo.record_personal_decline(owner_user_id="u1", content_hash="h1")
     repo.record_personal_decline(owner_user_id="u1", content_hash="h1")

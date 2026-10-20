@@ -283,13 +283,15 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
     [row] = _ledger(engine)
     assert row["status"] == "complete"
     assert row["knowledge_signals"] == [
-        {"kind": "user_taught", "subject": "bench", "turn_ids": [2], "outcome": "dropped:quote_not_in_user_turn"}
+        {"kind": "user_taught", "subject": "bench", "turn_ids": [2], "outcome": "dropped:quote_not_in_user_turn"},
+        {"kind": "user_stated_self", "turn_ids": [0], "outcome": "dropped:no_personal_owner"},
     ]
 
     from src.repositories import memory_signals_repo
 
     ref = {"kind": "user_taught", "subject": "s", "turn_ids": [0]}
     question = {"kind": "knowledge_missing", "subject": "q", "turn_ids": [0], "outcome": "stored"}
+    note = {"kind": "user_stated_self", "turn_ids": [0], "outcome": "note:applied", "signal_id": "msig_1"}
     with engine.begin() as conn:
         conn.execute(
             sa.text(
@@ -301,6 +303,7 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
                 {"thread": "given-up", "status": "abandoned", "refs": json.dumps([ref])},
                 {"thread": "before-outcomes", "status": "complete", "refs": json.dumps([ref])},
                 {"thread": "asked", "status": "complete", "refs": json.dumps([question])},
+                {"thread": "noted", "status": "complete", "refs": json.dumps([note])},
             ],
         )
 
@@ -308,17 +311,18 @@ def test_a_signal_the_pass_rejects_is_recorded_with_its_reason(stack, monkeypatc
         since=datetime.now(UTC) - timedelta(days=7), reader=MemoryReader.organisation()
     )
     assert health == {
-        "refs": 6,
+        "refs": 8,
         "stored": 0,
         "questions": 1,
-        "dropped": {"quote_not_in_user_turn": 1},
+        "notes": 1,
+        "dropped": {"no_personal_owner": 1, "quote_not_in_user_turn": 1},
         "pending": 2,
         "abandoned": 1,
         "untracked": 1,
         "pending_conversations": 1,
         "abandoned_conversations": 1,
     }
-    buckets = ("stored", "questions", "pending", "abandoned", "untracked")
+    buckets = ("stored", "questions", "notes", "pending", "abandoned", "untracked")
     assert health["refs"] == sum(health[key] for key in buckets) + sum(health["dropped"].values())
 
 

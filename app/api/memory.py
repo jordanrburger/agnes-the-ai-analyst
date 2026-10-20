@@ -213,6 +213,9 @@ class CaptureHealthOut(BaseModel):
     refs: int = Field(description="Knowledge-signal references found in conversations; the sum of every bucket below.")
     stored: int = Field(description="References stored as memory signals.")
     questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
+    notes: int = Field(
+        description="References offered to the person as personal notes: offered, applied or waiting for them."
+    )
     dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
     pending: int = Field(description="References on captures waiting for a retry.")
     abandoned: int = Field(description="References on captures abandoned after repeated failures.")

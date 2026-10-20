@@ -63,6 +63,7 @@ class FakeRepo:
         self.calls = []
         self.incomplete = []
         self.personal = []
+        self.fates = []
         self.error = error
         self.incomplete_status = incomplete_status
 
@@ -78,7 +79,14 @@ class FakeRepo:
 
     def record_personal_signals(self, **kwargs):
         self.personal.extend(kwargs["rows"])
-        return len(kwargs["rows"])
+        return [
+            {"id": f"msig_{row['signal_ordinal']}", "signal_ordinal": row["signal_ordinal"], "inserted": True, "routed": False}
+            for row in kwargs["rows"]
+        ]
+
+    def record_signal_fates(self, **kwargs):
+        self.fates.append(kwargs)
+        return len(kwargs["fates"])
 
 
 def _record():
@@ -240,6 +248,13 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
     capture_mod.capture_memory_signals(_facets(off), off, model="m", repo_factory=lambda: repo)
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
     assert off.calls == 3
+    assert [entry["outcome"] for entry in repo.calls[0]["knowledge_signals"]] == [
+        "stored",
+        "dropped:personal_audience",
+        "dropped:no_personal_owner",
+    ]
+    assert "subject" not in repo.calls[0]["knowledge_signals"][2]
+    assert repo.personal == []
 
     passes, routed = [], []
 
@@ -267,9 +282,20 @@ def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, 
         _facets(on), on, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
     )
     assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.calls[0]["rows"]] == [("user_corrected", None)]
-    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [("user_stated_self", "u1")]
-    assert passes == [("user_stated_self", 2)]
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [
+        ("user_stated_self", "u1"),
+        ("user_stated_self", "u1"),
+    ]
+    assert passes == [("user_stated_self", 1), ("user_stated_self", 2)]
     assert routed == ["u1"]
+    ledger = repo.calls[0]["knowledge_signals"]
+    assert [(entry["kind"], entry["outcome"], entry.get("ordinal")) for entry in ledger] == [
+        ("user_corrected", "stored", None),
+        ("user_taught", "note:offered", 1),
+        ("user_stated_self", "note:offered", 2),
+    ]
+    assert "subject" not in ledger[2]
+    assert repo.fates[0]["fates"] == {"1": {"signal_id": "msig_1"}, "2": {"signal_id": "msig_2"}}
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
@@ -411,3 +437,32 @@ def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_or
     corrected = [row for row in repo.calls[0]["rows"] if row["signal_kind"] == "user_corrected"]
     assert corrected and corrected[0]["pii_findings"]
     assert list(repo.calls[0]["agent_rows"]) == []
+
+
+def _draft(kind="user_taught", audience="org-wide", pii=(), owner=None):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    return MemorySignalDraft(0, kind, "s", "a statement", "q q q", (0,), audience, (), pii, owner_user_id=owner)
+
+
+@pytest.mark.parametrize(
+    ("draft", "owner", "agent", "source", "expected"),
+    [
+        (_draft(owner="u1", audience="personal", kind="user_stated_self"), "u1", None, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), "u1", {"id": "a"}, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), None, {"id": "a"}, "conversation", ("dropped",)),
+        (_draft(kind="knowledge_missing", audience=None), "u1", {"id": "a"}, "conversation", ("open_question",)),
+        (_draft(), None, {"id": "a"}, "conversation", ("organisation", "agent_lesson")),
+        (_draft(pii=("email",)), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(audience="team"), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(), "u1", None, "conversation", ("organisation",)),
+        (_draft(), "u1", {"id": "a"}, "personal_repo", ("personal_note",)),
+        (_draft(kind="knowledge_missing", audience=None), None, {"id": "a"}, "personal_repo", ("dropped",)),
+    ],
+)
+def test_route_signal_sends_each_draft_to_one_place_and_never_a_personal_one_to_the_organisation(
+    draft, owner, agent, source, expected
+):
+    from src.corporate_memory.signal_routing import route_signal
+
+    assert route_signal(draft, owner=owner, agent=agent, source=source) == expected

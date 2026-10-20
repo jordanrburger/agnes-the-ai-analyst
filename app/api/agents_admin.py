@@ -2596,7 +2596,7 @@ def _erase_agent_lessons(agent_id: str) -> None:
 
 
 def _record_personal_decline(agent_id: str, note: dict) -> None:
-    from src.corporate_memory.personal_capture import content_hash
+    from src.corporate_memory.signal_routing import content_hash
 
     agent = agents_repo().get_by_id(agent_id)
     if not agent:

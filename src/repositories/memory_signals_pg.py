@@ -35,6 +35,7 @@ ORIGIN_AGENT_CAPTURE = "agent_capture"
 ORIGIN_AGENT_DECLINE = "agent_decline"
 ROUTED_ORIGINS = frozenset({ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE, ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE})
 KNOWLEDGE_MISSING_KIND = "knowledge_missing"
+NOTE_OUTCOME_PREFIX = "note:"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
@@ -793,7 +794,7 @@ class MemorySignalsPgRepository:
                 params,
             ).all()
         refs = 0
-        buckets = {"stored": 0, "questions": 0, "pending": 0, "abandoned": 0, "untracked": 0}
+        buckets = {"stored": 0, "questions": 0, "notes": 0, "pending": 0, "abandoned": 0, "untracked": 0}
         dropped: dict[str, int] = {}
         for status, outcome, kind, count in refs_by_outcome:
             refs += count
@@ -804,6 +805,8 @@ class MemorySignalsPgRepository:
                 buckets["abandoned"] += count
             elif outcome == "stored":
                 buckets["questions" if kind == KNOWLEDGE_MISSING_KIND else "stored"] += count
+            elif outcome.startswith(NOTE_OUTCOME_PREFIX):
+                buckets["notes"] += count
             elif outcome.startswith("dropped:"):
                 reason = outcome.removeprefix("dropped:")
                 dropped[reason] = dropped.get(reason, 0) + count
@@ -992,11 +995,12 @@ class MemorySignalsPgRepository:
         conversation_end: datetime | None,
         prompt_version: int,
         rows: list[dict[str, Any]],
-    ) -> int:
-        inserted = 0
+    ) -> list[dict[str, Any]]:
+        table = self._table
+        stored: list[dict[str, Any]] = []
         with self._engine.begin() as conn:
             for row in rows:
-                stmt = pg_insert(self._table).values(
+                stmt = pg_insert(table).values(
                     id="msig_" + secrets.token_hex(8),
                     origin=ORIGIN_PERSONAL_CAPTURE,
                     source=source,
@@ -1009,10 +1013,63 @@ class MemorySignalsPgRepository:
                     stmt.on_conflict_do_nothing(
                         index_elements=["owner_user_id", "source", "thread_id", "content_hash"],
                         index_where=sa.text("origin = 'personal_capture'"),
-                    ).returning(self._table.c.id)
+                    ).returning(table.c.id)
                 ).first()
-                inserted += created is not None
-        return inserted
+                existing = None
+                if created is None:
+                    existing = conn.execute(
+                        sa.select(table.c.id, table.c.consumed_at).where(
+                            table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+                            table.c.owner_user_id == row.get("owner_user_id"),
+                            table.c.source == source,
+                            table.c.thread_id == thread_id,
+                            table.c.content_hash == row.get("content_hash"),
+                        )
+                    ).first()
+                if created is None and existing is None:
+                    continue
+                stored.append(
+                    {
+                        "id": created.id if created is not None else existing.id,
+                        "signal_ordinal": row.get("signal_ordinal"),
+                        "inserted": created is not None,
+                        "routed": existing is not None and existing.consumed_at is not None,
+                    }
+                )
+        return stored
+
+    def record_signal_fates(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        fates: Mapping[str, Mapping[str, Any]],
+        key: str = "signal_id",
+    ) -> int:
+        if not fates:
+            return 0
+        captures = self._captures
+        where = sa.and_(
+            captures.c.source == source,
+            captures.c.thread_id == thread_id,
+            captures.c.prompt_version == prompt_version,
+        )
+        with self._engine.begin() as conn:
+            self._lock(conn, source, thread_id)
+            ledger = conn.execute(sa.select(captures.c.knowledge_signals).where(where).with_for_update()).scalar()
+            entries = _json_list(ledger)
+            changed = 0
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                fate = fates.get(str(entry.get(key)))
+                if fate is not None:
+                    entry.update(fate)
+                    changed += 1
+            if changed:
+                conn.execute(sa.update(captures).where(where).values(knowledge_signals=entries))
+        return changed
 
     def personal_signals_for_conversation(self, *, source: str, thread_id: str, reader: MemoryReader) -> list[dict[str, Any]]:
         table = self._table

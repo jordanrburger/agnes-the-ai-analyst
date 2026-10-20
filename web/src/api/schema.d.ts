@@ -39084,6 +39084,11 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Notes
+             * @description References offered to the person as personal notes: offered, applied or waiting for them.
+             */
+            notes: number;
+            /**
              * Pending
              * @description References on captures waiting for a retry.
              */

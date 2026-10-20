@@ -636,7 +636,8 @@ def memory_pipeline(
     captures = body["captures"]
     typer.echo(
         f"signal references: found={captures['refs']} = stored={captures['stored']}  "
-        f"questions={captures['questions']}  dropped={sum(captures['dropped'].values())}  "
+        f"questions={captures['questions']}  notes={captures.get('notes', 0)}  "
+        f"dropped={sum(captures['dropped'].values())}  "
         f"pending={captures['pending']}  abandoned={captures['abandoned']}  "
         f"before-outcome-tracking={captures['untracked']}"
     )

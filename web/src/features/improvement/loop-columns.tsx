@@ -139,6 +139,7 @@ export function captureCounts(captures: CaptureHealth): Count[] {
     { name: 'found in conversations', count: captures.refs },
     { name: 'stored as memory signals', count: captures.stored },
     { name: 'stored as open knowledge questions', count: captures.questions },
+    { name: 'offered to the person as personal notes', count: captures.notes },
     ...counts(captures.dropped).map((row) => ({ name: `dropped: ${row.name}`, count: row.count })),
     {
       name: `waiting for a retry (${conversations(captures.pending_conversations)})`,
