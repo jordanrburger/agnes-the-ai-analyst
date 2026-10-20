@@ -189,6 +189,18 @@ Deleting an app also deletes the tables it collected, so you can later create an
 name and start fresh. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
+## Query speed
+
+When an app runs the same query again for the same reader while the data it reads is
+unchanged, {{ brand }} reuses the earlier result, and identical queries that arrive at
+the same time share one run. A reused result is never shown to a different reader, and
+it is dropped as soon as a table the query reads changes. Queries over tables that
+live at the source (live queries) are not reused, only shared while running. An admin sets
+how long a result is kept in [Server config](/admin/server-config) under Data apps
+(`query_cache_seconds`, default 60 seconds, 0 turns it off). A change to a reader's access
+can take that long to apply to a result that was already reused. Queries from the CLI and
+from chat are not affected.
+
 ## Storing files: images and documents
 
 An app that lets people upload pictures or documents — a small content
