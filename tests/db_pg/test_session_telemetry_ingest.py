@@ -250,7 +250,7 @@ def test_marking_a_short_session_id_private_deletes_only_that_session_s_batches(
     _all("claude_rich", user=JANE)
     with pg_engine_with_schema.begin() as conn:
         conn.exec_driver_sql(
-            "update telemetry_batches set session_ids = null where id = (select min(id) from telemetry_batches)"
+            "update telemetry_batches set session_refs = null where id = (select min(id) from telemetry_batches)"
         )
     jane_batches = _raw_batches(pg_engine_with_schema)
     ingest("logs", claude_prompt_batch("e", "hi"), token_user=PERSON, token_id=None, received_at=T0)

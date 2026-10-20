@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.repositories import client_sessions_repo, users_repo
-from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict, session_ref
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
 from src.session_telemetry.otlp import decode_logs, decode_traces
@@ -64,6 +64,7 @@ def ingest(
         by_session[(event.client, event.client_session_id)].append(event)
     keys = sorted({*by_session, *claims})
     stored = conflicts = private = 0
+    refs: list[str] = []
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
@@ -86,7 +87,10 @@ def ingest(
             group = by_session.get(key)
             if not group:
                 private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,), stored_owner=False)
+                if resolved.user_id and repo.session_owner_in(conn, *key) == resolved.user_id:
+                    refs.append(session_ref(*key))
                 continue
+            refs.append(session_ref(*key))
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
             try:
@@ -113,6 +117,6 @@ def ingest(
                 token_id=token_id,
                 owner_user_id=None if shared else token_user["id"],
                 body=body,
-                session_ids=[sid for _, sid in by_session],
+                session_refs=refs,
             )
     return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

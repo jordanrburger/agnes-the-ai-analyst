@@ -109,14 +109,14 @@ class TelemetryBatch(Base):
     token_id: Mapped[str | None] = mapped_column(String, nullable=True)
     owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
-    session_ids: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
+    session_refs: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
     __table_args__ = (
         Index(
-            "ix_telemetry_batches_session_ids",
-            "session_ids",
+            "ix_telemetry_batches_session_refs",
+            "session_refs",
             postgresql_using="gin",
-            postgresql_where=text("session_ids IS NOT NULL"),
+            postgresql_where=text("session_refs IS NOT NULL"),
         ),
         {"postgresql_partition_by": "RANGE (received_on)"},
     )

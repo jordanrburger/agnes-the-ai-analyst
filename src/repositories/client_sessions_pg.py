@@ -213,6 +213,10 @@ def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Own
     return current
 
 
+def session_ref(client: str, client_session_id: str) -> str:
+    return f"{client}:{client_session_id}"
+
+
 def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
     conn.execute(
         sa.text("select pg_advisory_xact_lock(:ns, hashtext(:s))"),
@@ -384,14 +388,14 @@ class ClientSessionsPgRepository:
         token_id: str | None,
         owner_user_id: str | None,
         body: bytes,
-        session_ids: Sequence[str],
+        session_refs: Sequence[str],
     ) -> None:
         at = _utc(received_at)
         conn.execute(
             sa.text(
                 "insert into telemetry_batches "
-                "(received_on, received_at, signal, token_id, owner_user_id, body, session_ids) "
-                "values (:day, :at, :signal, :token, :owner, :body, :sids)"
+                "(received_on, received_at, signal, token_id, owner_user_id, body, session_refs) "
+                "values (:day, :at, :signal, :token, :owner, :body, :refs)"
             ),
             {
                 "day": at.date(),
@@ -400,7 +404,7 @@ class ClientSessionsPgRepository:
                 "token": token_id,
                 "owner": owner_user_id,
                 "body": body,
-                "sids": sorted(set(session_ids)),
+                "refs": sorted(set(session_refs)),
             },
         )
 
@@ -413,6 +417,12 @@ class ClientSessionsPgRepository:
             conn.execute(
                 sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
             )
+
+    def session_owner_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
+        return conn.execute(
+            sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
+            {"c": client, "s": client_session_id},
+        ).scalar()
 
     def is_private_to_any_in(
         self,
@@ -925,13 +935,20 @@ class ClientSessionsPgRepository:
             if purged:
                 since = max(since, purged.astimezone(UTC).date())
             window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
+            refs = [
+                session_ref(client, client_session_id)
+                for client in conn.execute(
+                    sa.text("select client from client_sessions where client_session_id = :s and owner_user_id = :u"),
+                    {"s": client_session_id, "u": user_id},
+                ).scalars()
+            ]
             deleted = conn.execute(
-                sa.text(f"delete from telemetry_batches where {window} and session_ids @> array[cast(:s as varchar)]"),
-                {"since": since, "after": purged, "s": client_session_id},
+                sa.text(f"delete from telemetry_batches where {window} and session_refs && cast(:refs as varchar[])"),
+                {"since": since, "after": purged, "refs": refs},
             ).rowcount
             deleted += conn.execute(
                 sa.text(
-                    f"delete from telemetry_batches where {window} and session_ids is null "
+                    f"delete from telemetry_batches where {window} and session_refs is null "
                     "and owner_user_id = :u and position(:needle in body) > 0"
                 ),
                 {"since": since, "after": purged, "u": user_id, "needle": client_session_id.encode()},

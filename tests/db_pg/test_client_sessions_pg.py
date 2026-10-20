@@ -634,10 +634,22 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
     repo.ensure_day(T0)
     with pg_engine_with_schema.begin() as conn:
         repo.insert_batch_in(
-            conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-gone", body=b"x", session_ids=["p1"]
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-gone",
+            body=b"x",
+            session_refs=["claude_code:p1"],
         )
         repo.insert_batch_in(
-            conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-stays", body=b"y", session_ids=["p2"]
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-stays",
+            body=b"y",
+            session_refs=["claude_code:p2"],
         )
     assert repo.purge_owner("u-gone") == 1
     assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None

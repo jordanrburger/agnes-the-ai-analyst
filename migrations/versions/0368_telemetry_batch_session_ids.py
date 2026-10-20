@@ -14,11 +14,11 @@ depends_on: str | Sequence[str] | None = None
 
 logger = logging.getLogger(__name__)
 
-INDEX_NAME = "ix_telemetry_batches_session_ids"
+INDEX_NAME = "ix_telemetry_batches_session_refs"
 _LARGE_TABLE_HEAP_BYTES = 1024**3
 _BUILD_SQL = (
-    f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON telemetry_batches USING gin (session_ids) "
-    "WHERE session_ids IS NOT NULL"
+    f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON telemetry_batches USING gin (session_refs) "
+    "WHERE session_refs IS NOT NULL"
 )
 
 _HEAP_BYTES = sa.text(
@@ -29,12 +29,12 @@ _HEAP_BYTES = sa.text(
 
 def upgrade() -> None:
     heap_bytes = op.get_bind().execute(_HEAP_BYTES).scalar() or 0
-    op.add_column("telemetry_batches", sa.Column("session_ids", postgresql.ARRAY(sa.String()), nullable=True))
+    op.add_column("telemetry_batches", sa.Column("session_refs", postgresql.ARRAY(sa.String()), nullable=True))
     if heap_bytes <= _LARGE_TABLE_HEAP_BYTES:
         op.execute(sa.text(_BUILD_SQL))
         return
     logger.warning(
-        "telemetry_batches holds %d heap bytes (over the %d-byte in-place-build threshold); skipping the session_ids "
+        "telemetry_batches holds %d heap bytes (over the %d-byte in-place-build threshold); skipping the session_refs "
         "index build during the startup migration so OTLP ingest is not blocked. Purging a private "
         "session's raw batches still works without it. Run this once, off-peak: %s;",
         heap_bytes,
@@ -45,4 +45,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(sa.text(f"DROP INDEX IF EXISTS {INDEX_NAME}"))
-    op.drop_column("telemetry_batches", "session_ids")
+    op.drop_column("telemetry_batches", "session_refs")
