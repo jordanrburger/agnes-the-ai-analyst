@@ -124,11 +124,7 @@ def owner_schedules(
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
 ) -> OwnerSchedules:
-    """Assemble the activity view's rows for one owner.
-
-    One query for the schedules (joined to their agents in the repository) and
-    one for every schedule's newest run.
-    """
+    """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
     # One agent's rows only (the builder's schedule list): the per-row reads
