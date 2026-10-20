@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 from collections.abc import Iterable
@@ -43,7 +44,7 @@ class Command:
 class PushRequest:
     commands: list[Command]
     capabilities: frozenset[str]
-    pack: bytes
+    pack: bytes | memoryview
 
 
 @dataclass
@@ -68,27 +69,33 @@ class MalformedPush(ValueError):
     pass
 
 
+_PKT_LENGTH = re.compile(rb"[0-9a-fA-F]{4}")
+
+
+def _pkt_length(body: bytes | memoryview, pos: int) -> int:
+    raw = bytes(body[pos : pos + 4])
+    if not _PKT_LENGTH.fullmatch(raw):
+        raise MalformedPush("bad pkt-line length")
+    return int(raw, 16)
+
+
 def _is_zero(sha: str) -> bool:
     return bool(sha) and set(sha) == {"0"}
 
 
 def parse(body: bytes) -> PushRequest:
+    view = memoryview(body)
     pos = 0
     commands: list[Command] = []
     capabilities: frozenset[str] = frozenset()
     while True:
-        if pos + 4 > len(body):
-            raise MalformedPush("truncated command list")
-        try:
-            length = int(body[pos : pos + 4], 16)
-        except ValueError as exc:
-            raise MalformedPush("bad pkt-line length") from exc
+        length = _pkt_length(view, pos)
         if length == 0:
             pos += 4
             break
-        if length < 4 or pos + length > len(body):
+        if length < 4 or pos + length > len(view):
             raise MalformedPush("bad pkt-line length")
-        line = body[pos + 4 : pos + length]
+        line = bytes(view[pos + 4 : pos + length])
         pos += length
         line, _, caps = line.partition(b"\x00")
         if caps:
@@ -102,15 +109,16 @@ def parse(body: bytes) -> PushRequest:
         commands.append(Command(old=fields[0], new=fields[1], ref=fields[2]))
     if "push-options" in capabilities:
         while True:
-            if pos + 4 > len(body):
-                raise MalformedPush("truncated push options")
-            length = int(body[pos : pos + 4], 16)
-            pos += 4 if length == 0 else length
+            length = _pkt_length(view, pos)
             if length == 0:
+                pos += 4
                 break
+            if length < 4 or pos + length > len(view):
+                raise MalformedPush("bad push option")
+            pos += length
     if not commands:
         raise MalformedPush("no command")
-    return PushRequest(commands=commands, capabilities=capabilities, pack=body[pos:])
+    return PushRequest(commands=commands, capabilities=capabilities, pack=view[pos:])
 
 
 def _refused(code: str, detail: str = "", **kwargs) -> Verdict:
@@ -144,15 +152,32 @@ def _changed_paths(repo: Path, new: str, env: dict[str, str]) -> set[str]:
     return set(_lines(changed)) | set(_lines(tip))
 
 
-def _largest_new_blob(repo: Path, new: str, env: dict[str, str]) -> tuple[int, int]:
+def _new_objects(repo: Path, new: str, env: dict[str, str]) -> list[str]:
     objects = git(repo, "rev-list", "--objects", new, "--not", "--all", env=env)
     if objects.returncode != 0:
         raise MalformedPush("could not list the pushed objects")
-    shas = [line.split(" ", 1)[0] for line in objects.stdout.decode().splitlines() if line]
-    commits = git(repo, "rev-list", "--count", new, "--not", "--all", env=env)
-    count = int(commits.stdout.decode().strip() or 0) if commits.returncode == 0 else 0
+    return [line.split(" ", 1)[0] for line in objects.stdout.decode().splitlines() if line]
+
+
+def _pack_objects(repo: Path, index: Path) -> set[str]:
+    listed = git(repo, "show-index", input=index.read_bytes())
+    if listed.returncode != 0:
+        raise MalformedPush("could not list the pack")
+    return {fields[1] for fields in (line.split() for line in listed.stdout.decode().splitlines()) if len(fields) >= 2}
+
+
+def _all_already_stored(repo: Path, shas: set[str]) -> bool:
     if not shas:
-        return 0, count
+        return True
+    known = git(repo, "cat-file", "--batch-check", input="".join(f"{sha}\n" for sha in sorted(shas)).encode())
+    if known.returncode != 0:
+        raise MalformedPush("could not check the pack")
+    return not any(line.endswith(" missing") for line in known.stdout.decode().splitlines())
+
+
+def _largest_blob(repo: Path, shas: list[str], env: dict[str, str]) -> int:
+    if not shas:
+        return 0
     sizes = git(
         repo,
         "cat-file",
@@ -160,12 +185,19 @@ def _largest_new_blob(repo: Path, new: str, env: dict[str, str]) -> tuple[int, i
         input="".join(f"{sha}\n" for sha in shas).encode(),
         env=env,
     )
+    if sizes.returncode != 0:
+        raise MalformedPush("could not size the pushed objects")
     largest = 0
     for line in sizes.stdout.decode().splitlines():
         kind, _, size = line.partition(" ")
         if kind == "blob" and size.isdigit():
             largest = max(largest, int(size))
-    return largest, count
+    return largest
+
+
+def _commit_count(repo: Path, new: str, env: dict[str, str]) -> int:
+    commits = git(repo, "rev-list", "--count", new, "--not", "--all", env=env)
+    return int(commits.stdout.decode().strip() or 0) if commits.returncode == 0 else 0
 
 
 def check(
@@ -216,10 +248,16 @@ def check(
             return _refused(LOCAL_ONLY_PATH_PUSHED, kr_paths.top_folder(local[0]), refs=refs, pack_bytes=pack_bytes)
         if any(kr_paths.is_secret_file(p) for p in touched):
             return _refused(SECRET_FILE_PUSHED, refs=refs, pack_bytes=pack_bytes)
-        largest, commits = _largest_new_blob(repo, command.new, env)
-        if largest > max_blob_bytes:
+        new_objects = _new_objects(repo, command.new, env)
+        if request.pack and not _all_already_stored(
+            repo, _pack_objects(repo, objects / "pack" / "incoming.idx") - set(new_objects)
+        ):
+            return _refused(MALFORMED, "unreferenced objects", refs=refs, pack_bytes=pack_bytes)
+        if _largest_blob(repo, new_objects, env) > max_blob_bytes:
             return _refused(TOO_LARGE, refs=refs, pack_bytes=pack_bytes)
-        return Verdict(commits=commits, pack_bytes=pack_bytes, new_head=command.new, refs=refs)
+        return Verdict(
+            commits=_commit_count(repo, command.new, env), pack_bytes=pack_bytes, new_head=command.new, refs=refs
+        )
     except MalformedPush:
         return _refused(MALFORMED, refs=refs, pack_bytes=pack_bytes)
     finally:

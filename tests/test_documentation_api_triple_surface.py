@@ -407,7 +407,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # landed for the `data_app` resource type. `GET /api/sharing/groups` is
     # shared plumbing (the audience picker), so it's asserted against the
     # `share` command rather than a bespoke one.
-    "/api/sharing/groups": ("app share", "data_app_share_get"),
+    "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.

@@ -54,9 +54,11 @@ def _pkt(payload: bytes) -> bytes:
     return f"{len(payload) + 4:04x}".encode() + payload
 
 
-def _push_body(work: Path, old: str, new: str, ref: str = "refs/heads/main") -> bytes:
-    revs = f"{new}\n" + (f"^{old}\n" if old != ZERO else "")
-    pack = _git(work, "pack-objects", "--stdout", "--revs", "-q", stdin=revs.encode())
+def _push_body(work: Path, old: str, new: str, ref: str = "refs/heads/main", extra: str = "") -> bytes:
+    revs = [new] + ([f"^{old}"] if old != ZERO else [])
+    listed = _git(work, "rev-list", "--objects", *revs).decode().splitlines()
+    names = "".join(f"{line.split(' ', 1)[0]}\n" for line in listed) + (f"{extra}\n" if extra else "")
+    pack = _git(work, "pack-objects", "--stdout", "-q", stdin=names.encode())
     command = _pkt(f"{old} {new} {ref}\x00report-status side-band-64k object-format=sha1\n".encode())
     return command + b"0000" + pack
 
@@ -125,11 +127,11 @@ def _create(world, token: str) -> None:
     assert response.status_code == 201, response.text
 
 
-def _push(world, token: str, old: str, new: str, ref: str = "refs/heads/main"):
+def _push(world, token: str, old: str, new: str, ref: str = "refs/heads/main", extra: str = ""):
     return world.client.post(
         "/knowledge-repository.git/git-receive-pack",
         headers={**_basic(token), "Content-Type": "application/x-git-receive-pack-request"},
-        content=_push_body(world.work, old, new, ref),
+        content=_push_body(world.work, old, new, ref, extra),
     )
 
 
@@ -149,7 +151,16 @@ def _want(world, headers: dict, sha: str):
 
 def test_owner_creates_and_pushes_and_admin_sees_only_counts(world):
     _create(world, world.tokens.owner)
-    head = _commit(world.work, {"knowledge-base/people/jana.md": "# Jana\n"}, "first")
+    head = _commit(
+        world.work,
+        {
+            "knowledge-base/people/jana.md": "# Jana\n",
+            "knowledge-base/personal/vet.md": "---\nvisibility: private\n---\n",
+            ".scout-inbox/item.md": "x",
+            ".scout-state/schedule.yaml": "slots: []\n",
+        },
+        "first",
+    )
     pushed = _push(world, world.tokens.owner, ZERO, head)
     assert pushed.status_code == 200 and b"ok refs/heads/main" in pushed.content, pushed.content
 
@@ -167,15 +178,19 @@ def test_owner_creates_and_pushes_and_admin_sees_only_counts(world):
 @pytest.mark.parametrize(
     "files,ref,code",
     [
-        ({"knowledge-base/personal/vet.md": "x"}, "refs/heads/main", b"local_only_path_pushed knowledge-base/"),
-        ({"inbox.md": "x"}, "refs/heads/main", b"local_only_path_pushed inbox.md"),
-        ({"Knowledge-Base/Personal/vet.md": "x"}, "refs/heads/main", b"local_only_path_pushed Knowledge-Base/"),
+        ({".scout-cache/run.json": "x"}, "refs/heads/main", b"local_only_path_pushed .scout-cache/"),
+        ({".scout-state/lease.json": "x"}, "refs/heads/main", b"local_only_path_pushed .scout-state/"),
+        ({".Scout-Cache/run.json": "x"}, "refs/heads/main", b"local_only_path_pushed .Scout-Cache/"),
+        ({"trading/positions.md": "x"}, "refs/heads/main", b"local_only_path_pushed trading/"),
         ({"notes/.env.local": "TOKEN=1"}, "refs/heads/main", b"secret_file_pushed"),
         ({"notes/a.md": "x"}, "refs/heads/other", b"repository_ref_refused"),
     ],
 )
 def test_a_push_breaking_a_repository_rule_is_refused_and_writes_nothing(world, files, ref, code):
     _create(world, world.tokens.owner)
+    world.client.put(
+        "/api/me/knowledge-repository/local-only-paths", json={"paths": ["trading/"]}, headers=_bearer(world.tokens.owner)
+    ).raise_for_status()
     base = _commit(world.work, {"notes/start.md": "start"}, "base")
     assert b"ok refs/heads/main" in _push(world, world.tokens.owner, ZERO, base).content
     refused = _commit(world.work, files, "refused")
@@ -185,6 +200,17 @@ def test_a_push_breaking_a_repository_rule_is_refused_and_writes_nothing(world, 
     assert response.status_code == 200 and b"ng " + ref.encode() + b" " + code in response.content, response.content
     advertised = _advertised(world, _basic(world.tokens.owner)).text
     assert base in advertised and refused not in advertised
+
+
+def test_a_pack_carrying_an_unreferenced_object_is_refused(world):
+    _create(world, world.tokens.owner)
+    head = _commit(world.work, {"notes/a.md": "a"}, "a")
+    hidden = _git(world.work, "hash-object", "-w", "--stdin", stdin=b"a Local-Only file nothing points to").decode().strip()
+
+    response = _push(world, world.tokens.owner, ZERO, head, extra=hidden)
+
+    assert b"repository_push_malformed unreferenced objects" in response.content, response.content
+    assert head not in _advertised(world, _basic(world.tokens.owner)).text
 
 
 def test_a_push_that_rewrites_main_is_refused(world):

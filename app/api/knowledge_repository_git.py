@@ -12,6 +12,7 @@ from app.marketplace_server.git_router import _build_cgi_env, _run_git_http_back
 from src.audit_helpers import log_safe
 from src.knowledge_repository import receive, service, settings, storage
 from src.knowledge_repository.identity import resolve_git_person
+from src.knowledge_repository.locks import writer_lock
 
 logger = logging.getLogger(__name__)
 
@@ -20,8 +21,15 @@ router = APIRouter()
 _SLACK_BYTES = 1024 * 1024
 
 
-class _BodyTooLarge(Exception):
-    pass
+class _BadBody(Exception):
+    def __init__(self, status: int, code: str) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.reason = f"{code}\n".encode()
+
+
+_FETCH_REQUEST_LIMIT = 32 * 1024 * 1024
 
 
 def _text(status: int, body: bytes, **headers: str) -> Response:
@@ -40,23 +48,25 @@ def _server_error() -> Response:
     return _text(500, b"internal server error\n")
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
+async def _read_body(request: Request, limit: int) -> bytes | bytearray:
+    too_large = _BadBody(413, receive.TOO_LARGE)
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > limit:
-        raise _BodyTooLarge
-    chunks: list[bytes] = []
-    received = 0
+        raise too_large
+    body = bytearray()
     async for chunk in request.stream():
-        received += len(chunk)
-        if received > limit:
-            raise _BodyTooLarge
-        chunks.append(chunk)
-    body = b"".join(chunks)
+        if len(body) + len(chunk) > limit:
+            raise too_large
+        body += chunk
     if (request.headers.get("content-encoding") or "").lower() in ("gzip", "x-gzip"):
         inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        body = inflater.decompress(body, limit + 1)
-        if len(body) > limit or inflater.unconsumed_tail:
-            raise _BodyTooLarge
+        try:
+            inflated = inflater.decompress(bytes(body), limit + 1)
+        except zlib.error as exc:
+            raise _BadBody(400, receive.MALFORMED) from exc
+        if len(inflated) > limit or inflater.unconsumed_tail:
+            raise too_large
+        return inflated
     return body
 
 
@@ -118,54 +128,65 @@ async def _knowledge_repository_git(path: str, request: Request):
     if row is None or not storage.exists(user_id):
         return _not_found()
 
-    is_receive = path.endswith("git-receive-pack") or "git-receive-pack" in (request.query_params.get("service") or "")
-    limit = settings.max_repository_bytes() + _SLACK_BYTES
-    try:
-        body = await _read_body(request, limit)
-    except _BodyTooLarge:
-        if is_receive:
-            _audit(user_id, "knowledge_repository.push_refused", "denied", {"code": receive.TOO_LARGE})
-        return _text(413, b"repository_too_large\n")
-
-    verdict: receive.Verdict | None = None
     if request.method == "POST" and path.endswith("git-receive-pack"):
-        verdict, push = await run_in_threadpool(_check_push, user_id, row["local_only_paths"], body)
-        if not verdict.accepted:
-            _audit(
-                user_id,
-                "knowledge_repository.push_refused",
-                "denied",
-                {"code": verdict.code, "pack_bytes": verdict.pack_bytes},
-            )
-            return _refusal(verdict, push)
+        lock = writer_lock(user_id)
+        if not lock.acquire(blocking=False):
+            return _text(409, b"repository_busy: another write to this repository is running\n")
+        try:
+            return await _push(request, path, resolution.user, user_id, row)
+        finally:
+            lock.release()
 
+    try:
+        body = await _read_body(request, _FETCH_REQUEST_LIMIT)
+    except _BadBody as exc:
+        return _text(exc.status, exc.reason)
     env = _build_cgi_env(request, path, storage.repo_path(user_id), resolution.user.get("email") or user_id, len(body))
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)
     except Exception:
         logger.exception("git http-backend failed for a knowledge repository")
         return _server_error()
-
-    if verdict is not None:
-        content = b"".join([chunk async for chunk in stream])
-        pushed = await run_in_threadpool(service.record_push, user_id)
-        landed = pushed["head_sha"] == verdict.new_head
-        _audit(
-            user_id,
-            "knowledge_repository.pushed",
-            "success" if landed else "failure",
-            {
-                "head_sha": pushed["head_sha"],
-                "commits": verdict.commits,
-                "pack_bytes": verdict.pack_bytes,
-                "size_bytes": pushed["size_bytes"],
-            },
-        )
-        return Response(content=content, status_code=status_code, headers=dict(headers))
-
     if request.method == "POST" and path.endswith("git-upload-pack"):
         _audit(user_id, "knowledge_repository.fetched", "success", {"head_sha": row.get("head_sha")})
     return StreamingResponse(stream, status_code=status_code, headers=dict(headers))
+
+
+async def _push(request: Request, path: str, user: dict, user_id: str, row: dict):
+    try:
+        body = await _read_body(request, settings.max_repository_bytes() + _SLACK_BYTES)
+    except _BadBody as exc:
+        _audit(user_id, "knowledge_repository.push_refused", "denied", {"code": exc.code})
+        return _text(exc.status, exc.reason)
+    verdict, push = await run_in_threadpool(_check_push, user_id, row["local_only_paths"], body)
+    if not verdict.accepted:
+        _audit(
+            user_id,
+            "knowledge_repository.push_refused",
+            "denied",
+            {"code": verdict.code, "pack_bytes": verdict.pack_bytes},
+        )
+        return _refusal(verdict, push)
+    env = _build_cgi_env(request, path, storage.repo_path(user_id), user.get("email") or user_id, len(body))
+    try:
+        status_code, headers, stream = await _run_git_http_backend(env, body)
+        content = b"".join([chunk async for chunk in stream])
+    except Exception:
+        logger.exception("git http-backend failed for a knowledge repository push")
+        return _server_error()
+    pushed = await run_in_threadpool(service.record_push, user_id)
+    _audit(
+        user_id,
+        "knowledge_repository.pushed",
+        "success" if pushed["head_sha"] == verdict.new_head else "failure",
+        {
+            "head_sha": pushed["head_sha"],
+            "commits": verdict.commits,
+            "pack_bytes": verdict.pack_bytes,
+            "size_bytes": pushed["size_bytes"],
+        },
+    )
+    return Response(content=content, status_code=status_code, headers=dict(headers))
 
 
 router.add_api_route(

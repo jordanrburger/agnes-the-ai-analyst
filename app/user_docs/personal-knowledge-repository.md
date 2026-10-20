@@ -38,21 +38,21 @@ When git asks for a password, give it your personal access token (any user name 
 
 `agnes knowledge-repo delete --yes` deletes the hosted copy for good. The vault on your computer is not touched.
 
-## Local-Only Paths: what never leaves your computer
+## What reaches {{ brand }} and what stays on your computer
 
-Some folders and files of your vault never reach {{ brand }}. A new repository starts with `knowledge-base/personal/`, `inbox.md`, `.scout-inbox/` and `Raw/` (your admin may have chosen a different starting list). A push that adds or changes a file under one of them is refused with `local_only_path_pushed`, and nothing from it is kept.
+Your whole vault syncs, your personal notes and inbox included. Scout marks notes in `knowledge-base/personal/` and `.scout-inbox/` private by default. The mark travels with the note, and like everything else in the repository, the note is readable by you alone.
+
+Only machine plumbing never reaches {{ brand }}, and you cannot change that: Scout's logs, cache and state (except its schedule, id map and privacy policy), `.claude/`, `.venv/`, `.obsidian/`, `.pytest_cache/`, `.mcp.json` and `.env` files. These, and any folder or file you add yourself, are your **Local-Only Paths**. Scout adds a vault's trading folders when you link it. A push that adds or changes a file under a Local-Only Path is refused with `local_only_path_pushed`, and nothing from it is kept. The check ignores upper and lower case.
 
 ```bash
 agnes knowledge-repo local-only list
 agnes knowledge-repo local-only add trading/
-agnes knowledge-repo local-only remove Raw/
+agnes knowledge-repo local-only remove trading/
 ```
 
-A folder ends with `/`; anything else is one file. If you add a path that is already in the hosted copy, {{ brand }} removes those files from `main` in a commit of its own. Older commits still hold them; deleting and re-creating the repository is the only way to remove them from its history.
+A folder ends with `/`; anything else is one file. You can remove only the paths you added. If you add a path that is already in the hosted copy, {{ brand }} removes those files from `main` in a commit of its own. Older commits still hold them; deleting and re-creating the repository is the only way to remove them from its history.
 
-Some paths are always local and cannot be changed: Scout's logs, cache and state (except its schedule and id map), `.claude/`, `.venv/`, `.obsidian/` and `.mcp.json`. A push carrying a file that usually holds secrets (`.env` files, `.mcp.json`, `*.pem`, `id_rsa` keys, anything under `.scout-secrets/`) is refused with `secret_file_pushed`. A file or a repository larger than your organization allows is refused with `repository_too_large`.
-
-Local-Only Paths work per file, not per note. A daily action-items file that has a personal section next to your work items reaches {{ brand }} whole, where only you can read it. To keep personal items local, keep them in a file under a Local-Only Path.
+A push carrying a file that usually holds secrets (`.env` files, `.mcp.json`, `*.pem`, `id_rsa` keys, anything under `.scout-secrets/`) is refused with `secret_file_pushed`. A file or a repository larger than your organization allows is refused with `repository_too_large`.
 
 ## What else to know
 

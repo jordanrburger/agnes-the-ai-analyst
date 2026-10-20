@@ -8221,7 +8221,8 @@ The repository itself is `GET|POST /knowledge-repository.git/{path}`, git
 smart-HTTP with the person's own token as the Basic-auth password. A push is
 refused, with nothing written, when it is not a fast-forward of `main` alone
 (`repository_ref_refused`), touches a Local-Only Path (`local_only_path_pushed`
-with the path's top folder), carries a secret file such as `.env*`,
+with the path's top folder; the machine plumbing in `always_local_paths` plus
+the paths the person added, matched ignoring case), carries a secret file such as `.env*`,
 `.mcp.json`, `*.pem` or `id_rsa*` (`secret_file_pushed`), or passes
 `max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
 the code as the `[remote rejected]` reason.

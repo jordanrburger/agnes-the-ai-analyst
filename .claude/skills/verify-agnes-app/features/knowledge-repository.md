@@ -2,7 +2,8 @@
 
 A person keeps a private git copy of their Scout vault in Agnes: they create
 it, push to and fetch from `/knowledge-repository.git` with their own token,
-and choose Local-Only Paths that a push may never touch. Admins see counts and
+and add Local-Only Paths that a push may never touch, on top of Scout's machine
+plumbing, which never reaches Agnes. Personal notes and the inbox sync. Admins see counts and
 sizes and can erase one, never read it.
 
 ## Sub-features
@@ -32,13 +33,16 @@ Preconditions:
   with `KR_TOKEN` set from `<run dir>/state/cli.token`.
 
 - **Create.** `cli knowledge-repo create` prints `Created your Personal Knowledge Repository.`,
-  the clone address and the four default Local-Only Paths. Outside the group it
-  prints `knowledge_repository_not_available (HTTP 403)`.
-- **Push.** Clone, add `knowledge-base/people/jana.md`, commit, `git push origin HEAD:main`:
-  `* [new branch] HEAD -> main`. `cli knowledge-repo status` shows the head SHA.
-- **Refusals.** A commit adding `knowledge-base/personal/vet.md` is
-  `! [remote rejected] HEAD -> main (local_only_path_pushed knowledge-base/)`;
-  a `.env` file is `secret_file_pushed`; a tag or a force-push is
+  the clone address and `Local-Only Paths: none` (the plumbing list shows under
+  `local-only list` as `Always local`). Outside the group it prints
+  `knowledge_repository_not_available (HTTP 403)`.
+- **Push.** Clone, add `knowledge-base/people/jana.md` and `knowledge-base/personal/vet.md`,
+  commit, `git push origin HEAD:main`: `* [new branch] HEAD -> main`.
+  `cli knowledge-repo status` shows the head SHA.
+- **Refusals.** A commit adding `.scout-cache/run.json` is
+  `! [remote rejected] HEAD -> main (local_only_path_pushed .scout-cache/)`; after
+  `cli knowledge-repo local-only add trading/`, so is one adding `trading/a.md`;
+  a `notes/.env` file is `secret_file_pushed` (a root `.env` is plumbing: `local_only_path_pushed`); a tag or a force-push is
   `repository_ref_refused`. A fresh clone holds none of them.
 - **Local-Only edit.** `cli knowledge-repo local-only add knowledge-base/projects/`
   prints the list and `Removed 1 file(s)…`; a fresh clone's log has a commit by

@@ -3480,8 +3480,8 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
-        "help": "Folders (ending in /) and files a new repository never accepts. Each person edits their own list "
-        "afterwards. Empty keeps the built-in list.",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

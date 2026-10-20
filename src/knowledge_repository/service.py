@@ -5,6 +5,7 @@ from typing import Any
 
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import settings, storage
+from src.knowledge_repository.locks import writer_lock
 from src.knowledge_repository.reader import RepositoryReader
 
 REMOVAL_MESSAGE = "Remove Local-Only Paths from the hosted repository"
@@ -41,9 +42,7 @@ def create(user_id: str) -> dict[str, Any]:
             403,
             "Personal Knowledge Repositories are not offered to you on this instance yet",
         )
-    defaults = kr_paths.valid_entries(
-        settings.setting("default_local_only_paths") or settings.DEFAULT_LOCAL_ONLY_PATHS
-    )
+    defaults = kr_paths.valid_entries(settings.setting("default_local_only_paths"))
     if not _repo().create(user_id, defaults):
         raise RepositoryRefusal("knowledge_repository_exists", 409, "You already have a Personal Knowledge Repository")
     try:
@@ -84,8 +83,21 @@ def set_local_only_paths(user_id: str, requested: list[object]) -> LocalOnlyChan
         )
     if own(user_id) is None:
         raise RepositoryRefusal("knowledge_repository_not_found", 404, "You have no Personal Knowledge Repository")
-    removed = storage.remove_from_head(user_id, lambda path: kr_paths.is_local_only(path, entries), REMOVAL_MESSAGE)
-    _repo().set_local_only_paths(
-        user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
-    )
+    lock = writer_lock(user_id)
+    if not lock.acquire(timeout=30):
+        raise RepositoryRefusal("repository_busy", 409, "A push to your repository is running; try again")
+    try:
+        _repo().set_local_only_paths(
+            user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
+        )
+        removed = storage.remove_from_head(
+            user_id, lambda path: kr_paths.is_local_only(path, entries), REMOVAL_MESSAGE
+        )
+        _repo().set_local_only_paths(
+            user_id, entries, head_sha=storage.head(user_id), size_bytes=storage.size_bytes(user_id)
+        )
+    except RuntimeError as exc:
+        raise RepositoryRefusal("repository_busy", 409, "Your repository changed meanwhile; try again") from exc
+    finally:
+        lock.release()
     return LocalOnlyChange(local_only_paths=entries, removed_from_head=removed)

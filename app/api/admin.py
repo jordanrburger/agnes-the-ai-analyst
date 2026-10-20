@@ -4451,10 +4451,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": None,
             "hint": (
-                "Local-Only Paths a new repository starts with: folders ending in / and files that never leave a "
-                "person's computer. Empty keeps the built-in list (knowledge-base/personal/, inbox.md, "
-                ".scout-inbox/, Raw/). Each person edits their own list afterwards. Read when a repository is "
-                "created."
+                "Extra Local-Only Paths a new repository starts with, on top of the machine plumbing that never "
+                "reaches Agnes (.scout-logs/, .scout-cache/, .scout-state/, .claude/, .venv/, .obsidian/, "
+                ".pytest_cache/, .mcp.json, .env*). Folders end in /. Empty by default: notes, including private "
+                "ones, sync. Each person can add paths afterwards. Read when a repository is created."
             ),
         },
     },

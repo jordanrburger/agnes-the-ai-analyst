@@ -1290,7 +1290,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiBuilders` Builder assistants — Clamps proposed example questions to the package API's limits [in-process]
-  - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library and /api/my-stack [HTTPS]
+  - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
   - ← `cliPublish` Publishing commands — Sharing [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — Data packages [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Data packages [HTTPS]
@@ -3357,7 +3357,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
 agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through an environment-fed credential helper, never argv; the helper is scoped to the configured marketplace host and unscoped only when no host is configured.
 
 - Uses:
-  - → `apiStackApi` Stack and library API — /api/stack, /api/library and /api/my-stack [HTTPS]
+  - → `apiStackApi` Stack and library API — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — /api/marketplace and /api/store [HTTPS]
   - → `apiMarketplaceServer` Aggregated marketplace server — Clone and fetch of the per-user marketplace [git smart HTTP]
   - → `claudeCode` Claude Code workspace — Registers the marketplace and installs plugins [claude CLI]

@@ -55868,11 +55868,13 @@ export interface components {
              * @default [
              *       ".scout-logs/",
              *       ".scout-cache/",
-             *       ".scout-state/",
              *       ".claude/",
              *       ".venv/",
              *       ".obsidian/",
-             *       ".mcp.json"
+             *       ".pytest_cache/",
+             *       ".mcp.json",
+             *       ".env*",
+             *       ".scout-state/"
              *     ]
              */
             always_local_paths: string[];

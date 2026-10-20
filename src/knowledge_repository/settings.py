@@ -4,13 +4,11 @@ from typing import Any
 
 SECTION = "knowledge_repository"
 
-DEFAULT_LOCAL_ONLY_PATHS: tuple[str, ...] = ("knowledge-base/personal/", "inbox.md", ".scout-inbox/", "Raw/")
-
 DEFAULTS: dict[str, Any] = {
     "include_groups": (),
     "max_repository_mb": 500,
     "max_blob_mb": 20,
-    "default_local_only_paths": DEFAULT_LOCAL_ONLY_PATHS,
+    "default_local_only_paths": (),
 }
 
 MAX_LOCAL_ONLY_PATHS = 200

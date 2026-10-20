@@ -1788,7 +1788,7 @@ flowchart LR
   e_wkMarketplaceSync -->|"Copies the bundled marketplace onto the data volume at boot [in-process]"| e_apiBuiltinMarketplace
   e_wkMarketplaceSync -->|"Invalidates the served zip and git caches after a sync [in-process]"| e_apiMarketplaceServer
   e_cliConverge -->|"Applies the initial workspace template with the shared extract and update…"| e_apiWorkspaceTemplates
-  e_cliStack -->|"/api/stack, /api/library and /api/my-stack [HTTPS]"| e_apiStackApi
+  e_cliStack -->|"/api/stack, /api/library, /api/my-stack and the share targets (agnes groups…"| e_apiStackApi
   e_cliStack -->|"/api/marketplace and /api/store [HTTPS]"| e_apiMarketplaceApi
   e_cliStack -->|"Clone and fetch of the per-user marketplace [git smart HTTP]"| e_apiMarketplaceServer
   e_cliPublish -->|"Sharing [HTTPS]"| e_apiStackApi
@@ -3348,7 +3348,7 @@ flowchart LR
     end
   end
   e_cliConverge -->|"Runs the marketplace step [in-process]"| e_cliStack
-  e_cliStack -->|"/api/stack, /api/library and /api/my-stack [HTTPS]"| e_apiStackApi
+  e_cliStack -->|"/api/stack, /api/library, /api/my-stack and the share targets (agnes groups…"| e_apiStackApi
   e_cliStack -->|"/api/marketplace and /api/store [HTTPS]"| e_apiMarketplaceApi
   e_cliStack -->|"Clone and fetch of the per-user marketplace [git smart HTTP]"| e_apiMarketplaceServer
   e_cliStack -->|"Registers the marketplace and installs plugins [claude CLI]"| e_claudeCode

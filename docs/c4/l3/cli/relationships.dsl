@@ -63,7 +63,7 @@ cliMcp -> cliQuery "Snapshot tools and local knowledge search" "in-process"
 cliMcp -> apiKnowledgeApi "knowledge_search tool" "HTTPS"
 cliMcp -> gwChatApi "chat_upload_file tool" "HTTPS"
 
-cliStack -> apiStackApi "/api/stack, /api/library and /api/my-stack" "HTTPS"
+cliStack -> apiStackApi "/api/stack, /api/library, /api/my-stack and the share targets (agnes groups list)" "HTTPS"
 cliStack -> apiMarketplaceApi "/api/marketplace and /api/store" "HTTPS"
 cliStack -> apiMarketplaceServer "Clone and fetch of the per-user marketplace" "git smart HTTP"
 cliStack -> claudeCode "Registers the marketplace and installs plugins" "claude CLI"
