@@ -921,13 +921,24 @@ class ClientSessionsPgRepository:
         return PrivateMark(len(sessions), stripped, since, keys)
 
     def purge_private_batches(self, client_session_id: str, user_id: str, since: date) -> int | None:
-        with self._engine.begin() as conn:
+        with self._engine.connect() as conn:
             claimed = conn.execute(
-                sa.text("select pg_try_advisory_xact_lock(:ns, 0)"),
-                {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE},
+                sa.text("select pg_try_advisory_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
             ).scalar()
+            conn.commit()
             if not claimed:
                 return None
+            try:
+                return self._purge_private_batches_holding_slot(conn, client_session_id, user_id, since)
+            finally:
+                conn.rollback()
+                conn.execute(sa.text("select pg_advisory_unlock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE})
+                conn.commit()
+
+    def _purge_private_batches_holding_slot(
+        self, conn: Connection, client_session_id: str, user_id: str, since: date
+    ) -> int:
+        with conn.begin():
             purged = conn.execute(
                 sa.text(
                     "select batches_purged_at from private_client_sessions "
@@ -935,9 +946,10 @@ class ClientSessionsPgRepository:
                 ),
                 {"s": client_session_id, "u": user_id},
             ).scalar()
-            if purged:
-                since = max(since, purged.astimezone(UTC).date())
-            window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
+        if purged:
+            since = max(since, purged.astimezone(UTC).date())
+        window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
+        with conn.begin():
             deleted = conn.execute(
                 sa.text(
                     f"delete from telemetry_batches where {window} and session_refs is null "
@@ -945,6 +957,7 @@ class ClientSessionsPgRepository:
                 ),
                 {"since": since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
             ).rowcount
+        with conn.begin():
             refs = [
                 session_ref(client, client_session_id)
                 for client in conn.execute(
@@ -966,7 +979,7 @@ class ClientSessionsPgRepository:
                 ),
                 {"s": client_session_id, "u": user_id},
             )
-            return deleted
+        return deleted
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(
@@ -1164,7 +1177,6 @@ class ClientSessionsPgRepository:
 
     def purge_owner(self, user_id: str, email: str | None = None) -> int:
         with self._engine.begin() as conn:
-            conn.execute(sa.text("select pg_advisory_xact_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE})
             conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
