@@ -54,6 +54,10 @@ class MemoryDomainItemSummary(BaseModel):
     revision: int | None = None
     scope: str | None = None
     audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
+    disputed: bool = Field(
+        False,
+        description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+    )
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -331,6 +335,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     Returns ``None`` for an unknown id. Domain-level RBAC and the
     `memory_domain.view` telemetry stay in the route below.
     """
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -348,10 +353,13 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "revision": item.get("revision"),
             "scope": item.get("scope"),
             "audience": item.get("scope"),
+            "disputed": bool(item.get("disputed")),
         }
-        for item in sorted(
-            items_in_domain(domain_id, domain_item_audience(user, conn)),
-            key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+        for item in mark_disputed(
+            sorted(
+                items_in_domain(domain_id, domain_item_audience(user, conn)),
+                key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+            )
         )
     ]
     turn_marks.note_memory_items(items)

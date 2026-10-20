@@ -19,9 +19,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
-BUNDLE_TOKEN_BUDGET = 6000
-
-
 class MemoryDomainOut(BaseModel):
     id: str
     slug: str
@@ -116,7 +113,7 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
+def build_agent_bundle(user, conn=None, *, now=None, delivery=None, ranked_only: bool = False) -> dict:
     """The token-budgeted bundle of memory items this caller receives.
 
     The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
@@ -124,11 +121,13 @@ def build_agent_bundle(user, conn=None, *, now=None, delivery=None) -> dict:
     workspace tarball) computes the same answer without an HTTP round trip.
     Empty while ``corporate_memory_v2`` is off or on the DuckDB backend.
     """
+    from app.instance_config import get_memory_rules_budget
     from src.corporate_memory.delivery import agent_bundle, delivery_enabled
 
+    budget = None if ranked_only else get_memory_rules_budget().total
     if delivery_enabled():
-        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now, delivery=delivery)
-    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": BUNDLE_TOKEN_BUDGET}
+        return agent_bundle(user, budget_tokens=budget, now=now, delivery=delivery)
+    return {"mandatory": [], "approved": [], "token_estimate": 0, "token_budget": budget}
 
 
 @router.get("/bundle")

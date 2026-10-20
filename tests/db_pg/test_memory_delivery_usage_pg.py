@@ -79,23 +79,27 @@ def test_a_co_session_and_a_switched_off_instance_record_nothing(world, monkeypa
 
 
 def test_the_engine_tarball_records_delivery_and_a_refetch_adds_nothing(world):
-    from app.api.kai import _memory_rule_members
+    from app.api.kai import _session_memory_members
 
     finance = world.approve("Payroll closes on day three.", domains=["md_finance"])
     owner = world.add_user("both1")
-    _memory_rule_members(_session("chat-5"), None, owner)
-    _memory_rule_members(_session("chat-5"), None, owner)
+    _session_memory_members(_session("chat-5"), None, owner)
+    _session_memory_members(_session("chat-5"), None, owner)
     assert _rows("chat-5") == [("delivered", finance, 1)]
 
 
 def test_a_failed_engine_render_records_nothing(world, monkeypatch):
-    import app.chat.memory_rules as memory_rules
-    from app.api.kai import _memory_rule_members
+    import app.api.memory as memory_api
+    from app.api.kai import _session_memory_members
 
     world.approve("Payroll closes on day three.", domains=["md_finance"])
     owner = world.add_user("both1")
-    monkeypatch.setattr(memory_rules, "render_memory_rule_files", lambda *a, **k: None)
-    assert _memory_rule_members(_session("chat-6"), None, owner) == {}
+
+    def _fail(*a, **k):
+        raise RuntimeError("bundle unavailable")
+
+    monkeypatch.setattr(memory_api, "build_agent_bundle", _fail)
+    assert _session_memory_members(_session("chat-6"), None, owner) == {}
     assert _rows("chat-6") == []
 
 

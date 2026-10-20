@@ -4182,8 +4182,9 @@ class ChatManager:
         corporate memory, never the session.
         """
         try:
-            from app.chat.memory_rules import render_memory_rule_files
+            from app.chat.memory_rules import decisions_payload
             from app.chat.session_identity import content_principal, narrows_the_caller
+            from app.chat.session_memory import organisation_rule_files, select_session_memory
             from src.repositories import users_repo
 
             owner = users_repo().get_by_email(session.user_email)
@@ -4193,7 +4194,13 @@ class ChatManager:
             principal = content_principal(session, owner)
             if not narrows_the_caller(principal, owner):
                 return None
-            files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
+            files = None
+            if principal:
+                selection = select_session_memory(session, owner)
+                files = organisation_rule_files(
+                    selection,
+                    decisions_payload(selection.subject, session.user_email, getattr(session, "started_at", None)),
+                )
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
             return principal if files is not None else _RULES_WITHHELD
         except Exception:
@@ -4532,21 +4539,12 @@ class ChatManager:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
 
         standing_version: str | None = None
-        # V1c Task 3: materialize this agent's active memories into the
-        # workdir BEFORE spawn — the same host-dir-then-uploaded seam
-        # build_profile's persona took above. session_dir is a host path;
-        # _spawn_runner (next line) is what actually uploads it into the
-        # remote sandbox, so this must run first or the agent never sees
-        # its memories. Never raises — see agent_profile.materialize_memories.
         narrowed_subject: Any = None
         if agent_row is not None and not is_action_mode_session(session) and not channel_seat:
             if companion is None:
-                agent_profile.materialize_memories(
-                    agent_row,
-                    session_dir,
-                    agent_profile.memory_reader_ids(session),
-                    shared_only=agent_profile.memory_audience_is_public(session),
-                )
+                from app.chat.session_memory import write_agent_notes
+
+                write_agent_notes(session, session_dir)
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride

@@ -160,6 +160,16 @@ class IssueCreate(BaseModel):
     #: operator mirror uses it to wait for the upload instead of posting a
     #: summary that promises a link the row does not have yet.
     expect_screenshot: bool = False
+    screenshot_file: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "A file in the workspace of the chat conversation this request comes from, as the "
+            "conversation names it (uploads/<name> or outputs/<name>), attached as the report's "
+            "screenshot. PNG, JPEG, WebP or GIF, stored as a PNG of at most 3 MiB. Only for a call "
+            "made from inside one of the reporter's own conversations."
+        ),
+    )
 
 
 class CommentCreate(BaseModel):
@@ -179,6 +189,15 @@ class CommentCreate(BaseModel):
     #: cannot announce a number no upload route would ever satisfy and park
     #: its own comment until the deadline.
     attachment_count: int = Field(default=0, ge=0, le=_MAX_UPLOADS_PER_COMMENT)
+    attachment_file: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "A file in the workspace of the chat conversation this request comes from, as the "
+            "conversation names it (uploads/<name> or outputs/<name>), attached to the comment. "
+            "Only for a call made from inside one of the author's own conversations."
+        ),
+    )
 
 
 class IssueResolve(BaseModel):
@@ -543,6 +562,106 @@ def _is_comment_author(comment: dict | None, user: Any) -> bool:
     return str(comment.get("author_id") or "") == str(author_id)
 
 
+_CHAT_FILE_HINT = "name it as the conversation sees it, for example uploads/<name> or outputs/<name>"
+
+
+def _chat_file_not_found(rel_path: str) -> HTTPException:
+    return _err(404, "chat_file_not_found", f"No file {rel_path!r} in this conversation.", _CHAT_FILE_HINT)
+
+
+async def _chat_file_bytes(
+    request: Request, user: Any, rel_path: str, max_bytes: int, too_large: HTTPException
+) -> bytes:
+    import anyio
+
+    from app.api.chat_session_files import SessionFileTooLarge, read_session_file_bytes
+    from app.auth.session_binding import request_chat_session_id
+    from src.repositories import chat_session_repo
+
+    chat_id = request_chat_session_id(request, user)
+    if not chat_id:
+        raise _err(
+            400,
+            "not_in_a_chat",
+            "a file from a chat conversation can only be attached by a call made inside that conversation",
+            "outside a chat, attach a local file: agnes issue report --screenshot <file>",
+        )
+    _, reporter_email = _reporter(user)
+    session = await anyio.to_thread.run_sync(lambda: chat_session_repo().get_session(chat_id))
+    owner_email = str(getattr(session, "user_email", "") or "")
+    if not reporter_email or owner_email.casefold() != reporter_email.casefold():
+        raise _chat_file_not_found(rel_path)
+    try:
+        data = await read_session_file_bytes(request, session, rel_path, max_bytes)
+    except SessionFileTooLarge:
+        raise too_large from None
+    except HTTPException as exc:
+        if exc.status_code != 400:
+            raise
+        raise _err(400, "invalid_chat_file", str(exc.detail), _CHAT_FILE_HINT) from None
+    if not data:
+        raise _chat_file_not_found(rel_path)
+    return data
+
+
+async def _chat_screenshot(request: Request, user: Any, rel_path: str) -> bytes:
+    import anyio
+
+    from src.images.png import NotAnImage, as_png
+
+    too_large = _err(413, "screenshot_too_large", "screenshot must be under 3 MiB")
+    data = await _chat_file_bytes(request, user, rel_path, _MAX_SCREENSHOT_BYTES, too_large)
+    try:
+        png = await anyio.to_thread.run_sync(lambda: as_png(data))
+    except NotAnImage:
+        raise _err(400, "screenshot_not_image", "screenshot must be a PNG, JPEG, WebP or GIF image") from None
+    if len(png) > _MAX_SCREENSHOT_BYTES:
+        raise too_large
+    return png
+
+
+async def _chat_attachment(request: Request, user: Any, rel_path: str) -> tuple[str, bytes]:
+    cap = _upload_cap()
+    data = await _chat_file_bytes(request, user, rel_path, cap, _err(413, "upload_too_large", _too_large_message(cap)))
+    return normalize_upload_filename(rel_path.rsplit("/", 1)[-1]), data
+
+
+def _attach_screenshot(repo: Any, issue_id: str, png: bytes) -> None:
+    publish_bytes(_screenshot_dir(issue_id), "screenshot.png", png)
+    repo.set_screenshot(issue_id, f"issues/{issue_id}/screenshot.png")
+
+
+def _store_chat_upload(repo: Any, issue_id: str, comment_id: str, filename: str, data: bytes) -> dict:
+    import mimetypes
+
+    upload_id = uuid4().hex
+    publish_bytes(upload_dir(issue_id), upload_id, data)
+    upload = _create_upload(
+        repo,
+        upload_id=upload_id,
+        comment_id=comment_id,
+        issue_id=issue_id,
+        filename=filename,
+        media_type=_declared_media_type(mimetypes.guess_type(filename)[0]),
+        size_bytes=len(data),
+        stored_path=upload_rel_path(issue_id, upload_id),
+        max_uploads=_MAX_UPLOADS_PER_COMMENT,
+    )
+    if upload is None:
+        (upload_dir(issue_id) / upload_id).unlink(missing_ok=True)
+        raise _too_many_uploads()
+    return {**upload, "sent": False, "removed": False, "deletable": True}
+
+
+def _too_many_uploads() -> HTTPException:
+    return _err(
+        400,
+        "too_many_uploads",
+        f"a comment may carry at most {_MAX_UPLOADS_PER_COMMENT} files",
+        "post another comment for the rest",
+    )
+
+
 def attachment_dir(issue_id: str) -> Path:
     """Where one report's fetched support attachments live.
 
@@ -839,6 +958,7 @@ async def create_issue(
     # capping and re-encoding up to 32 KB of context it is about to discard.
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
+    screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
     row = repo.create(
         title=title,
         body=_clean(body.body),
@@ -862,6 +982,15 @@ async def create_issue(
         resource=row["id"],
         params={"kind": row["kind"], "surface": row["source_surface"]},
     )
+    if screenshot is not None:
+        _attach_screenshot(repo, row["id"], screenshot)
+        row = repo.get(row["id"]) or row
+        log_safe(
+            user_id=reporter_id,
+            action="issue.screenshot",
+            resource=row["id"],
+            params={"bytes": len(screenshot), "source": "chat_file"},
+        )
     base_url = _public_base_url(request)
 
     async def _mirror() -> None:
@@ -1210,12 +1339,7 @@ async def post_comment_upload(
         # read four and both inserted a fifth and sixth. The bytes are already
         # on disk, so they come back off.
         (upload_dir(row["id"]) / upload_id).unlink(missing_ok=True)
-        raise _err(
-            400,
-            "too_many_uploads",
-            f"a comment may carry at most {_MAX_UPLOADS_PER_COMMENT} files",
-            "post another comment for the rest",
-        )
+        raise _too_many_uploads()
 
     from src.audit_helpers import log_safe
 
@@ -1549,6 +1673,7 @@ async def get_issue(
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
+    request: Request,
     background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
@@ -1570,8 +1695,11 @@ async def add_comment(
     # is already what holds the send for them. Blank text is stored as `""`,
     # never as the whitespace that arrived.
     text = _clean(body.body) or ""
-    if not text and not body.attachment_count:
+    if not text and not body.attachment_count and not body.attachment_file:
         raise _err(400, "missing_body", "comment body is required")
+    if body.attachment_file and body.attachment_count >= _MAX_UPLOADS_PER_COMMENT:
+        raise _too_many_uploads()
+    attachment = await _chat_attachment(request, user, body.attachment_file) if body.attachment_file else None
     author_id, author_email = _reporter(user)
     kind = "reporter" if row["created_by"] == author_id else "admin"
     comment = _add_comment(
@@ -1584,12 +1712,20 @@ async def add_comment(
         # Persisted for the same reason `screenshot_expected` is on the
         # report: the send queue is the other reader, and without it a worker
         # tick cannot tell a comment awaiting its uploads from any other.
-        attachments_expected=body.attachment_count,
+        attachments_expected=body.attachment_count + (1 if attachment else 0),
     )
 
     from src.audit_helpers import log_safe
 
     log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
+    uploads = [_store_chat_upload(repo, row["id"], comment["id"], *attachment)] if attachment else []
+    for upload in uploads:
+        log_safe(
+            user_id=author_id,
+            action="issue.comment_upload",
+            resource=row["id"],
+            params={"comment_id": comment["id"], "bytes": upload["size_bytes"], "source": "chat_file"},
+        )
 
     # Mirror this reply to the support tracker, in the background: the
     # comment is stored either way, and a tracker that is slow or down must
@@ -1610,11 +1746,7 @@ async def add_comment(
     # framework. Same idiom as `app/api/upload.py`. (The report path above is
     # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
     background.add_task(deliver_comment, comment)
-    # `uploads` is always a list, empty here because the files arrive on later
-    # requests. `list_comments` shapes every comment the same way, and the
-    # page appends this response straight into the thread — a key that exists
-    # on one path and not the other is how a renderer acquires a branch.
-    return {**comment, "uploads": []}
+    return {**comment, "uploads": uploads}
 
 
 @router.get("/api/admin/issues", response_model=IssueQueueEnvelope)

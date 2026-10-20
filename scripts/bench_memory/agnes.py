@@ -191,11 +191,16 @@ def backdate_notes(ids: set[str], moment: datetime) -> int:
 
     if not ids:
         return 0
-    statement = sa.text("UPDATE memory_items SET created_at = :moment WHERE id IN :ids").bindparams(
+    items = sa.text("UPDATE memory_items SET created_at = :moment WHERE id IN :ids").bindparams(
+        sa.bindparam("ids", expanding=True)
+    )
+    revisions = sa.text("UPDATE memory_item_revisions SET observed_at = :moment WHERE item_id IN :ids").bindparams(
         sa.bindparam("ids", expanding=True)
     )
     with get_engine().begin() as conn:
-        return int(conn.execute(statement, {"moment": moment, "ids": sorted(ids)}).rowcount or 0)
+        params = {"moment": moment, "ids": sorted(ids)}
+        conn.execute(revisions, params)
+        return int(conn.execute(items, params).rowcount or 0)
 
 
 def next_conversation(user: BenchUser) -> Any:
@@ -217,32 +222,29 @@ def next_conversation(user: BenchUser) -> Any:
 
 
 def read_notebook(user: BenchUser) -> Notebook:
-    from app.api.kai import _active_notes_in_budget, _user_memory_agent, _user_memory_arcname, _user_memory_members
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
-    from app.chat.user_memory import write_mode_of
-    from app.chat.user_memory_rules import render_user_memory_rules
+    from app.chat.session_memory import note_files, select_session_memory
+    from src.memory_rules import USER_NOTES_PATH, render_personal_notes
     from src.repositories import memory_notes_repo
 
     session = next_conversation(user)
-    agent = _user_memory_agent(session, {"id": user.user_id, "email": user.email})
-    if agent is None:
+    selection = select_session_memory(session, {"id": user.user_id, "email": user.email})
+    if selection.personal is None:
         raise NotebookNotDelivered(
             f"{user.email}'s notebook does not reach a new conversation: check the chat_user_memory switch, "
-            "agent profiles and Postgres app state on the bench instance"
+            "agent profiles, the memory setting and Postgres app state on the bench instance"
         )
-    rendered = _user_memory_members(session, agent).get(_user_memory_arcname())
+    rendered = note_files(selection).get(USER_NOTES_PATH)
     if rendered is None:
         raise NotebookNotDelivered(f"{user.email}'s agnes_memory.md was not rendered (memory off or a render error)")
-    write_mode = write_mode_of(agent)
     active = memory_notes_repo().list_active(reader=_notebook_reader(user.agent_id))
-    delivered = _active_notes_in_budget(agent, session)
-    shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
+    delivered = selection.personal
+    delivered_ids = {note["id"] for note in delivered}
     return Notebook(
-        text=rendered.decode("utf-8"),
-        all_notes_text=render_user_memory_rules(active, write_mode=write_mode),
+        text=rendered,
+        all_notes_text=render_personal_notes(active, recipe=selection.recipe),
         active_notes=len(active),
         delivered_notes=len(delivered),
-        shadowed_notes=len(shadowed),
+        shadowed_notes=sum(1 for note in active if note["id"] not in delivered_ids),
         delivered_chars=sum(len(str(note.get("content") or "")) for note in delivered),
     )
 
