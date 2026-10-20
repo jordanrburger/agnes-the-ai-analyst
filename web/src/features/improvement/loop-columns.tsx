@@ -149,7 +149,10 @@ export function captureCounts(captures: CaptureHealth): Count[] {
       count: captures.abandoned,
     },
     { name: 'captured before outcomes were recorded', count: captures.untracked },
-    { name: 'statements offered to people as personal notes (counted apart)', count: captures.notes },
+    {
+      name: 'statements offered to people as personal notes (counted apart)',
+      count: captures.notes,
+    },
   ]
 }
 
