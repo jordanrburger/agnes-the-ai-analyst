@@ -108,16 +108,8 @@ def is_push_request(request: Request, path: str) -> bool:
 
 
 def _read_only(env: dict) -> dict:
-    try:
-        count = max(int(env.get("GIT_CONFIG_COUNT") or "0"), 0)
-    except ValueError:
-        count = 0
-    return {
-        **env,
-        "GIT_CONFIG_COUNT": str(count + 1),
-        f"GIT_CONFIG_KEY_{count}": "http.receivepack",
-        f"GIT_CONFIG_VALUE_{count}": "false",
-    }
+    inherited = env.get("GIT_CONFIG_PARAMETERS", "").strip()
+    return {**env, "GIT_CONFIG_PARAMETERS": f"{inherited} 'http.receivepack'='false'".strip()}
 
 
 def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
