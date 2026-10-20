@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (new features behind a rollout switch, no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -91,7 +91,19 @@ PR descriptions and CHANGELOG stay English.
     next door, check it against `CLAUDE.md` and the paved-path table in
     `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
     to migrate, not the pattern to copy.
-13. **The C4 model follows the code.** Read the component you change in
+13. **New features ship behind a rollout switch.** Before coding, decide
+    whether the work is a feature (a user, admin or agent can newly see or use
+    it, or it changes how an existing capability behaves; not a bug or
+    security fix, copy, refactor, tooling, test or docs change; when in doubt
+    it is a feature). A feature gets a `Switch` in `app/switches.py` with
+    `stage="rollout"`, `default=False`, the `issue` number and `introduced`
+    date, a row in `docs/feature-flags.md`, and its code path on every surface
+    (API, CLI, MCP, UI) unreachable while the switch is off, read with
+    `switch_value(...)`. Reuse the switch of a feature split over several PRs.
+    If it is unclear whether it is a feature or which switch gates it, ask the
+    person first. Lifecycle: `docs/feature-flags.md` → "Lifecycle of a feature
+    switch". See `CLAUDE.md` → *New features ship behind a rollout switch*.
+14. **The C4 model follows the code.** Read the component you change in
     `docs/c4/MODEL.md` (or `python3 scripts/c4.py show <id>`) first. A new
     capability, a new call into another component, datastore or outside
     system, a new process or a new outside system updates `docs/c4/` in the
@@ -115,7 +127,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 ## Output contract
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
-sides for an existing pair) · migration (Alembic-only new / both ladders for
+sides for an existing pair) · feature switch (name, or why not a feature) · migration (Alembic-only new / both ladders for
 an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · test case used (new feature, uncovered feature, an exception, or none) · suite time the PR adds · next step. If the PR adds a minute or more of suite time, say so to the user before pushing.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3

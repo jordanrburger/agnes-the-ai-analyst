@@ -6,10 +6,10 @@ Full documentation index: [`docs/README.md`](docs/README.md).
 
 ## Rules every code change follows
 
-Four rules apply to every change in every subsystem. Each links to its full
+Five rules apply to every change in every subsystem. Each links to its full
 section — read it before writing code the rule touches. Reviewers (the
 `/agnes-review` team and Devin, via [`REVIEW.md`](REVIEW.md)) treat a
-violation of the first three as blocking; the fourth is advice they
+violation of the first four as blocking; the fifth is advice they
 recommend, never a merge block.
 
 - **On-prem parity.** The same code runs on the managed cloud fleet and on
@@ -24,6 +24,12 @@ recommend, never a merge block.
   vault row set through a write-only admin endpoint; both are read on every
   call. No new environment variable, Terraform variable, Secret Manager entry
   or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
+- **New features ship behind a rollout switch.** A change a user, admin or
+  agent can newly see or use (or that changes how an existing capability
+  behaves for them) is gated by a `Switch` with `stage="rollout"`,
+  `default=False`, an `issue` and an `introduced` date, decided before the
+  first line is written. Bug and security fixes, copy, refactors, tooling,
+  tests and docs are not features. → [New features ship behind a rollout switch](#new-features-ship-behind-a-rollout-switch)
 - **Tests are the exception, not the default.** A change is verified by
   running it. A new test is written only as basic coverage of a new or
   uncovered feature or under one of five named exceptions, and the PR
@@ -963,6 +969,48 @@ TDD steps in `writing-plans`, `executing-plans` and
 `subagent-driven-development`; a plan contains no test task outside the cases
 above. How to apply the rule: `agnes-test-writing`; how to delete a test with
 evidence: `agnes-test-pruning`.
+
+### New features ship behind a rollout switch
+
+**A feature** is a change that a user, an admin or an agent can newly see or
+use, or that changes how an existing capability behaves for them: a page or
+route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
+integration or new outbound destination, a background job with a user-visible
+effect, a changed behaviour of an existing feature. **Not a feature**, no
+switch needed: a bug fix that restores intended behaviour, a security fix, a
+copy or text change, a refactor, internal tooling, CI, tests, dev skills and
+agents, documentation, a performance change without a behaviour change. When
+in doubt, it is a feature.
+
+**The rule.** Every new feature ships behind a rollout switch: a `Switch` in
+`app/switches.py` with `stage="rollout"`, `default=False`, the feature's
+GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
+code path is unreachable while it is off. One switch gates one feature; a
+feature split over several PRs reuses its switch. The three stages are
+`rollout` (temporary, gates a feature through its lifecycle), `kill` (a
+permanent emergency off switch for a shipped capability, default on) and
+`config` (a permanent per-instance setting, not part of a rollout).
+
+**Lifecycle.** *New*: the switch exists with `default=False` and the feature
+is off on every instance until its admin turns it on in
+`/admin/server-config`. *Done*: the feature has run switched on across every
+instance of the managed fleet for 14 days with no regression attributed to it;
+a PR then flips the default to on, records `default_on_since` and states the
+evidence (which instances, since when, no open regression) in its description.
+*Removed*: within 30 days after `default_on_since` a PR deletes the switch and
+its switch-off code path, or deliberately reclassifies it as a `kill` switch
+with a one-line reason. A rollout switch past that window is overdue and is
+reported by the weekly lifecycle job.
+
+**Decided at the start.** When work on an issue begins, before planning,
+decide whether it is a feature and which rollout switch gates it (an existing
+one or a new one); when that is unclear, ask the person first. A Feature issue
+names its switch in a `## Feature switch` section
+(`.claude/skills/agnes-backlog/`). The full lifecycle and the fields are in
+[`docs/feature-flags.md`](docs/feature-flags.md) → "Lifecycle of a feature
+switch". A `UserPromptSubmit` hook
+(`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
+mentions an issue or a feature.
 
 ### Existing code is not precedent
 

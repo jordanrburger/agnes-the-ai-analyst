@@ -6,8 +6,8 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-5 below as a **bug**, with the `file:line`
-of the added line. Each one blocks the merge. Section 6 is advice: post it as a
+Report every violation in sections 1-6 below as a **bug**, with the `file:line`
+of the added line. Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
 
@@ -177,6 +177,7 @@ code is not precedent
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
+| Gating a new feature | a rollout `Switch` (`stage="rollout"`, `default=False`, `issue`, `introduced`) read with `switch_value` | a feature reachable with no switch, a `get_value` pair, a switch with no `issue` |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu`; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
@@ -209,7 +210,32 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
   those, as advisory;
 - `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
 
-## 6. Tests are the exception, not the default
+## 6. New features ship behind a rollout switch
+
+**Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
+agent can newly see or use, or a changed behaviour of an existing capability;
+not a bug or security fix, copy, refactor, tooling, test or docs change) is
+gated by a `Switch` in `app/switches.py` with `stage="rollout"`,
+`default=False`, an `issue` and an `introduced` date, and its code path is
+unreachable while the switch is off. When in doubt, it is a feature.
+Full text: [`CLAUDE.md` → "New features ship behind a rollout switch"](CLAUDE.md#new-features-ship-behind-a-rollout-switch).
+
+**Flag:**
+
+- a new route, page record, CLI command, MCP tool, agent behaviour, integration
+  or user-visible background job whose code path is reachable with no rollout
+  switch, and no existing switch the PR names as its gate;
+- a new rollout switch that is `default=True` without `default_on_since`, or
+  that has no `issue` or no `introduced`;
+- a switch that gates the feature only in the UI while the API, CLI or MCP path
+  stays reachable.
+
+**Do not flag:** a bug fix, security fix, copy change, refactor, CI or tooling
+change, test, documentation, or a performance change with no behaviour change;
+a PR that flips an existing switch to `default=True` or deletes a switch past
+its window, which is the lifecycle working as designed.
+
+## 7. Tests are the exception, not the default
 
 **Rule.** A change is verified by running it. A new test is allowed as basic
 coverage of a new or uncovered feature (its main use case, one refusal, one

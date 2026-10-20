@@ -20,7 +20,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/macos-desktop-parity/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/maintain-verify-agnes-app/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/sharepoint-test-tenant/agents/openai.yaml
-d13558412a906dca21304e14217fa1ca89933c1d87a2aa404d4b7567cb495836  .codex/agents/agnes-builder.toml
+8ff52e3f9607c118ce8774384b3e4384da78af7da329608ecb3c96a853c4f882  .codex/agents/agnes-builder.toml
 ac7ae825918dcb8c5a8700283f808e6a0c6adee051f7570a6bfa4603770830a9  .codex/agents/agnes-decomposer.toml
 ce5ab1bceedc25037da0ad7511d5c8eade4228d57671265d54d12df0488e6912  .codex/agents/agnes-e2e-tester.toml
 e04be34ca3bb8fe846ada4d917cbda5cb8ff347c74789f3c1602aa26abd4f6a3  .codex/agents/agnes-integrator.toml
