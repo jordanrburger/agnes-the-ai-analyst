@@ -302,7 +302,8 @@ def items_list(
         _echo_json(rows)
         return
     for row in rows:
-        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}")
+        disputed = "  (disputed)" if row.get("disputed") else ""
+        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
 
 
 @items_app.command("show")
@@ -316,6 +317,8 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
         _echo_json(row)
         return
     typer.echo(f"{row['id']}  {row['status']}  revision {row['revision']}  ({row['provenance']})")
+    if row.get("disputed"):
+        typer.echo("disputed: an open proposal contradicts this item and waits for a decision")
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")

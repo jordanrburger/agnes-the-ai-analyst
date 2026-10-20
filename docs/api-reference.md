@@ -826,7 +826,7 @@ as it was stored). The confirmation belongs to this endpoint: other admin endpoi
 that write rendered content (the welcome template, the prompt endpoints) are separate
 and not gated by it.
 
-Three leaves that are not markup but reach a page in a way HTML escaping cannot fix are
+Four leaves that are not markup but reach a page in a way HTML escaping cannot fix are
 validated instead of confirmed, and only when the save CHANGES them (a stored value
 that predates the check never blocks an unrelated save), each answering 422:
 `instance.privacy_policy_url` (a link on the login page and in every footer, and the
@@ -835,13 +835,17 @@ target `/privacy` redirects to) must be an `http(s)` URL or a relative link, so
 unquoted inside shell commands, where a space splits it and a parenthesis lets zsh run
 code) may only hold ASCII letters, digits, `.`, `_` and `-`; a `theme.*` colour, font
 or radius value (written into a `<style>` declaration) may not contain `;`, quotes,
-`&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`. The
-retired `theme.font_url` reaches no declaration and is not checked.
+`&`, braces, `<`, `>`, `@`, a backslash, a comment, `url(` or `expression(`;
+`instance.favicon` (the `<link rel="icon">` of every page), when it is a `data:` URI,
+must be an `image/` type of at most 50 KB once decoded. The retired `theme.font_url`
+reaches no declaration and is not checked.
 
 `instance.logo_mark_svg`, one of the markup leaves above, is also validated when a
 save changes it: it must start with `<` and hold an `<svg` or `<img` tag (an XML
 declaration, a comment or a doctype may come first), so a web address or plain text
-answers 422 before any confirmation is asked for.
+answers 422 before any confirmation is asked for. The Instance settings page stores an
+uploaded SVG or PNG file as an `<img>` tag with an embedded image, so scripts in an uploaded
+file never run.
 
 An env-var reference (`${VAR}`) is accepted only in a credential field (a key
 such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
@@ -1218,10 +1222,15 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/grants
 - /api/admin/grants/{grant_id}
 - /api/admin/grants/reconcile-everyone-scope
+- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only. All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
 
 ### `/api/admin/access-overview` — Access overview
 
-- /api/admin/access-overview
+- /api/admin/access-overview — each group carries `display_name`, the name to show: a Google-synced group's email with the instance's group prefix and domain stripped and the first letter capitalised, any other group's `name`.
+
+### `/api/admin/view-as` — Start a read-only view-as session (JSON)
+
+- /api/admin/view-as — `POST {user_id, next?, return_to?}` with the web CSRF token in `X-CSRF-Token`, admin only, from an interactive browser session (a PAT or service token gets `403 view_as_requires_interactive_session`). Same checks, ticket cookie and `view_as.start` audit row as the `POST /admin/view-as` form; returns `{redirect}`, the internal page to open. `400 view_as_self` / `view_as_inactive_user`, `404` for an unknown user. No CLI command or MCP tool by design.
 
 ### `/api/admin/resource-types` — Resource type registry
 
@@ -6045,7 +6054,7 @@ Asks for a company decision, sent to the people who decide for its domain. Same 
 - `POST /api/decision-requests/{request_id}/confirmation` (the draft's person) opens a draft, or adds your vote to an open request for the same question. `DELETE /api/decision-requests/{request_id}` discards a draft.
 - `POST /api/decision-requests/{request_id}/votes` adds your vote to an open request you can see.
 - `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains).
-- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
+- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
 - `POST /api/decision-requests/{request_id}/declination` (decision rights) and `/withdrawal` (the requester, or an admin) close an open request with a `note`.
 
 ### `/api/certification-requests` — Certification requests
@@ -8351,9 +8360,12 @@ the page is `/settings/profile`.
 `GET /api/memory/received` lists the memory items that reach the signed-in
 person (any person's session or own PAT; an agent or co-session token gets
 `403`): `{items: [{id, revision, title, statement, domain_ids, domain_names,
-scope, audience, evidence_count, dismissed, updated_at}]}` (`audience` is the
+scope, audience, evidence_count, dismissed, disputed, updated_at}]}` (`audience` is the
 deprecated name of `scope`, kept for one release), where `evidence_count` is
-the number of conversations whose evidence taught the item. It is the same
+the number of conversations whose evidence taught the item and `disputed` is
+`true` while an open proposal contradicts the item and nobody has decided it.
+A disputed item is still delivered, marked disputed in the chat rules, the
+`agnes pull` bundles (`disputed: true` on the item) and `knowledge_search` hits. It is the same
 selection their chat rules, `agnes pull` bundles and `knowledge_search` use.
 `include_dismissed=true` also lists the items they dismissed, with `dismissed:
 true`. `PUT /api/memory/received/{item_id}/dismissal` dismisses an item for the
@@ -8586,7 +8598,8 @@ owner is an admin, so an agent never decides what goes into its own memory.
 
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
 `GET /api/memory/items/{item_id}` (with its `revisions` and `evidence`, the
-evidence rows of the proposals behind those revisions, newest first, at most 50),
+evidence rows of the proposals behind those revisions, newest first, at most 50;
+both carry `disputed`, true while an open proposal contradicts the item),
 `GET /api/memory/items/{item_id}/usage` (`limit`, 1-200, default 50: the chat
 conversations that were delivered or retrieved the item, newest first, as
 `{usage: [{source, thread_id, revision, kind, user_id, first_seen_at,

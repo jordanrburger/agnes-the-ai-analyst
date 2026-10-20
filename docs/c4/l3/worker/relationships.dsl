@@ -175,6 +175,7 @@ wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal 
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> appState "memory_signals with their claim leases, improvement proposals, memory_items and detection runs" "SQL"
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
+wkMemoryCapture -> apiDecisions "Opens a decision request for a contradiction whose author does not own the contradicted knowledge, and closes it when the proposal is decided in memory review" "in-process"
 
 wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
 wkMemoryChecks -> apiBroker "Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger" "in-process"

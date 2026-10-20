@@ -82,7 +82,7 @@ NOT_TEXT = {
 PAGES = (
     ("/login", None),
     ("/privacy", None),
-    ("/home", "analyst_token"),
+    ("/_legacy/home", "analyst_token"),
     ("/mcp-connect", "analyst_token"),
     ("/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
@@ -447,7 +447,7 @@ def test_a_workspace_dir_that_the_guides_unquoted_commands_cannot_carry_is_not_u
     import app.instance_config as ic
 
     assert ic.get_workspace_dir_name() == "Acme"
-    html = _get(seeded_app, "/home", "analyst_token")
+    html = _get(seeded_app, "/_legacy/home", "analyst_token")
     assert "touch /tmp/pwned" not in html
     assert f"~/{value}" not in html
 
@@ -482,7 +482,7 @@ def test_the_guides_command_cannot_run_code_whatever_workspace_dir_says(shell, s
     monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme")
     for index, name in enumerate([*HOSTILE_WORKSPACE_DIRS, "Acme-Data.2026_x"]):
         monkeypatch.setenv("AGNES_WORKSPACE_DIR_NAME", name)
-        command = _guide_command(_get(seeded_app, "/home", "analyst_token"), "install-cmd-mkdir-unix")
+        command = _guide_command(_get(seeded_app, "/_legacy/home", "analyst_token"), "install-cmd-mkdir-unix")
         home = tmp_path / f"home{index}"
         home.mkdir()
         subprocess.run(

@@ -1,3 +1,5 @@
+import { Link } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
 import { AppLink, Timestamp, TitleCell, type Column } from '../../patterns'
 import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
 import { enforcementNote, modeLabel, policyEligible, reachText } from './model'
@@ -55,18 +57,27 @@ function PackageCell({ t }: { t: TableRow }) {
   )
 }
 
+function PolicyLink({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <Link from="/admin/tables" to="." search={(prev) => ({ ...prev, policy: id })}>
+      {children}
+    </Link>
+  )
+}
+
 function AccessCell({ t }: { t: TableRow }) {
   if (!policyEligible(t.row)) return <span style={MUTED}>Not available — distributed</span>
   if (!t.row.access_policy_sql) return <span style={MUTED}>No policy</span>
   return (
-    <span
-      title={
-        t.row.access_policy_updated_by
-          ? `Last changed by ${t.row.access_policy_updated_by}`
-          : undefined
-      }
-    >
-      Policy set
+    <span title={t.row.access_policy_note ?? undefined}>
+      <PolicyLink id={t.id}>Policy</PolicyLink>
+      {t.row.access_policy_updated_at ? (
+        <span style={MUTED}>
+          {' · '}
+          {t.row.access_policy_updated_by ? `${t.row.access_policy_updated_by}, ` : null}
+          <Timestamp value={t.row.access_policy_updated_at} />
+        </span>
+      ) : null}
     </span>
   )
 }

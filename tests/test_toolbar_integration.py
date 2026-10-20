@@ -54,7 +54,7 @@ def app_no_toolbar(monkeypatch, tmp_path, reset_logging_state):
 @pytest.mark.integration
 def test_no_toolbar_when_debug_off(app_no_toolbar):
     client = TestClient(app_no_toolbar)
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     if resp.status_code in (302, 401):
         # Auth redirect — toolbar wouldn't render anyway. The point of this
         # test is to assert markup ABSENCE; no markup, no failure.

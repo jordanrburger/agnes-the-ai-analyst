@@ -120,3 +120,14 @@ jobs:
           path: coverage-map.json.gz
           if-no-files-found: error
           retention-days: 90
+
+      - name: Keep the coverage map in Keboola Files
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          python3 scripts/ci/keboola_files.py upload --path coverage-map.json.gz \
+            --tag agnes-ci --tag coverage-map --tag "commit-$GITHUB_SHA" --permanent
+          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag coverage-map --keep 52
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}

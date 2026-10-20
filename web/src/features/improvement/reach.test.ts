@@ -109,4 +109,17 @@ describe('isUnknownDomain', () => {
     }))
     expect(isUnknownDomain(many, 'md_elsewhere')).toBe(false)
   })
+
+  it('offers the Access fix to a viewer who can open Access and withholds it otherwise', () => {
+    const unshared = shared({ kind: 'admins_only', unshared_domains: ['md_fin'] })
+    expect(describeReach(unshared, domains, false, true).fixDomainId).toBe('md_fin')
+    expect(describeReach(unshared, domains, false, false).fixDomainId).toBeNull()
+  })
+
+  it('asks nobody to share a domain that no longer exists', () => {
+    const gone = shared({ kind: 'admins_only', unshared_domains: ['md_gone'] })
+    const asked = describeReach(gone, domains, false, false).reason
+    const neutral = describeReach(gone, domains, false, true).reason
+    expect(asked).toBe(neutral)
+  })
 })

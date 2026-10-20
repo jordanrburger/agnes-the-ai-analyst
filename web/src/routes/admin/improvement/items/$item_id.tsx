@@ -4,7 +4,12 @@ import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
-import { itemAside, itemHeader, itemSections } from '../../../../features/improvement/item-sections'
+import {
+  itemAside,
+  itemHeader,
+  itemNotes,
+  itemSections,
+} from '../../../../features/improvement/item-sections'
 import { NoteField } from '../../../../features/improvement/NoteField'
 
 export const Route = createFileRoute('/admin/improvement/items/$item_id')({
@@ -44,6 +49,7 @@ function ItemRoute() {
     <DetailPage
       query={item}
       header={(i) => itemHeader(i, () => setRetiring(true))}
+      notes={itemNotes}
       sections={(i) => itemSections(i, { client, usage, isAdmin: bootstrap.user.is_admin })}
       aside={(i) => itemAside(i, domains.data ?? [])}
       loading="Loading memory item"

@@ -41,3 +41,15 @@ export const Long: Story = {
     ).join('\n'),
   },
 }
+
+export const ComparedWithPrevious: Story = {
+  args: {
+    label: 'Policy SQL, changes since the previous version',
+    compareTo: `SELECT *
+FROM invoices
+WHERE cost_center = $user_email`,
+    code: `SELECT * EXCLUDE (email)
+FROM invoices
+WHERE list_contains($user_groups, cost_center)`,
+  },
+}

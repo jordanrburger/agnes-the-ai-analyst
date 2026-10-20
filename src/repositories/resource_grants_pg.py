@@ -257,6 +257,8 @@ class ResourceGrantsPgRepository:
         requirement: Optional[str] = None,
         source: Optional[str] = None,
         scope: Optional[str] = None,
+        *,
+        conn: Optional[Connection] = None,
     ) -> str:
         """Insert a new grant. Returns the assigned id.
 
@@ -316,8 +318,11 @@ class ResourceGrantsPgRepository:
             params["scope"] = scope
 
         sql = sa.text(f"INSERT INTO resource_grants ({', '.join(cols)}) VALUES ({', '.join(vals)})")
-        with self._engine.begin() as conn:
+        if conn is not None:
             conn.execute(sql, params)
+            return grant_id
+        with self._engine.begin() as own:
+            own.execute(sql, params)
         return grant_id
 
     def update_requirement(self, grant_id: str, requirement: str) -> Optional[str]:
@@ -474,6 +479,16 @@ class ResourceGrantsPgRepository:
                 params,
             )
         return int(res.rowcount or 0)
+
+    def lock_for_resource(self, resource_type: str, resource_id: str, *, conn: Connection) -> int:
+        """Lock every grant on one resource in the caller's transaction and
+        return how many there are, so a writer can refuse a change that
+        leaves none while concurrent writers wait for it."""
+        rows = conn.execute(
+            sa.text("SELECT id FROM resource_grants WHERE resource_type = :rt AND resource_id = :ri FOR UPDATE"),
+            {"rt": resource_type, "ri": resource_id},
+        ).all()
+        return len(rows)
 
     def delete(self, grant_id: str, *, conn: Optional[Connection] = None) -> bool:
         """Remove a grant by id. ``conn`` runs it in the caller's transaction
