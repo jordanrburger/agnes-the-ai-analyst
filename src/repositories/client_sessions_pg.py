@@ -49,6 +49,7 @@ _FILLABLE = (
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
+_PURGE_LOCK_TIMEOUT = "5s"
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
@@ -960,18 +961,19 @@ class ClientSessionsPgRepository:
                 ),
                 {"s": client_session_id, "u": user_id},
             ).one()
-        if purged:
-            since = max(since, purged.astimezone(UTC).date())
-        window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
+        legacy_since = max(since, purged.astimezone(UTC).date()) if purged else since
         with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{_PURGE_LOCK_TIMEOUT}'"))
             deleted = conn.execute(
                 sa.text(
-                    f"delete from telemetry_batches where {window} and session_refs is null "
+                    "delete from telemetry_batches where received_on >= :since "
+                    "and (cast(:after as timestamptz) is null or received_at >= :after) and session_refs is null "
                     "and owner_user_id = :u and position(:needle in body) > 0"
                 ),
-                {"since": since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
+                {"since": legacy_since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
             ).rowcount
         with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{_PURGE_LOCK_TIMEOUT}'"))
             refs = [
                 session_ref(client, client_session_id)
                 for client in conn.execute(
@@ -983,8 +985,11 @@ class ClientSessionsPgRepository:
                 ).scalars()
             ]
             deleted += conn.execute(
-                sa.text(f"delete from telemetry_batches where {window} and session_refs && cast(:refs as varchar[])"),
-                {"since": since, "after": purged, "refs": refs},
+                sa.text(
+                    "delete from telemetry_batches where received_on >= :since "
+                    "and session_refs && cast(:refs as varchar[])"
+                ),
+                {"since": since, "refs": refs},
             ).rowcount
             conn.execute(
                 sa.text(
