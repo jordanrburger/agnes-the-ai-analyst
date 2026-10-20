@@ -164,7 +164,7 @@ Which commits Scout writes, when it syncs and how it resolves a conflicting repl
   - This is the generic Scout layout, because the default ships in the image to every instance.
   - **Trading.** Scout's link step adds the trading paths of a vault that has them: `TRADING.md`, `run-trading.sh`, the trading project folder. Trading is a local, unshipped Scout session type, so its paths are Scout's to know, not Agnes's.
 - **What "never leaves the laptop" means.** Local-Only is per path, not per note. A note that syncs but stays private to its owner is a different marking: `visibility: private`, whose meaning comes from the Scout #453 per-note privacy spec (§7). The two must not overlap.
-- **Always local, not editable:** `.scout-logs/`, `.scout-cache/`, `.scout-state/` except the files a hosted run needs (`schedule.yaml`, `id-map.json`), `.claude/`, `.venv/`, `.obsidian/`, `.mcp.json`.
+- **Always local, not editable:** `.scout-logs/`, `.scout-cache/`, `.scout-state/` except the files a hosted run or the index needs (`schedule.yaml`, `id-map.json`, `privacy-policy.json`), `.claude/`, `.venv/`, `.obsidian/`, `.mcp.json`.
 - **Who sets the list.** The person edits it: `PUT /api/me/knowledge-repository/local-only-paths`, `agnes knowledge-repo local-only add|remove|list`. Scout reads it from Agnes before every sync, so the server's list is the one both sides enforce.
 - **Adding a path that is already in the mirror** removes it from HEAD in a server-made commit. It stays in mirror history. The response says so and offers to erase and re-link the repository, which is the only way to drop it from history.
 - **Known gap: mixed files.** A daily action-items file carries a `🐾 Personal` section beside work items. Local-Only is per file, so that section reaches Agnes, where only the person reads it. Moving personal items into their own file, which then defaults to Local-Only, is a Scout-side follow-up (R1b). Until it lands, the user docs page says so.
@@ -284,13 +284,22 @@ Rules for the tools:
 - They are advertised only when the switch is on, the caller has a repository, and the session can become private (§6).
 - In any other session they are absent. A direct call answers `403 session_not_private`, and the description tells the model to ask in a conversation of the person's own.
 - Every hit is labelled *your repository*, per the command and search UX standard.
-- **Per-note privacy.** In unattended runs (`schedule` origin), notes marked `visibility: private` are left out of results; the person's interactive sessions get them. The meaning of `visibility` and `federation_scope` comes from the Scout #453 per-note privacy spec (card "SC2: design spec for #453 per-note privacy", not written yet), not from this document.
-- **Pending until #453 settles,** and proposed by the Scout coordinator:
-  - an unmarked note is not private;
-  - an unset `federation_scope` means nobody;
-  - folder defaults ship as an engine-owned data file that Scout's read command and this indexer both load, with frontmatter only an explicit override.
+- **Per-note privacy.** In unattended runs (`schedule` origin), notes whose label says `visibility: private` are left out of results; the person's interactive sessions get them.
+- **Where the semantics come from.** `visibility`, `federation_scope`, folder defaults and precedence are defined by the Scout per-note privacy spec, not by this document: [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486), `docs/superpowers/specs/2026-10-20-per-note-privacy-design.md` (card SC2). It is a draft, not yet approved, so everything below is pending on it. Its §9 answers the indexer's questions.
+- **Values.**
+  - `visibility: normal | private`;
+  - `federation_scope: none | org | [group:<…>, person:<…>, …]`.
+- **Unmarked notes:** an unmarked note is `normal` and `none`.
+- **Fail-closed parsing.** An unknown `visibility` counts as private; an unparseable `federation_scope` counts as none; broken frontmatter counts as private and none.
+- **Folder defaults are data.** The indexer loads `.scout-state/privacy-policy.json` from the commit it indexes and applies the precedence of SC2 §5.4. It never encodes folder defaults of its own, and Scout never writes defaults into frontmatter.
+- **Labels.** The index stores SC2's per-file label (§5.5: `visibility`, `federation_scope`, the `*_source` fields, `local_only`) next to each file. It diffs labels between commits, which is how it finds a note that turned private (§12).
+- **Conformance.** The indexer's tests run Scout's checksum-guarded `plugin/engine/tests/fixtures/contract/privacy-corpus.json`. That falls under the "non-obvious logic" test exception, and it makes the two classifiers provably the same.
+- **Principals, as Agnes resolves them** (sent to SC2 for alignment; my call until SC2 agrees):
+  - `person:<email>`, matched case-insensitively to an Agnes user;
+  - `group:<group id>`, Agnes's group id, so renaming a group changes nothing, as Memory Scopes already do;
+  - `org`, the instance's Everyone group.
 
-  This index loads that data file. It does not encode its own folder defaults.
+  A principal Agnes cannot resolve admits nobody. Agnes offers `agnes groups list --json` (id and name) so Scout's tooling writes ids, not names.
 
 **Not in `knowledge_search`** (my call). A repository leg in the general fan-out would make every `knowledge_search` call claim the session private. That would turn shared conversations into refusals and surprise the person. The repository is searched by its own tools, so the private claim is always explicit. This is revisited after the first pilot.
 
@@ -485,9 +494,19 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
 **What lifts the deny, later and not here.** All three are needed:
 
-1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (Scout card SC2, #453).
-2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: no one by default, then a group, the person's reports, everyone in the company. The index stores the field (§7).
-3. **A read-boundary design.** A CoS answer built from repository content must land somewhere the other owner can read, without exposing the rest of the answering session. For example, a disclosed excerpt is a separate, audited object, not a transcript, and the cos-seat run that publishes it never had the repository in its context.
+1. **Per-note privacy: Scout #453.** Notes marked `visibility: private` are kept out of every autonomous surface, including any disclosure (Scout card SC2, [Raven-Scout/Scout#486](https://github.com/Raven-Scout/Scout/pull/486)).
+2. **Per-note sharing: `federation_scope:`.** The person declares note by note who may learn from a note: `none` by default, then named people or groups, or `org`. The index stores the field (§7).
+3. **A read-boundary design that meets SC2 §7.1's six host conditions.** Agnes must provide all six:
+   1. no vault checkout or raw index in a peer-facing turn;
+   2. a principal the host fixes, not the model;
+   3. an answer-time recheck of every cited path's label;
+   4. audit the owner can review;
+   5. revocation on the next read;
+   6. the owner's own opt-in.
+
+   Layer 1 above is already condition 1.
+
+   On top of the six, the read boundary itself: a CoS answer built from repository content must land somewhere the other owner can read, without exposing the rest of the answering session. For example, a disclosed excerpt is a separate, audited object, not a transcript, and the cos-seat run that publishes it never had the repository in its context.
 
 The CoS `decide()` rules table then gains an `answer from repository: federation_scope ⊇ asker` rule, and the mark becomes "touched only notes whose `federation_scope` admits the asker".
 
@@ -517,7 +536,7 @@ Reviewed with the brain coordinator on 20 Oct.
   - A wrong note only ever reaches its owner, so this is the case U5 already decided.
 - **Third parties.** The model check refuses a candidate whose subject is another person rather than the owner. Many Scout pages are machine-written from mail and Slack and are about colleagues. "Jana is on leave in November" is about Jana; "I cover Jana's accounts in November" is about the owner.
 
-**Withdrawal.** A note is retired when a later push:
+**Withdrawal.** The index finds these by diffing SC2's per-file labels between commits (§7). A note is retired when a later push:
 - deletes the cited path;
 - marks it `visibility: private`;
 - moves it under a Local-Only Path;
