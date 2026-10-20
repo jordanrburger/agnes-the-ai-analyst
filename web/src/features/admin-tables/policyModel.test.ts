@@ -111,8 +111,15 @@ describe('policy model', () => {
           timestamp: '2026-10-01T09:00:00Z',
           params: { updated_fields: ['access_policy_note'] },
         },
+        {
+          id: 'd',
+          action: 'update_table',
+          user_id: 'u1',
+          timestamp: '2026-10-20T10:00:03Z',
+          params: { updated_fields: ['access_policy_sql'] },
+        },
       ],
     )
-    expect(rows.map((row) => row.id)).toEqual(['a', 'c'])
+    expect(rows.map((row) => row.id)).toEqual(['d', 'a', 'c'])
   })
 })

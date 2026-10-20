@@ -283,15 +283,21 @@ export function policyAuditRows(
   legacy: Record<string, unknown>[],
 ): Record<string, unknown>[] {
   const policy = direct.filter(isPolicyAudit)
-  const older = legacy
-    .filter(isPolicyAudit)
-    .filter(
-      (row) =>
-        !policy.some(
-          (p) =>
-            text(p.user_id) === text(row.user_id) &&
-            Math.abs(auditTime(p) - auditTime(row)) <= SAME_WRITE_MS,
-        ),
-    )
+  const paired = new Set<number>()
+  const older = legacy.filter(isPolicyAudit).filter((row) => {
+    let best = -1
+    let bestGap = SAME_WRITE_MS + 1
+    policy.forEach((p, index) => {
+      if (paired.has(index) || text(p.user_id) !== text(row.user_id)) return
+      const gap = Math.abs(auditTime(p) - auditTime(row))
+      if (gap <= SAME_WRITE_MS && gap < bestGap) {
+        best = index
+        bestGap = gap
+      }
+    })
+    if (best < 0) return true
+    paired.add(best)
+    return false
+  })
   return [...policy, ...older].sort((a, b) => auditTime(b) - auditTime(a))
 }
