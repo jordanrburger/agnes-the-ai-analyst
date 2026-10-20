@@ -3615,6 +3615,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
             ),
         },
+        "purge_lock_timeout_seconds": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+                "another operation holds, after which the background job runs again a minute later, and how "
+                "long each delete statement of the final step may run, after which the job uses up one of its "
+                "attempts (that statement limit is twice this value). Read on every purge."
+            ),
+        },
     },
     "knowledge": {
         "packaging": {
