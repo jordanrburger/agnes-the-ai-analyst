@@ -1069,12 +1069,13 @@ FIELDS: dict[str, _Field] = {
         "under the organisation's device management.",
     },
     "session_telemetry.purge_lock_timeout_seconds": {
-        "label": "Private-session erase lock wait (seconds)",
+        "label": "Private-session erase lock and statement limit (seconds)",
         "area": "privacy",
         "group": "Session telemetry",
         "tier": "advanced",
-        "help": "How long erasing a private session's raw telemetry waits for a row another operation "
-        "holds before giving up; the background job then runs again a minute later.",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run, after which the job uses up one of its attempts.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",

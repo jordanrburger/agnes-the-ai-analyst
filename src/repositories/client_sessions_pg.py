@@ -991,17 +991,16 @@ class ClientSessionsPgRepository:
                 ),
                 {"since": since, "refs": refs},
             ).all()
-        with conn.begin():
-            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
-            conn.execute(sa.text(f"set local statement_timeout = '{timeout}'"))
-            if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
-                return None
-            keys = sorted((row.received_on, row.id) for row in candidates)
-            for start in range(0, len(keys), _PURGE_DELETE_CHUNK):
-                chunk = keys[start : start + _PURGE_DELETE_CHUNK]
-                by_day: dict[date, list[int]] = {}
-                for day, batch_id in chunk:
-                    by_day.setdefault(day, []).append(batch_id)
+        keys = sorted((row.received_on, row.id) for row in candidates)
+        for start in range(0, len(keys), _PURGE_DELETE_CHUNK):
+            by_day: dict[date, list[int]] = {}
+            for day, batch_id in keys[start : start + _PURGE_DELETE_CHUNK]:
+                by_day.setdefault(day, []).append(batch_id)
+            with conn.begin():
+                conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+                conn.execute(sa.text(f"set local statement_timeout = '{timeout}'"))
+                if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
+                    return None
                 for day, ids in by_day.items():
                     deleted += conn.execute(
                         sa.text(
@@ -1010,6 +1009,8 @@ class ClientSessionsPgRepository:
                         ),
                         {"day": day, "ids": ids, "refs": refs},
                     ).rowcount
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             conn.execute(
                 sa.text(
                     "update private_client_sessions set batches_purged_at = :watermark "
