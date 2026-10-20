@@ -101,6 +101,8 @@ def test_searches_only_the_persons_own_plain_web_chats(world):
     _chat(world, "marmalade without memory", memory_off=True)
     _chat(world, "marmalade over slack", surface=Surface.SLACK_DM, slack_channel_id="D1")
     _chat(world, "marmalade through the agent API", surface=Surface.API)
+    _chat(world, "marmalade started with a token", origin="user_pat")
+    _chat(world, "marmalade later shared", origin="shared")
     _chat(world, "marmalade with a shared agent", agent_id="bob-agent")
     _chat(world, "marmalade with my scoped agent", agent_id="own-agent")
     _chat(world, "marmalade is bob's", user_email="bob@test.com", sender="bob@test.com", agent_id=None)

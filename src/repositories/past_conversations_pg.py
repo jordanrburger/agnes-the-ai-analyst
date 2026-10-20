@@ -20,6 +20,7 @@ scope AS (
     SELECT s.id, s.title
     FROM chat_sessions s
     WHERE s.surface = 'web'
+      AND (s.origin IS NULL OR s.origin = 'session')
       AND s.is_co_session = FALSE
       AND s.ephemeral = FALSE
       AND s.archived = FALSE
