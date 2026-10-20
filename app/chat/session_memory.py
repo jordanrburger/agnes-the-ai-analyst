@@ -327,3 +327,68 @@ def write_agent_notes(session: Any, session_dir: Path, owner: dict | None = None
             "agent notes were not written for session %s; spawn continues without them", getattr(session, "id", None)
         )
         return 0
+
+
+NOTE_ORIGIN_LABELS: Mapping[str, str] = {PERSONAL: "your note", AGENT: "agent note"}
+
+
+def own_credential(request: Any, user: Any) -> bool:
+    from app.auth.dependencies import is_person_token_payload
+    from app.auth.session_binding import request_chat_session_id
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.service_accounts import is_person
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not is_person(user):
+        return False
+    return bool(
+        is_person_token_payload(getattr(request.state, "token_payload", None))
+        and not request_chat_session_id(request, user)
+    )
+
+
+def _readable_person(user: Any) -> str | None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.source_access.principal import is_view_as
+
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or not user.get("id") or is_view_as(user):
+        return None
+    return str(user["id"])
+
+
+def _own_person_id(user: Any) -> str | None:
+    from app.chat.user_memory import chat_user_memory_available, personal_mode
+
+    person_id = _readable_person(user)
+    if person_id is None or not chat_user_memory_available() or personal_mode(person_id) == "off":
+        return None
+    return person_id
+
+
+def searchable_notes(user: Any, *, chat_session_id: str | None, own: bool) -> dict[str, list[dict]]:
+    from src.repositories import chat_session_repo
+
+    if _readable_person(user) is None:
+        return {}
+    if not chat_session_id:
+        person_id = _own_person_id(user) if own else None
+        return {PERSONAL: _personal_notes(person_id, None)} if person_id else {}
+    session = chat_session_repo().get_session(str(chat_session_id))
+    if session is None or str(getattr(session, "user_email", "") or "") != str(user.get("email") or ""):
+        return {}
+    found: dict[str, list[dict]] = {}
+    notes_agent = personal_notes_agent(session, user)
+    if notes_agent is not None:
+        found[PERSONAL] = _personal_notes(str(notes_agent["owner_user_id"]), None)
+    agent_id = getattr(session, "agent_id", None)
+    agent = _agent_row(str(agent_id)) if agent_id else None
+    if agent is not None and _agent_notes_apply(session, agent):
+        found[AGENT] = _agent_notes(session, dict(agent))
+    return found
+
+
+def personal_bundle(user: Any, *, own: bool) -> dict | None:
+    person_id = _own_person_id(user) if own else None
+    if person_id is None:
+        return None
+    notes = within_share(_personal_notes(person_id, None), PERSONAL)
+    return {"notes": len(notes), "text": render_personal_notes(notes)}

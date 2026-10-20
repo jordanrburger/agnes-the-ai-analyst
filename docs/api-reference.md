@@ -7901,7 +7901,15 @@ metered server-side.
   `degraded: {"decision": "search_unavailable"}`.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
-  the DuckDB backend.
+  the DuckDB backend. Every `knowledge` hit carries `origin` and
+  `origin_label`: `organisation` / `organisation` for those items, and the
+  caller's own Memory Notes as `personal` / `your note` (no `revision`, never
+  recorded as retrieved). Notes are searched for the person's own sign-in or
+  personal access token (never a connector token, never while an admin views
+  as the person), and inside a chat session only when it is a Private
+  Conversation on an agent they own; the session's agent notes come back as
+  `agent` / `agent note`. A note never reaches another person's search, and
+  admins get no exception.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
   default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
@@ -8451,7 +8459,15 @@ the page is `/settings/profile`.
   entry carries `revision`. `?domain=<slug>` returns the per-domain markdown
   `agnes pull` writes (`403 no_grant` without a `memory_domain` grant). While
   `corporate_memory_v2.enabled` is off, or on the DuckDB backend, both are
-  empty: there is no legacy fallback.
+  empty: there is no legacy fallback. `?include=personal` adds `personal`:
+  `{notes, text}`, the caller's own Memory Notes within the personal share of
+  the memory budget, rendered as `agnes_memory.md` for `agnes pull` to write;
+  `null` for a chat session's token, a connector token, any other credential
+  that is not the person's own sign-in or personal access token, an admin
+  viewing as the person, a person whose memory is off, or while user memory is
+  unavailable; the key is left out when the notes could not be read, so a
+  client keeps the copy it has. Without the parameter the response is
+  unchanged.
 - /api/memory/checks
 - /api/memory/checks/{check_id}
 - /api/memory/domains

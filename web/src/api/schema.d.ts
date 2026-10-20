@@ -110248,6 +110248,8 @@ export interface operations {
         parameters: {
             query?: {
                 domain?: string | null;
+                /** @description `personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own sign-in or personal access token, never a chat session's token; `null` when it does not apply. */
+                include?: "personal" | null;
             };
             header?: {
                 authorization?: string | null;

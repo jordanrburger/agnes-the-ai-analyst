@@ -135,6 +135,16 @@ def test_a_deleted_agent_or_someone_elses_agent_never_gets_notes(world, change):
     assert sm.personal_notes_agent(_session(), OWNER) is None
 
 
+def test_an_admin_viewing_as_the_person_never_reads_their_notes(world):
+    from src.source_access.principal import with_read_actor
+
+    viewed = with_read_actor(dict(OWNER), actor_user_id="admin-1", via="view_as_ticket")
+    assert sm.personal_bundle(viewed, own=True) is None
+    assert sm.searchable_notes(viewed, chat_session_id=None, own=True) == {}
+    assert sm.searchable_notes(dict(OWNER), chat_session_id=None, own=False) == {}
+    assert sm.searchable_notes(dict(OWNER), chat_session_id=None, own=True)
+
+
 def test_unavailable_or_off_means_no_notes(world):
     world.available = False
     assert sm.personal_notes_agent(_session(), OWNER) is None
