@@ -1890,6 +1890,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
@@ -1901,7 +1902,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -3055,7 +3057,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
         "only data_apps.object_store.* (where hosted apps store their files), "
-        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -3104,6 +3107,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -4187,6 +4191,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "host_memory_reserve_bytes": {
+            "kind": "int",
+            "default": 0,
+            "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
         "object_store": {
             "kind": "object",
             "hint": (
