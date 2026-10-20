@@ -328,6 +328,28 @@ def test_a_preview_is_refused_once_viewer_data_authorization_is_gone(actions_env
     assert withheld.value.code == "action_input_unavailable"
 
 
+def test_a_preview_is_refused_to_a_reader_who_lost_the_table_grant_after_preparing(actions_env, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import chat as chat_mod
+
+    env = actions_env
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    _publish(env)
+    result_id = _viewer_stack(env, monkeypatch)
+    preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
+    monkeypatch.setattr(env["live"], "_table_access", lambda user, table_id: False)
+    with pytest.raises(ArtifactError) as lost:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert lost.value.code == "action_input_unavailable"
+    ref = chat_mod.ActionPreviewRef(artifact=env["artifact"]["id"], action="file-issue", preview=preview["id"])
+    with pytest.raises(HTTPException) as refused:
+        chat_mod._action_preview_for_create(ref, _reader(), SimpleNamespace(state=SimpleNamespace()))
+    assert refused.value.status_code == 409
+
+
 def test_a_chat_session_for_a_preview_runs_the_agent_the_action_names(actions_env, monkeypatch):
     from fastapi import HTTPException
 

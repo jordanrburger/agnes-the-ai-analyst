@@ -5,6 +5,8 @@ import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  AppLink,
+  CodeBlock,
   FactList,
   Note,
   StateView,
@@ -15,8 +17,6 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { chatHref, inputsOf, reportActionApi, reportActionKeys, type ActionEntity } from './api'
-
-const PRE = 'tw:whitespace-pre-wrap tw:break-words tw:m-0'
 
 function when(value: string | null | undefined) {
   return <Timestamp value={value ?? null} empty="not recorded" />
@@ -135,6 +135,14 @@ export function useReportActionPage({
         ),
       },
     ]
+    if (previewId && previewQuery.isPending) {
+      out.push({
+        id: 'loading',
+        title: 'Numbers it will use',
+        body: <StateView state="loading" message="Loading your prepared task…" />,
+      })
+      return out
+    }
     if (!preview) {
       out.push({
         id: 'prepare',
@@ -160,7 +168,7 @@ export function useReportActionPage({
       title: 'Task proposed by the report author',
       body: (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          <pre className={PRE}>{preview.task}</pre>
+          <CodeBlock code={preview.task ?? ''} label="Task proposed by the report author" />
           {inputsOf(preview).map((input) => (
             <FactList
               key={input.alias}
@@ -193,7 +201,7 @@ export function useReportActionPage({
     })
     out.push({
       id: 'open',
-      title: 'Open in chat',
+      title: 'Next step',
       body: (
         <div className="tw:flex tw:flex-col tw:gap-2">
           <p className="tw:m-0">
@@ -201,8 +209,8 @@ export function useReportActionPage({
             and you can change it first. Preview valid until {when(preview.expires_at)}.
           </p>
           <div className="tw:flex tw:gap-2">
-            <Button type="button" onClick={() => window.location.assign(chatHref(preview))}>
-              Open in chat
+            <Button asChild>
+              <AppLink href={chatHref(preview)}>Open in chat</AppLink>
             </Button>
             {prepareButton(target, 'Prepare again')}
           </div>

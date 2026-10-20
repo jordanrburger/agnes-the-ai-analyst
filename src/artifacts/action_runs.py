@@ -187,6 +187,8 @@ def prepare(
         "inputs": [i.summary() for i in resolved],
         "agent": {"id": agent["id"], "name": agent.get("name")},
     }
+    if any(i.bindings is not None for i in resolved):
+        payload["bindings"] = {i.alias: i.bindings for i in resolved}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     if len(encoded.encode("utf-8")) > action_inputs.MAX_PAYLOAD_BYTES:
         raise _refuse("action_payload_too_large", 413, "the task with its numbers is too large to hand to an agent")
@@ -205,6 +207,26 @@ def prepare(
         ttl_seconds=PREPARE_TTL_SECONDS,
     )
     return preview_view(run, artifact)
+
+
+def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> None:
+    from src.artifacts.live_data import live_data_service
+
+    bindings = (run.get("frozen_payload") or {}).get("bindings")
+    denial: str | None = None
+    if (artifact.get("data_mode") or "none") == "viewer":
+        if not isinstance(bindings, dict):
+            denial = "your access to this data could not be verified"
+        else:
+            live = live_data_service()
+            denial = next((d for d in (live.entitlement_denial(reader, b) for b in bindings.values()) if d), None)
+    if denial:
+        raise _refuse(
+            "action_input_unavailable",
+            409,
+            "the numbers behind this task are not available to you right now",
+            hint="prepare the action again",
+        )
 
 
 def load_preview(
@@ -243,6 +265,7 @@ def load_preview(
             "the numbers behind this task are not available to you right now",
             hint="prepare the action again",
         )
+    _recheck_entitlements(artifact, reader, run)
     runnable_agent(run["agent_id"], reader)
     return run
 

@@ -1589,6 +1589,30 @@ class LiveDataService:
                 return "the access policy on this query's data changed; refresh to see what it allows now"
         return None
 
+    def entitlement_bindings(self, artifact: dict, query_name: str, found: dict, viewer: dict) -> dict[str, Any]:
+        query = self.manifest(artifact).get(query_name)
+        stored = found.get("tables") if isinstance(found.get("tables"), list) else []
+        resolved = self._query_table_ids(query) if query is not None else []
+        tables = list(dict.fromkeys([*stored, *resolved]))
+        return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
+
+    def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
+        try:
+            tables = binding["tables"]
+            policies = binding["policies"]
+            for table_id in tables:
+                if not self._can_read(viewer, table_id):
+                    from src.rbac import table_not_in_stack_message
+
+                    return table_not_in_stack_message(table_id)
+            for table_id in tables:
+                if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                    return "the access policy on this data changed"
+        except Exception:
+            log.warning("artifacts: could not re-check an action input", exc_info=True)
+            return "your access to this data could not be verified"
+        return None
+
     def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
         """``results`` with every query the viewer may no longer be served emptied.
 
