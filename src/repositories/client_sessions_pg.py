@@ -50,6 +50,7 @@ _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
 _PURGE_LOCK_TIMEOUT_SECONDS = 5
+_PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
@@ -219,13 +220,10 @@ def _purge_lock_timeout() -> str:
 
     seconds = get_value("session_telemetry", "purge_lock_timeout_seconds", default=_PURGE_LOCK_TIMEOUT_SECONDS)
     try:
-        return f"{max(1, int(seconds))}s"
-    except (TypeError, ValueError):
-        return f"{_PURGE_LOCK_TIMEOUT_SECONDS}s"
-
-
-def session_ref(client: str, client_session_id: str) -> str:
-    return f"{client}:{client_session_id}"
+        bounded = min(max(int(seconds), 1), _PURGE_LOCK_TIMEOUT_MAX_SECONDS)
+    except (TypeError, ValueError, OverflowError):
+        bounded = _PURGE_LOCK_TIMEOUT_SECONDS
+    return f"{bounded}s"
 
 
 def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
@@ -429,14 +427,11 @@ class ClientSessionsPgRepository:
                 sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
             )
 
-    def session_exists_in(self, conn: Connection, client: str, client_session_id: str) -> bool:
-        return (
-            conn.execute(
-                sa.text("select 1 from client_sessions where client = :c and client_session_id = :s"),
-                {"c": client, "s": client_session_id},
-            ).first()
-            is not None
-        )
+    def session_row_id_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
+        return conn.execute(
+            sa.text("select id from client_sessions where client = :c and client_session_id = :s"),
+            {"c": client, "s": client_session_id},
+        ).scalar()
 
     def session_owner_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
         return conn.execute(
@@ -986,16 +981,15 @@ class ClientSessionsPgRepository:
             ).rowcount
         with conn.begin():
             conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
-            refs = [
-                session_ref(client, client_session_id)
-                for client in conn.execute(
+            refs = list(
+                conn.execute(
                     sa.text(
-                        "select client from client_sessions where client_session_id = :s and owner_user_id = :u "
+                        "select id from client_sessions where client_session_id = :s and owner_user_id = :u "
                         "order by client for share nowait"
                     ),
                     {"s": client_session_id, "u": user_id},
                 ).scalars()
-            ]
+            )
             deleted += conn.execute(
                 sa.text(
                     "delete from telemetry_batches where received_on >= :since "

@@ -2710,4 +2710,3 @@ studio:
 # /admin/server-config, read on every call.
 # session_telemetry:
 #   required_for_groups: ["Contractors"]
-#   purge_lock_timeout_seconds: 5   # how long erasing a private session's raw telemetry waits on a held row

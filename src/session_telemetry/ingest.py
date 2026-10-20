@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.repositories import client_sessions_repo, users_repo
-from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict, session_ref
+from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
 from src.session_telemetry.otlp import decode_logs, decode_traces
@@ -88,12 +88,12 @@ def ingest(
             group = by_session.get(key)
             if not group:
                 private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
-                if repo.session_exists_in(conn, *key):
-                    refs.append(session_ref(*key))
+                row_id = repo.session_row_id_in(conn, *key)
+                if row_id:
+                    refs.append(row_id)
                 else:
                     unreferenced = True
                 continue
-            refs.append(session_ref(*key))
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
             try:
@@ -106,8 +106,12 @@ def ingest(
                 private += repo.is_private_to_any_in(
                     conn, key[0], key[1], (conflict.current_user_id, conflict.new_user_id)
                 )
+                row_id = repo.session_row_id_in(conn, *key)
+                if row_id:
+                    refs.append(row_id)
                 continue
             savepoint.commit()
+            refs.append(result.session_id)
             private += result.private
             stored += result.inserted + result.replaced
             if result.changed:

@@ -640,7 +640,7 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
             token_id=None,
             owner_user_id="u-gone",
             body=b"x",
-            session_refs=["claude_code:p1"],
+            session_refs=[repo.find("claude_code", "p1")["id"]],
         )
         repo.insert_batch_in(
             conn,
@@ -649,7 +649,7 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
             token_id=None,
             owner_user_id="u-stays",
             body=b"y",
-            session_refs=["claude_code:p2"],
+            session_refs=[repo.find("claude_code", "p2")["id"]],
         )
     assert repo.purge_owner("u-gone") == 1
     assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None
