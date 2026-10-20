@@ -174,11 +174,11 @@ async def _push(request: Request, path: str, user: dict, user_id: str, row: dict
     except Exception:
         logger.exception("git http-backend failed for a knowledge repository push")
         return _server_error()
-    pushed = await run_in_threadpool(service.record_push, user_id)
+    pushed = await run_in_threadpool(service.record_push, user_id, verdict.new_head)
     _audit(
         user_id,
         "knowledge_repository.pushed",
-        "success" if pushed["head_sha"] == verdict.new_head else "failure",
+        "success" if pushed["landed"] else "failure",
         {
             "head_sha": pushed["head_sha"],
             "commits": verdict.commits,

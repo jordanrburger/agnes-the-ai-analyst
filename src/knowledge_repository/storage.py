@@ -78,12 +78,13 @@ def init(user_id: str) -> Path:
 
 def erase(user_id: str) -> bool:
     path = repo_path(user_id)
-    if not path.exists():
-        return False
-    doomed = path.with_name(f".erase-{path.name}-{os.getpid()}")
-    path.rename(doomed)
-    shutil.rmtree(doomed, ignore_errors=True)
-    return True
+    found = path.exists()
+    if found:
+        path.rename(path.with_name(f".erase-{path.name}-{os.getpid()}"))
+    leftovers = sorted(path.parent.glob(f".erase-{path.name}-*"))
+    for doomed in leftovers:
+        shutil.rmtree(doomed)
+    return found or bool(leftovers)
 
 
 def head(user_id: str) -> str | None:

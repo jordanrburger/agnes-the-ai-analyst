@@ -56,20 +56,33 @@ def create(user_id: str) -> dict[str, Any]:
 def erase_knowledge_repository(user_id: str) -> dict[str, Any]:
     from src.repositories import RequiresPostgresBackend
 
+    lock = writer_lock(user_id)
+    if not lock.acquire(timeout=120):
+        raise RepositoryRefusal("repository_busy", 409, "A push to this repository is running; try again")
     try:
-        row_deleted = _repo().delete(user_id)
-    except RequiresPostgresBackend:
-        row_deleted = False
-    size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
-    disk_deleted = storage.erase(user_id)
+        size = storage.size_bytes(user_id) if storage.exists(user_id) else 0
+        try:
+            disk_deleted = storage.erase(user_id)
+        except OSError as exc:
+            raise RepositoryRefusal(
+                "knowledge_repository_erase_failed", 500, "The repository could not be removed from disk; try again"
+            ) from exc
+        try:
+            row_deleted = _repo().delete(user_id)
+        except RequiresPostgresBackend:
+            row_deleted = False
+    finally:
+        lock.release()
     return {"erased": bool(row_deleted or disk_deleted), "size_bytes": size}
 
 
-def record_push(user_id: str) -> dict[str, Any]:
+def record_push(user_id: str, expected_head: str | None) -> dict[str, Any]:
     head = storage.head(user_id)
     size = storage.size_bytes(user_id)
-    _repo().record_push(user_id, head_sha=head, size_bytes=size)
-    return {"head_sha": head, "size_bytes": size}
+    landed = head is not None and head == expected_head
+    if landed:
+        _repo().record_push(user_id, head_sha=head, size_bytes=size)
+    return {"head_sha": head, "size_bytes": size, "landed": landed}
 
 
 def set_local_only_paths(user_id: str, requested: list[object]) -> LocalOnlyChange:

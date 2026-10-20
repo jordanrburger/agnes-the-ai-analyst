@@ -235,6 +235,9 @@ def check(
             )
             if indexed.returncode != 0:
                 return _refused(MALFORMED, refs=refs, pack_bytes=pack_bytes)
+            stored = sum(entry.stat().st_size for entry in (objects / "pack").iterdir())
+            if current_size_bytes + stored > max_repository_bytes:
+                return _refused(TOO_LARGE, refs=refs, pack_bytes=pack_bytes)
         exists = git(repo, "cat-file", "-e", f"{command.new}^{{commit}}", env=env)
         if exists.returncode != 0:
             return _refused(MALFORMED, refs=refs, pack_bytes=pack_bytes)

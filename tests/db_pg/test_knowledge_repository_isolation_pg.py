@@ -202,6 +202,20 @@ def test_a_push_breaking_a_repository_rule_is_refused_and_writes_nothing(world, 
     assert base in advertised and refused not in advertised
 
 
+def test_a_protected_file_added_and_deleted_within_one_push_is_refused(world):
+    _create(world, world.tokens.owner)
+    base = _commit(world.work, {"notes/a.md": "a"}, "base")
+    assert b"ok refs/heads/main" in _push(world, world.tokens.owner, ZERO, base).content
+    _commit(world.work, {".scout-cache/run.json": "x"}, "add")
+    _git(world.work, "rm", "-q", "-r", ".scout-cache")
+    _git(world.work, "commit", "-q", "-m", "delete")
+    deleted = _git(world.work, "rev-parse", "HEAD").decode().strip()
+
+    response = _push(world, world.tokens.owner, base, deleted)
+
+    assert b"local_only_path_pushed .scout-cache/" in response.content, response.content
+
+
 def test_a_pack_carrying_an_unreferenced_object_is_refused(world):
     _create(world, world.tokens.owner)
     head = _commit(world.work, {"notes/a.md": "a"}, "a")

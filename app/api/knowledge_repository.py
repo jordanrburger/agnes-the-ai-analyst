@@ -125,7 +125,10 @@ def delete_own_repository(user: dict = Depends(own_person)) -> Response:
     user_id = str(user["id"])
     if service.own(user_id) is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    erased = service.erase_knowledge_repository(user_id)
+    try:
+        erased = service.erase_knowledge_repository(user_id)
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
     _audit(user_id, "knowledge_repository.deleted", {"size_bytes": erased["size_bytes"]})
     return Response(status_code=204)
 
@@ -163,7 +166,10 @@ def list_repositories(admin: dict = Depends(require_admin)) -> RepositoryMetadat
 @admin_router.delete("/users/{user_id}/knowledge-repository", status_code=204)
 def erase_repository(user_id: str, admin: dict = Depends(require_admin)) -> Response:
     """Erase one person's Personal Knowledge Repository for good, for offboarding or a data-subject request. Erasing never reads it."""
-    erased = service.erase_knowledge_repository(user_id)
+    try:
+        erased = service.erase_knowledge_repository(user_id)
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
     if not erased["erased"]:
         raise HTTPException(
             status_code=404,
