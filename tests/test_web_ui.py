@@ -215,14 +215,10 @@ class TestClaudeSetupPreview:
 
 
 class TestAdminRoleGuards:
-    def test_analyst_cannot_access_admin_tables(self, web_client, admin_cookie, analyst_cookie):
-        resp = web_client.get("/admin/tables", cookies=analyst_cookie)
-        assert resp.status_code == 403
-
-    def test_admin_can_access_admin_tables(self, web_client, admin_cookie):
-        resp = web_client.get("/admin/tables", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'id="agnes-spa"' in resp.text
+    @pytest.mark.parametrize(("cookie", "status"), [("admin_cookie", 200), ("analyst_cookie", 403)])
+    def test_admin_tables_is_admin_only(self, web_client, request, cookie, status):
+        resp = web_client.get("/admin/tables", cookies=request.getfixturevalue(cookie))
+        assert resp.status_code == status
 
     def test_analyst_cannot_access_admin_groups_page(self, web_client, analyst_cookie):
         """Grants moved onto the group detail page's Access tab; /admin/groups

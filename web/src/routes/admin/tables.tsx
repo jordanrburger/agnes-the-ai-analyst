@@ -145,6 +145,7 @@ function AdminTablesRoute() {
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [assigning, setAssigning] = useState<TableRow[]>([])
+  const [createdPackage, setCreatedPackage] = useState<string | null>(null)
   const [unregistering, setUnregistering] = useState<TableRow[]>([])
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
@@ -305,6 +306,7 @@ function AdminTablesRoute() {
       return
     }
     setAssigning([])
+    setCreatedPackage(null)
     setSelected(new Set())
     toast(
       targets.length === 1
@@ -326,15 +328,17 @@ function AdminTablesRoute() {
       return
     }
     setBusy(false)
-    void queryClient.invalidateQueries({ queryKey: [...KEY, 'packages'] })
+    await queryClient.invalidateQueries({ queryKey: [...KEY, 'packages'] })
     const { failed, errors } = await settle(targets, (t) =>
       packageClient.addTable(created.id, t.id),
     )
     if (failed.length > 0) {
       reportFailures(targets, failed.length, 'add', errors[0])
+      setCreatedPackage(created.id)
       setAssigning(failed)
       return
     }
+    setCreatedPackage(null)
     setAssigning([])
     setSelected(new Set())
     toast(
@@ -584,15 +588,19 @@ function AdminTablesRoute() {
       ) : null}
       {assigning.length > 0 ? (
         <AssignDialog
+          key={createdPackage ?? 'assign'}
           count={assigning.length}
           packages={packages.data ?? []}
           loading={packages.isPending}
           error={packages.error}
-          initialPackage={assignTarget?.id ?? ''}
+          initialPackage={createdPackage ?? assignTarget?.id ?? ''}
           busy={busy}
           onSubmit={(packageId) => void assign(packageId)}
           onCreate={(name) => void createAndAssign(name)}
-          onCancel={() => setAssigning([])}
+          onCancel={() => {
+            setAssigning([])
+            setCreatedPackage(null)
+          }}
         />
       ) : null}
       <ConfirmAction

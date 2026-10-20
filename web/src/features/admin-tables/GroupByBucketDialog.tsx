@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
+import { ListSearch } from '../../patterns/LongList'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { plural } from './model'
@@ -36,6 +38,8 @@ export function GroupByBucketDialog({
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [term, setTerm] = useState('')
+  const shown = plan.filter((p) => matchesAllTerms([p.bucket, p.slug], term))
   const picks = plan.filter((p) => !p.slugExists && !skipped.has(p.bucket))
 
   const toggle = (bucket: string) =>
@@ -100,7 +104,18 @@ export function GroupByBucketDialog({
   else
     content = (
       <>
-        {plan.map((p) => (
+        {plan.length > 6 ? (
+          <ListSearch
+            count={plan.length}
+            noun={{ one: 'bucket', other: 'buckets' }}
+            value={term}
+            onChange={setTerm}
+          />
+        ) : null}
+        {shown.length === 0 ? (
+          <StateView state="empty" message="No bucket matches this search." />
+        ) : null}
+        {shown.map((p) => (
           <ListRow
             key={p.bucket}
             interactive={false}
@@ -138,7 +153,7 @@ export function GroupByBucketDialog({
           </Button>
           <Button
             onClick={() => void submit()}
-            disabled={busy || slugs.isPending || picks.length === 0}
+            disabled={busy || !slugs.isSuccess || picks.length === 0}
           >
             {busy ? 'Creating…' : `Create ${plural(picks.length, 'package', 'packages')}`}
           </Button>

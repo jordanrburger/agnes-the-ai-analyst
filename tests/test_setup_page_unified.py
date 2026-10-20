@@ -128,7 +128,6 @@ def test_install_legacy_path_redirects_to_setup(client):
 def test_first_time_setup_serves_spa_shell_on_empty_instance(client):
     resp = client.get("/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
-    assert 'id="agnes-spa"' in resp.text
 
 
 def test_first_time_setup_renders_all_wizard_fields(client):

@@ -5,6 +5,8 @@ import type { ApiClient } from '../../api/client'
 import { AppLink } from '../../patterns/AppLink'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
+import { ListSearch } from '../../patterns/LongList'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { Note } from '../../patterns/Note'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -30,11 +32,24 @@ export function warmupSummary(state: WarmupState | undefined): string {
 }
 
 function LogRows({ rows }: { rows: WarmupRow[] }) {
+  const [term, setTerm] = useState('')
   if (rows.length === 0)
     return <StateView state="empty" message="No log yet. Click Re-warm all to start a run." />
+  const shown = rows.filter((row) => matchesAllTerms([row.table_id, row.error ?? ''], term))
   return (
     <>
-      {rows.map((row) => {
+      {rows.length > 6 ? (
+        <ListSearch
+          count={rows.length}
+          noun={{ one: 'table', other: 'tables' }}
+          value={term}
+          onChange={setTerm}
+        />
+      ) : null}
+      {shown.length === 0 ? (
+        <StateView state="empty" message="No table matches this search." />
+      ) : null}
+      {shown.map((row) => {
         const mark = rowMark(row.status)
         return (
           <ListRow
