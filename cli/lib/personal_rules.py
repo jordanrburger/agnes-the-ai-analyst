@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from src.memory_rules import USER_NOTES_FILENAME
+from src.memory_rules import USER_NOTES_FILENAME, USER_NOTES_HEADER
 
 RULES_IGNORE_LINE = USER_NOTES_FILENAME
 
@@ -51,6 +51,19 @@ def _ensure_ignore_line(rules_dir: Path) -> None:
     ignore.write_text("\n".join([*lines, RULES_IGNORE_LINE]) + "\n", encoding="utf-8")
 
 
+def _written_by_agnes(target: Path) -> bool:
+    try:
+        with target.open(encoding="utf-8") as handle:
+            return handle.read(len(USER_NOTES_HEADER)) == USER_NOTES_HEADER
+    except (OSError, UnicodeError):
+        return False
+
+
+def _remove_our_copy(target: Path) -> None:
+    if target.exists() and _written_by_agnes(target):
+        target.unlink()
+
+
 def _write_private(target: Path, text: str) -> None:
     descriptor, staged = tempfile.mkstemp(dir=target.parent, prefix=".agnes_memory.")
     try:
@@ -82,8 +95,8 @@ def _write_personal_rules(workspace: Path, text: str | None) -> bool:
             raise PersonalRulesRefused(f"{path} is a symlink; the notes file was not written")
     in_repository = _inside_repository(workspace.resolve())
     if text is None:
-        if target.exists() and not (in_repository and _tracked(rules_dir, USER_NOTES_FILENAME)):
-            target.unlink()
+        if not (in_repository and _tracked(rules_dir, USER_NOTES_FILENAME)):
+            _remove_our_copy(target)
         return False
     rules_dir.mkdir(parents=True, exist_ok=True)
     if in_repository and _tracked(rules_dir, USER_NOTES_FILENAME):
@@ -91,12 +104,14 @@ def _write_personal_rules(workspace: Path, text: str | None) -> bool:
             f"{target} is tracked by git, so your notes would be committed; untrack it with "
             f"`git rm --cached {target}` and pull again"
         )
+    if target.exists() and not _written_by_agnes(target):
+        raise PersonalRulesRefused(f"{target} was not written by agnes pull; it was left as it is")
     _ensure_ignore_line(rules_dir)
     if in_repository and not _ignored(rules_dir, USER_NOTES_FILENAME):
-        target.unlink(missing_ok=True)
+        _remove_our_copy(target)
         raise PersonalRulesRefused(
             f"git does not ignore {target} (a .gitignore rule re-includes it), so your notes would be "
-            "committed; the notes file was not written and an earlier copy was removed"
+            "committed; the notes file was not written and an earlier copy Agnes wrote was removed"
         )
     _write_private(target, text)
     return True

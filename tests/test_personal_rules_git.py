@@ -8,7 +8,9 @@ from cli.lib.personal_rules import PersonalRulesRefused, run_git, write_personal
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
-NOTES = "# What you remember about this user\n<user_notes>\n- [n1] (2026-10-01) Answer in Czech.\n</user_notes>\n"
+from src.memory_rules import render_personal_notes
+
+NOTES = render_personal_notes([{"id": "n1", "content": "Answer in Czech.", "observed_at": "2026-10-01"}])
 
 
 def _repository(tmp_path):
@@ -63,6 +65,17 @@ def test_a_tracked_file_is_refused_and_never_overwritten(tmp_path):
     assert (rules / "agnes_memory.md").read_text(encoding="utf-8") == "committed by hand\n"
     write_personal_rules(workspace, None)
     assert (rules / "agnes_memory.md").exists()
+
+
+def test_a_notes_file_the_person_wrote_by_hand_is_never_touched(tmp_path):
+    rules = tmp_path / ".claude/rules"
+    rules.mkdir(parents=True)
+    (rules / "agnes_memory.md").write_text("my own notes\n", encoding="utf-8")
+
+    with pytest.raises(PersonalRulesRefused, match="not written by agnes pull"):
+        write_personal_rules(tmp_path, NOTES)
+    write_personal_rules(tmp_path, None)
+    assert (rules / "agnes_memory.md").read_text(encoding="utf-8") == "my own notes\n"
 
 
 def test_a_symlinked_notes_file_is_refused(tmp_path):
