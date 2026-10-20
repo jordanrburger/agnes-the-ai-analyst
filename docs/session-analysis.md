@@ -1362,7 +1362,10 @@ nodes it touches, and writes a taxonomy event with the admin as
 Each node on the tree and in a node read carries its `health` from
 `node_health()` over the trailing `days` (default 30), one query per level.
 The MCP tool passes it on without the node's name, for the same reason it
-hides unsettled names.
+hides unsettled names. Its tree view keeps a health summary (conversations,
+users, success rate, behavioural share, knowledge missing, attributed share),
+leaves out descriptions and takes an optional `level`, so a large taxonomy
+stays under the tool's output cap; a node read carries the full row.
 
 ### Node health
 
