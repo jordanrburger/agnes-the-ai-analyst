@@ -1,4 +1,5 @@
 {
   "tests/db_pg/test_memory_isolation_sweep_pg.py": "security",
-  "tests/test_bench_memory_report.py": "non_obvious_logic"
+  "tests/test_bench_memory_report.py": "non_obvious_logic",
+  "tests/test_documentation_api_triple_surface.py": "whole_surface_sweep"
 }
