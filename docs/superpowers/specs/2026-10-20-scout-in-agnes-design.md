@@ -509,6 +509,8 @@ The brief's repository excerpt is built in a separate private run of Alice's CoS
 
    On top of the six, the read boundary itself: a CoS answer built from repository content must land somewhere the other owner can read, without exposing the rest of the answering session. For example, a disclosed excerpt is a separate, audited object, not a transcript, and the cos-seat run that publishes it never had the repository in its context.
 
+When that read path is built, it resolves every `group:` principal against the owner's *current* memberships at read time. A group the owner has since left admits nobody, so a stale membership cannot keep sharing; this is agreed with #486 §7.2. The same holds for a removed or deactivated `person:` and for `org` after the owner leaves the instance.
+
 The CoS `decide()` rules table then gains an `answer from repository: federation_scope ⊇ asker` rule, and the mark becomes "touched only notes whose `federation_scope` admits the asker".
 
 ## 12. Distilled facts as personal memory
