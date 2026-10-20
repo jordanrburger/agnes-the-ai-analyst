@@ -1259,8 +1259,13 @@ places them under Conversation Categories and Conversation Themes. Design:
   - a new Category or Theme whose normalized name matches an existing one,
     or is within `SequenceMatcher` 0.85 of it, is coerced onto it;
   - a Topic name made only of generic words, or equal to another active
-    Topic's name, gets one regenerate call, then falls back to the medoid's
-    `task_label` (`GENERIC_WORDS` in `src/session_analysis/naming.py`);
+    Topic's name, gets one regenerate call. If the result still equals
+    another Topic's name, the model's own name gets a suffix (" (2)",
+    " (3)", …) that makes it unique; a generic-only name that equals no other
+    is kept. It never falls back to the medoid's `task_label`, which is one
+    person's conversation (`GENERIC_WORDS` and `disambiguate` in
+    `src/session_analysis/naming.py`).
+    A drifted Topic whose new name collides keeps its current name;
   - at most `max_new_categories_per_run` (default 3) new Categories and
     `max_new_themes_per_run` (default 1) new Themes per run. A proposal over
     the cap goes to the closest existing node, and its `moved` event records
