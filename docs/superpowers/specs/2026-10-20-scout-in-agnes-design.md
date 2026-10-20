@@ -301,7 +301,8 @@ Rules for the tools:
   - `group:<group id>`, Agnes's group id, so renaming a group changes nothing, as Memory Scopes already do;
   - `org`, the instance's Everyone group.
 
-  A principal Agnes cannot resolve admits nobody, and a rename never changes what a note shares.
+  A principal Agnes cannot resolve admits nobody, and a rename never changes what a note shares. A renamable display name is never an access key.
+- **Latent until the deny lifts.** Under ruling 3, and with federation in #486's Stage 2, no principal grants anything today. The principal format is therefore something to settle before the deny is lifted, not a blocker for any slice here. The open UX question is in §17.
 - **Where Scout gets group ids.** The lookup is `GET /api/sharing/groups`, the person's share targets (their own groups plus Everyone, with ids and names), which the stdio MCP server already wraps. A1 adds a CLI verb for it, `agnes groups list --json`, if none exists by then; `agnes admin group list` is admin-only and is not the lookup. Using share targets also means a person can name in `federation_scope` only groups they could share a Library item with. That is a natural rule for the later disclosure design, not built here.
 
 **Not in `knowledge_search`** (my call). A repository leg in the general fan-out would make every `knowledge_search` call claim the session private. That would turn shared conversations into refusals and surprise the person. The repository is searched by its own tools, so the private claim is always explicit. This is revisited after the first pilot.
@@ -674,6 +675,12 @@ These are the builder's calls, recorded so a reader can change them:
 4. **Pending rulings in #486 §13 that would change this spec.** Not in force; nothing is built on them until the coordinator confirms them.
    - **D5, "private = only the owner sees it".** If ruled, the owner's own unattended runs read and update private notes, and only shared or third-party surfaces are blocked. That flips §7's rule leaving private notes out of unattended runs. It also reopens whether §12's capture may read private notes. Capture's output reaches only the owner, but it never reads them today. That one is Jordan's call.
    - **D6, "the whole vault syncs".** If ruled, only machine plumbing stays Local-Only. `personal/`, the inbox, `.scout-inbox/` and `Raw/` would sync, with `personal/` private by default. That replaces §4.2's default list and supersedes the integration plan's default of keeping personal folders, the inbox and trading on the laptop, so it is Jordan's to confirm against that default. If D6 lands, the generic default list becomes plumbing-only, and the private reader of §6 plus `visibility` carry what Local-Only carried.
+
+5. **Principals a person can type.** Nobody writing frontmatter in Obsidian will type a 32-hex group id. Two options:
+   - **Likely resolution:** the note carries a human handle, a group's name or an email. Scout's link and sync step resolves it against Agnes (`GET /api/sharing/groups`) into the effective policy in `.scout-state/privacy-policy.json`, as ids, and fails closed: a handle it cannot resolve admits nobody. The id stays the access key; the handle is only what the person types.
+   - **The alternative:** Agnes gains a stable group handle, separate from the display name, that frontmatter may name directly.
+
+   Jordan settles this in review. It is latent until the deny lifts (§7).
 
 ## 18. Not in scope
 
