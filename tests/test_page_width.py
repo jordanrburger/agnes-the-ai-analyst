@@ -1,4 +1,4 @@
-"""Every page shares one width (D48): `--width-page`, set once, used by every shell cap."""
+"""Every page shares one width (D49): `--width-page`, set once, used by every shell cap."""
 
 from __future__ import annotations
 
@@ -59,4 +59,4 @@ def test_no_page_resizes_the_shell() -> None:
             if all(part.strip() in SHELL_MODIFIERS for part in sel.split(",")):
                 continue
             offenders.append(f"{path.relative_to(ROOT)}: {sel}")
-    assert offenders == [], "Use the page width (D48) instead of resizing .container:\n" + "\n".join(offenders)
+    assert offenders == [], "Use the page width (D49) instead of resizing .container:\n" + "\n".join(offenders)

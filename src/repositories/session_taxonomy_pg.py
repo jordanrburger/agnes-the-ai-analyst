@@ -10,11 +10,80 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicRun
+from src.repositories.memory_signals_pg import KNOWLEDGE_MISSING_KIND
 from src.session_analysis.fit import cosine_matrix
 from src.session_analysis.naming import TOPIC_NAMES_PER_CATEGORY, TaxonomyView, ViewCategory, ViewTheme
+from src.session_analysis.signals import ORGANISATION_KINDS
 from src.session_analysis.taxonomy import FitCluster, MatchPolicy, TaxonomyMatch, TopicNode, match_fit
 
 PLACEMENTS = ("placed", "unplaced", "probe")
+HEALTH_LEVELS = {"topic": "topic_id", "category": "category_id", "theme": "theme_id"}
+_HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
+
+
+def _health_sql(path_column: str) -> sa.TextClause:
+    return sa.text(
+        "WITH conv AS (SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
+        f"nullif(btrim(f.failure_type), '') AS failure_type, p.{path_column} AS node_id, "
+        "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+        "AS attributed FROM session_conversation_paths p "
+        "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+        f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
+        "AND f.conversation_end >= :since AND f.conversation_end < :until), "
+        "health AS (SELECT node_id, count(*) AS conversations, count(DISTINCT user_id) AS users, "
+        "count(*) FILTER (WHERE task_succeeded) AS succeeded, "
+        "count(*) FILTER (WHERE NOT task_succeeded) AS failures, "
+        "count(*) FILTER (WHERE NOT task_succeeded AND NOT is_technical_failure) AS behavioral_failures, "
+        "count(*) FILTER (WHERE attributed) AS attributed FROM conv GROUP BY node_id), "
+        "failure_mix AS (SELECT node_id, jsonb_object_agg(failure_type, n) AS mix FROM (SELECT node_id, "
+        "failure_type, count(*) AS n FROM conv WHERE NOT task_succeeded AND failure_type IS NOT NULL "
+        "GROUP BY node_id, failure_type) x GROUP BY node_id), "
+        "signal_mix AS (SELECT node_id, jsonb_object_agg(signal_kind, n) AS mix FROM (SELECT c.node_id, "
+        "ms.signal_kind, count(*) AS n FROM conv c JOIN memory_signals ms ON ms.source = c.source "
+        "AND ms.thread_id = c.thread_id WHERE ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL "
+        "AND ms.signal_kind = ANY(:kinds) AND ms.prompt_version = coalesce((SELECT max(cap.prompt_version) "
+        "FROM memory_signal_captures cap WHERE cap.source = ms.source AND cap.thread_id = ms.thread_id "
+        "AND cap.status = 'complete'), ms.prompt_version) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
+        "SELECT n.id AS node_id, n.name, n.parent_id, n.status, coalesce(h.conversations, 0) AS conversations, "
+        "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
+        "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
+        "coalesce(fm.mix, '{}'::jsonb) AS failure_types, coalesce(sm.mix, '{}'::jsonb) AS signals "
+        "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
+        "LEFT JOIN failure_mix fm ON fm.node_id = n.id LEFT JOIN signal_mix sm ON sm.node_id = n.id "
+        "WHERE n.level = :level AND n.status IN ('active', 'dormant') "
+        "ORDER BY coalesce(h.conversations, 0) DESC, n.created_at, n.id"
+    )
+
+
+def _ratio(part: int, whole: int) -> float | None:
+    return part / whole if whole else None
+
+
+def _node_health(row: dict[str, Any]) -> dict[str, Any]:
+    conversations = int(row["conversations"])
+    failures = int(row["failures"])
+    signals = {kind: int(row["signals"].get(kind, 0)) for kind in _HEALTH_SIGNAL_KINDS}
+    return {
+        "node_id": row["node_id"],
+        "name": row["name"],
+        "parent_id": row["parent_id"],
+        "status": row["status"],
+        "conversations": conversations,
+        "users": int(row["users"]),
+        "succeeded": int(row["succeeded"]),
+        "success_rate": _ratio(int(row["succeeded"]), conversations),
+        "failures": failures,
+        "behavioral_failures": int(row["behavioral_failures"]),
+        "behavioral_share": _ratio(int(row["behavioral_failures"]), failures),
+        "failure_types": {
+            kind: int(n) for kind, n in sorted(row["failure_types"].items(), key=lambda kv: (-kv[1], kv[0]))
+        },
+        "signals": signals,
+        "signals_per_conversation": {kind: _ratio(n, conversations) for kind, n in signals.items()},
+        "knowledge_missing": signals[KNOWLEDGE_MISSING_KIND],
+        "attributed_conversations": int(row["attributed"]),
+        "attributed_share": _ratio(int(row["attributed"]), conversations),
+    }
 
 
 def apply_fit_match(
@@ -161,6 +230,13 @@ class SessionTaxonomyPgRepository:
         counts: dict[str, int] = dict.fromkeys(PLACEMENTS, 0)
         counts.update({row.placement: int(row.n) for row in rows})
         return counts
+
+    def node_health(self, *, level: str, since: datetime, until: datetime) -> list[dict[str, Any]]:
+        path_column = HEALTH_LEVELS[level]
+        params = {"level": level, "since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
+        with self._engine.connect() as conn:
+            rows = conn.execute(_health_sql(path_column), params).mappings().all()
+        return [_node_health(dict(row)) for row in rows]
 
     def run_topics(self, run_id: str) -> list[dict[str, Any]]:
         n = SessionTaxonomyNode

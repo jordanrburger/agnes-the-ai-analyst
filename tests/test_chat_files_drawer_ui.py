@@ -73,6 +73,7 @@ def _drawer_slice() -> str:
 #: can put two fetches in flight and land them out of order.
 _HARNESS_PREAMBLE = r"""
 let currentChatId = null;
+const _whenPainted = () => Promise.resolve();
 let _drawerIsOpen = false;
 let _nextFiles = () => [];
 let _delayNext = 0;
@@ -455,7 +456,7 @@ def test_open_session_is_the_one_place_that_announces_a_conversation_change():
     js = _read(CHAT_JS)
     body = js[js.index("async function openSession") : js.index("function handleFrame(frame)")]
     assert 'new CustomEvent("agnes:session-open"' in body, "openSession must announce the switch"
-    assert re.search(r"currentChatId = chatId;[\s\S]{0,1200}agnes:session-open", body), (
+    assert re.search(r"currentChatId = chatId;[\s\S]{0,2500}agnes:session-open", body), (
         "the event must follow the currentChatId assignment it describes"
     )
     # Nowhere else may assign a non-null currentChatId, or the seam has a hole.

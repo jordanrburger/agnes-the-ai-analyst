@@ -4064,6 +4064,10 @@
             "title": "Active Users",
             "type": "integer"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "day": {
             "title": "Day",
             "type": "string"
@@ -4097,7 +4101,8 @@
           "prompts",
           "tokens",
           "skill_invocations",
-          "active_users"
+          "active_users",
+          "connector_calls"
         ],
         "title": "AdoptionDay",
         "type": "object"
@@ -4114,6 +4119,14 @@
           },
           "active_users": {
             "title": "Active Users",
+            "type": "integer"
+          },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
+          "connector_users": {
+            "title": "Connector Users",
             "type": "integer"
           },
           "cost_usd": {
@@ -4187,7 +4200,9 @@
           "distinct_skills",
           "tokens",
           "tool_calls",
-          "tool_errors"
+          "tool_errors",
+          "connector_calls",
+          "connector_users"
         ],
         "title": "AdoptionKpisResponse",
         "type": "object"
@@ -4290,6 +4305,10 @@
             "title": "Active Seconds",
             "type": "integer"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -4384,6 +4403,7 @@
           "sessions",
           "prompts",
           "tokens",
+          "connector_calls",
           "last_active",
           "cost_usd"
         ],
@@ -4422,6 +4442,10 @@
             "title": "Active Hours",
             "type": "number"
           },
+          "connector_calls": {
+            "title": "Connector Calls",
+            "type": "integer"
+          },
           "day": {
             "title": "Day",
             "type": "string"
@@ -4459,7 +4483,8 @@
           "prompts",
           "tokens",
           "skill_invocations",
-          "tool_calls"
+          "tool_calls",
+          "connector_calls"
         ],
         "title": "AdoptionUserDay",
         "type": "object"
@@ -4476,6 +4501,10 @@
           },
           "active_seconds": {
             "title": "Active Seconds",
+            "type": "integer"
+          },
+          "connector_calls": {
+            "title": "Connector Calls",
             "type": "integer"
           },
           "cost_unpriced_sessions": {
@@ -4594,6 +4623,7 @@
           "tokens",
           "tool_calls",
           "tool_errors",
+          "connector_calls",
           "last_active",
           "distinct_tools",
           "distinct_skills",
@@ -25210,23 +25240,13 @@
               }
             ],
             "title": "Title"
-          },
-          "ws_ticket": {
-            "title": "Ws Ticket",
-            "type": "string"
-          },
-          "ws_url": {
-            "title": "Ws Url",
-            "type": "string"
           }
         },
         "required": [
           "id",
           "surface",
           "memory_off",
-          "attached_upload_ids",
-          "ws_ticket",
-          "ws_url"
+          "attached_upload_ids"
         ],
         "title": "ConversationSession",
         "type": "object"
@@ -50806,6 +50826,12 @@
             ],
             "title": "Content"
           },
+          "disputed": {
+            "default": false,
+            "description": "An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+            "title": "Disputed",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -52093,6 +52119,18 @@
             "title": "Id",
             "type": "string"
           },
+          "original_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
+            "title": "Original Statement"
+          },
           "policy_decision": {
             "anyOf": [
               {
@@ -52376,6 +52414,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "original_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.",
+            "title": "Original Statement"
           },
           "policy_decision": {
             "anyOf": [
@@ -53122,6 +53172,88 @@
           }
         },
         "title": "MemorySourceGapPromotionIn",
+        "type": "object"
+      },
+      "MemoryStatementEditIn": {
+        "additionalProperties": false,
+        "properties": {
+          "discard_original": {
+            "default": false,
+            "description": "Also delete the stored original wording, for when it held something that must not be kept. Admins only: a curator sending it gets 403 admin_only_option.",
+            "title": "Discard Original",
+            "type": "boolean"
+          },
+          "expected_statement": {
+            "description": "The statement the editor was looking at; a different current one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Statement",
+            "type": "string"
+          },
+          "expected_title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title the editor was looking at; required to change the title safely.",
+            "title": "Expected Title"
+          },
+          "statement": {
+            "maxLength": 4000,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "statement",
+          "expected_statement"
+        ],
+        "title": "MemoryStatementEditIn",
+        "type": "object"
+      },
+      "MemoryStatementEditOut": {
+        "properties": {
+          "checks": {
+            "enum": [
+              "queued",
+              "waiting",
+              "budget_spent",
+              "disabled",
+              "unchanged"
+            ],
+            "title": "Checks",
+            "type": "string"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          },
+          "retired_checks": {
+            "title": "Retired Checks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal",
+          "retired_checks",
+          "checks"
+        ],
+        "title": "MemoryStatementEditOut",
         "type": "object"
       },
       "MemoryVerificationOut": {
@@ -58667,6 +58799,113 @@
           "password"
         ],
         "title": "PasswordUpdate",
+        "type": "object"
+      },
+      "PastConversationSearchOut": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/PastTurnOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "scope": {
+            "default": "your_web_chats",
+            "title": "Scope",
+            "type": "string"
+          },
+          "searched_conversations": {
+            "title": "Searched Conversations",
+            "type": "integer"
+          },
+          "searched_turns": {
+            "title": "Searched Turns",
+            "type": "integer"
+          },
+          "source": {
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query",
+          "results",
+          "searched_conversations",
+          "searched_turns"
+        ],
+        "title": "PastConversationSearchOut",
+        "type": "object"
+      },
+      "PastTurnOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "conversation_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Title"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "message_id",
+          "role",
+          "created_at",
+          "text",
+          "truncated",
+          "score"
+        ],
+        "title": "PastTurnOut",
         "type": "object"
       },
       "PatchDataAppRequest": {
@@ -80970,6 +81209,193 @@
         "title": "TaskQuestion",
         "type": "object"
       },
+      "TaxonomyHealth": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "level": {
+            "enum": [
+              "topic",
+              "category",
+              "theme"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonomyNodeHealth"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "days",
+          "since",
+          "until",
+          "nodes"
+        ],
+        "title": "TaxonomyHealth",
+        "type": "object"
+      },
+      "TaxonomyNodeHealth": {
+        "properties": {
+          "attributed_conversations": {
+            "title": "Attributed Conversations",
+            "type": "integer"
+          },
+          "attributed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Share"
+          },
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "behavioral_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behavioral Share"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "failure_types": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failure Types",
+            "type": "object"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "knowledge_missing": {
+            "title": "Knowledge Missing",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "signals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signals",
+            "type": "object"
+          },
+          "signals_per_conversation": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Signals Per Conversation",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id",
+          "name",
+          "parent_id",
+          "status",
+          "conversations",
+          "users",
+          "succeeded",
+          "success_rate",
+          "failures",
+          "behavioral_failures",
+          "behavioral_share",
+          "failure_types",
+          "signals",
+          "signals_per_conversation",
+          "knowledge_missing",
+          "attributed_conversations",
+          "attributed_share"
+        ],
+        "title": "TaxonomyNodeHealth",
+        "type": "object"
+      },
       "TelegramStatusResponse": {
         "properties": {
           "chat_id": {
@@ -91112,7 +91538,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -116822,6 +117248,89 @@
           }
         },
         "summary": "Summary",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/taxonomy/health": {
+      "get": {
+        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and unplaced conversations count toward none.",
+        "operationId": "get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "default": "topic",
+              "enum": [
+                "topic",
+                "category",
+                "theme"
+              ],
+              "title": "Level",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonomyHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Taxonomy Health",
         "tags": [
           "admin-session-analysis"
         ]
@@ -154026,6 +154535,89 @@
         ]
       }
     },
+    "/api/me/conversations/search": {
+      "get": {
+        "description": "Search the asking person's own earlier web chat conversations by keyword (BM25).\n\nSearched: the person's own plain web chats, the ones with their default agent. Never another\nperson's, never a shared conversation, a Slack, channel or agent-API conversation, a\nconversation with any other agent, a conversation started without memory or archived, the\nconversation the call comes from, or a conversation that became private by reading data as the\nperson, unless the call comes from one of their own private conversations. Only the person's\nmost recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result\nis one turn, user or assistant, with its conversation id and time; long turns are shortened to\ntheir first 1,500 characters.\n\nThe call must come from the person alone: their own session or personal access token, or their\nown plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack\nconversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own\ntoken, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when\nthe person has no chat access. The search follows the person's memory settings:\n`memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the\nperson chose Don't remember, and `memory_off_for_session` from a conversation started without\nmemory.",
+        "operationId": "search_past_conversations_api_me_conversations_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for, at most 2,000 characters",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for, at most 2,000 characters",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many turns to return, best match first",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "description": "How many turns to return, best match first",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PastConversationSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Past Conversations",
+        "tags": [
+          "me-conversations"
+        ]
+      }
+    },
     "/api/me/display-name": {
       "patch": {
         "description": "Update the calling user's display name.\n\nAuth: any authenticated user; the update is scoped to their own row.\nEmail stays unchanged \u2014 it is the identity key from the auth provider\nand may only change through the provider's own flow.\n\nGoogle Workspace sync only sets ``name`` at account *creation* (first\nsign-in), not on subsequent logins or group-sync runs, so a manually-\nset name is never overwritten by the sync process.\n\nReturns ``{\"status\": \"ok\", \"name\": \"<new name>\"}`` on success.",
@@ -158966,6 +159558,81 @@
           }
         },
         "summary": "Retarget Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/statement": {
+      "put": {
+        "description": "Replace the statement (and optionally the title) of a waiting memory proposal and check it again.\n\nNeeds a person's credential and the right to decide the proposal: an admin, or a curator of every one of its\ndomains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are\nrunning (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.\n`expected_statement` is the statement the editor started from; if the proposal's statement is different now,\nsomeone edited it first and the answer is `409 statement_changed`.\nThe checks the check runner drafted are retired so they are drafted again from the new statement (checks a\nreviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says\nwhat happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the\ndaily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin\nchanges that). `expected_title` guards a title change the way `expected_statement` guards the statement.",
+        "operationId": "edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryStatementEditIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatementEditOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Memory Proposal Statement",
         "tags": [
           "memory"
         ]
