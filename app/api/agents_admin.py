@@ -1102,7 +1102,8 @@ def list_agents(
 
 class _PhaseClock:
     def __init__(self) -> None:
-        self.last = time.perf_counter()
+        self.start = time.perf_counter()
+        self.last = self.start
         self.marks: list[tuple[str, float]] = []
 
     def lap(self, name: str) -> None:
@@ -1110,8 +1111,12 @@ class _PhaseClock:
         self.marks.append((name, now - self.last))
         self.last = now
 
+    def span(self, name: str, since: float) -> None:
+        self.marks.append((name, time.perf_counter() - since))
+
     def header(self) -> str:
-        return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in self.marks)
+        marks = [*self.marks, ("handler_total", time.perf_counter() - self.start)]
+        return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in marks)
 
 
 _phase_clock: ContextVar[_PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
@@ -1436,8 +1441,11 @@ def agents_index(
     clock = _PhaseClock() if is_admin else None
     token = _phase_clock.set(clock)
     try:
+        rows_started = time.perf_counter()
         rows = _agent_rows(user, index_only=True)
         _lap("rows")
+        if clock is not None:
+            clock.span("rows_total", rows_started)
         names = knowledge_source_names_for(user)
         _lap("names")
         runs = run_states_for_owner(user["id"])
