@@ -424,6 +424,8 @@ class ClientSessionsPgRepository:
         groups: dict[tuple[str, str], list[SessionEvent]] = {}
         for event in events:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
+        for client_session_id in sorted({key[1] for key in groups}):
+            _lock_private_mark(conn, client_session_id)
         return [
             self._append_session(
                 conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage, os_type
