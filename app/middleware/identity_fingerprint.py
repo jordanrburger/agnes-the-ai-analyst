@@ -30,6 +30,8 @@ class IdentityFingerprintMiddleware:
     def _stamp(scope: Scope, message: Message) -> None:
         from app.auth.public_url import cookie_secure
 
+        if message["status"] >= 400:
+            return
         headers = MutableHeaders(scope=message)
         request = Request(scope)
         changes_identity = scope.get("path") == "/auth/logout" or any(
