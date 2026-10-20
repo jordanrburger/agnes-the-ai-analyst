@@ -826,6 +826,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
     "POST /api/certified-queries": "certified_query.create",
     "PATCH /api/certified-queries/{query_id}": "certified_query.update",
+    "PUT /api/certified-queries/{query_id}/refresh-policy": "certified_query.refresh_policy_update",
     "DELETE /api/certified-queries/{query_id}": "certified_query.delete",
     "PUT /api/certified-queries/{query_id}/certification": "certified_query.certify",
     "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
