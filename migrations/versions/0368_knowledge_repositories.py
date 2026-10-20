@@ -1,7 +1,7 @@
 """knowledge_repositories: one hosted Personal Knowledge Repository per person, owner-only
 
-Revision ID: 0367_knowledge_repositories
-Revises: 0366_agent_schedule_proposals
+Revision ID: 0368_knowledge_repositories
+Revises: 0367_memory_signals_author
 Create Date: 2026-10-20
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0367_knowledge_repositories"
-down_revision: str | Sequence[str] | None = "0366_agent_schedule_proposals"
+revision: str = "0368_knowledge_repositories"
+down_revision: str | Sequence[str] | None = "0367_memory_signals_author"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
