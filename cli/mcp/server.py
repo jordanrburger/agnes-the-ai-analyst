@@ -45,7 +45,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -1087,14 +1087,24 @@ def report_issue(
     body: str | None = None,
     page_url: str | None = None,
     context: dict | None = None,
+    screenshot_file: str | None = None,
 ) -> dict:
     """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
+    In a chat, `screenshot_file` names an image in this conversation's workspace
+    (`uploads/<name>` or `outputs/<name>`) to attach as the report's screenshot;
+    the server reads it itself, so never base64 it.
     """
     payload = {
         k: v
-        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
+        for k, v in {
+            "title": title,
+            "body": body,
+            "page_url": page_url,
+            "context": context,
+            "screenshot_file": screenshot_file,
+        }.items()
         if v is not None
     }
     try:
@@ -1146,13 +1156,18 @@ def get_issue(issue_id: str) -> dict:
 
 
 @tool(read_only=False)
-def issue_comment(issue_id: str, body: str) -> dict:
+def issue_comment(issue_id: str, body: str, attachment_file: str | None = None) -> dict:
     """Add a comment to an issue report you filed (or, as admin, any report).
 
-    Same tool as the server's `issue_comment`.
+    Same tool as the server's `issue_comment`. In a chat, `attachment_file`
+    names a file in this conversation's workspace (`uploads/<name>` or
+    `outputs/<name>`) to attach to the comment.
     """
+    payload: dict[str, Any] = {"body": body}
+    if attachment_file is not None:
+        payload["attachment_file"] = attachment_file
     try:
-        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", {"body": body}, headers=_ISSUE_HEADERS)
+        return api_post_json(f"/api/issues/{_issue_ref(issue_id)}/comments", payload, headers=_ISSUE_HEADERS)
     except V2ClientError as exc:
         raise ValueError(_mcp_error("issue_comment", exc)) from exc
 
