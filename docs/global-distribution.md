@@ -39,15 +39,18 @@ touches your other marketplaces, MCP servers, or hooks.
 
 The workspace stays the anchor. Enabling the global layer neither moves nor
 changes it: the local-data tools in every other repository read the anchored
-workspace's data, and `agnes update` from the user-level hook refreshes that
-workspace. `agnes global enable` names the folder, and the `workspace` row of
+workspace's data (a folder that is itself an initialized workspace reads its
+own), and `agnes update` from the user-level hook refreshes that workspace.
+`agnes global enable` names the folder, and the `workspace` row of
 `agnes global status` shows its path, `missing` before `agnes init` has run,
-and `drifted` once the folder has been moved or deleted. Run `agnes init` in
-the workspace's current folder to re-anchor it.
+and `drifted` once the folder has been moved or deleted. A moved workspace
+still carries its completed setup, so plain `agnes init` refuses it; re-anchor
+it with `agnes init --force` in its current folder, which regenerates
+`CLAUDE.md` (keeping a backup) and leaves `CLAUDE.local.md` alone.
 
 Privacy: session transcripts are uploaded ONLY from the anchored analyst
-workspace. Sessions in your other repositories are never pushed, with or
-without the global layer.
+workspace and the git worktrees of its repository. Sessions in your other
+repositories are never pushed, with or without the global layer.
 
 ## Codex
 

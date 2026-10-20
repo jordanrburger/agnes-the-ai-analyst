@@ -1033,7 +1033,7 @@ def enable(
     elif anchor_state == "drifted":
         typer.echo(
             f"note: {anchor} is no longer an Agnes workspace (moved or deleted?) — outside a workspace, "
-            "local-data MCP tools find nothing until `agnes init` runs in the workspace's current folder.",
+            "local-data MCP tools find nothing until `agnes init --force` runs in the workspace's current folder.",
             err=True,
         )
 
@@ -1091,8 +1091,9 @@ def enable(
     )
     if anchor_state == "ok" and not as_json:
         typer.echo(
-            f"Your workspace at {anchor} stays as it is: other folders read its local data, and only sessions "
-            "run in it are uploaded. If you move it, run `agnes init` in its new place."
+            f"Your workspace at {anchor} stays as it is. Other folders read its local data unless they are a "
+            "workspace themselves, and only sessions run in it or in its git worktrees are uploaded. If you "
+            "move it, run `agnes init --force` in its new place."
         )
     if failed:
         raise typer.Exit(1)
@@ -1374,7 +1375,7 @@ def status(
             "detail": {
                 "ok": str(anchor),
                 "missing": "no anchored workspace — run `agnes init` in your workspace folder",
-                "drifted": f"{anchor} is no longer an Agnes workspace — run `agnes init` in its current folder",
+                "drifted": f"{anchor} is no longer an Agnes workspace — run `agnes init --force` in its current folder",
             }[anchor_state],
         }
     )
