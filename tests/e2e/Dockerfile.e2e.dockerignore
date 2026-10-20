@@ -56,3 +56,5 @@ web/src/routeTree.gen.ts
 # from there. Never take a developer's local build out of the context —
 # that is how an image ends up serving whatever happened to be on disk.
 app/web/static/spa/
+clients/macos/.build/
+clients/macos/dist/

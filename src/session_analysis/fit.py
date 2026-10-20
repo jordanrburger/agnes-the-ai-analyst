@@ -105,6 +105,65 @@ def warm_start_centres(
     return [[float(x) for x in c] for c in centres]
 
 
+def cosine_matrix(rows: list[list[float]], cols: list[list[float]]) -> list[list[float]]:
+    if not rows or not cols:
+        return [[] for _ in rows]
+
+    import numpy as np
+
+    a = np.asarray(rows, dtype=np.float64)
+    b = np.asarray(cols, dtype=np.float64)
+    a = a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+    b = b / np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-12)
+    return [[float(x) for x in row] for row in a @ b.T]
+
+
+def max_weight_assignment(weights: list[list[float]]) -> list[tuple[int, int]]:
+    if not weights or not weights[0]:
+        return []
+
+    import numpy as np
+
+    w = np.asarray(weights, dtype=np.float64)
+    n_rows, n_cols = w.shape
+    size = max(n_rows, n_cols)
+    cost = np.zeros((size + 1, size + 1), dtype=np.float64)
+    cost[1 : n_rows + 1, 1 : n_cols + 1] = -w
+    u = np.zeros(size + 1, dtype=np.float64)
+    v = np.zeros(size + 1, dtype=np.float64)
+    owner = np.zeros(size + 1, dtype=np.int64)
+    way = np.zeros(size + 1, dtype=np.int64)
+    for row in range(1, size + 1):
+        owner[0] = row
+        col = 0
+        min_slack = np.full(size + 1, np.inf, dtype=np.float64)
+        used = np.zeros(size + 1, dtype=bool)
+        while True:
+            used[col] = True
+            current_row = owner[col]
+            free = ~used
+            slack = cost[current_row] - u[current_row] - v
+            better = free & (slack < min_slack)
+            min_slack[better] = slack[better]
+            way[better] = col
+            candidates = np.where(free, min_slack, np.inf)
+            next_col = int(np.argmin(candidates))
+            delta = candidates[next_col]
+            u[owner[used]] += delta
+            v[used] -= delta
+            min_slack[free] -= delta
+            col = next_col
+            if owner[col] == 0:
+                break
+        while col:
+            previous = way[col]
+            owner[col] = owner[previous]
+            col = previous
+    return sorted(
+        (int(owner[c]) - 1, c - 1) for c in range(1, size + 1) if 0 < owner[c] <= n_rows and c <= n_cols
+    )
+
+
 def nearest_centroid(vector: list[float], centroids: list[list[float]]) -> tuple[int, float]:
     """Index of the closest centroid and the distance to it.
 

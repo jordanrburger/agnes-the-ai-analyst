@@ -7,3 +7,9 @@
 # Security-sensitive areas
 /app/auth/  @keboola/agnes-team
 /src/db.py  @keboola/agnes-team
+
+/.github/workflows/  @keboola/agnes-team @jhvlk-keb
+/scripts/ci/  @keboola/agnes-team @jhvlk-keb
+/conftest.py  @keboola/agnes-team @jhvlk-keb
+/tests/conftest.py  @keboola/agnes-team @jhvlk-keb
+/tests/quarantine.*  @keboola/agnes-team @jhvlk-keb

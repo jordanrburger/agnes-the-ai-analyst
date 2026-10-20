@@ -53,9 +53,11 @@ Resolvers are also individually isolated at call time (see
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
+from urllib.parse import quote
 
 ZONE_NEEDS_YOU = "needs_you"
 ZONE_NEEDS_FIXING = "needs_fixing"
@@ -89,6 +91,9 @@ ERROR_RATE_MIN_INVOCATIONS = 20
 # this tuple, so the number on the dashboard always equals the row count on
 # the page it opens. `blocked_inline` (the Rescan-flow state) MUST stay in —
 # dropping it silently undercounts.
+CONFLICT_ACTION = "resolve_conflict"
+COULDNT_CHECK_HREF = "/admin/improvement?f=" + quote(json.dumps({"check": ["Couldn't check"]}, separators=(",", ":")))
+
 _SUBMISSION_REVIEW_STATUSES: tuple[str, ...] = (
     "blocked_inline",
     "blocked_llm",
@@ -182,10 +187,11 @@ def _resolve_agent_share_requests() -> Optional[Signal]:
     if not use_pg():
         return None
     repo = share_requests_repo()
-    total = repo.count_pending_for_live_resources("agent")
+    total = sum(repo.count_pending_for_live_resources(kind) for kind in ("agent", "store_entity"))
     if not total:
         return None
-    oldest = repo.oldest_pending_at("agent")
+    stamps = [at for at in (repo.oldest_pending_at(kind) for kind in ("agent", "store_entity")) if at is not None]
+    oldest = min(stamps) if stamps else None
     # The card title already says "Agent shares to approve"; the blurb adds the
     # one fact the title can't — how long the oldest request has been waiting.
     blurb = f"Oldest waiting since {oldest.day} {oldest.strftime('%b')}." if oldest is not None else ""
@@ -227,6 +233,142 @@ def _resolve_issue_reports() -> Optional[Signal]:
         count=total,
         href="/admin/issues",
         blurb=f"issue {_plural(total, 'report is', 'reports are')} open.",
+    )
+
+
+def _waiting_count(queue_key: str) -> int:
+    from src.repositories import admin_queue_items_repo
+
+    return len(admin_queue_items_repo().waiting_ids(queue_key))
+
+
+def _resolve_semantic_findings() -> Optional[Signal]:
+    from src.corporate_memory.delivery import delivery_enabled
+    from src.semantic.effective import annotations_enabled
+
+    if not delivery_enabled() or not annotations_enabled():
+        return None
+    total = _waiting_count("semantic_findings")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/source-gaps",
+        blurb=f"proposed {_plural(total, 'change waits', 'changes wait')} for a decision.",
+    )
+
+
+def _resolve_semantic_reports() -> Optional[Signal]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    total = _waiting_count("semantic_reports")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/semantic-layer?tab=feedback",
+        blurb=f"{_plural(total, 'answer was', 'answers were')} reported as wrong.",
+    )
+
+
+def _resolve_certification_requests() -> Optional[Signal]:
+    from app.instance_config import get_metric_governance_enabled
+    from src.repositories import use_pg
+
+    if not use_pg() or not get_metric_governance_enabled():
+        return None
+    total = _waiting_count("certification_requests")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/metric-catalog/requests",
+        blurb=f"{_plural(total, 'person wants', 'people want')} a certified number.",
+    )
+
+
+def _memory_queue(queue_key: str) -> Optional[int]:
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUES
+    from app.services.memory_queue_counts import cached_count
+
+    return cached_count(queue_key, ROLLED_UP_QUEUES[queue_key].count) or None
+
+
+def _memory_conflict_count() -> Optional[int]:
+    from app.services.admin_queue_notify import memory_enabled
+    from app.services.memory_queue_counts import cached_count
+
+    def count() -> Optional[int]:
+        if not memory_enabled():
+            return None
+        from src.corporate_memory.scope import MemoryReader
+        from src.repositories import improvement_proposals_repo
+
+        return improvement_proposals_repo().count_open(
+            "memory", reader=MemoryReader.organisation(), action=CONFLICT_ACTION
+        )
+
+    return cached_count("memory_conflicts", count) or None
+
+
+def _memory_couldnt_check_count() -> Optional[int]:
+    from app.services.admin_queue_notify import memory_enabled
+    from app.services.memory_queue_counts import cached_count
+
+    def count() -> Optional[int]:
+        if not memory_enabled():
+            return None
+        from src.corporate_memory.scope import MemoryReader
+        from src.repositories import improvement_proposals_repo
+
+        return improvement_proposals_repo().count_couldnt_check(reader=MemoryReader.organisation())
+
+    return cached_count("memory_checks_failed", count) or None
+
+
+def _resolve_memory_review() -> Optional[Signal]:
+    total = _memory_queue("memory_review")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement",
+        blurb="Changes to corporate memory that wait for your decision.",
+    )
+
+
+def _resolve_memory_conflicts() -> Optional[Signal]:
+    total = _memory_conflict_count()
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/conflicts",
+        blurb="Memory items that contradict each other. Also counted under proposals to review.",
+    )
+
+
+def _resolve_open_questions() -> Optional[Signal]:
+    total = _memory_queue("open_questions")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/questions",
+        blurb="Questions people asked that nobody has answered yet.",
+    )
+
+
+def _resolve_source_gaps() -> Optional[Signal]:
+    total = _memory_queue("source_gaps")
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href="/admin/improvement/source-gaps",
+        blurb="Places where a source was wrong or silent in a conversation.",
     )
 
 
@@ -401,6 +543,17 @@ def _resolve_marketplace_sync() -> Optional[Signal]:
 # opening. Add this the day the queue has a surface.
 
 
+def _resolve_memory_checks_failed() -> Optional[Signal]:
+    total = _memory_couldnt_check_count()
+    if not total:
+        return None
+    return Signal(
+        count=total,
+        href=COULDNT_CHECK_HREF,
+        blurb="Proposals whose memory checks errored. Run them again, or decide without them.",
+    )
+
+
 def _resolve_dangling_grants() -> Optional[Signal]:
     """Grants whose data package no longer exists.
 
@@ -486,8 +639,68 @@ def _resolve_error_rate() -> Optional[Signal]:
     )
 
 
+def _resolve_memory_check_budget() -> Optional[Signal]:
+    from app.instance_config import get_memory_config
+    from src.repositories import use_pg
+
+    config = get_memory_config()
+    if config is None or not use_pg():
+        return None
+    from src.corporate_memory.check_budget import STATE_OVER, STATE_SPENT, STATE_TOO_SMALL, budget_status
+    from src.corporate_memory.checks import check_queue
+
+    status = budget_status(config, _now())
+    if status["state"] not in (STATE_OVER, STATE_SPENT, STATE_TOO_SMALL):
+        return None
+    waiting = len(check_queue())
+    if not waiting:
+        return None
+    proposals = _plural(waiting, "proposal waits", "proposals wait")
+    if status["too_small"]:
+        blurb = (
+            f"memory {proposals} for checks that cannot run: one check costs about "
+            f"${status['check_estimate_usd']:.2f}, more than the ${status['budget_usd']:.2f} daily budget. "
+            "Raise the budget."
+        )
+    else:
+        blurb = (
+            f"memory {proposals} for checks: today's check budget is spent "
+            f"(${status['spent_usd']:.2f} of ${status['budget_usd']:.2f}). Checks resume at "
+            f"{status['resets_at']:%H:%M} UTC, or raise the budget."
+        )
+    return Signal(count=waiting, href="/admin/improvement/health", blurb=blurb)
+
+
 ADMIN_SIGNALS: list[SignalSpec] = [
     # --- Needs you ---------------------------------------------------------
+    SignalSpec(
+        key="memory_review",
+        title="Proposals to review",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_memory_review,
+    ),
+    SignalSpec(
+        key="memory_conflicts",
+        title="Conflicts to settle",
+        zone=ZONE_NEEDS_YOU,
+        severity="warn",
+        resolve=_resolve_memory_conflicts,
+    ),
+    SignalSpec(
+        key="open_questions",
+        title="Open questions",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_open_questions,
+    ),
+    SignalSpec(
+        key="source_gaps",
+        title="Source gaps",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_source_gaps,
+    ),
     SignalSpec(
         key="store_verification",
         title="Verification requests",
@@ -522,6 +735,27 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_YOU,
         severity="action",
         resolve=_resolve_issue_reports,
+    ),
+    SignalSpec(
+        key="semantic_findings",
+        title="Semantic findings",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_findings,
+    ),
+    SignalSpec(
+        key="semantic_reports",
+        title="Wrong-answer reports",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_semantic_reports,
+    ),
+    SignalSpec(
+        key="certification_requests",
+        title="Certification requests",
+        zone=ZONE_NEEDS_YOU,
+        severity="action",
+        resolve=_resolve_certification_requests,
     ),
     SignalSpec(
         key="ungranted_plugins",
@@ -571,6 +805,20 @@ ADMIN_SIGNALS: list[SignalSpec] = [
         zone=ZONE_NEEDS_FIXING,
         severity="error",
         resolve=_resolve_marketplace_sync,
+    ),
+    SignalSpec(
+        key="memory_check_budget",
+        title="Memory checks waiting on the budget",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_memory_check_budget,
+    ),
+    SignalSpec(
+        key="memory_checks_failed",
+        title="Checks that couldn't run",
+        zone=ZONE_NEEDS_FIXING,
+        severity="warn",
+        resolve=_resolve_memory_checks_failed,
     ),
     SignalSpec(
         key="error_rate",

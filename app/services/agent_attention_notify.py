@@ -72,13 +72,25 @@ def resolve_schedule_attention(
     )
 
 
+def _yielded_task_run(run_id: str) -> bool:
+    from src.repositories import agent_tasks_repo, use_pg
+
+    if not use_pg():
+        return False
+    held = agent_tasks_repo().task_for_run(run_id)
+    return held is not None and held["link"]["yielded_at"] is not None
+
+
 def notify_for_job(job_id: str) -> bool:
     """`notify_if_new_problem` for the run a job just closed — the lookup is
     inside the same best-effort guard, so it can never fail the close."""
     try:
         from src.repositories import agent_runs_repo
 
-        return notify_if_new_problem(agent_runs_repo().get_by_job_id(job_id))
+        run = agent_runs_repo().get_by_job_id(job_id)
+        if run and _yielded_task_run(str(run["id"])):
+            return False
+        return notify_if_new_problem(run)
     except Exception:
         logger.warning("could not notify about the run of job %s (non-fatal)", job_id, exc_info=True)
         return False
@@ -103,10 +115,21 @@ def resolve_after_success(job_id: str) -> None:
         from src.repositories import agent_runs_repo
 
         run = agent_runs_repo().get_by_job_id(job_id)
-        if run and run.get("trigger_kind") == "schedule":
+        if (
+            run
+            and run.get("trigger_kind") == "schedule"
+            and run.get("status") == "succeeded"
+            and run.get("report_kind") != "question"
+        ):
             resolve_if_settled(run.get("trigger_ref"), run.get("owner_user_id"), "A later run succeeded")
     except Exception:
         logger.warning("could not resolve attention after the run of job %s (non-fatal)", job_id, exc_info=True)
+
+
+def _run_url(run: dict[str, Any]) -> str:
+    from urllib.parse import quote
+
+    return f"/agents?open={quote(str(run.get('agent_id')), safe='')}&run={quote(str(run.get('id')), safe='')}"
 
 
 def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
@@ -139,8 +162,8 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "kind": "agent_schedule_attention",
                 "title": " ".join(str(name).split()),
                 "body": _inbox_body(run),
-                "message": str(detail).splitlines()[0][:200] if detail else "Open Schedules to see what happened.",
-                "url": "/agents/schedules?show=attention",
+                "message": str(detail).splitlines()[0][:200] if detail else "Open the run to see what happened.",
+                "url": _run_url(run),
                 "schedule_id": schedule_id,
                 "run_id": run.get("id"),
                 "agent_id": run.get("agent_id"),
@@ -148,6 +171,7 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
                 "target_type": SCHEDULE_TARGET,
                 "target_id": schedule_id,
             },
+            inbox=False,
         )
         return True
     except Exception:

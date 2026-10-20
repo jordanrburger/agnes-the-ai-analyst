@@ -325,7 +325,7 @@ def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
         # …replaced by an honest one pointing at the switch, which is NOT
         # admin-gated — so pausing is always reversible from the UI.
         assert "Admin paused" in body
-        assert 'href="/me/profile#admin-mode"' in body
+        assert 'href="/settings/access#admin-mode"' in body
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 
@@ -338,9 +338,9 @@ def test_a_paused_admin_is_never_stranded(seeded_app):
     admin = seeded_app["admin_token"]
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        r = c.get("/_legacy/me/profile", headers={**_auth(admin), "Accept": "text/html"})
+        r = c.get("/settings/access", headers={**_auth(admin), "Accept": "text/html"})
         assert r.status_code == 200, r.text
-        assert 'id="admin-mode"' in r.text
+        assert 'id="agnes-spa"' in r.text
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 

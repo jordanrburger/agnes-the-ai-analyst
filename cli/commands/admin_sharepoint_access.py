@@ -7,10 +7,10 @@ import typer
 
 from cli.client import api_delete, api_get, api_post
 
-access_app = typer.Typer(help="Document permissions: permission walks, membership snapshots, consent check")
+access_app = typer.Typer(help="Inspect and refresh document permissions of a SharePoint connection.")
 
 
-webhook_secret_app = typer.Typer(help="Graph change-notification secret of a SharePoint connection")
+webhook_secret_app = typer.Typer(help="Manage the change-notification secret of a SharePoint connection.")
 
 
 def _path(connection_id: str, suffix: str = "") -> str:
@@ -34,7 +34,9 @@ def access_status(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Permission walk, ACL Sets, ignored entries, redeemed links, membership snapshots and readiness of one
+    """Show the permission state and readiness of one SharePoint connection.
+
+    Permission walk, ACL Sets, ignored entries, redeemed links, membership snapshots and readiness of one
     SharePoint connection."""
     body = _body_or_exit(api_get(_path(connection_id)))
     if as_json:
@@ -81,6 +83,25 @@ def access_status(
     )
     typer.echo(f"site groups: {json.dumps(body.get('site_groups') or {})}")
     typer.echo(f"membership snapshots: {json.dumps(body.get('membership_snapshots') or {})}")
+    tracking = body.get("membership_change_tracking")
+    if tracking:
+        typer.echo(
+            f"membership change tracking: {tracking['state']}, last read {tracking.get('last_ok_at') or 'never'}"
+        )
+        subscriptions = tracking.get("subscriptions") or []
+        if subscriptions:
+            for subscription in subscriptions:
+                typer.echo(
+                    f"  change notifications on {subscription['resource']} until {subscription.get('expires_at')}"
+                )
+        else:
+            typer.echo("  no change notifications, read every 5 minutes")
+        for resource in tracking.get("resources") or []:
+            if resource["state"] == "off":
+                typer.echo(
+                    f"  {resource['resource']}: no consent, next try after {resource.get('consent_denied_until')}"
+                    f" ({resource.get('last_error') or ''})"
+                )
     typer.echo(f"readiness: {json.dumps(body.get('readiness') or {})}")
 
 
@@ -95,9 +116,25 @@ def access_walk(connection_id: str = typer.Argument(..., help="SharePoint source
 
 
 @access_app.command("membership-refresh")
-def access_membership_refresh(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
-    """Refresh site-group and user membership snapshots now, once."""
-    body = _body_or_exit(api_post(_path(connection_id, "/membership-refresh")))
+def access_membership_refresh(
+    connection_id: str | None = typer.Argument(None, help="SharePoint source_connections id"),
+    user_id: str | None = typer.Option(None, "--user", help="Agnes user id: refresh only this user's snapshot"),
+):
+    """Refresh membership snapshots for a connection's tenant or one user.
+
+    Refresh membership snapshots now: every linked user of the connection's tenant and its site groups, or
+    with --user one user in every SharePoint connection of that user's tenant."""
+    if (connection_id is None) == (user_id is None):
+        typer.echo("Give either a connection id or --user <user id>.", err=True)
+        raise typer.Exit(2)
+    if user_id is not None:
+        body = _body_or_exit(api_post(f"/api/admin/sharepoint/users/{user_id}/membership-refresh"))
+        for job in body.get("jobs") or []:
+            typer.echo(
+                f"connection {job['connection_id']}: job {job['job_id']}{' (already queued)' if job['deduped'] else ''}"
+            )
+        return
+    body = _body_or_exit(api_post(_path(str(connection_id), "/membership-refresh")))
     typer.echo(f"job {body.get('job_id')}{' (already queued)' if body.get('deduped') else ''}")
 
 
@@ -116,7 +153,10 @@ def access_consent_check(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Read-only check of the Graph and SharePoint REST permissions the document model needs."""
+    """Check the Graph and SharePoint permissions the document model needs.
+
+    Read-only check of the Graph and SharePoint REST permissions the document model needs.
+    """
     body = _body_or_exit(api_post(_path(connection_id, "/consent-check")))
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -140,7 +180,10 @@ def webhook_secret_status(connection_id: str = typer.Argument(..., help="SharePo
 
 @webhook_secret_app.command("rotate")
 def webhook_secret_rotate(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
-    """Generate a new webhook secret. A walked connection keeps it in the vault and it is not shown."""
+    """Generate a new webhook secret.
+
+    A walked connection keeps it in the vault and it is not shown.
+    """
     body = _body_or_exit(api_post(f"/api/admin/sharepoint/connections/{connection_id}/webhook"))
     typer.echo(f"webhook url: {body['webhook_url']}")
     if body.get("secret"):

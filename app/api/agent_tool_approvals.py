@@ -77,7 +77,7 @@ class ToolApprovalsResponse(BaseModel):
     available: list[ToolApprovalAvailable]
 
 
-def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
+def _reachable_passthrough_tools(agent: dict[str, Any], *, ignore_action_policy: bool = False) -> list[dict[str, Any]]:
     """Passthrough tool rows the agent can reach, through the same listing
     the passthrough surface itself uses — so what the owner may approve is
     exactly what the agent would be offered.
@@ -102,7 +102,7 @@ def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
             intersection={},
             caller_user_id=owner_id,
         )
-    return _visible_passthrough_tools(caller)
+    return _visible_passthrough_tools(caller, ignore_agent_policy=ignore_action_policy)
 
 
 def _instance_uses_engine(request: Request) -> bool:
@@ -125,7 +125,11 @@ def _approvable_foundation_names(engine: bool) -> list[str]:
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, feature_hidden_tool_names
 
     hidden = feature_hidden_tool_names()
-    return sorted(n for n in ta.approvable_agnes_tool_names(engine) if n not in ADMIN_TOOL_NAMES and n not in hidden)
+    return sorted(
+        n
+        for n in ta.approvable_agnes_tool_names(engine)
+        if n not in ADMIN_TOOL_NAMES and n not in hidden and n not in ta.AUTO_ALLOWED_TOOL_NAMES
+    )
 
 
 def _available(agent: dict[str, Any], engine: bool) -> list[dict[str, Any]]:

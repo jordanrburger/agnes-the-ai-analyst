@@ -1,5 +1,5 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
-import { BookText, Layers, Palette, Trash2 } from '@keboola/design/icons'
+import { Layers, Palette, Trash2 } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { ConfirmAction, ViewTabs, type ViewPlace, type ViewTab } from '../../patterns'
 import { T } from './styles'
@@ -154,8 +154,7 @@ export function useSavedViews(me: string | null) {
 }
 
 const UTILITY_ICONS: Partial<Record<Place, ReactNode>> = {
-  'design-systems': <Palette aria-hidden size={14} />,
-  'content-systems': <BookText aria-hidden size={14} />,
+  systems: <Palette aria-hidden size={14} />,
   trash: <Trash2 aria-hidden size={14} />,
 }
 

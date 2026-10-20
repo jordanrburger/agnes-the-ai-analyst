@@ -60,9 +60,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/groups/{group_id}": "user_group.deleted",
     "DELETE /api/admin/groups/{group_id}/members/{user_id}": "user_group.member_removed",
     "DELETE /api/admin/users/{user_id}/memberships/{group_id}": "user_group.member_removed",
+    "DELETE /api/admin/users/{user_id}/memory": "memory.user_erase",
     "PATCH /api/admin/groups/{group_id}": "user_group.updated",
     "POST /api/admin/grants": "resource_grant.created",
     "POST /api/admin/grants/reconcile-everyone-scope": "resource_grant.everyone_scope_reconciled",
+    "POST /api/admin/grants:batch": "resource_grant.batch_applied",
     "POST /api/admin/groups": "user_group.created",
     "POST /api/admin/groups/{group_id}/members": "user_group.member_added",
     "POST /api/admin/users/{user_id}/memberships": "user_group.member_added",
@@ -317,6 +319,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
     ),
+    "POST /api/admin/sharepoint/users/{user_id}/membership-refresh": "sharepoint.membership_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": "sharepoint.acl_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
@@ -373,6 +376,10 @@ POSTURE: dict[str, str] = {
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
+    "PUT /api/v1/me/push-devices": "push.device.register",
+    "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
+    "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
+    "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
@@ -427,6 +434,9 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
     "POST /api/v1/agents/run-due": "agent_schedules.run_due.tick",
     "POST /api/v1/agents/{slug}/schedules": "agent_schedules.create",
+    "POST /api/v1/agent-schedule-proposals": "agent_schedule_proposals.create",
+    "POST /api/v1/schedule-proposals/{proposal_id}/confirm": "agent_schedules.create",
+    "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -444,6 +454,42 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/sessions/{session_id}": "agent.session.delete",
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
+    "POST /api/v1/agents/{agent_id}/conversation": "agent.conversation.ensure",
+    "POST /api/v1/agents/{agent_id}/pause": "agent.paused",
+    "POST /api/v1/agents/{agent_id}/resume": "agent.resumed",
+    "POST /api/v1/agent-tasks/continue": "agent.task.continue",
+    "POST /api/v1/agent-tasks/{task_id}/cancel": "agent.task.cancel",
+    "POST /api/v1/agent-tasks/{task_id}/retry": "agent.task.retry",
+    "POST /api/v1/agent-tasks/ask": "agent.question.ask",
+    "POST /api/v1/agent-questions/{question_id}/answer": "agent.question.answer",
+    "PUT /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.add",
+    "DELETE /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.remove",
+    "POST /api/v1/agents/{agent_id}/conversation/read": "exempt:noise",
+    "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
+    "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
+    "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
+    "POST /api/v1/agent-posts": "agent.thread.post",
+    "POST /api/v1/chat-channels": "chat_channel.create",
+    "PATCH /api/v1/chat-channels/{channel_id}": "chat_channel.update",
+    "DELETE /api/v1/chat-channels/{channel_id}": "chat_channel.delete",
+    "POST /api/v1/chat-channels/{channel_id}/members": "chat_channel.member_add",
+    "PATCH /api/v1/chat-channels/{channel_id}/members/{member_user_id}": "chat_channel.member_role",
+    "DELETE /api/v1/chat-channels/{channel_id}/members/{member_user_id}": "chat_channel.member_remove",
+    "POST /api/v1/chat-channels/{channel_id}/threads": "chat_channel.thread_create",
+    "PATCH /api/v1/chat-channel-threads/{thread_id}": "chat_channel.thread_update",
+    "POST /api/v1/chat-channel-threads/{thread_id}/messages": "chat_channel.message_post",
+    "POST /api/v1/chat-channel-turns/{turn_id}/stop": "chat_channel.turn_stop",
+    "POST /api/v1/chat-channel-threads/{thread_id}/read": "exempt:noise",
+    "PUT /api/v1/agents/{agent_slug}/allow-in-channels": "agent.allow_in_channels",
+    "POST /api/admin/chat-channels/{channel_id}/archive": "chat_channel.admin_archive",
+    "DELETE /api/admin/chat-channels/{channel_id}": "chat_channel.admin_delete",
+    "POST /api/v1/agents/{agent_id}/standing-instructions": "standing_instruction.add",
+    "PATCH /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": "standing_instruction.update",
+    "DELETE /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}": "standing_instruction.remove",
+    "POST /api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo": "standing_instruction.undo",
+    "PUT /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": "standing_instruction.share",
+    "DELETE /api/v1/agents/{agent_id}/standing-instructions/{instruction_id}/sharing": "standing_instruction.unshare",
+    "POST /api/v1/standing-instruction-captures": "standing_instruction.capture",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
     "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
     "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
@@ -453,6 +499,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_agents --------------------------------------------------
     "DELETE /api/admin/agents/{agent_id}": "agent.admin_delete",
     "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
+    "POST /api/admin/agents/{agent_id}/transfer-ownership": "agent.admin_transfer",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
@@ -465,6 +512,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
+    "POST /api/v1/agents/{agent_id}/duplicate": "agent.duplicate",
+    "POST /api/v1/agents/{agent_id}/template": "agent.save_template",
+    "PATCH /api/v1/agent-templates/{template_id}": "agent_template.edit",
+    "POST /api/v1/agent-templates/{template_id}/update-from-agent": "agent_template.update_from_agent",
+    "DELETE /api/v1/agent-templates/{template_id}": "agent_template.delete",
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
@@ -580,7 +632,10 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/git-credential": "data_app.git_credential",
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
+    "PUT /api/data-apps/{slug}/collaborators": "data_app.collaborator_add",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
+    "PUT /api/data-apps/{slug}/secrets/{name}": "data_app.secret_set",
+    "DELETE /api/data-apps/{slug}/secrets/{name}": "data_app.secret_unset",
     # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
     # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
     # triggered) compaction sweep over EVERY declared app-owned table across
@@ -591,6 +646,14 @@ POSTURE: dict[str, str] = {
     "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
     "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
+    "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
+    "DELETE /api/data-apps/{slug}/files/{path:path}": "data_app.file_delete",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback": "data_app.rollback",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/approve": "data_app.deployment_approve",
+    "PATCH /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_note",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/unapprove": "data_app.deployment_unapprove",
+    "PUT /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.set",
+    "DELETE /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.clear",
     # -- app.api.data_apps_git -------------------------------------------------
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
@@ -696,6 +759,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
     "POST /api/me/setup-code": "setup_code_minted",
+    "POST /api/me/sharepoint-access/membership-refresh": "sharepoint.membership_refresh_self",
     # -- app.api.memory --------------------------------------------------------
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
@@ -705,6 +769,10 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
     "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
+    "POST /api/memory/open-questions/merge": "memory.open_questions_merged",
+    "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
+    "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
+    "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
     "POST /api/decisions": "decision.record",
     "PATCH /api/decisions/{decision_id}": "decision.update",
     "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
@@ -712,6 +780,14 @@ POSTURE: dict[str, str] = {
     "POST /api/decisions/{decision_id}/reaffirmation": "decision.reaffirm",
     "POST /api/decisions/{decision_id}/confirmation": "decision.confirm",
     "POST /api/decisions/{decision_id}/rejection": "decision.reject",
+    "POST /api/decision-requests": "decision_request.file",
+    "POST /api/decision-requests/{request_id}/confirmation": "decision_request.confirm",
+    "DELETE /api/decision-requests/{request_id}": "decision_request.discard",
+    "POST /api/decision-requests/{request_id}/votes": "decision_request.vote",
+    "PATCH /api/decision-requests/{request_id}": "decision_request.update",
+    "POST /api/decision-requests/{request_id}/decision": "decision_request.decide",
+    "POST /api/decision-requests/{request_id}/declination": "decision_request.decline",
+    "POST /api/decision-requests/{request_id}/withdrawal": "decision_request.withdraw",
     "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
     "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
     "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
@@ -794,6 +870,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_feedback ---------------------------------------------
     "POST /api/admin/semantic-feedback/{feedback_id}/resolve": "semantic_feedback.resolved",
     "POST /api/semantic-feedback": "semantic_feedback.submit",
+    "POST /api/semantic-feedback/{feedback_id}/resolution": "semantic_feedback.resolved",
     # -- app.api.semantic_layer_coverage ---------------------------------------
     # The coverage-tag pair writes no row of its own — AuditFallbackMiddleware
     # emits the action named here on its behalf (this branch declared it
@@ -903,9 +980,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
     "POST /api/users": "user.create",
-    "POST /api/users/{user_id}/activate": "user.update",
+    "POST /api/users/{user_id}/activate": "user.activate",
     "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
-    "POST /api/users/{user_id}/deactivate": "user.update",
+    "POST /api/users/{user_id}/deactivate": "user.deactivate",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
     # -- app.api.v2_scan -------------------------------------------------------
@@ -958,6 +1035,7 @@ POSTURE: dict[str, str] = {
     # not the emitter.
     "POST /admin/view-as": "view_as.start",
     "POST /admin/view-as/exit": "view_as.end",
+    "POST /api/admin/view-as": "view_as.start",
     # -- app.api.issues (issue reporting, step 1) -------------------------
     "POST /api/issues": "issue.report",
     "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
@@ -1043,6 +1121,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
     "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
     "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
+    "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/approval": "artifact.action.approval",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1119,6 +1198,13 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/artifacts/store-credentials": "artifact.store_credentials.clear",
     "POST /api/admin/artifacts/store-probe": "artifact.store.probe",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
+    "POST /api/admin/product-events/send-test": "product_events.test",
+    "POST /api/admin/product-events/backfill": "product_events.backfill",
+    "PUT /api/admin/product-events/auth-header": "product_events.auth_header.set",
+    "DELETE /api/admin/product-events/auth-header": "product_events.auth_header.clear",
+    "PUT /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.set",
+    "DELETE /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.clear",
+    "POST /api/me/product-events": "exempt:noise",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
@@ -1441,6 +1527,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/push-secrets": "push.secret.read",
+    "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
@@ -1485,6 +1573,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",
+    "GET /api/admin/users/{user_id}/memory/summary": "memory.user_summary_read",
     "GET /api/admin/users/{user_id}/sessions": "admin.user_sessions_read",
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
@@ -1530,6 +1619,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/files/shared/{token}": "agent.session_file_shared_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
+    "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -1537,16 +1627,44 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": "exempt:self",
     # -- app.api.agent_sessions --
     "GET /api/v1/sessions/{session_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/conversation": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/threads": "exempt:self",
+    "GET /api/v1/agent-threads/{session_id}": "exempt:self",
+    "GET /api/v1/chat-channels": "exempt:self",
+    "GET /api/v1/chat-channels/rail": "exempt:self",
+    "GET /api/v1/chat-channels/agent-options": "exempt:ui_support",
+    "GET /api/v1/chat-channels/agent-options/{agent_ref}/scope": "exempt:ui_support",
+    "GET /api/v1/chat-channels/{channel_id}": "exempt:self",
+    "GET /api/v1/chat-channels/{channel_id}/members": "exempt:self",
+    "GET /api/v1/chat-channels/{channel_id}/scope": "exempt:self",
+    "GET /api/v1/chat-channels/{channel_id}/threads": "exempt:self",
+    "GET /api/v1/chat-channel-threads/{thread_id}": "exempt:self",
+    "GET /api/v1/chat-channel-threads/{thread_id}/messages": "chat_channel.messages_read",
+    "GET /api/v1/chat-channel-threads/{thread_id}/state": "exempt:noise",
+    "GET /api/v1/chat-channel-turns/{turn_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_slug}/allow-in-channels": "exempt:self",
+    "GET /api/admin/chat-channels": "chat_channel.admin_list",
+    "GET /api/v1/agents/{agent_id}/standing-instructions": "exempt:self",
+    "GET /api/v1/agent-conversations": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts": "exempt:self",
     "GET /api/v1/sessions/{session_id}/artifacts/{artifact_id}": "agent.session.artifact_download",
     # -- app.api.agent_webhooks --
     "GET /api/v1/agents/{slug}/webhooks": "exempt:self",
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
+    "GET /api/v1/agents/index": "exempt:self",
+    "GET /api/v1/agent-templates": "exempt:ui_support",
+    "GET /api/v1/agent-templates/{template_id}": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
     "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/panel": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/pause": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/tasks": "exempt:self",
+    "GET /api/v1/agent-tasks": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/contacts": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/action-tools": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution
     # profile — configuration of the same class as GET /api/v1/agents/{agent_id}.
     "GET /api/v1/agents/{agent_id}/execution-profile": "exempt:self",
@@ -1603,6 +1721,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/uploads": "exempt:self",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/conversation": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/conversations": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs/{run_id}": "exempt:self",
+    "GET /api/chat/agents/{agent_ref}/runs/{run_id}/conversation": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
     "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
@@ -1671,12 +1794,19 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps": "exempt:ui_support",
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
+    "GET /api/data-apps/{slug}/usage": "data_app.usage_read",
+    "GET /api/data-apps/{slug}/collaborators": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/secrets": "data_app.secrets_list",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
     # -- app.api.data_apps_tables (app-owned tables, task C) --
     # Declaration + running stats (row/size/part counts) only — no row
     # content ever comes back from either GET.
     "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
     "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/files": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
+    "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -1700,6 +1830,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
+    "GET /api/desktop/macos/latest": "exempt:static",
+    "GET /desktop/macos/{sha256}/{filename}": "exempt:static",
     # -- app.api.graph --
     # Retired `/api/facts/*` read aliases — see the mutating block above.
     "GET /api/facts/corrections": "exempt:ui_support",
@@ -1722,6 +1854,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
     "GET /api/setup/install": "exempt:static",
+    "GET /api/home": "exempt:self",
     "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
@@ -1772,6 +1905,9 @@ READ_POSTURE: dict[str, str] = {
     # same authorization context; no content beyond what `/library`'s own
     # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
+    "GET /api/library/page": "exempt:ui_support",
+    "GET /api/library/folders/{collection_id}/files": "exempt:ui_support",
+    "GET /api/library/facets/{facet}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/format-guide": "exempt:static",
@@ -1838,8 +1974,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/open-questions/{question_id}": "memory.signals_browse",
+    "GET /api/decisions/bundle": "decision.bundle_download",
     "GET /api/decisions": "decision.browse",
     "GET /api/decisions/{decision_id}": "decision.browse",
+    "GET /api/decision-requests": "decision_request.browse",
+    "GET /api/decision-requests/{request_id}": "decision_request.browse",
     "GET /api/memory/pipeline": "exempt:ui_support",
     "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
@@ -1902,6 +2042,7 @@ READ_POSTURE: dict[str, str] = {
     # submissions, but a moderation QUEUE backing a page, same shape and same
     # posture as `GET /api/admin/store/submissions` above.
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
+    "GET /api/metric-catalog/{metric_id:path}/waiting": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
     "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
@@ -2146,6 +2287,9 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /agents/schedule-proposals/{proposal_id}": "exempt:ui_support",
+    "GET /channels/new": "exempt:ui_support",
+    "GET /channels/{channel_id}/settings": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
@@ -2161,6 +2305,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /_legacy/chats": "exempt:ui_support",
+    "GET /_legacy/agents": "exempt:ui_support",
+    "GET /agents/build": "exempt:ui_support",
+    "GET /agents/templates": "exempt:ui_support",
+    "GET /agents/templates/{template_id}": "exempt:ui_support",
+    "GET /agents/{agent_id}": "exempt:ui_support",
+    "GET /_legacy/library": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
@@ -2176,7 +2326,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
+    "GET /_legacy/first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
+    "GET /_legacy/home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
     "GET /_legacy/whats-new": "exempt:static",
@@ -2248,6 +2400,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /decisions": "exempt:ui_support",
     "GET /decisions/new": "exempt:ui_support",
     "GET /decisions/{_splat:path}": "exempt:ui_support",
+    "GET /decisions/requests": "exempt:ui_support",
+    "GET /decisions/requests/new": "exempt:ui_support",
+    "GET /decisions/requests/{request_id}": "exempt:ui_support",
+    "GET /decisions/requests/{request_id}/decide": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
@@ -2255,7 +2411,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
-    "GET /_legacy/me/profile": "exempt:ui_support",
+    "GET /settings": "exempt:ui_support",
+    "GET /settings/profile": "exempt:ui_support",
+    "GET /settings/notifications": "exempt:ui_support",
+    "GET /settings/connections": "exempt:ui_support",
+    "GET /settings/memory": "exempt:ui_support",
+    "GET /settings/access": "exempt:ui_support",
+    "GET /settings/api": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
     # on, folded into the Library (302) when it is off; unconditionally
@@ -2406,6 +2568,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
+    "GET /_pub/p/{share_id}/actions/{action_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
@@ -2450,16 +2613,22 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
+    "GET /artifacts/{artifact_id}/actions/{action_id}": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
     "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": "issue.file_link_download",
+    "GET /api/issue-screenshot-links/{issue_id}/{expires}/{signature}": "issue.screenshot_link_view",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
+    "GET /api/admin/product-events/status": "product_events.status.read",
+    "GET /api/admin/product-events/export": "product_events.export",
+    "GET /api/admin/product-events/auth-header": "product_events.auth_header.read",
+    "GET /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.read",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
@@ -2489,6 +2658,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/source-credentials/callback",
+        "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
@@ -2506,6 +2676,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
+        "GET /api/admin/users/{user_id}/memory/summary",
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
         "GET /api/attachments/{source}/{attachment_id}/download",
@@ -2694,6 +2865,8 @@ JOB_POSTURE: dict[str, str] = {
     "personal-agent-provision": "job.run",
     "personal-agent-wake": "job.run",
     "personal-agent-sweep": "job.run",
+    "agent-notify-sweep": "job.run",
+    "agent-task-sweep": "job.run",
     "personal-agent-digest": "job.run",
     "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific
@@ -2719,6 +2892,7 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one.
     "session-topics-assign": "job.run",
     "session-topics-fit": "job.run",
+    "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
     "corpus-chunks-embed": "job.run",
     "analytics-rebuild": "job.run",
@@ -2772,6 +2946,9 @@ JOB_POSTURE: dict[str, str] = {
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
     "artifacts-usage-daily": "job.run",
+    "product-events-flush": "job.run",
+    "product-events-prune": "job.run",
+    "product-events-backfill": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
@@ -2783,6 +2960,7 @@ JOB_POSTURE: dict[str, str] = {
     "sp-acl-refresh": "job.run",
     "sp-reconcile": "job.run",
     "sp-freshness-dispatch": "job.run",
+    "sp-directory-delta": "job.run",
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
@@ -2790,6 +2968,8 @@ JOB_POSTURE: dict[str, str] = {
     "agent_run": "job.run",
     "voice-call-post": "job.run",
     "voice-call-sweep": "job.run",
+    "push-deliver": "job.run",
+    "push-maintenance": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -2825,6 +3005,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "certified_query_get": "exempt:ui_support",
     "decisions_list": "decision.browse",
     "decision_get": "decision.browse",
+    "decision_request_file": "decision_request.file",
+    "decision_requests_list": "decision_request.browse",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
@@ -2849,6 +3031,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_list": "wallet.access.read",
     "wallet_access_share": "wallet.access.share",
     "wallet_access_usage": "wallet.access.usage.read",
+    "post_to_conversation": "agent.thread.post",
+    "task_continue": "agent.task.continue",
+    "agent_task_list": "exempt:self",
+    "ask_contact": "agent.question.ask",
+    "remember_standing_instruction": "standing_instruction.capture",
     "apify_search_actors": "wallet.access.call",
     "apify_fetch_actor_details": "wallet.access.call",
     "apify_call_actor": "wallet.access.call",
@@ -3011,6 +3198,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
+    "agent_schedule_propose": "agent_schedule_proposals.create",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",
@@ -3019,6 +3207,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_delete_draft": "data_app.draft_delete",
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
+    "data_app_usage": "data_app.usage_read",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —
     # the same REST route as `data_app_create`, different domain effect and so
@@ -3045,6 +3234,24 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_table_declare": "data_app.table_declare",
     "data_app_table_append": "data_app.table_rows_append",
     "data_app_table_delete": "data_app.table_delete",
+    "data_app_deployments_list": "exempt:ui_support",
+    "data_app_deployment_get": "data_app.deployment_read",
+    "data_app_deployment_rollback": "data_app.rollback",
+    "data_app_deployment_approve": "data_app.deployment_approve",
+    "data_app_deployment_note": "data_app.deployment_note",
+    "data_app_deployment_unapprove": "data_app.deployment_unapprove",
+    "data_app_file_put": "data_app.file_put",
+    "data_app_files_list": "exempt:ui_support",
+    "data_app_file_delete": "data_app.file_delete",
+    "data_app_set_settings": "data_app.settings_update",
+    "data_app_collaborators": "exempt:ui_support",
+    "data_app_collaborator_add": "data_app.collaborator_add",
+    "data_app_collaborator_remove": "data_app.collaborator_remove",
+    "data_app_secrets_list": "data_app.secrets_list",
+    "data_app_secret_unset": "data_app.secret_unset",
+    "data_app_readiness": "exempt:health",
+    "data_app_stop": "data_app.stop",
+    "data_app_delete": "data_app.delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
     "agnes_data_app_preview": "data_app.preview_grant",
@@ -3152,6 +3359,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "design_system_import_examples": "design_system.create",
     "admin_artifacts_usage": "artifact.usage",
     "admin_artifacts_transfer": "artifact.ownership.transfer",
+    "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.
     "artifact_webhook_test_url": "artifact.webhook.test_url",
     "artifact_watch_channel_add": "artifact.watch_channel.create",

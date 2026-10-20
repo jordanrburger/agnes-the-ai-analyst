@@ -47,6 +47,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(um, "_write", write)
     monkeypatch.setattr(um, "organization_capture_available", lambda: False)
     monkeypatch.setattr(um, "_audit_refusal", lambda code, claims: state.audited.append((code, claims)))
+    monkeypatch.setattr(um, "personal_mode", lambda user_id: state.agent["memory_write_mode"])
     return state
 
 
@@ -99,13 +100,13 @@ def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
     audited = audited if audited is not None else []
 
     class Notes:
-        def get(self, _id):
+        def get(self, _id, *, reader):
             return None
 
-        def count_recent(self, *_a):
+        def count_recent(self, *, reader, since):
             return 0
 
-        def count_pending(self, *_a):
+        def count_pending(self, *, reader):
             return 0
 
         def create(self, **kw):
@@ -113,7 +114,8 @@ def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
 
     monkeypatch.setattr(um, "_write", lambda **kw: am.write_memory(cfg=am.ChatConfig(), **kw))
     monkeypatch.setattr(am, "_audit", lambda **kw: audited.append(kw))
-    monkeypatch.setattr(am, "agent_memories_repo", lambda: Notes())
+    monkeypatch.setattr(am, "memory_notes_repo", lambda: Notes())
+    monkeypatch.setattr(am, "use_pg", lambda: True)
     monkeypatch.setattr(am, "read_turn", lambda session_id: None)
     monkeypatch.setattr(am, "organization_capture_available", lambda: capture_on)
     monkeypatch.setattr(am, "memory_signals_repo", lambda: stored.append(("signals", None)))
@@ -311,11 +313,11 @@ def active_notes(monkeypatch):
     state = SimpleNamespace(rows=[], asked=[])
 
     class Repo:
-        def list_active(self, agent_id):
-            state.asked.append(agent_id)
+        def list_active(self, *, reader):
+            state.asked.append(reader)
             return state.rows
 
-    monkeypatch.setattr(repos, "agent_memories_repo", lambda: Repo())
+    monkeypatch.setattr(repos, "memory_notes_repo", lambda: Repo())
     return state
 
 
@@ -324,12 +326,12 @@ def test_the_note_count_is_what_fits_the_budget(active_notes):
 
     size = _MEMORY_BUDGET_CHARS // 2 - 10
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1", "u1") == 2
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 2
 
 
 def test_every_note_counts_when_all_fit(active_notes):
     active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1", "u1") == 3
+    assert len(um._notes_a_new_conversation_would_load("u1")) == 3
 
 
 def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):

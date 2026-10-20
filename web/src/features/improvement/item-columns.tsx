@@ -1,6 +1,8 @@
 import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
-import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { DomainCell } from './DomainCell'
+import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
 import { itemPath } from './paths'
+import { ReachCell } from './ReachCell'
 import type { Domain, Item } from './types'
 
 export type ItemView = 'active' | 'retired'
@@ -10,27 +12,17 @@ export const ITEM_VIEWS: readonly { id: ItemView; label: string }[] = [
   { id: 'retired', label: 'Retired' },
 ]
 
-export function audienceLabel(audience: string): string {
-  return audience === 'all' ? 'Everyone' : audience
-}
-
-export function domainNames(domains: Domain[], ids: readonly string[]): string {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
-  return ids.map((id) => names.get(id) ?? id).join(', ')
-}
-
 export function itemSearchText(row: Item): string[] {
   return [row.title, row.statement]
 }
 
 export function itemFacets(domains: Domain[]): Facet<Item>[] {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
   return [
     {
       key: 'domain',
       label: 'Domain',
       multi: true,
-      values: (row) => row.domain_ids.map((id) => names.get(id) ?? id),
+      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
     },
     {
       key: 'verification',
@@ -50,14 +42,21 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       ),
     },
     {
-      id: 'shared',
-      header: 'Shared with',
+      id: 'reaches',
+      header: 'Reaches',
       cell: (row) => (
-        <SharedWithCell
-          shared={row.shared_with}
+        <ReachCell shared={row.shared_with} domains={domains} retired={row.status !== 'active'} />
+      ),
+    },
+    {
+      id: 'domain',
+      header: 'Domain',
+      compact: 'hide',
+      cell: (row) => (
+        <DomainCell
           domainIds={row.domain_ids}
+          unsharedIds={row.shared_with.unshared_domains}
           domains={domains}
-          retired={row.status !== 'active'}
         />
       ),
     },

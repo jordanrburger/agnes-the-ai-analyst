@@ -382,6 +382,16 @@ class DataAppsRepository:
         )
         return True
 
+    def set_size(self, slug: str, value: str | None) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.size")
+
+    def set_usage_tracking(self, slug: str, enabled: bool) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.usage_tracking")
+
     def set_data_identity(self, slug: str, value: str) -> bool:
         """``data_identity`` is a Postgres-only column (A3 ratchet — Alembic
         revision 0113, no DuckDB ladder step). Present on this side only so
@@ -392,6 +402,18 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.data_identity")
+
+    def set_files_cache_ttl_s(self, slug: str, value: int) -> bool:
+        """``files_cache_ttl_s`` is a Postgres-only column (A3 ratchet —
+        Alembic revision 0336, no DuckDB ladder step). Present on this side
+        only so the method-parity contract holds; it always refuses, typed,
+        and the app-wide handler turns that into a clean 501 rather than a
+        500. Rows read from this backend lack the key and
+        ``src.data_apps.files.serving_headers`` reads that as ``0``
+        (no-cache)."""
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
 
     def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
         """``data_package_ids`` is a Postgres-only column (A3 ratchet —

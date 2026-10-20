@@ -358,6 +358,11 @@ class DockerSandboxProvider:
         upload_runner: bool = True,
         images: dict[str, str] | None = None,
     ) -> None:
+        if not network:
+            raise ValueError(
+                "chat.docker_network must name a Docker network: sandbox discovery, the orphan sweep "
+                "and docker_max_total_sandboxes only see containers on that network"
+            )
         self._image = image
         # ``chat.docker_images`` — template name -> image, for agent
         # execution profiles (``spawn(sandbox_template=...)``).
@@ -595,7 +600,7 @@ class DockerSandboxProvider:
             # would otherwise eat capacity until spawns fail on an idle host.
             existing = [
                 row
-                for row in await self._client.list_sandboxes()
+                for row in await self.list_sandboxes(require_network_metadata=True)
                 if row.get("name") != name and row.get("status") != "stopped"
             ]
             if len(existing) >= self._max_total_sandboxes:
@@ -619,6 +624,7 @@ class DockerSandboxProvider:
             "image": image,
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
             "network": self._network_name(),
+            "owner_network": self._network,
             "internal_network": self._egress_mode in ("none", "allowlist"),
             # Passed through verbatim — see the module docstring. The
             # allowlist-mode proxy vars ride along; the spawn env stays
@@ -741,10 +747,21 @@ class DockerSandboxProvider:
         """
         await self._client.write_file(handle.sandbox_id, path, data)
 
-    async def list_sandboxes(self) -> list[dict]:
-        """Every container carrying the ownership label — input to
-        ``ChatManager.reap_orphan_sandboxes``."""
-        return await self._client.list_sandboxes()
+    async def list_sandboxes(self, *, require_network_metadata: bool = False) -> list[dict]:
+        owned_networks = {self._network, f"{self._network}{INTERNAL_NETWORK_SUFFIX}"}
+        owned = []
+        for row in await self._client.list_sandboxes():
+            networks = row.get("networks")
+            if not isinstance(networks, list) or not networks or not all(isinstance(n, str) and n for n in networks):
+                if require_network_metadata:
+                    raise RuntimeError(
+                        "apps-runner sandbox network metadata is unavailable; "
+                        "update apps-runner and check sandbox network attachments before spawning"
+                    )
+                continue
+            if owned_networks.intersection(networks):
+                owned.append(row)
+        return owned
 
     #: This provider never pre-warms, so nothing schedules one for it.
     can_prepare = False

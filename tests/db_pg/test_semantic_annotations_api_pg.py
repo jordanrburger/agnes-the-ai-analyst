@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 
 import pytest
@@ -363,5 +365,5 @@ def test_a_source_gap_promotes_to_a_semantic_proposal_with_its_evidence(tmp_path
     promoted = response.json()
     assert promoted["target_kind"] == "semantic_model" and promoted["id"] != gap["id"]
     assert sorted(e["evidence_kind"] for e in promoted["evidence"]) == ["reviewer", "signal"]
-    closed = improvement_proposals_repo().get(gap["id"])
+    closed = improvement_proposals_repo().get(gap["id"], reader=MemoryReader.organisation())
     assert (closed["status"], closed["policy_decision"]) == ("rejected", "promoted")

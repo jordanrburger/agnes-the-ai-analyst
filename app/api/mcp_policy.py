@@ -150,6 +150,7 @@ class CallerAuthority:
     driver_user_id: Optional[str] = None
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
     action_mode: bool = False
+    session_id: Optional[str] = None
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -180,7 +181,11 @@ def caller_authority(caller: Any) -> CallerAuthority:
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
             return agent_principal_authority(
-                caller.agent_id, caller.owner_user_id, caller.caller_user_id, action_mode=caller.action_mode
+                caller.agent_id,
+                caller.owner_user_id,
+                caller.caller_user_id,
+                action_mode=caller.action_mode,
+                session_id=caller.session_id if caller.action_mode else None,
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -196,6 +201,7 @@ def agent_principal_authority(
     caller_user_id: Optional[str],
     *,
     action_mode: bool = False,
+    session_id: Optional[str] = None,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -207,6 +213,7 @@ def agent_principal_authority(
         driver_user_id=caller_user_id or None,
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
         action_mode=action_mode,
+        session_id=session_id,
     )
 
 
@@ -215,8 +222,12 @@ def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
         return {}
     from src.repositories import RequiresPostgresBackend, agent_connection_sign_ins_repo
 
+    from src.request_memo import memoized
+
     try:
-        return agent_connection_sign_ins_repo().modes_for_agent(str(agent_id))
+        return memoized(
+            ("sign_in_modes", str(agent_id)), lambda: agent_connection_sign_ins_repo().modes_for_agent(str(agent_id))
+        )
     except RequiresPostgresBackend:
         return {}
     except Exception:
@@ -529,8 +540,12 @@ def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, A
         return None
     from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
 
+    from src.request_memo import memoized
+
     try:
-        policy = agent_action_policy_repo().policy_for_agent(str(agent_id))
+        policy = memoized(
+            ("action_policy", str(agent_id)), lambda: agent_action_policy_repo().policy_for_agent(str(agent_id))
+        )
     except RequiresPostgresBackend:
         return None
     except Exception as exc:
@@ -603,11 +618,11 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/me/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -621,7 +636,7 @@ class PerUserCredentialMissing(Exception):
 
     ``source_label`` is the human-facing source name for the sentence;
     ``source_id`` is the opaque primary key used to build the deep link
-    (``/me/connections?source=<id>``) — never the name, which would break the
+    (``/settings/connections?source=<id>``) — never the name, which would break the
     id-based page lookup and leak into browser history / referrers.
     """
 
@@ -797,7 +812,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
 def oauth_connection_usable(source_id: str, caller_user_id: str) -> bool:
     """Status-surface twin of :func:`_oauth_credential_missing`: True iff the
     caller's OAuth connection would pass ``enforce_per_user_credential`` right
-    now. The /me/connections page, the admin "Your connection" card, and
+    now. The /settings/connections page, the admin "Your connection" card, and
     ``GET …/my-secret`` must use THIS — not bare row existence — so a lapsed,
     unrenewable connection never shows a green "Connected" badge while every
     actual call 403s (Devin Review on #1130)."""

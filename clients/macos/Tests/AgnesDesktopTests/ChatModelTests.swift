@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 @MainActor
@@ -129,6 +130,29 @@ final class ChatModelTests: XCTestCase {
 
   // MARK: connection
 
+  func testNewChatAsksForAFreshSessionWhenTheCLIOffersIt() async {
+    let cli = ChatTestCLI()
+    cli.chatHelp = "  --new   opens a fresh session instead."
+    let freshRunner = FakeChatSessionRunner()
+    runner = freshRunner
+    model = ChatModel(
+      runnerFactory: { freshRunner }, cli: cli,
+      executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    await connect()
+
+    XCTAssertEqual(model.lastLaunch?.arguments, ["chat", "--agent", "bot", "--jsonl", "--new"])
+  }
+
+  func testAResumedAgentConversationIsNeverReportedDeletedOnTheWeb() async {
+    await connect(sessionLine(id: "main_1", resumed: true))
+
+    model.reconcileSelectedConversation(with: [])
+
+    XCTAssertNil(model.deletedElsewhereNotice)
+    XCTAssertTrue(model.isConnected)
+  }
+
   func testOpenNewLaunchesWithTheAgentFlagNeverAPositionalSlug() async {
     await connect()
     XCTAssertEqual(
@@ -210,6 +234,32 @@ final class ChatModelTests: XCTestCase {
     XCTAssertEqual(
       model.currentState.items.filter(\.isAgentBubble).count, 2,
       "a delta after a closed item opens a new one")
+  }
+
+  func testTheWorkingRowAppearsOnSendAndGivesWayToTheFirstText() async throws {
+    await connect()
+    XCTAssertFalse(model.awaitsTurnOutput)
+    model.setDraft("ping")
+    await model.send()
+    XCTAssertTrue(model.awaitsTurnOutput)
+    XCTAssertNotNil(model.turnStartedAt)
+    let opID = try XCTUnwrap(model.turn.opID)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:1","event":{"type":"RUN_STARTED"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertTrue(model.awaitsTurnOutput)
+
+    runner.emitLine(
+      #"{"type":"EVENT","op_id":"\#(opID)","sse_id":"s1:2","event":{"type":"TEXT_MESSAGE_CONTENT","delta":"po"}}"#)
+    await waitForRecords(model.appliedRecordCount + 1)
+    XCTAssertFalse(model.awaitsTurnOutput)
+    XCTAssertEqual(agentText, "po")
+
+    runner.emitLine(turnEndLine(opID: opID))
+    await waitUntilTurnIsIdle()
+    XCTAssertNil(model.turnStartedAt)
+    XCTAssertFalse(model.awaitsTurnOutput)
   }
 
   func testAnEmptyTextEndKeepsTheAccumulatedDeltas() async throws {

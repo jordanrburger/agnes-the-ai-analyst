@@ -417,7 +417,7 @@ def test_registry_resolves_the_repository(pg_engine_with_schema, monkeypatch):
 
 
 def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypatch):
-    real_upsert = repo._upsert_event
+    real_insert = repo._insert_events
     holder_locked = threading.Event()
     roller_done = threading.Event()
     pause = threading.local()
@@ -433,14 +433,14 @@ def test_a_session_straddling_a_month_rollover_does_not_deadlock(repo, monkeypat
                 ).scalar_one()
             )
 
-    def slow_upsert(conn, row, source):
+    def slow_insert(conn, rows):
         if getattr(pause, "on", False):
             pause.on = False
             holder_locked.set()
             wait_until(lambda: roller_done.is_set() or roller_waits_on_a_lock(), timeout=10)
-        return real_upsert(conn, row, source)
+        return real_insert(conn, rows)
 
-    monkeypatch.setattr(repo, "_upsert_event", slow_upsert)
+    monkeypatch.setattr(repo, "_insert_events", slow_insert)
 
     def holder(sid, at):
         pause.on = True
@@ -777,14 +777,16 @@ def test_purge_owner_forgets_the_account_as_the_assigner_of_other_identities(rep
     assert identity["user_id"] == "u-stays" and identity["assigned_by"] is None
 
 
-def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema):
+def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema, monkeypatch):
     old = T0 - timedelta(days=10)
     repo.drop_batches_before(T0.date() + timedelta(days=1))
     repo.ensure_day(old)
     with pg_engine_with_schema.connect() as holder:
         holder.exec_driver_sql("begin")
         holder.exec_driver_sql("select count(*) from telemetry_batches_2026_09_23")
-        assert repo.drop_batches_before(T0.date()) == 0
+        with monkeypatch.context() as short_wait:
+            short_wait.setattr("src.repositories.client_sessions_pg._DROP_LOCK_TIMEOUT", "100ms")
+            assert repo.drop_batches_before(T0.date()) == 0
         holder.exec_driver_sql("rollback")
     assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
     assert repo.drop_batches_before(T0.date()) == 1

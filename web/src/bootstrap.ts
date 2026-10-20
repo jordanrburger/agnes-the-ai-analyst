@@ -36,6 +36,7 @@ export const BootstrapSchema = z.object({
       section_tabs: z.array(SectionTabSchema).optional(),
       detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
       stylesheets: z.array(z.string()).optional(),
+      app_screen: z.boolean().optional(),
     }),
   ),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
@@ -44,9 +45,22 @@ export const BootstrapSchema = z.object({
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
+      origin: z.string().nullable().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  settings: z
+    .object({
+      memory: z.boolean(),
+      watches: z.boolean(),
+      personal_agent: z.boolean(),
+      personal_agent_href: z.string(),
+      inbox: z.boolean().optional(),
+    })
+    .optional(),
+  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
+  agent_conversations: z.boolean().optional(),
+  standing_instructions: z.boolean().optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

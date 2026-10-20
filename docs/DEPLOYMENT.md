@@ -329,11 +329,17 @@ if [[ -f plan.json ]]; then "$CAPACITY_GUARD" release plan.json; fi
   a single apply, Terraform starts creating the reservation and destroying the
   VM in parallel. `only-reservations` refuses the targeted plan if it would
   change anything else. If GCE refuses the reservation, the targeted apply
-  fails and the VM stays.
+  fails and the VM stays. On a new instance, turn `capacity_reservation` on
+  only after the first apply: the reservation's targeted plan also creates
+  the project, and `only-reservations` refuses it.
 - `reserve` checks every VM of this module the plan creates, replaces or
   resizes. It recognises the module by its call's `source`
   (`…/infra/modules/customer-instance`), and names any other VM in the plan
-  and leaves it unchecked. A VM
+  and leaves it unchecked. It also leaves unchecked a VM the plan only
+  creates, replacing none, in a project not known at plan time, such as one
+  the same plan creates: there is no VM to lose, and GCE cannot hold capacity
+  in a project it cannot name. It refuses a replacement or resize in such a
+  project. A VM
   pointing at a reservation must find it with the planned machine type. For
   a VM without one, `reserve` creates a temporary reservation
   `agnes-capacity-guard-<plan id>-<n>` of the VM's shape, which the new VM
@@ -1365,7 +1371,7 @@ otherwise mix with app-state tables), created via
 `deploy/postgres/init-ducklake-db.sql` on first boot.
 
 **Postgres catalog sizing.** The count is **per attach, not per process**,
-and it is a pool, not a single connection (verified against DuckDB 1.5.2):
+and it is a pool, not a single connection (verified against DuckDB 1.5.6):
 
 - The ATTACH itself opens exactly one libpq connection.
   `src/ducklake_session.py::_attach_ducklake` disables the postgres
@@ -1374,13 +1380,12 @@ and it is a pool, not a single connection (verified against DuckDB 1.5.2):
   thread ran the nested catalog attach, and a closed session's cached
   connection outlived it.
 - Every further backend is a pooled connection borrowed by a transaction on
-  the metadata catalog. A statement that enumerates catalogs
-  (`duckdb_tables()`, `information_schema` — routine on the read path) runs a
-  second transaction on the metadata catalog beside DuckLake's own and
-  borrows a second backend; statements running concurrently on one attach
-  each borrow one for their duration. Pooled connections stay open once
-  opened, until the session closes.
-- So each `api`/`gateway` replica's long-lived reader attach settles at two
+  the metadata catalog: statements running concurrently on one attach each
+  borrow one for their duration. Pooled connections stay open once opened,
+  until the session closes. A statement that enumerates catalogs
+  (`duckdb_tables()`, `information_schema`) does not borrow one on 1.5.6. On
+  1.5.2 it borrowed a second backend.
+- So each `api`/`gateway` replica's long-lived reader attach settles at one
   and grows with its peak request concurrency, capped by the extension's
   `pg_pool_max_connections` (default `max(8, CPU count)`). Each `worker`
   process holds one writer attach (opened lazily on first rebuild or
@@ -1964,15 +1969,39 @@ the chat surfaces to gateway-role upstreams:
 - `/api/chat/*` — the chat WebSockets (stream/join) and the session
   lifecycle REST endpoints;
 - `/api/notifications/ws` — the desktop/browser notifications WS (absorbed
-  into the gateway role in wave-2F); and
+  into the gateway role in wave-2F);
 - `/api/slack/*` — **when Slack runs in webhook mode** (Socket Mode opens
   an outbound connection from the gateway leader and needs no inbound
-  route).
+  route); and
+- `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
+  thread, which starts the agent's turn and so needs a `ChatManager` (on an
+  api replica the post is stored and answered `503 chat_disabled`);
+- the agent session API — `/api/v1/agents/*/sessions` (create, what
+  `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
+  approvals, questions, cancel, delete);
+- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
+  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
+  run in its session;
+- the LLM broker the chat sandboxes and the kai-agent engine call through
+  the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
+  (it resolves the ticket's session through the `ChatManager`); the other
+  broker surfaces, OTLP among them, stay on the api replicas;
+- the kai-agent engine's callbacks, `/api/kai/*`;
+- `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
+  session, and the `/admin/chat` pages.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
 *before* the `api1`/`api2` catch-all (Caddy evaluates same-name directives
-in order of appearance). Slack webhooks that land on an api replica anyway
+in order of appearance). The shipped `Caddyfile` carries the same rule
+behind two environment variables the `caddy` compose service passes through
+from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
+`AGNES_API_UPSTREAM` for everything else (the hosted data apps site in
+`deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
+single-process deployment is unchanged and a deployment that runs a
+`gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

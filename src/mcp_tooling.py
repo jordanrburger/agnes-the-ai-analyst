@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 import pydantic_core
@@ -983,6 +983,11 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_list": "List Purchased Access I Can Use",
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
+    "post_to_conversation": "Report To A Person's Conversation",
+    "task_continue": "Open Or Continue A Task For A Subject",
+    "agent_task_list": "List My Agent's Tasks",
+    "ask_contact": "Ask A Contact A Question About My Task",
+    "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
     "apify_call_actor": "Run An Apify Actor",
@@ -991,6 +996,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
+    "agent_schedule_propose": "Propose A Recurring Run For The Owner",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
@@ -1023,6 +1029,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_semantic_issue": "Open Semantic Layer Issue Report",
     "certification_request_suggest": "Search Certified Answer Suggestions",
     "certification_request_file": "Open Certification Request",
+    "decision_request_file": "Open Decision Request Draft",
     "semantic_feedback_resolve": "Close Semantic Layer Issue Report",
     "apply_semantic_model": "Apply Semantic Model Document",
     "data_app_git_credential": "Get Data App Git Credential",
@@ -1034,6 +1041,15 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
+    "data_app_usage": "Get Data App Usage",
+    "data_app_secret_unset": "Remove Data App Secret",
+    "data_app_readiness": "Check Data App Readiness",
+    "data_app_stop": "Stop Data App",
+    "data_app_file_put": "Upload Data App File",
+    "data_app_deployment_rollback": "Deploy Earlier Data App Version (Rollback)",
+    "data_app_deployment_approve": "Approve Data App Deployment",
+    "data_app_deployment_note": "Set Data App Deployment Note",
+    "data_app_deployment_unapprove": "Remove Data App Deployment Approval",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
     "graph_claims": "Get Node Claims",
@@ -1148,3 +1164,60 @@ def progressive_tool(
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
     return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+
+
+def _payload_is_error(payload: Mapping) -> bool:
+    return bool(payload.get("error") or payload.get("is_error") or payload.get("isError"))
+
+
+def tool_result_is_error(result: Any) -> bool:
+    if isinstance(result, Mapping):
+        return _payload_is_error(result)
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
+        return True
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, Mapping):
+        return _payload_is_error(structured)
+    content = getattr(result, "content", None)
+    if not isinstance(content, list) or len(content) != 1:
+        return False
+    text = getattr(content[0], "text", None)
+    if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(payload, Mapping) and _payload_is_error(payload)
+
+
+_EVERYONE_SENTINEL = "everyone"
+
+
+def require_path_segment(value: object, label: str = "value") -> str:
+    raw = "" if value is None else str(value)
+    if not raw.strip():
+        raise ValueError(f"{label} must not be empty")
+    if "/" in raw or "\\" in raw or ".." in raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        raise ValueError(f"{label} {raw!r} is not valid: no slashes, '..', spaces or control characters")
+    return raw
+
+
+def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
+    by_id = {g["id"] for g in available}
+    by_name = {g["name"].lower(): g["id"] for g in available}
+    resolved: list[str] = []
+    unknown: list[str] = []
+    for raw in names:
+        if raw in by_id:
+            resolved.append(raw)
+        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+            resolved.append(_EVERYONE_SENTINEL)
+        elif raw.lower() in by_name:
+            resolved.append(by_name[raw.lower()])
+        else:
+            unknown.append(raw)
+    if unknown:
+        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+    return resolved

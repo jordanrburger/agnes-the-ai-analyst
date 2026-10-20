@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -68,7 +70,7 @@ class World:
     def proposal(self, *, status, signal_kind="user_taught", edited_fields=None):
         self.n += 1
         decided = status in ("applied", "rejected")
-        payload = {"statement": "s", "edited_fields": edited_fields or []}
+        payload = {"statement": "s", "scope": "all", "edited_fields": edited_fields or []}
         self._exec(
             "INSERT INTO improvement_proposals (id, action, status, subject, payload, created_at, decided_at) "
             "VALUES (:id, 'create', :status, 's', CAST(:payload AS jsonb), :t, :d)",
@@ -146,6 +148,17 @@ def test_shares_count_decided_proposals_and_each_proposals_latest_check(w):
     body = compute_impact(days=14, now=NOW)
     assert (body["proposals_created"], body["proposals_open"], body["share_approved"]) == (3, 1, 0.5)
     assert body["share_verified"] == 0.5
+    assert (body["proposals_decided"], body["proposals_applied"]) == (2, 1)
+    assert (body["proposals_checked"], body["proposals_verified"]) == (2, 1)
+
+
+def test_counts_behind_the_shares_are_zero_when_nothing_was_decided_or_checked(w):
+    from src.corporate_memory.impact import compute_impact
+
+    w.proposal(status="unverified")
+    body = compute_impact(days=14, now=NOW)
+    assert (body["proposals_decided"], body["proposals_checked"]) == (0, 0)
+    assert (body["share_approved"], body["share_verified"]) == (None, None)
 
 
 def test_pipeline_reports_judgement_by_signal_kind(w):
@@ -155,6 +168,26 @@ def test_pipeline_reports_judgement_by_signal_kind(w):
     w.proposal(status="applied", edited_fields=["statement"])
     w.proposal(status="rejected", signal_kind="user_corrected")
     w.proposal(status="unverified", signal_kind="user_corrected")
-    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7))}
+    rows = {r["signal_kind"]: r for r in improvement_proposals_repo().judgement_since(NOW - timedelta(days=7), reader=MemoryReader.organisation())}
     assert (rows["user_taught"]["approved_as_is"], rows["user_taught"]["approved_edited"]) == (1, 1)
     assert (rows["user_corrected"]["rejected"], rows["user_corrected"]["open"]) == (1, 1)
+
+
+def test_pipeline_counts_an_open_proposal_once_however_many_signal_kinds_back_it(w):
+    from src.corporate_memory.loop_health import pipeline
+
+    w.proposal(status="unverified", signal_kind="user_taught")
+    w._exec(
+        "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, signal_kind, "
+        "source, thread_id) VALUES ('pev-extra', 'p1', 'signal', 'pev-extra', 'user_corrected', 'chat', 't')"
+    )
+    body = pipeline(days=7, now=NOW, config={})
+    assert sum(row["open"] for row in body["judgement"]) == 2
+    assert body["proposals_open"] == 1
+    w._exec(
+        "INSERT INTO improvement_proposals (id, action, status, subject, payload, created_at) "
+        "VALUES ('p-bare', 'create', 'unverified', 's', CAST(:payload AS jsonb), :t)",
+        payload=json.dumps({"statement": "s", "scope": "all"}),
+        t=NOW - timedelta(days=1),
+    )
+    assert pipeline(days=7, now=NOW, config={})["proposals_open"] == 2

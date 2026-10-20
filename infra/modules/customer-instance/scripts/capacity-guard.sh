@@ -16,7 +16,8 @@ Usage:
       Exit non-zero when the plan changes anything but reservations.
   capacity-guard.sh reserve <plan.json>
       For every customer-instance VM the plan creates, replaces or resizes
-      (other VMs are listed and skipped), confirm its specific
+      (other VMs, and new VMs in a project not known at plan time, are
+      listed and skipped), confirm its specific
       reservation exists with the planned machine type, or hold capacity for
       it in a temporary reservation. Exits non-zero when GCE refuses, after
       deleting what it created; do not apply then, and still run `release`.
@@ -64,6 +65,8 @@ vms_needing_capacity() {
     | (.change.after_unknown.reservation_affinity // false) as $unknown
     | {
         address,
+        project_unknown: ((.change.after_unknown.project // false) == true),
+        replaces_nothing: (.change.actions == ["create"] and .change.before == null),
         project: .change.after.project,
         zone: .change.after.zone,
         machine_type: (.change.after.machine_type | split("/") | last),
@@ -87,7 +90,7 @@ vm_locations() {
     | [.[]
       | select(.module_vm)
       | (.change.after // .change.before)
-      | select(. != null)
+      | select(. != null and (.project | type) == "string")
       | "\(.project) \(.zone)"]
     | unique[]
   ' "$1"
@@ -180,6 +183,14 @@ reserve() {
   while IFS= read -r vm; do
     [[ -n "$vm" ]] || continue
     address=$(jq -r .address <<<"$vm")
+    if [[ $(jq -r .project_unknown <<<"$vm") == true ]]; then
+      if [[ $(jq -r .replaces_nothing <<<"$vm") != true ]]; then
+        echo "capacity-guard: $address replaces or resizes a VM in a project not known at plan time, so no capacity can be held for it." >&2
+        return 1
+      fi
+      echo "capacity-guard: $address is created, replacing no VM, in a project not known at plan time, such as one this plan creates; it is not checked." >&2
+      continue
+    fi
     project=$(jq -r .project <<<"$vm")
     zone=$(jq -r .zone <<<"$vm")
     machine_type=$(jq -r .machine_type <<<"$vm")

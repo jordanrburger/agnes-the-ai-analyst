@@ -102,12 +102,18 @@ _INTERNAL_EXTRACT_TABLES = INTERNAL_EXTRACT_TABLES
 # Per-session BQ scan budget (Phase 12.3)
 # ---------------------------------------------------------------------------
 
-# In-memory counter: session_id → cumulative bytes scanned this session.
-# Keyed by chat session JWT claim ``chat_session_id`` (set by Task 13.1).
-# Resets on server restart (intentional — sessions are short-lived).
-_per_session_bq_bytes: dict[str, int] = {}
-
 _DEFAULT_PER_SESSION_BQ_BYTES = 20 * 1024**3  # 20 GiB
+_SESSION_BQ_BYTES_TTL_S = 365 * 24 * 3600
+
+
+def _session_bq_bytes_key(session_id: str) -> str:
+    return f"chat-bq-bytes:{session_id}"
+
+
+def session_bq_bytes(session_id: str) -> int:
+    from app.coordination.factory import coordination
+
+    return coordination().incr(_session_bq_bytes_key(session_id), amount=0, ttl_s=_SESSION_BQ_BYTES_TTL_S)
 
 
 def _maybe_charge_chat_session_bq_budget(request, scan_bytes: int) -> None:
@@ -146,9 +152,18 @@ def accumulate_session_bq_bytes(
     task wires ``chat_session_id`` from the JWT into ``request.state`` so the
     execute_query handler can pass it through here.
     """
-    current = _per_session_bq_bytes.get(session_id, 0)
-    new_total = current + scan_bytes
-    _per_session_bq_bytes[session_id] = new_total
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    try:
+        new_total = coordination().incr(
+            _session_bq_bytes_key(session_id), amount=scan_bytes, ttl_s=_SESSION_BQ_BYTES_TTL_S
+        )
+    except CoordinationUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"reason": "bq_budget_unavailable", "session_id": session_id},
+        ) from exc
     if limit_bytes > 0 and new_total > limit_bytes:
         raise HTTPException(
             status_code=400,
@@ -478,7 +493,9 @@ def _identity_for_audit(user) -> tuple:
 
     if isinstance(user, PRINCIPAL_TYPES):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")
@@ -2359,6 +2376,10 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
+    from app.auth.session_principal import ChannelPrincipal
+
+    if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
+        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
     try:

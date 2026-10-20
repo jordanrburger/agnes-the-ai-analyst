@@ -1,7 +1,7 @@
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { IndexBody, SidePanel, StateView } from '../../patterns'
+import { IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
@@ -35,7 +35,7 @@ function palette(swatches: Swatches): string[] {
 
 const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
 
-function useDesignSystemFonts(links: readonly string[] = []) {
+export function useDesignSystemFonts(links: readonly string[] = []) {
   const hrefs = JSON.stringify([FONTS_STYLESHEET, ...links])
   useEffect(() => {
     const loaded = new Set(
@@ -134,8 +134,7 @@ function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boo
 
 export function matchesDesignSystem(row: DesignSystemRow, q: string | undefined): boolean {
   if (!q) return true
-  const needle = q.trim().toLowerCase()
-  return [row.name, row.slug, row.description].some((v) => v?.toLowerCase().includes(needle))
+  return matchesAllTerms([row.name ?? '', row.slug ?? '', row.description ?? ''], q)
 }
 
 function VersionCell({ row }: { row: DesignSystemRow }) {
@@ -172,6 +171,10 @@ export function designSystemKey(row: DesignSystemRow): string {
   return row.slug || row.id
 }
 
+export function designSystemSel(row: DesignSystemRow): string {
+  return `design:${designSystemKey(row)}`
+}
+
 function firstVersionPrompt(row: DesignSystemRow): string {
   return `Build the first version of the Agnes design system ${row.slug} from our brand guidelines and our codebase. Follow the artifact-publisher skill and push the bundle with agnes design-system version ${row.slug} bundle.json.`
 }
@@ -181,14 +184,14 @@ export function designSystemChatPrompt(row: DesignSystemRow): string {
 }
 
 function designSystemHref(row: DesignSystemRow): string {
-  return `/artifacts?view=design-systems&sel=${encodeURIComponent(designSystemKey(row))}`
+  return `/artifacts?view=systems&sel=${encodeURIComponent(designSystemSel(row))}`
 }
 
 function plainClick(event: MouseEvent<HTMLElement>): boolean {
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
 }
 
-function DesignSystemCard({
+export function DesignSystemCard({
   row,
   selected,
   onSelect,
@@ -220,7 +223,7 @@ function DesignSystemCard({
           <a
             href={designSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
-            data-row-title={designSystemKey(row)}
+            data-row-title={designSystemSel(row)}
             data-card-title=""
             onClick={(event) => {
               if (!plainClick(event)) return

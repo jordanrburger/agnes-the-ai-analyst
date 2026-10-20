@@ -322,26 +322,57 @@
 
 .prose-view__diagram-scroll {
   overflow-x: auto;
-  border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-card);
-  background: var(--ds-surface);
-  padding: 12px;
 }
 
-.prose-view__diagram-scroll:focus-visible {
+.prose-view__diagram-scroll:focus-visible,
+.prose-view__diagram-full:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
 
 .prose-view__diagram-canvas {
   width: max-content;
-  min-width: 40rem;
+  min-width: 100%;
 }
 
-.prose-view__diagram-canvas svg {
+.prose-view__diagram-canvas > * {
+  max-width: none;
+}
+
+.prose-view__diagram-canvas > * > * {
+  border-width: 0;
+}
+
+.prose-view__diagram-canvas svg,
+.prose-view__diagram-full svg {
+  display: block;
   flex: none;
   max-width: none;
   --line: var(--ds-text-secondary) !important;
+}
+
+.prose-view__diagram-canvas [aria-label='Fullscreen'] {
+  display: none;
+}
+
+.prose-view__diagram-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.prose-view__diagram-dialog {
+  width: max-content;
+  min-width: min(20rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+.prose-view__diagram-full {
+  overflow: auto;
+  max-height: calc(100dvh - 9rem);
 }
 
 .prose-view__divider {
@@ -360,4 +391,24 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ds-text-secondary);
+}
+
+.prose-view__inline-body {
+  font-size: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: left;
+  contain: inline-size;
+}
+
+.prose-view__inline-body > div > * {
+  margin-block: 0 8px;
+}
+
+.prose-view__inline-body > div > :last-child {
+  margin-bottom: 0;
+}
+
+.prose-view__inline-body img {
+  display: none;
 }

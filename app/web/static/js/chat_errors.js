@@ -21,6 +21,8 @@
 // change mid-session — a page reload already refreshes it.
 export const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT) || "Agnes";
 
+const speaker = () => (typeof window !== "undefined" && window.__agnesSpeaker) || BRAND;
+
 /** The sentences themselves, named once.
  *
  *  Three functions in this module answer overlapping questions, and each of
@@ -297,6 +299,9 @@ export function chatErrorCopy(raw, kind, opts) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
+  if (k === "session_plugins_changed") {
+    return msg || "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working.";
+  }
   /* Mistyping a command, or reaching for a skill this session was never
      given, is the most ordinary way to get an error frame — and entirely the
      reader's to fix. The generic copy below framed it as Agnes breaking and
@@ -325,7 +330,7 @@ export function chatErrorCopy(raw, kind, opts) {
   }
   if (/human_input_timeout/i.test(k)) {
     if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
-    return msg || `No answer provided, so ${BRAND} stopped here. ` +
+    return msg || `No answer provided, so ${speaker()} stopped here. ` +
       "Reply and it will pick up from this point.";
   }
   // ws_stream's reader_loop (app/api/chat.py): an exception between
@@ -416,7 +421,7 @@ export function chatErrorCopy(raw, kind, opts) {
   }
   // Unrecognised: say plainly that it failed and keep the detail visible
   // rather than inventing a cause we do not know.
-  return `${BRAND} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`;
+  return `${speaker()} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`;
 }
 
 export function chatErrorDetail(raw, kind) {

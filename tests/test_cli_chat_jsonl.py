@@ -527,7 +527,10 @@ class TestStartup:
             and sess["agent_slug"] == "bot"
             and sess["messages"] == []
         )
-        assert [r[1] for r in fake.requests] == ["/api/v1/agents/bot/sessions", "/api/v1/sessions/s1"]
+        assert [(m, p) for m, p, _ in fake.requests if p != "/api/v1/agents/bot/conversation"] == [
+            ("POST", "/api/v1/agents/bot/sessions"),
+            ("GET", "/api/v1/sessions/s1"),
+        ]
         c.close_stdin()
         assert c.read()["reason"] == "eof" and c.exit_code() == 0
         assert not any(m == "DELETE" for m, _, _ in fake.requests)
@@ -917,7 +920,7 @@ class TestNonTurnAndShutdown:
         # Both headers are required: `_check_version_headers` (cli/client.py)
         # bails out early unless BOTH X-Agnes-Latest-Version and
         # X-Agnes-Min-Version are present on the response.
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = self._open(fake, child_factory)
         c.send({"op": "send", "op_id": "t1", "input": "x"})
@@ -1067,7 +1070,7 @@ class TestGoldenTranscripts:
 
     def test_golden_fatal_version_floor(self, fake, child_factory):
         t2 = _turn_ok()
-        t2["headers"] = {"X-Agnes-Min-Version": "999.0.0", "X-Agnes-Latest-Version": "999.0.0"}
+        t2["headers"] = {"X-Agnes-Min-Version": "9999.0.0", "X-Agnes-Latest-Version": "9999.0.0"}
         fake.script["turns"] = [_turn_ok(), t2]
         c = child_factory("bot", "--jsonl")
         records = [c.read(), c.read()]

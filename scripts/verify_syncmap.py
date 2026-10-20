@@ -63,6 +63,13 @@ try:
 except ImportError:
     from syncmap_read_guards import SP_MODELS_PATH, check_read_guards
 
+try:
+    from scripts.dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from scripts.dev.desktop_parity import ledger_problems
+except ImportError:
+    from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from dev.desktop_parity import ledger_problems
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -80,6 +87,7 @@ FRAGMENTS_DIR = "changelog.d"
 # tree is built for the first time (#2863 → #2789).
 OPENAPI_SNAPSHOT_PATH = "tests/snapshots/openapi.json"
 SPA_API_TYPES_PATH = "web/src/api/schema.d.ts"
+PRODUCT_EVENT_SCHEMA_PATH = "src/product_events/schema.py"
 
 # Trees whose change is user-visible for CHANGELOG purposes. `tests/`, `docs/`,
 # `scripts/`, `.claude/` and any Markdown are deliberately outside.
@@ -560,6 +568,89 @@ def _option_flag_literals(default: ast.expr) -> set[str]:
     }
 
 
+def _literal_attr_keys(schema_source: str) -> frozenset[str] | None:
+    tree = _parse(schema_source)
+    if tree is None:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            name, value = node.target.id, node.value
+        else:
+            continue
+        if name != "ATTR_KEYS":
+            continue
+        if isinstance(value, ast.Call) and _call_name(value) == "frozenset" and len(value.args) == 1:
+            value = value.args[0]
+        if isinstance(value, (ast.Set, ast.List, ast.Tuple)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in value.elts
+        ):
+            return frozenset(e.value for e in value.elts)
+        return None
+    return None
+
+
+def check_product_event_attrs(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str], schema_source: str
+) -> list[Finding]:
+    findings: list[Finding] = []
+    allowed: frozenset[str] | None = None
+    allowed_loaded = False
+
+    for path, lines in added.items():
+        if not path.endswith(".py") or path.startswith("tests/"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _call_name(node) != "record":
+                continue
+            for keyword in node.keywords:
+                if keyword.arg != "attrs" or not isinstance(keyword.value, ast.Dict):
+                    continue
+                for key in keyword.value.keys:
+                    if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                        continue
+                    if key.lineno not in added_linenos:
+                        continue
+                    if not allowed_loaded:
+                        allowed, allowed_loaded = _literal_attr_keys(schema_source), True
+                    if allowed is None:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`{PRODUCT_EVENT_SCHEMA_PATH}` no longer defines `ATTR_KEYS` as a literal "
+                                    f"set of string constants, so the keys of this `record(...)` call cannot be checked."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+                    elif key.value not in allowed:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`attrs` key `{key.value}` is not in `ATTR_KEYS`. Product-event attributes are a "
+                                    f"closed list so no free text can leave the instance; add the key to `ATTR_KEYS` "
+                                    f"and to the event's `EventSpec` in the same change, or drop it."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # check: query_mode='remote' ⇒ _remote_attach
 # ---------------------------------------------------------------------------
@@ -1002,6 +1093,65 @@ def check_cloud_provider_dependencies(
     return findings
 
 
+MARKITDOWN_IMPORT_HELPER = "src/ingest/markitdown_import.py"
+_DOTENV_LOADING_MODULES = frozenset({"markitdown", "magika"})
+_DYNAMIC_IMPORTERS = {"import_module", "__import__", "importorskip"}
+_DYNAMIC_IMPORT_NAME_KEYWORDS = {"name", "modname"}
+
+
+def _dotenv_loading_module(name: str) -> bool:
+    return name.split(".")[0] in _DOTENV_LOADING_MODULES
+
+
+def _dotenv_loading_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, a.lineno, a.end_lineno) for a in node.names if _dotenv_loading_module(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _dotenv_loading_module(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    if not isinstance(node, ast.Call) or _call_name(node) not in _DYNAMIC_IMPORTERS:
+        return []
+    named = (kw.value for kw in node.keywords if kw.arg in _DYNAMIC_IMPORT_NAME_KEYWORDS)
+    target = node.args[0] if node.args else next(named, None)
+    if isinstance(target, ast.Constant) and isinstance(target.value, str) and _dotenv_loading_module(target.value):
+        return [(target.value, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or path == MARKITDOWN_IMPORT_HELPER:
+            continue
+        source = sources.get(path) or ""
+        if not any(module in source for module in _DOTENV_LOADING_MODULES):
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _dotenv_loading_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="markitdown is imported only through import_markitdown()",
+                        message=(
+                            f"`{module}` is imported directly. magika, a markitdown dependency, loads the nearest "
+                            f"`.env` into `os.environ` at import, so every import goes through "
+                            f"`src.ingest.markitdown_import.import_markitdown()`, which switches dotenv loading off "
+                            f"for the import only."
+                        ),
+                        mirror=MARKITDOWN_IMPORT_HELPER,
+                    )
+                )
+    return findings
+
+
 @dataclass(frozen=True)
 class _OsBindings:
     os: frozenset[str]
@@ -1312,6 +1462,29 @@ MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
 MIGRATION_HEAD_PATH = "migrations/HEAD"
 
 
+def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    problems = ledger_problems(repo_root)
+    if problems is None:
+        return []
+    invalid, dangling = problems
+    edited = DESKTOP_PARITY_LEDGER in changed_paths
+    mirror = "python3 scripts/dev/desktop_parity.py validate"
+    findings = [Finding(DESKTOP_PARITY_LEDGER, 1, BLOCKING, "desktop-parity-ledger", m, mirror) for m in invalid]
+    severity = BLOCKING if edited else WARN
+    findings += [
+        Finding(
+            DESKTOP_PARITY_LEDGER,
+            1,
+            severity,
+            "desktop-parity-ledger",
+            m if edited else f"{m} (not blocking: this change does not edit the ledger, the next parity review does)",
+            mirror,
+        )
+        for m in dangling
+    ]
+    return findings
+
+
 def check_migration_head(name_status: str) -> list[Finding]:
     added: list[str] = []
     head_changed = False
@@ -1470,6 +1643,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_markitdown_imports(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
@@ -1502,11 +1676,13 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     name_status = _git_or_empty("diff", "--name-status", "-M", base)
     findings += check_shipped_markers(name_status)
     findings += check_migration_head(name_status)
+    findings += check_desktop_parity_ledger(changed_paths)
     findings += check_label_exemptions(
         _git_or_empty("show", f"{base}:{LABELS_PATH}"),
         _read_or_empty(REPO_ROOT / LABELS_PATH),
     )
     findings += check_scope_flags(added, sources)
+    findings += check_product_event_attrs(added, sources, _read_or_empty(REPO_ROOT / PRODUCT_EVENT_SCHEMA_PATH))
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
     findings += check_sharepoint_read_guards(

@@ -184,7 +184,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Connected')).not.toHaveAttribute('title')
     expect(within(header()).getByRole('link', { name: 'Manage your sign-in' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
     expect(screen.queryByRole('menuitem', { name: 'Manage your sign-in' })).not.toBeInTheDocument()
   })
@@ -195,7 +195,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Sign-in expired')).toBeInTheDocument()
     expect(within(header()).getByRole('link', { name: 'Sign in again' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
   })
 
@@ -205,7 +205,7 @@ describe('ConnectionDetail — sign-in in the header', () => {
     expect(within(header()).getByText('Sign in needed')).toBeInTheDocument()
     expect(within(header()).getByRole('link', { name: 'Sign in' })).toHaveAttribute(
       'href',
-      '/me/connections',
+      '/settings/connections',
     )
   })
 })

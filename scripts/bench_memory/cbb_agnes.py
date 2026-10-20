@@ -277,9 +277,15 @@ class Driver:
             for job in self.call("GET", "/api/jobs", params={"kind": CHECK_JOB, "status": status})["jobs"]
         ]
 
+    def _job_status(self, job_id: str) -> str | None:
+        try:
+            return str(self.call("GET", f"/api/jobs/{job_id}")["job"]["status"])
+        except httpx.TransportError:
+            return None
+
     def _wait_job(self, job_id: str, deadline: float) -> None:
         while time.monotonic() < deadline:
-            if self.call("GET", f"/api/jobs/{job_id}")["job"]["status"] in JOB_TERMINAL:
+            if self._job_status(job_id) in JOB_TERMINAL:
                 return
             time.sleep(10)
 

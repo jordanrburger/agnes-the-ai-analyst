@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 MEMORY_AUTO_DEFAULT_KIND = "memory_auto_default"
 MEMORY_PAGE_TITLE = "What Agnes remembers about you"
-MEMORY_PAGE_URL = "/me/memories"
+MEMORY_PAGE_URL = "/settings/memory"
 
 
 def memory_auto_default_event_key(agent_id: str) -> str:
@@ -46,7 +46,9 @@ def notify_memory_auto_default(agent: dict[str, Any]) -> None:
     try:
         from src.repositories import agents_repo
 
-        if agent.get("memory_write_mode") == "auto":
+        from app.chat.user_memory import write_mode_of
+
+        if write_mode_of(agent) == "auto":
             _store_and_publish(str(agent["owner_user_id"]), _payload(agent))
         agents_repo().clear_memory_auto_notice(str(agent["id"]))
     except Exception:

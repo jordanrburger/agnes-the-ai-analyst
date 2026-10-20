@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from typing import Any
 
@@ -101,9 +101,18 @@ class CompanyDecisionsPgRepository:
         reach_domainless: bool,
         owned_domain_ids: Iterable[str],
         party_user_id: str | None,
+        after: tuple[Any, str] | None = None,
     ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
+        if after is not None:
+            after_decided_at, after_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    t.c.decided_at < after_decided_at,
+                    sa.and_(t.c.decided_at == after_decided_at, t.c.id > after_id),
+                )
+            )
         if domain_id is not None:
             stmt = stmt.where(t.c.domain_id == domain_id)
         for term in (q or "").split():
@@ -154,16 +163,22 @@ class CompanyDecisionsPgRepository:
                 raise DecisionStateError("successor_exists")
             return self._insert(conn, {**row, "status": PENDING})
 
-    def insert_superseding(self, row: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def insert_superseding(
+        self, row: dict[str, Any], *, then: Callable[[Connection, dict[str, Any]], None] | None = None
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:
             predecessor_id = row["supersedes_id"]
             self._require(conn, predecessor_id, ACTIVE)
             rejected = self._reject_pending_successors(conn, predecessor_id, "predecessor superseded")
             created = self._insert(conn, {**row, "status": ACTIVE})
             self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
+            if then is not None:
+                then(conn, created)
             return created, rejected
 
-    def confirm(self, decision_id: str) -> dict[str, Any]:
+    def confirm(
+        self, decision_id: str, *, then: Callable[[Connection, dict[str, Any]], None] | None = None
+    ) -> dict[str, Any]:
         confirmed: dict[str, Any] | None = None
         with self._engine.begin() as conn:
             unlocked = self._one(conn, decision_id)
@@ -179,6 +194,8 @@ class CompanyDecisionsPgRepository:
                 confirmed = self._update(conn, decision_id, status=ACTIVE, confirmed_at=sa.func.now())
                 if predecessor_id is not None:
                     self._update(conn, predecessor_id, status=SUPERSEDED, superseded_at=sa.func.now())
+                if then is not None:
+                    then(conn, confirmed)
             else:
                 self._update(
                     conn,
@@ -191,20 +208,39 @@ class CompanyDecisionsPgRepository:
             raise DecisionStateError("predecessor_not_active")
         return confirmed
 
-    def reject(self, decision_id: str, *, actor_id: str, note: str) -> dict[str, Any]:
+    def reject(
+        self,
+        decision_id: str,
+        *,
+        actor_id: str,
+        note: str,
+        then: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             self._require(conn, decision_id, PENDING)
-            return self._update(
+            rejected = self._update(
                 conn, decision_id, status=REJECTED, rejected_at=sa.func.now(), rejected_by=actor_id, reject_note=note
             )
+            if then is not None:
+                then(conn, rejected)
+            return rejected
 
-    def retire(self, decision_id: str, *, actor_id: str, reason: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    def retire(
+        self,
+        decision_id: str,
+        *,
+        actor_id: str,
+        reason: str,
+        then: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with self._engine.begin() as conn:
             self._require(conn, decision_id, ACTIVE)
             rejected = self._reject_pending_successors(conn, decision_id, "predecessor retired")
             retired = self._update(
                 conn, decision_id, status=RETIRED, retired_at=sa.func.now(), retired_by=actor_id, retire_reason=reason
             )
+            if then is not None:
+                then(conn, retired)
             return retired, rejected
 
     def reaffirm(self, decision_id: str, *, actor_id: str, review_by: date | None) -> dict[str, Any]:

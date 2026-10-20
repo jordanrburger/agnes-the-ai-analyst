@@ -6,7 +6,7 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -210,11 +210,28 @@ class KaiOut(BaseModel):
 
 
 class CaptureHealthOut(BaseModel):
-    refs: int
-    stored: int
-    dropped: dict[str, int]
-    pending: int
-    abandoned: int
+    refs: int = Field(description="Knowledge-signal references found in conversations; the sum of every bucket below.")
+    stored: int = Field(description="References stored as memory signals.")
+    questions: int = Field(description="Missing-knowledge references stored as Open Knowledge Questions.")
+    dropped: dict[str, int] = Field(description="References the signal pass dropped, by reason.")
+    pending: int = Field(description="References on captures waiting for a retry.")
+    abandoned: int = Field(description="References on captures abandoned after repeated failures.")
+    untracked: int = Field(description="References on captures stored before per-reference outcomes were recorded.")
+    pending_conversations: int = Field(description="Conversations whose capture is waiting for a retry.")
+    abandoned_conversations: int = Field(description="Conversations whose capture was abandoned.")
+
+
+class UnbackedProposalOut(BaseModel):
+    id: str
+    subject: str
+    status: str
+
+
+class UnbackedEvidenceOut(BaseModel):
+    count: int = Field(
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+    )
+    proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
 
 
 class PipelineOut(BaseModel):
@@ -223,11 +240,29 @@ class PipelineOut(BaseModel):
     cost: list[CostRowOut]
     check_budget_usd: float
     check_spent_today_usd: float
+    check_budget_state: Literal["off", "ok", "near", "spent", "over", "too_small"] = Field(
+        description="off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start "
+        "today; over: today's spend passed the budget; too_small: one check costs more than the whole budget."
+    )
+    check_budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so no reset lets checks run until it is raised."
+    )
+    check_estimate_usd: float = Field(
+        description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
+    )
+    check_budget_resets_at: datetime = Field(description="When the daily memory check budget starts again (UTC midnight).")
+    checks_waiting: int = Field(
+        description="Memory proposals waiting for their checks, including those stopped by a spent budget."
+    )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
     captures: CaptureHealthOut
+    unbacked_evidence: UnbackedEvidenceOut
 
 
 class ImpactComparisonOut(BaseModel):
@@ -250,6 +285,10 @@ class ImpactOut(BaseModel):
     corpus: Literal["chat"]
     proposals_created: int
     proposals_open: int
+    proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
+    proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
+    proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int
@@ -268,7 +307,7 @@ def memory_pipeline(
     days: int = Query(7, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> PipelineOut:
-    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored (with drop reasons, pending and abandoned captures), how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
+    """Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, knowledge-signal references found against signals stored, Open Knowledge Questions, drops by reason, pending, abandoned and pre-tracking references, which add up to the references found, open proposals whose signal evidence no stored signal backs, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only."""
     from app.instance_config import get_memory_config
     from src.corporate_memory.loop_health import pipeline
 

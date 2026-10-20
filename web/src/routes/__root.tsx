@@ -1,7 +1,7 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import type { RouterContext } from '../router'
-import { servedAsSpa } from '../routePattern'
+import { servedAsSpa, shellSection } from '../routePattern'
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: ServerGate,
@@ -19,10 +19,22 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 // would see the new page at a URL a reload takes straight back to the old one.
 // Anything the list does not mark `spa: true` goes to the server.
 function ServerGate() {
-  const { bootstrap } = Route.useRouteContext()
+  const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
   if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
+  if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
+    return <SectionHandoff />
   return <Outlet />
+}
+
+export { shellSection }
+
+function SectionHandoff() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    handoff.go(legacyHandoffUrl(pathname, window.location.search, window.location.hash))
+  }, [pathname])
+  return null
 }
 
 // The URL to hand the server: the whole address bar, not just the path. A

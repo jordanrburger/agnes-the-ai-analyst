@@ -1,10 +1,25 @@
 import { EmptyState } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { isValidElement, type ReactNode } from 'react'
 import { SkeletonBlock } from './PageSkeleton'
 
 // The UI vocabulary (tests/test_ui_vocabulary_contract.py) plus loading/not_found,
 // the two states the Jinja vocabulary has no need for but a query-backed page does.
 export type ViewState = 'loading' | 'empty' | 'nothing_found' | 'blocked' | 'failed' | 'not_found'
+
+export interface StateMessage {
+  message: ReactNode
+  action?: ReactNode
+}
+
+export function isStateMessage(value: unknown): value is StateMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !isValidElement(value) &&
+    !Array.isArray(value) &&
+    'message' in value
+  )
+}
 
 export interface StateViewProps {
   state: ViewState

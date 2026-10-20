@@ -4,6 +4,7 @@ type Schemas = components['schemas']
 
 export type ProposalSummary = Schemas['MemoryProposalSummaryOut']
 export type Proposal = Schemas['MemoryProposalOut']
+export type ProposalPage = Schemas['MemoryProposalListResponse']
 export type Evidence = Schemas['MemoryEvidenceOut']
 export type DecisionBody = Schemas['MemoryProposalDecisionIn']
 export type Decision = Schemas['MemoryDecisionOut']
@@ -18,10 +19,13 @@ export type Check = Schemas['MemoryCheckOut']
 export type CheckDetail = Schemas['MemoryCheckDetailOut']
 export type Annotation = Schemas['SemanticAnnotationAdminOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
+export type OpenQuestionSample = Schemas['OpenQuestionSampleOut']
+export type OpenQuestionWording = Schemas['OpenQuestionWordingOut']
 export type Domain = Schemas['MemoryDomainOut']
 export type ShareTarget = Schemas['ShareTargetResponse']
 export type Pipeline = Schemas['PipelineOut']
 export type CaptureHealth = Schemas['CaptureHealthOut']
+export type UnbackedProposal = Schemas['UnbackedProposalOut']
 export type Stage = Schemas['StageOut']
 export type CostRow = Schemas['CostRowOut']
 export type JudgementRow = Schemas['JudgementRowOut']
@@ -32,10 +36,12 @@ export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
-  status?: 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
+  status?: 'open' | 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
+  cursor?: string
+  q?: string
 }
 
 export interface ItemListParams {

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
@@ -63,19 +65,23 @@ def _topics(rows: Sequence[dict], run_id: str | None) -> list[dict]:
 
 def compute_impact(days: int, now: datetime) -> dict:
     since = now - timedelta(days=days)
-    counts = improvement_proposals_repo().impact_counts(since=since, until=now)
+    counts = improvement_proposals_repo().impact_counts(since=since, until=now, reader=MemoryReader.organisation())
     run = session_topics_repo().active_run()
     run_id = run["id"] if run else None
-    rows = memory_items_repo().chat_conversations(since=since, until=now, run_id=run_id)
+    rows = memory_items_repo().chat_conversations(since=since, until=now, run_id=run_id, reader=MemoryReader.organisation())
     attributed = [r for r in rows if r["attributed"]]
     return {
         "days": days,
         "corpus": CORPUS,
         "proposals_created": counts["created"],
         "proposals_open": counts["open"],
+        "proposals_decided": counts["decided"],
+        "proposals_applied": counts["applied"],
+        "proposals_checked": counts["checked"],
+        "proposals_verified": counts["verified"],
         "share_approved": _share(counts["applied"], counts["decided"]),
         "share_verified": _share(counts["verified"], counts["checked"]),
-        "items_delivered": memory_items_repo().delivered_count(since=since, until=now),
+        "items_delivered": memory_items_repo().delivered_count(since=since, until=now, reader=MemoryReader.organisation()),
         "conversations_attributed": len(attributed),
         "attributed_success_rate": _rate(attributed),
         "comparison": _comparison(rows, run_id is not None),

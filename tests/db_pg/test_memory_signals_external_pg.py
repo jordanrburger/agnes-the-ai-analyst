@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from datetime import UTC, datetime
 
 import pytest
@@ -99,11 +101,11 @@ def test_changed_resets_attempts_and_claim(repo, pg_engine_with_schema):
 def test_withdraw_returns_rows_and_hides_them(repo, pg_engine_with_schema):
     _upsert(repo, external_id="n1")
     _upsert(repo, external_id="n2")
-    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n1", "n2"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == {"n1", "n2"}
     withdrawn = repo.withdraw_external(source=SOURCE, source_ref="conn1", external_ids=["n1"])
     assert [r["external_id"] for r in withdrawn] == ["n1"]
     assert withdrawn[0]["thread_id"] == "conn1/n1"
-    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n2"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == {"n2"}
     assert [r["external_id"] for r in _claim(repo)] == ["n2"]
 
 
@@ -125,7 +127,7 @@ def test_a_withdrawn_note_read_again_unchanged_is_restored_without_reopening(rep
     assert row["consumed_at"] is not None
     assert row["consumed_by_proposal_id"] == "p1"
     assert row["attempts"] == 1
-    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n1"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == {"n1"}
     assert _claim(repo) == []
 
 
@@ -143,9 +145,9 @@ def test_the_same_external_id_under_two_connections_is_two_rows(repo, pg_engine_
     assert _upsert(repo, ref="conn2") == "created"
     rows = _rows(pg_engine_with_schema)
     assert sorted(r["thread_id"] for r in rows) == ["conn1/n1", "conn2/n1"]
-    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n1"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == {"n1"}
     repo.withdraw_external(source=SOURCE, source_ref="conn1", external_ids=["n1"])
-    assert repo.external_ids(source=SOURCE, source_ref="conn2") == {"n1"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn2", reader=MemoryReader.organisation()) == {"n1"}
 
 
 def test_the_external_key_is_unique_in_the_database(repo, pg_engine_with_schema):
@@ -174,7 +176,7 @@ def test_purging_the_external_key_deletes_the_external_signal(repo, pg_engine_wi
     _upsert(repo, external_id="n2")
     assert repo.delete_threads([(SOURCE, "conn1/n1")]) == 1
     assert [r["thread_id"] for r in _rows(pg_engine_with_schema)] == ["conn1/n2"]
-    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n2"}
+    assert repo.external_ids(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == {"n2"}
 
 
 def test_an_approval_flip_with_the_same_statement_is_unchanged(repo, pg_engine_with_schema):
@@ -226,10 +228,10 @@ def test_withdrawn_external_lists_only_this_connections_withdrawn_rows(repo):
     _upsert(repo, ref="conn2", external_id="n1")
     (withdrawn,) = repo.withdraw_external(source=SOURCE, source_ref="conn1", external_ids=["n1"])
     repo.withdraw_external(source=SOURCE, source_ref="conn2", external_ids=["n1"])
-    assert repo.withdrawn_external(source=SOURCE, source_ref="conn1") == [withdrawn]
+    assert repo.withdrawn_external(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == [withdrawn]
     assert _upsert(repo, external_id="n1") == "restored"
-    assert repo.withdrawn_external(source=SOURCE, source_ref="conn1") == []
-    assert [r["thread_id"] for r in repo.withdrawn_external(source=SOURCE, source_ref="conn2")] == ["conn2/n1"]
+    assert repo.withdrawn_external(source=SOURCE, source_ref="conn1", reader=MemoryReader.organisation()) == []
+    assert [r["thread_id"] for r in repo.withdrawn_external(source=SOURCE, source_ref="conn2", reader=MemoryReader.organisation())] == ["conn2/n1"]
 
 
 def test_external_thread_id_is_the_connection_then_the_note():

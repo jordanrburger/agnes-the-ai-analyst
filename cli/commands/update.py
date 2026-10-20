@@ -244,6 +244,17 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
     from cli.update_check import UpdateInfo
     from cli.upgrade_status import record_outcome
 
+    if su.is_app_bundle_install():
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "reason": su.APP_BUNDLE_SKIP_REASON,
+                "detail": su.APP_BUNDLE_MESSAGE,
+            }
+        )
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached
@@ -291,6 +302,16 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
     # `_do_install_with_smoke_and_rollback` records the upgrade outcome itself
     # (with a reason) — we only translate the return code into a report line.
     rc = su._do_install_with_smoke_and_rollback(info, quiet=quiet)
+    if rc == su._INSTALL_APP_BUNDLE:
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "reason": su.APP_BUNDLE_SKIP_REASON,
+                "detail": su.APP_BUNDLE_MESSAGE,
+            }
+        )
+        return
     if rc == su._INSTALL_DEFERRED:
         # Unattended run with no safe rollback artifact — intentionally NOT
         # attempted. Not a failure: the counter is untouched.

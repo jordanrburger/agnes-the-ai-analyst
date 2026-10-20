@@ -55,6 +55,7 @@ import re as _re
 import shutil
 import subprocess
 import time
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -74,7 +75,7 @@ from app.auth.access import (
     require_admin,
     require_resource_access,
 )
-from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
+from app.auth.data_app_viewer import can_edit_data_app, can_view_data_app, data_app_role, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
@@ -90,9 +91,10 @@ from app.resource_types import ResourceType
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
-from src.data_apps.description import effective_description
-from src.data_apps.external_url import is_safe_external_url
+from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
+from src.data_apps.external_url import is_safe_operator_link_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.packages import (
@@ -100,7 +102,7 @@ from src.data_apps.packages import (
     broad_share_risk,
     declared_package_ids_of,
 )
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
 from src.data_apps.spec import (
     AGNES_INTERNAL_URL,
     EGRESS_PROXY_URL,
@@ -109,7 +111,15 @@ from src.data_apps.spec import (
     build_config_json,
     build_container_spec,
 )
-from src.repositories import access_token_repo, audit_repo, data_apps_repo, use_pg, users_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    access_token_repo,
+    audit_repo,
+    data_app_files_repo,
+    data_apps_repo,
+    use_pg,
+    users_repo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -141,10 +151,11 @@ def _is_git_valid_branch(branch: str) -> bool:
     )
 
 
-# idle_timeout_s clamp — 5 minutes .. 24 hours. Prevents an accidental 0/huge
-# value from either reaping an app instantly or never reaping it at all.
-_IDLE_TIMEOUT_MIN = 300
-_IDLE_TIMEOUT_MAX = 86400
+_IDLE_TIMEOUT_MIN = 60
+_IDLE_TIMEOUT_MAX = 172800
+
+_FILES_CACHE_TTL_MIN = 0
+_FILES_CACHE_TTL_MAX = 86400
 
 # A row stuck in `deploying` longer than this (updated_at) is recovered by
 # reap-idle rather than left wedged forever — see reap_idle_data_apps. Covers
@@ -226,6 +237,9 @@ _CONFIG_DEFAULTS = {
     "tables_max_parts_per_table": 4096,
     "tables_compact_after_hours": 6,
     "tables_compact_max_bytes": 4294967296,
+    "files_max_file_bytes": 10485760,
+    "files_max_files_per_app": 1000,
+    "files_max_total_bytes_per_app": 1073741824,
 }
 
 # `POST /api/data-apps` quota-check-then-create serialization. Short TTL —
@@ -359,6 +373,7 @@ def try_acquire_op_lease(slug: str) -> tuple[bool, str]:
     try:
         acquired = coordination().lease_acquire(_op_lease_name(slug), holder, ttl_s=op_lease_ttl_s())
     except CoordinationUnavailable:
+        logger.warning("data app %s: op lease unavailable, proceeding unserialized", slug, exc_info=True)
         return True, holder
     return acquired, holder
 
@@ -532,11 +547,196 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
+def _purge_app_files(app_id: str) -> dict[str, int]:
+    from src.data_apps import files_service
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return files_service.purge_all_for_app(app_id)
+    except RequiresPostgresBackend:
+        return {"deleted": 0, "failed": 0}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_files: lookup failed for app %s: %s", app_id, exc)
+        return {"deleted": 0, "failed": 0}
+
+
+def _deployment_mode(row: dict) -> str:
+    return "dev" if row.get("is_draft") else "prod"
+
+
+def _deployment_ref(row: dict) -> str:
+    if row.get("is_draft"):
+        return row.get("draft_branch") or ""
+    return row.get("repo_branch") or "main"
+
+
+def _begin_deployment(
+    row: dict,
+    *,
+    sha: str,
+    trigger: str,
+    triggered_by: str,
+    rollback_of: str | None = None,
+) -> str | None:
+    from src.data_apps import deployments
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        record = data_app_deployments_repo().begin(
+            app_id=row["id"],
+            sha=deployments.cap_sha(sha),
+            mode=_deployment_mode(row),
+            ref=_deployment_ref(row),
+            trigger=trigger,
+            triggered_by=triggered_by,
+            rollback_of=rollback_of,
+            keep=deployments.keep_limit(),
+        )
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not record deployment start for data app %s: %s", row.get("slug"), exc)
+        return None
+    return record["id"]
+
+
+def _capture_log_tail(slug: str) -> str:
+    from src.data_apps import deployments
+
+    try:
+        return deployments.cap_log_tail(_runner().logs(slug, deployments.LOG_TAIL_LINES))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _finish_deployment(
+    deployment_id: str | None,
+    row: dict,
+    *,
+    state: str,
+    sha: str | None = None,
+    error: str = "",
+    deploy_check: dict | None = None,
+) -> None:
+    if deployment_id is None:
+        return
+    from src.data_apps import deployments
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        data_app_deployments_repo().finish(
+            deployment_id,
+            state=state,
+            sha=deployments.cap_sha(sha) if sha is not None else None,
+            error=deployments.cap_error(error),
+            deploy_check=deployments.summarize_deploy_check(deploy_check),
+            log_tail=_capture_log_tail(row["slug"]),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
+
+
+def _op_lease_held(slug: str) -> bool:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    try:
+        return coordination().lease_owner(_op_lease_name(slug)) is not None
+    except CoordinationUnavailable:
+        return False
+
+
+def _finish_pending_deployment(row: dict) -> None:
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        if _op_lease_held(row["slug"]):
+            return
+        latest = data_app_deployments_repo().latest(row["id"])
+        if latest is not None and latest["state"] == "deploying":
+            _finish_deployment(latest["id"], row, state="succeeded", sha=row.get("deployed_sha") or latest["sha"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
+
+
+@contextlib.contextmanager
+def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str):
+    from src.data_apps import deployments
+
+    deployment_id = _begin_deployment(row, sha=sha, trigger=trigger, triggered_by=triggered_by)
+    try:
+        yield
+    except BaseException as exc:
+        _finish_deployment(deployment_id, row, state="failed", error=deployments.failure_text(exc))
+        raise
+    _finish_deployment(deployment_id, row, state="succeeded")
+
+
+def _purge_app_deployments(app_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        data_app_deployments_repo().delete_for_app(app_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_deployments: delete failed for app %s: %s", app_id, exc)
+
+
+def _purge_app_collaborators(app_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo
+
+    try:
+        data_app_collaborators_repo().delete_for_app(app_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_purge_app_collaborators: delete failed for app %s: %s", app_id, exc)
+
+
+def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
+    from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(app_id)
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_last_deployment_summary failed for app %s: %s", app_id, exc)
+        return None
+    if latest is None:
+        return None
+    finished = latest["finished_at"]
+    summary = {
+        "sha": latest["sha"],
+        "state": latest["state"],
+        "finished_at": finished.isoformat() if finished is not None else None,
+    }
+    if not viewer:
+        summary = {"id": latest["id"], **summary}
+    return summary
+
+
+def _purge_app_tables(row: dict, actor_id: str) -> list[str]:
+    from src.data_apps import tables_service
+
+    try:
+        return tables_service.purge_all_for_app(
+            row, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except RequiresPostgresBackend:
+        return []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("delete_data_app: table purge failed for %s (continuing): %s", row.get("slug"), exc)
+        return []
+
+
 def _tables_left_in_catalog(app_id: str) -> list[str]:
     """View names of any `data_app_tables` rows still declared for `app_id`
-    at delete time — informational only for the `data_app.delete` audit row
-    (`delete_data_app` never touches app-owned tables; they stay in the
-    catalog for an admin to purge later via `DELETE .../tables/{table}`).
+    after the delete's table purge — informational only for the
+    `data_app.delete` audit row (a table that could not be removed, e.g. one
+    that is a member of a data package, stays for an admin to purge via
+    `DELETE .../tables/{table}`).
 
     `[]` on a DuckDB app-state instance, where the PG-only `data_app_tables`
     repo raises `RequiresPostgresBackend` (A3 PG-first ratchet) — audit
@@ -592,6 +792,38 @@ def _require_owner_or_admin(user: dict, row: dict) -> None:
     if user["id"] == row["owner_user_id"] or is_user_admin(user["id"]):
         return
     raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _can_edit(user: dict, row: dict) -> bool:
+    return can_edit_data_app(user["id"], row)
+
+
+def _require_app_editor(user: dict, row: dict) -> None:
+    if not _can_edit(user, row):
+        raise HTTPException(status_code=403, detail="forbidden")
+
+
+def _my_role(user: dict, row: dict) -> str:
+    return data_app_role(user["id"], row)
+
+
+def _collaborating_app_ids(user: dict) -> set[str]:
+    from src.repositories import RequiresPostgresBackend, data_app_collaborators_repo, user_group_members_repo
+
+    try:
+        return data_app_collaborators_repo().app_ids_for_user(
+            user["id"], user_group_members_repo().list_groups_for_user(user["id"])
+        )
+    except RequiresPostgresBackend:
+        return set()
+
+
+def _role_from_parts(user_id: str, row: dict, is_admin: bool, collaborates: bool) -> str:
+    if user_id == row["owner_user_id"]:
+        return "owner"
+    if is_admin:
+        return "admin"
+    return "collaborator" if collaborates else "viewer"
 
 
 def _get_row_or_404(slug: str, *, allow_hidden: bool = False) -> dict:
@@ -663,9 +895,22 @@ def state_label(state: str | None) -> str:
     return _STATE_LABELS.get(state or "", state or "")
 
 
-def _serialize(row: dict, cfg: dict | None = None) -> dict:
+def _size_fields(row: dict) -> tuple[str, dict]:
+    try:
+        name, size = sizes.resolve(row)
+    except ValueError:
+        return sizes.CUSTOM_SIZE, {
+            "memory": row.get("mem_limit") or sizes.SIZES[sizes.DEFAULT_SIZE].mem_limit,
+            "cpus": None,
+        }
+    return name, sizes.resources(size)
+
+
+def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False) -> dict:
     cfg = cfg if cfg is not None else _effective_config()
     out = {k: v for k, v in row.items() if k not in ("secrets_enc", "service_token_id")}
+    if not include_env:
+        out["env"] = None
     kind = "linked" if row.get("repo_mode") == "linked" else "hosted"
     out["kind"] = kind
     out["state_label"] = state_label(row.get("state"))
@@ -698,6 +943,13 @@ def _serialize(row: dict, cfg: dict | None = None) -> dict:
     # grant on it (issue #2554, M3). Resolve an ID's contents analyst-side
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
+    out["usage_tracking"] = usage.tracking_enabled(row)
+    out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
+    out["parent_slug"] = None
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            out["parent_slug"] = parent["slug"]
     return out
 
 
@@ -711,7 +963,40 @@ _HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
     "repo_branch",
     "idle_timeout_s",
     "sleep_mode",
+    "size",
 )
+
+
+def _validated_name(raw: str) -> str:
+    name = (raw or "").strip()
+    if not name:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_name", "message": "The app name cannot be empty.", "max_length": MAX_NAME_CHARS},
+        )
+    if len(name) > MAX_NAME_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "invalid_name",
+                "message": f"The app name can be at most {MAX_NAME_CHARS} characters.",
+                "max_length": MAX_NAME_CHARS,
+            },
+        )
+    return name
+
+
+def _validated_description(raw: str) -> str:
+    if len(raw) > MAX_DESCRIPTION_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "invalid_description",
+                "message": f"The description can be at most {MAX_DESCRIPTION_CHARS} characters.",
+                "max_length": MAX_DESCRIPTION_CHARS,
+            },
+        )
+    return raw
 
 
 def _validate_linked_create(payload: CreateDataAppRequest) -> str:
@@ -745,9 +1030,57 @@ def _validate_linked_create(payload: CreateDataAppRequest) -> str:
     url = (payload.external_url or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="external_url_required")
-    if not is_safe_external_url(url):
+    if not is_safe_operator_link_url(url):
         raise HTTPException(status_code=400, detail="invalid_external_url")
     return url
+
+
+def _validated_sleep_mode(value: str | None) -> str | None:
+    if value is not None and value not in runtime_settings.SLEEP_MODES:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_sleep_mode", "valid": list(runtime_settings.SLEEP_MODES)},
+        )
+    return value
+
+
+_DEPLOY_MODES = ("prod", "dev")
+_SHA_RE = _re.compile(r"^[0-9a-fA-F]{4,64}$")
+
+
+def _validate_deploy_request(payload: DeployRequest) -> None:
+    if payload.mode is not None and payload.mode not in _DEPLOY_MODES:
+        raise HTTPException(status_code=422, detail={"error": "invalid_deploy_mode", "valid": list(_DEPLOY_MODES)})
+    if payload.sha is not None and not _SHA_RE.match(payload.sha):
+        raise HTTPException(status_code=400, detail={"error": "invalid_sha"})
+
+
+def _validated_data_package_ids(ids: list[str]) -> None:
+    from src.repositories import data_packages_repo
+
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    unknown: list[str] = []
+    packages = data_packages_repo()
+    for package_id in ids:
+        if package_id in seen:
+            if package_id not in duplicates:
+                duplicates.append(package_id)
+            continue
+        seen.add(package_id)
+        if not package_id.strip() or packages.get(package_id) is None:
+            unknown.append(package_id)
+    if unknown or duplicates:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_data_package_ids", "unknown": unknown, "duplicates": duplicates},
+        )
+
+
+def _reject_env_unset_conflict(payload: PatchDataAppRequest) -> None:
+    conflict = sorted(set(payload.env or {}) & set(payload.unset_env or []))
+    if conflict:
+        raise HTTPException(status_code=422, detail={"error": "env_unset_conflict", "names": conflict})
 
 
 def _clamp_idle_timeout(value: int | None) -> int | None:
@@ -761,12 +1094,96 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
+def _clamp_files_cache_ttl(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if value < _FILES_CACHE_TTL_MIN or value > _FILES_CACHE_TTL_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"files_cache_ttl_s must be between {_FILES_CACHE_TTL_MIN} and {_FILES_CACHE_TTL_MAX}",
+        )
+    return value
+
+
+_RUNTIME_SETTING_FIELDS = ("idle_timeout_s", "sleep_mode", "files_cache_ttl_s", "size", "env", "unset_env")
+
+
+def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
+    return any(getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS)
+
+
+def _invalid_size(name: str) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"error": "invalid_app_size", "valid_sizes": list(sizes.SIZES), "got": name},
+    )
+
+
+def _require_pg_for_size() -> None:
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    if not use_pg():
+        raise RequiresPostgresBackend("data_app.size")
+
+
+def _require_admin_for_size(user: dict, name: str) -> None:
+    if not is_user_admin(user["id"]):
+        raise HTTPException(status_code=403, detail="admin_required_for_app_size")
+    if not sizes.is_valid(name):
+        raise _invalid_size(name)
+
+
+def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
+    _reject_linked(row)
+    updates: dict[str, Any] = {}
+    changes: dict[str, Any] = {}
+    if payload.idle_timeout_s is not None:
+        value = _clamp_idle_timeout(payload.idle_timeout_s)
+        if value != row.get("idle_timeout_s"):
+            updates["idle_timeout_s"] = value
+            changes["idle_timeout_s"] = {"from": row.get("idle_timeout_s"), "to": value}
+    if payload.sleep_mode is not None and payload.sleep_mode != row.get("sleep_mode"):
+        updates["sleep_mode"] = payload.sleep_mode
+        changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
+    if payload.files_cache_ttl_s is not None:
+        value = _clamp_files_cache_ttl(payload.files_cache_ttl_s)
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
+        if value != (row.get("files_cache_ttl_s") or 0):
+            updates["files_cache_ttl_s"] = value
+            changes["files_cache_ttl_s"] = {"from": row.get("files_cache_ttl_s") or 0, "to": value}
+    redeploy_fields: list[str] = []
+    if payload.size is not None:
+        _require_admin_for_size(user, payload.size)
+        _require_pg_for_size()
+        current_name, current = sizes.resolve(row)
+        if payload.size != row.get("size"):
+            updates["size"] = payload.size
+            changes["size"] = {"from": current_name, "to": payload.size}
+            if sizes.SIZES[payload.size] != current:
+                redeploy_fields.append("size")
+    try:
+        if payload.env is not None or payload.unset_env is not None:
+            to_set = payload.env or {}
+            to_unset = payload.unset_env or []
+            before = runtime_settings.stored_env(row.get("env"))
+            merged = runtime_settings.merge_env(row.get("env"), to_set, to_unset)
+            if merged != before:
+                updates["env"] = json.dumps(merged)
+                changes["env"] = runtime_settings.env_audit_summary(before, to_set, to_unset)
+    except runtime_settings.SettingsError as exc:
+        raise HTTPException(status_code=422, detail=exc.code) from exc
+    if "env" in changes:
+        redeploy_fields.append("env")
+    return updates, changes, redeploy_fields
+
+
 def _decrypt_secrets(row: dict) -> dict:
     enc = row.get("secrets_enc")
     if not enc:
         return {}
     try:
-        return json.loads(decrypt_secret(enc.encode("ascii")))
+        return secret_blob.load(decrypt_secret(enc.encode("ascii")))[0]
     except Exception:
         logger.warning("failed to decrypt secrets for data app %s; deploying with none", row["slug"])
         return {}
@@ -1054,7 +1471,9 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[str, str]:
+def mint_git_token(
+    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
+) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -1078,7 +1497,7 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     any mint driven by an interactive session JWT, which has no
     ``personal_access_tokens`` row to bind to.
     """
-    owner = users_repo().get_by_id(row["owner_user_id"])
+    owner = for_user or users_repo().get_by_id(row["owner_user_id"])
     if not owner:
         raise OwnerNotFoundError(row["owner_user_id"])
     slug = row["slug"]
@@ -1107,7 +1526,13 @@ def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[st
     return token_id, jwt_token
 
 
-def _require_owner_can_author(row: dict) -> None:
+def _collaborator_subject(row: dict, user: dict | None) -> dict | None:
+    if user is None or user["id"] == row["owner_user_id"] or is_user_admin(user["id"]):
+        return None
+    return user
+
+
+def _require_owner_can_author(row: dict, for_user: dict | None = None) -> None:
     """Refuse to hand out a push credential for an app whose OWNER may not
     author.
 
@@ -1119,6 +1544,8 @@ def _require_owner_can_author(row: dict) -> None:
     authoring — ``data_apps_git`` keeps ``upload-pack`` open to the owner for
     exactly that reason.
     """
+    if for_user is not None:
+        return
     owner = users_repo().get_by_id(row["owner_user_id"])
     if owner is None:
         raise OwnerNotFoundError(row["owner_user_id"])
@@ -1133,7 +1560,7 @@ def _git_base_url() -> str:
     return base
 
 
-def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> str:
+def _mint_git_credential(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> str:
     """Mint a PAT scoped `data-app-git:<slug>` for this app's owner and
     return a clone URL with it embedded as `agnes:<jwt>@` basic-auth.
 
@@ -1159,19 +1586,20 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     `AGNES_INTERNAL_URL` unconditionally — that one is used *inside* the
     container's config.json, which only ever runs in-cluster.
     """
-    _require_owner_can_author(row)
-    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id)
+    _require_owner_can_author(row, for_user)
+    _token_id, jwt_token = mint_git_token(row, parent_token_id=parent_token_id, for_user=for_user)
     return _clone_url_with_credential(_git_base_url(), jwt_token, row["slug"])
 
 
-def _git_url_for_caller(row: dict, request: Request) -> str:
+def _git_url_for_caller(row: dict, request: Request, user: dict | None = None) -> str:
+    for_user = _collaborator_subject(row, user)
     if is_chat_session_credential(request):
-        _require_owner_can_author(row)
+        _require_owner_can_author(row, for_user)
         return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
     if is_mcp_connector_credential(request):
-        _require_owner_can_author(row)
+        _require_owner_can_author(row, for_user)
         return f"{_git_base_url()}/data-apps.git/{row['slug']}"
-    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
+    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request), for_user=for_user)
 
 
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
@@ -1364,7 +1792,7 @@ def revoke_preview_tokens_for_user(user_id: str) -> None:
 
 def _handle_runner_failure(repo, app_id: str, exc: Exception) -> None:
     detail = getattr(exc, "detail", None) or str(exc)
-    repo.set_state(app_id, "error", str(detail))
+    repo.set_state(app_id, "error", plain_text_line(detail))
 
 
 def _runner_http_error(exc: Exception) -> HTTPException:
@@ -1384,7 +1812,7 @@ def _runner_http_error(exc: Exception) -> HTTPException:
     """
     if isinstance(exc, RunnerError):
         detail = getattr(exc, "detail", None) or str(exc)
-        return HTTPException(status_code=502, detail=f"runner_error: {detail}")
+        return HTTPException(status_code=502, detail=f"runner_error: {plain_text_line(detail)}")
     return HTTPException(status_code=502, detail="runner_unavailable")
 
 
@@ -1582,6 +2010,7 @@ class CreateDataAppRequest(BaseModel):
     external_url: str = ""
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    size: str | None = None
 
 
 class DeployRequest(BaseModel):
@@ -1619,6 +2048,13 @@ class PatchDataAppRequest(BaseModel):
     # blocks at share-time, reachable here too by setting either field on an
     # already-shared app (issue #2554).
     confirm_broad_share: bool = False
+    idle_timeout_s: int | None = None
+    sleep_mode: str | None = None
+    files_cache_ttl_s: int | None = None
+    size: str | None = None
+    env: dict[str, str] | None = None
+    unset_env: list[str] | None = None
+    usage_tracking: bool | None = None
 
     @field_validator("data_package_ids")
     @classmethod
@@ -1642,6 +2078,13 @@ class PatchDataAppRequest(BaseModel):
         return value
 
 
+class DataAppResources(BaseModel):
+    """Container resources an app runs with — see ``src/data_apps/sizes.py``."""
+
+    memory: str
+    cpus: float | None = None
+
+
 class DataAppSerialized(BaseModel):
     """Public shape of one data app row — mirrors ``_serialize()`` exactly,
     minus the dropped ``secrets_enc``/``service_token_id`` columns."""
@@ -1661,9 +2104,13 @@ class DataAppSerialized(BaseModel):
     env: str | None = None
     cpu_limit: str | None = None
     mem_limit: str | None = None
+    size: str | None = None
+    resources: DataAppResources | None = None
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    files_cache_ttl_s: int | None = None
     parent_app_id: str | None = None
+    parent_slug: str | None = None
     is_draft: bool | None = None
     draft_branch: str | None = None
     external_url: str | None = None
@@ -1674,6 +2121,7 @@ class DataAppSerialized(BaseModel):
     last_deploy_at: datetime | None = None
     data_identity: Literal["owner", "viewer"]
     data_package_ids: list[str] = []
+    usage_tracking: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -1689,6 +2137,11 @@ class DataAppOut(DataAppSerialized):
     resolved the same lookup itself; this is the first JSON caller)."""
 
     owner_email: str
+    cover_url: str | None = None
+    opens_total: int | None = None
+    opens_unique: int | None = None
+    my_role: Literal["owner", "admin", "collaborator", "viewer"]
+    can_edit: bool
 
 
 class DataAppDraftOut(BaseModel):
@@ -1702,6 +2155,13 @@ class DataAppDraftOut(BaseModel):
     url: str
 
 
+class DataAppLastDeploymentOut(BaseModel):
+    id: str | None = None
+    sha: str
+    state: str
+    finished_at: str | None = None
+
+
 class DataAppDetailOut(DataAppOut):
     """Body of `GET /api/data-apps/{slug}` — adds the owner/Admin-only
     inlined drafts list and the resource's sharing visibility (the Jinja
@@ -1709,6 +2169,7 @@ class DataAppDetailOut(DataAppOut):
 
     drafts: list[DataAppDraftOut] | None = None
     visibility: Literal["private", "shared", "workspace"]
+    last_deployment: DataAppLastDeploymentOut | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -1717,6 +2178,8 @@ class DataAppPatchOut(DataAppSerialized):
     optional `redeploy` sub-object a `data_identity` flip can trigger."""
 
     redeploy: dict[str, Any] | None = None
+    redeploy_required: bool | None = None
+    redeploy_required_fields: list[str] | None = None
 
 
 class DataAppDeployOut(BaseModel):
@@ -1733,7 +2196,7 @@ class DataAppDeployOut(BaseModel):
 class DataAppStopOut(BaseModel):
     """Body of `POST /api/data-apps/{slug}/stop`."""
 
-    state: Literal["stopped"]
+    state: Literal["created", "stopped"]
 
 
 class DataAppLogsOut(BaseModel):
@@ -1761,11 +2224,34 @@ def _draft_slug(parent_slug: str, branch: str) -> str:
     return cleaned
 
 
+def _fold_text(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def _cover_paths(app_ids: list[str]) -> dict[str, str]:
+    try:
+        return data_app_files_repo().cover_paths(app_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
+    return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
+
+
+def _matches_query(app: dict, terms: list[str]) -> bool:
+    haystack = _fold_text(
+        " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
+    )
+    return all(term in haystack for term in terms)
+
+
 @router.get("", response_model=list[DataAppOut])
 async def list_data_apps(
     user: dict = Depends(get_current_user),
     kind: str | None = None,
     source: str | None = None,
+    q: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
@@ -1778,6 +2264,8 @@ async def list_data_apps(
     # the `state='linked_hidden'` filter below only when filtering to linked;
     # the default list already omits them since callers key off visible state.
     repo = data_apps_repo()
+    caller_is_admin = is_user_admin(user["id"])
+    collaborating_ids = _collaborating_app_ids(user)
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -1793,7 +2281,8 @@ async def list_data_apps(
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
-        if not _can_view(user, r):
+        collaborates = r["id"] in collaborating_ids
+        if not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
@@ -1802,11 +2291,19 @@ async def list_data_apps(
         # branch and as a belt-and-braces check on the SQL-filtered rows).
         if source is not None and not str(r.get("source_ref") or "").startswith(f"{source}:"):
             continue
+        serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
+        serialized["can_edit"] = serialized["my_role"] != "viewer"
         visible.append((serialized, r["owner_user_id"]))
     owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
         serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
-    return [serialized for serialized, _ in visible]
+    terms = _fold_text(q).split() if q else []
+    result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
+    covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])
+    for app in result:
+        app["cover_url"] = _cover_url(app["slug"], covers.get(app["id"]), cfg)
+    usage.attach_totals(result, user["id"], caller_is_admin)
+    return result
 
 
 async def _redeploy_for_data_identity_locked(row: dict) -> dict:
@@ -1906,8 +2403,9 @@ async def patch_data_app(
     app reads data with its owner's grants, "sharing is publication") or
     ``'viewer'`` (the proxy hands the container a per-request viewer token
     and reads are authorized as ``owner ∩ viewer``, row policies bound to
-    the viewer — ``app/auth/data_app_viewer.py``). The owner may flip it
-    themselves. Postgres-backed instances only: the column is PG-only (A3),
+    the viewer — ``app/auth/data_app_viewer.py``). Only the owner or an Admin
+    may change it; a collaborator is refused (403
+    ``collaborator_cannot_change_data_identity``). Postgres-backed instances only: the column is PG-only (A3),
     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
     anything else is touched. A reachable app is redeployed synchronously
     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
@@ -1929,12 +2427,40 @@ async def patch_data_app(
     rather than silently accepting a value the next deploy would overwrite.
     Postgres-backed instances only: the column is PG-only (A3), so on
     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
+
+    **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
+    ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
+    effect live; ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+    baked into the container, so the response carries ``redeploy_required``
+    and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
+    one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
+    only (``403 admin_required_for_app_size``; an unknown name is ``422
+    invalid_app_size``); owners read it from ``GET /{slug}`` (``size`` and
+    ``resources``). ``files_cache_ttl_s`` (0-86400, 0 = off) sets the
+    ``Cache-Control`` max-age the app's own ``/_files/*`` route sends for
+    Files-feature content; Postgres app-state only (501 otherwise), same as
+    ``size``. ``env`` is NOT for secrets: it is stored in clear and readable
+    by the owner and Admins in ``GET /{slug}``; use
+    ``PUT /{slug}/secrets/{name}`` for credentials.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
-    if payload.description is None and payload.data_identity is None and payload.data_package_ids is None:
+    _require_app_editor(user, row)
+    if (
+        payload.description is None
+        and payload.data_identity is None
+        and payload.data_package_ids is None
+        and payload.usage_tracking is None
+        and not _runtime_settings_requested(payload)
+    ):
         raise HTTPException(status_code=400, detail="nothing_to_update")
+    if payload.description is not None:
+        payload.description = _validated_description(payload.description)
+    _validated_sleep_mode(payload.sleep_mode)
+    _reject_env_unset_conflict(payload)
+    runtime_updates: dict[str, Any] = {}
+    runtime_changes: dict[str, Any] = {}
+    redeploy_fields: list[str] = []
 
     from src.repositories import RequiresPostgresBackend, use_pg
 
@@ -1956,13 +2482,17 @@ async def patch_data_app(
     # this request can change either guarded field, re-read the row once the
     # lease is held (Phase 1 must validate the LATEST state, not the one
     # fetched before the lock), and hold it through the write.
-    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None
+    mutates_env = payload.env is not None or payload.unset_env is not None
+    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None or mutates_env
     op_lease_holder: str | None = None
     if mutates_guarded_fields:
         op_lease_holder = require_op_lease(slug)
         row = repo.get_by_slug(slug) or row
 
     try:
+        if _runtime_settings_requested(payload):
+            runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
+
         # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
         # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
         # either apply in full or not at all — interleaving a check with an
@@ -1999,6 +2529,12 @@ async def patch_data_app(
                 raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
+            _validated_data_package_ids(payload.data_package_ids)
+
+        if payload.usage_tracking is not None:
+            _reject_linked(row)
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.usage_tracking")
 
         confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
@@ -2024,6 +2560,15 @@ async def patch_data_app(
             # demanding confirmation for a no-op made the endpoint impossible to
             # PATCH idempotently (Devin Review on #2599, round 5).
             identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
+            identity_changes = payload.data_identity is not None and payload.data_identity != previous_identity
+            if identity_changes and _my_role(user, row) == "collaborator":
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error": "collaborator_cannot_change_data_identity",
+                        "hint": "Only the app's owner or an Admin can change whose data the app reads.",
+                    },
+                )
             newly_added_package_ids = (
                 [p for p in payload.data_package_ids if p not in previous_package_ids]
                 if payload.data_package_ids is not None
@@ -2123,6 +2668,31 @@ async def patch_data_app(
             repo.set_description_override(slug, payload.description)
             _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
 
+        if payload.usage_tracking is not None and payload.usage_tracking != usage.tracking_enabled(row):
+            repo.set_usage_tracking(slug, payload.usage_tracking)
+            log_safe(
+                user_id=user["id"],
+                action="data_app.usage_tracking",
+                resource=f"data_app:{slug}",
+                params={"enabled": payload.usage_tracking},
+            )
+
+        if runtime_updates:
+            new_size = runtime_updates.pop("size", None)
+            if new_size is not None:
+                repo.set_size(slug, new_size)
+            new_files_cache_ttl_s = runtime_updates.pop("files_cache_ttl_s", None)
+            if new_files_cache_ttl_s is not None:
+                repo.set_files_cache_ttl_s(slug, new_files_cache_ttl_s)
+            if runtime_updates:
+                repo.update(row["id"], **runtime_updates)
+            log_safe(
+                user_id=user["id"],
+                action="data_app.settings_update",
+                resource=f"data_app:{slug}",
+                params={"changes": runtime_changes, "redeploy_fields": redeploy_fields},
+            )
+
         if payload.data_package_ids is not None:
             repo.set_data_package_ids(slug, payload.data_package_ids)
             _audit(
@@ -2150,9 +2720,13 @@ async def patch_data_app(
         if op_lease_holder is not None:
             release_op_lease(slug, op_lease_holder)
 
-    out = _serialize(_get_row_or_404(slug))
+    fresh = _get_row_or_404(slug)
+    out = _serialize(fresh, include_env=True)
     if redeploy is not None:
         out["redeploy"] = redeploy
+    if _runtime_settings_requested(payload):
+        out["redeploy_required"] = bool(redeploy_fields) and fresh.get("state") in REACHABLE_STATES
+        out["redeploy_required_fields"] = redeploy_fields
     return out
 
 
@@ -2183,6 +2757,8 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="invalid_slug")
     if payload.slug in RESERVED_SLUGS:
         raise HTTPException(status_code=400, detail="reserved_slug")
+    payload.name = _validated_name(payload.name)
+    payload.description = _validated_description(payload.description)
     if payload.repo_mode not in ("internal", "external", "linked"):
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
     linked = payload.repo_mode == "linked"
@@ -2200,10 +2776,16 @@ async def create_data_app(
         # that posts a full body with empty strings states no intent to link —
         # whereas `repo_branch: "main"` on a linked create states a branch.
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
+    _validated_sleep_mode(payload.sleep_mode)
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
-    cfg = _effective_config()
     is_admin = is_user_admin(user["id"])
+    requested_size = payload.size if payload.size not in (None, sizes.DEFAULT_SIZE) else None
+    if requested_size is not None:
+        _require_admin_for_size(user, requested_size)
+        _require_pg_for_size()
+
+    cfg = _effective_config()
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -2264,10 +2846,16 @@ async def create_data_app(
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise HTTPException(status_code=409, detail="slug_exists")
 
+        if requested_size is not None:
+            repo.set_size(payload.slug, requested_size)
+
         if payload.repo_mode == "internal":
             init_app_repo(payload.slug)
 
-        _audit(conn, user["id"], "data_app.create", f"data_app:{payload.slug}", {"name": payload.name})
+        create_params: dict[str, Any] = {"name": payload.name}
+        if requested_size is not None:
+            create_params["size"] = requested_size
+        _audit(conn, user["id"], "data_app.create", f"data_app:{payload.slug}", create_params)
 
         public = get_public_url()
         git_url = f"{public}/data-apps.git/{payload.slug}" if public else f"/data-apps.git/{payload.slug}"
@@ -2295,7 +2883,9 @@ def app_detail_payload(slug: str, user: dict, conn) -> dict | None:
     if not _can_view(user, row):
         return None
     out = _serialize(row)
-    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+    out["my_role"] = _my_role(user, row)
+    out["can_edit"] = out["my_role"] != "viewer"
+    if not row.get("is_draft") and out["can_edit"]:
         out["drafts"] = [
             {
                 "id": d["id"],
@@ -2329,10 +2919,15 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     row = _get_row_or_404(slug)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
-    out = _serialize(row)
+    out = _serialize(row, include_env=_can_edit(user, row))
+    out["my_role"] = _my_role(user, row)
+    out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
+    if out["kind"] == "hosted":
+        out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
+    out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
     # detail response. Empty for a draft's own detail (drafts don't have
@@ -2340,7 +2935,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     # the draft-mutating endpoints (owner/Admin only, not any grantee that
     # merely passed `_can_view`) — a read grant on the parent app is not
     # meant to expose in-progress draft branch/state/URL metadata.
-    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+    if not row.get("is_draft") and out["can_edit"]:
         out["drafts"] = [
             {
                 "id": d["id"],
@@ -2369,12 +2964,83 @@ async def deploy_data_app(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
+    _validate_deploy_request(payload)
+
+    return await run_recorded_deploy(slug, payload, user, conn, row, trigger="manual")
+
+
+async def run_recorded_deploy(
+    slug: str,
+    payload: DeployRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    row: dict,
+    *,
+    trigger: str,
+    rollback_of: str | None = None,
+    audit_action: str = "data_app.deploy",
+) -> dict:
+    from src.data_apps import deployments
 
     holder = require_op_lease(slug)
+    deployment_id = await run_in_threadpool(
+        _begin_deployment,
+        row,
+        sha=payload.sha or "",
+        trigger=trigger,
+        triggered_by=user.get("email") or user["id"],
+        rollback_of=rollback_of,
+    )
+    try:
+        result = await _deploy_locked(
+            slug,
+            payload,
+            user,
+            conn,
+            row,
+            holder,
+            audit_action,
+            {"rollback_of": rollback_of} if rollback_of else {},
+        )
+    except BaseException as exc:
+        detail = getattr(exc, "detail", None)
+        failed_check = detail.get("deploy_check") if isinstance(detail, dict) else None
+        await run_in_threadpool(
+            _finish_deployment,
+            deployment_id,
+            row,
+            state="failed",
+            error=deployments.failure_text(exc),
+            deploy_check=failed_check,
+        )
+        raise
+    body = json.loads(result.body) if isinstance(result, JSONResponse) else result
+    if body.get("ready"):
+        await run_in_threadpool(
+            _finish_deployment,
+            deployment_id,
+            row,
+            state="succeeded",
+            sha=body["deployed_sha"],
+            deploy_check=body.get("deploy_check"),
+        )
+    return result
+
+
+async def _deploy_locked(
+    slug: str,
+    payload: DeployRequest,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    row: dict,
+    holder: str,
+    audit_action: str,
+    audit_params: dict,
+) -> dict | JSONResponse:
     try:
         repo = data_apps_repo()
         deploy_check_result: CheckReport | None = None
@@ -2512,14 +3178,16 @@ async def deploy_data_app(
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
             repo.set_state(row["id"], "error", "container exited during deploy")
-            _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha, "outcome": "failed"})
+            _audit(
+                conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params}
+            )
             raise HTTPException(
                 status_code=502,
                 detail={"error": "app_failed_to_start", "state": "error", "deployed_sha": sha},
             )
         if readiness == "ready":
             repo.set_state(row["id"], "running")
-        _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
+        _audit(conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, **audit_params})
 
         state = "running" if readiness == "ready" else "deploying"
         result: dict = {
@@ -2573,12 +3241,12 @@ async def mint_git_credential(
     """
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = await run_in_threadpool(_git_url_for_caller, row, request)
+        url = await run_in_threadpool(_git_url_for_caller, row, request, user)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -2675,7 +3343,7 @@ async def create_draft(
     """
     _feature_gate()
     parent = _get_row_or_404(slug)
-    _require_owner_or_admin(user, parent)
+    _require_app_editor(user, parent)
     _reject_linked(parent)
     if parent.get("is_draft"):
         raise HTTPException(status_code=400, detail="parent_is_draft")
@@ -2687,7 +3355,7 @@ async def create_draft(
     # keeps its documented 500 `owner_not_found` — moving the check earlier
     # must not change WHICH error a caller sees, only when.
     try:
-        await run_in_threadpool(_require_owner_can_author, parent)
+        await run_in_threadpool(_require_owner_can_author, parent, _collaborator_subject(parent, user))
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     draft_slug = _draft_slug(slug, payload.branch)
@@ -2728,7 +3396,7 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = await run_in_threadpool(_git_url_for_caller, parent, request)
+        git_url = await run_in_threadpool(_git_url_for_caller, parent, request, user)
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,
@@ -2787,9 +3455,6 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
     except ValueError:
         pass
 
-    # Best-effort: a draft's own app-owned tables (declared while iterating
-    # in dev mode) never outlive the draft — unlike a promoted prod app's
-    # tables, which `delete_data_app` deliberately leaves in the catalog.
     # Never blocks the teardown below (a DuckDB app-state instance raises
     # `RequiresPostgresBackend`; any other failure is logged and skipped).
     try:
@@ -2801,6 +3466,8 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
 
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
+    await run_in_threadpool(_purge_app_files, draft["id"])
+    await run_in_threadpool(_purge_app_deployments, draft["id"])
 
     _audit(
         conn,
@@ -2827,7 +3494,7 @@ async def delete_draft(
     """
     _feature_gate()
     parent = _get_row_or_404(slug)
-    _require_owner_or_admin(user, parent)
+    _require_app_editor(user, parent)
 
     repo = data_apps_repo()
     draft = repo.get_by_slug(draft_slug)
@@ -2847,10 +3514,13 @@ async def stop_data_app(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
+
+    if row.get("state") == "created" and not row.get("deployed_sha"):
+        return {"state": "created"}
 
     holder = require_op_lease(slug)
     try:
@@ -2928,6 +3598,7 @@ async def delete_data_app(
     # loop rather than data loss (Devin Review on #1116).
     if row.get("repo_mode") == "linked":
         repo.delete(row["id"])
+        await run_in_threadpool(_purge_app_collaborators, row["id"])
         _audit(
             conn,
             user["id"],
@@ -2952,9 +3623,14 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(row)
+        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"])
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
+
+        files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
+        await run_in_threadpool(_purge_app_deployments, row["id"])
+        await run_in_threadpool(_purge_app_collaborators, row["id"])
 
         _audit(
             conn,
@@ -2962,11 +3638,10 @@ async def delete_data_app(
             "data_app.delete",
             f"data_app:{slug}",
             {
+                "files_deleted": files_outcome["deleted"],
+                "files_left_for_sweep": files_outcome["failed"],
                 "repo_dir_left_on_disk": True,
-                # Tables stay in the catalog on purpose (see the docstring
-                # above) — recorded here so it's visible who deleted the app
-                # without also purging its declared tables, in case an
-                # admin later needs to trace an orphan back to its owner.
+                "tables_deleted": tables_deleted,
                 "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
             },
         )
@@ -2983,13 +3658,25 @@ async def set_data_app_secrets(
 ):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
 
     try:
-        enc = encrypt_secret(json.dumps(payload.secrets))
+        previous_values: dict[str, Any] = {}
+        previous_stamps: dict[str, str] = {}
+        if row.get("secrets_enc"):
+            try:
+                previous_values, previous_stamps = secret_blob.load(decrypt_secret(row["secrets_enc"].encode("ascii")))
+            except Exception:  # noqa: BLE001
+                previous_values, previous_stamps = {}, {}
+        now = datetime.now(UTC).isoformat()
+        stamps = {
+            name: previous_stamps.get(name) if previous_values.get(name) == value and previous_stamps.get(name) else now
+            for name, value in payload.secrets.items()
+        }
+        enc = encrypt_secret(secret_blob.dump(payload.secrets, stamps))
     except VaultKeyNotConfiguredError as exc:
         raise HTTPException(
             status_code=409,
@@ -3005,7 +3692,7 @@ async def set_data_app_secrets(
 async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     # AFTER authz — the distinct 400 must not leak an app's kind/existence
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
@@ -3168,6 +3855,8 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
+    if ready:
+        await run_in_threadpool(_finish_pending_deployment, row)
 
     return {"state": state, "ready": ready}
 

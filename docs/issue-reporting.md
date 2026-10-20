@@ -94,10 +94,12 @@ The context envelope sent with every report:
 
 **Privacy.** The report body, the context envelope, and the screenshot (when
 attached) stay in the instance — they are not sent to any third party. The
-optional operator webhook mirror (below) carries only a short text summary:
+optional operator webhook mirror (below) carries only a short summary:
 issue number, title, an excerpt of the body, the page URL, the app version,
-and a link to the screenshot (which still requires login to view) —
-never the full body, the raw context JSON, or the screenshot image itself.
+and a link to the screenshot — never the full body, the raw context JSON, or
+the screenshot image itself. The link requires login, except on a Google Chat
+webhook, where it is a signed link anyone holding it can open for 30 days
+(see the mirror section).
 
 The screenshot, when included, is a same-page render of `document.body`
 captured client-side by the vendored [html-to-image](https://github.com/bubkoo/html-to-image)
@@ -431,6 +433,36 @@ shows the caller's own report or, as an admin, any report.
 issues:
   webhook_url: "https://hooks.example.com/services/..."
 ```
+
+**Google Chat gets a card.** When the webhook URL is a Google Chat incoming
+webhook (`https://chat.googleapis.com/...`), the summary is posted as a card
+instead of plain text: the issue number and title as its header, the reporter,
+the excerpt, the page and version, an **Open in Agnes (admin)** button and,
+when the report has one, a **Screenshot** button. Any other webhook URL keeps
+the plain-text message above.
+
+The **Screenshot** button opens a signed link,
+`/api/issue-screenshot-links/<id>/<expires>/<signature>`, that needs no login,
+so everyone in the channel can see the picture with one click, not only the
+reporter and admins. Why that was accepted: the people reading a team channel
+are mostly neither, and the login-gated link answered them with a wall. The
+trade is that anyone holding a copied URL can open the screenshot until the
+link expires, 30 days after the report was mirrored. The guards are the same
+as for the support file links: an HMAC-SHA256 signature over the report and
+the expiry under a key derived only for these links, checked before anything
+is read; one `404` for a bad, expired or deleted link; only the stored PNG,
+served as `image/png` with `nosniff` and a sandboxing CSP; an
+`issue.screenshot_link_view` audit row for every view; and the signature is
+masked in the reverse proxy's access log and the app's own logs, so a log
+reader cannot rebuild the link. The link is built from
+the instance's public URL only when that is `https`; without one the button
+falls back to the login-gated screenshot route. Rotating `JWT_SECRET_KEY`
+invalidates every link already posted.
+
+The picture is not shown inside the card itself: Google Chat would fetch it
+from the instance, and an instance reachable only from a private network
+cannot be fetched by Google. The button opens it in the reader's browser,
+which works wherever the reader can reach the instance.
 
 Env override: `AGNES_ISSUES_WEBHOOK_URL` (wins over the config value). The
 record in the instance is always the source of truth — the report is stored

@@ -55,7 +55,7 @@ def test_sync_helper_clears_the_param_on_a_falsy_id():
     js = _chat_js()
     body = _slice(js, "function _syncSessionUrl(chatId) {", "// --- Agents in the chat window")
     assert "if (chatId) {" in body
-    delete_idx = body.index("u.searchParams.delete(")
+    delete_idx = body.index('u.searchParams.delete("session")')
     set_idx = body.index("u.searchParams.set(")
     else_idx = body.index("} else {")
     # the delete branch is the else of the set branch

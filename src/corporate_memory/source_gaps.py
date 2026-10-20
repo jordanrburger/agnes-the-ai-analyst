@@ -11,6 +11,9 @@ from src.semantic.addresses import glossary_entries
 logger = logging.getLogger(__name__)
 
 SOURCE_GAP = "source_gap"
+GAP_FIX = "fix"
+GAP_KNOWLEDGE = "knowledge"
+GAP_KINDS = (GAP_FIX, GAP_KNOWLEDGE)
 VALID_MODEL = "valid"
 _NOISE = re.compile(r"[`'\"\[\]()]")
 _SPACING = re.compile(r"[\s_]+")
@@ -117,3 +120,12 @@ def belongs_to_semantic_layer(signal: Mapping, coverage: SemanticCoverage) -> bo
     if any(variants & coverage.unmodelled_tables for variants in named):
         return False
     return any(variants & coverage.names for variants in named)
+
+
+def gap_kind(payload: Mapping[str, Any]) -> str:
+    from src.corporate_memory.improvement_prompt import STATEMENT_FINDING
+
+    kind = payload.get("gap_kind")
+    if kind in GAP_KINDS:
+        return str(kind)
+    return GAP_FIX if payload.get("statement_kind") == STATEMENT_FINDING else GAP_KNOWLEDGE

@@ -5,6 +5,7 @@ import { IndexPage, ViewTabs } from '../../patterns'
 import { LoadMore } from '../../features/certified-queries/LoadMore'
 import { DECISIONS_PAGE_SIZE, decisionsApi } from '../../features/decisions/api'
 import { decisionColumns } from '../../features/decisions/columns'
+import { REQUESTS_PATH } from '../../features/decisions/requests'
 import { STATUS_VIEWS } from '../../features/decisions/status'
 import {
   DECISIONS_PATH,
@@ -91,6 +92,7 @@ function DecisionsRoute() {
       primaryAction={
         canRecord ? { label: 'Record a decision', href: `${DECISIONS_PATH}/new` } : undefined
       }
+      secondaryAction={{ label: 'Decision requests', href: REQUESTS_PATH }}
       search={{
         label: 'Filter decisions',
         placeholder: 'Filter decisions…',

@@ -149,3 +149,15 @@
 /* The global inline-<code> style (padding, background, border) must not
    apply inside a block: it indented the first line and boxed every line. */
 .aw-guide__code code { display: block; padding: 0; margin: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; white-space: pre; }
+
+.aw-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ds-text-secondary);
+    text-decoration: none;
+}
+.aw-back:hover { color: var(--ds-primary); }

@@ -98,6 +98,10 @@ def _maybe_resync_google_groups(user_id: str, email: str) -> bool:
     except Exception:
         logger.warning("google-group self-heal failed for user %s", user_id, exc_info=True)
         return False
+    finally:
+        from src.request_memo import clear as clear_request_memo
+
+        clear_request_memo()
 
 
 def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> Optional[str]:
@@ -118,7 +122,9 @@ def _get_group_id_by_name(name: str, conn: Optional[duckdb.DuckDBPyConnection] =
 
         row = UserGroupsRepository(conn).get_by_name(name)
     else:
-        row = user_groups_repo().get_by_name(name)
+        from src.request_memo import memoized
+
+        row = memoized(("group_by_name", name), lambda: user_groups_repo().get_by_name(name))
     return row["id"] if row else None
 
 
@@ -142,7 +148,9 @@ def _user_group_ids(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = No
         from src.repositories.user_group_members import UserGroupMembersRepository
 
         return set(UserGroupMembersRepository(conn).list_groups_for_user(user_id))
-    return set(user_group_members_repo().list_groups_for_user(user_id))
+    from src.request_memo import memoized
+
+    return set(memoized(("group_ids", user_id), lambda: set(user_group_members_repo().list_groups_for_user(user_id))))
 
 
 def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
@@ -167,7 +175,9 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # drops the argument. Skip the lookup rather than spend a query on a
         # value nothing reads.
         return True
-    row = users_repo().get_by_id(user_id)
+    from src.request_memo import memoized
+
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
     if not row:
         return True
     from app.auth.system_users import is_check_runner
@@ -408,6 +418,7 @@ def _allowed_ids_for_user(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
+    from src import request_memo
     from src.repositories import use_pg, resource_grants_repo
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
@@ -419,6 +430,16 @@ def _allowed_ids_for_user(
             resource_type,
             include_everyone=include_everyone,
         )
+    elif conn is None and use_pg() and request_memo.active():
+        all_rows = request_memo.memoized(
+            ("grants_for_user", user_id),
+            lambda: resource_grants_repo().list_for_groups(
+                list(group_ids),
+                None,
+                include_everyone=include_everyone,
+            ),
+        )
+        rows = [r for r in all_rows if r["resource_type"] == resource_type]
     else:
         rows = resource_grants_repo().list_for_groups(
             list(group_ids),
@@ -1104,6 +1125,9 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
     mode is deliberately bypassed, and must still see the tables of the apps
     they own (converting ``None`` into "no owned apps" hid them entirely).
 
+    Apps the caller collaborates on (directly or through a group) count as
+    owned: a collaborator holds the owner's access to the app's tables.
+
     Deliberately narrower than :func:`accessible_collection_ids`: a
     ``resource_grants`` row on ``(data_app, <slug>)`` means "may open the
     app", not "may read every respondent's answers" it collected, so it is
@@ -1123,17 +1147,40 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
         return None  # admin — sees everything
     from src.repositories import data_apps_repo
 
-    return frozenset(
+    owned = {
         # Explicit high limit, same reasoning as _OWNED_COLLECTION_SCAN_LIMIT:
         # a silent truncation inside an authorization input fails *closed* —
         # the owner of an app past the cap would be denied their own data.
         r["id"]
         for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+    }
+    return frozenset(owned | _collaborating_data_app_ids(user_id))
+
+
+def _collaborating_data_app_ids(user_id: str) -> set[str]:
+    from src.repositories import (
+        RequiresPostgresBackend,
+        data_app_collaborators_repo,
+        data_apps_repo,
+        user_group_members_repo,
     )
+
+    try:
+        roots = data_app_collaborators_repo().app_ids_for_user(
+            user_id, user_group_members_repo().list_groups_for_user(user_id)
+        )
+    except RequiresPostgresBackend:
+        return set()
+    if not roots:
+        return set()
+    ids = set(roots)
+    for root in roots:
+        ids.update(d["id"] for d in data_apps_repo().list_drafts(root))
+    return ids
 
 
 def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
-    """Whether ``user_id`` owns the data app ``app_id``.
+    """Whether ``user_id`` owns, or collaborates on, the data app ``app_id``.
 
     Used by ``src.rbac.can_access_table`` for the single-table check that
     mirrors :func:`owned_data_app_ids`'s list check. Does not consult
@@ -1142,7 +1189,13 @@ def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
     from src.repositories import data_apps_repo
 
     row = data_apps_repo().get(app_id)
-    return bool(row and row.get("owner_user_id") == user_id)
+    if not row:
+        return False
+    if row.get("owner_user_id") == user_id:
+        return True
+    from app.auth.data_app_viewer import is_data_app_collaborator
+
+    return is_data_app_collaborator(user_id, row)
 
 
 def require_collection_access(path_template: str):
@@ -1246,6 +1299,25 @@ def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
         # (`_stash_chat_session_id_from_token`), same as the solo path — a
         # co-session is a chat session and must be capped too. (#849)
         extra_claims={"scope": "chat", "chat_session_id": session_id},
+    )
+
+
+def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl: int = 900) -> str:
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+
+    return create_access_token(
+        user_id=f"channel-session:{session_id}",
+        email="",
+        expires_delta=timedelta(seconds=ttl),
+        typ="channel_session",
+        extra_claims={
+            "scope": "chat",
+            "chat_session_id": session_id,
+            "channel_turn_id": turn_id,
+            "channel_attempt": int(attempt),
+        },
     )
 
 

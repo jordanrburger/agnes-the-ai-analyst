@@ -14,7 +14,10 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs and items waiting for review. It also has a setup
+such as failing syncs, items waiting for review, and the corporate memory
+queues: proposals to review, conflicts, open questions and source gaps. Each
+count opens the queue it counts, and **Checks that couldn't run** opens Review
+filtered to the proposals whose checks errored. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
 confirm the whole chain works. It is done once every earlier step is done and
@@ -51,7 +54,7 @@ The flow offers:
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Instance settings](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual. Removing a SharePoint connection also removes its document permission data and the collection grants the permission sync created. Its collections that hold documents stay in the Library: under the Collection read model the groups you granted them to keep reading them, under the Document read model only admins do. Delete them in the Library when you no longer need them. Its empty collections are deleted. A collection another SharePoint connection still uses is left as it is |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
-| CSV and other files | No connector; people upload files through the [Library](/library) |
+| CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
 Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
@@ -239,7 +242,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under My connections, can sign in with their own account, and gets its tools
+  under Settings › Connections, can sign in with their own account, and gets its tools
   as they are added, except tools that change data, which stay off until you
   allow them. Pick groups before saving to share it with those groups
   instead, or change them later on its edit page. **Register and sign in**
@@ -258,7 +261,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under My connections
+  --group <group id>`: people in those groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
@@ -323,6 +326,10 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+**Square logo mark (SVG)** takes the code of an SVG file. A web address is
+refused: open the file in a text editor and paste everything in it. Before you
+save, long SVG code shows as its size, for example "SVG, 55 KB".
+
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
 where the chat engine is deployed, not in Instance settings, so pass the warning
@@ -337,7 +344,7 @@ uses the same provider selection as scanned-PDF OCR.
 
 When a reader opens a report that shows each reader their own data, its
 queries run in parallel on the server under two limits in
-[Server config](/admin/server-config), both applied from the next refresh
+[Instance settings](/admin/server-config), both applied from the next refresh
 without a restart. **Parallel live-data queries per reader**
 (`artifacts.limits.viewer_query_concurrency_per_reader`, default 4) caps one
 reader across everything they have open, and always leaves them one of their
@@ -429,6 +436,32 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+If you host data apps, the files those apps let people upload (pictures,
+PDFs) go to a store of their own, chosen by **Backend** under the **Data apps**
+section here. The apps never hold a storage credential: they ask {{ brand }},
+which is the only client of the store.
+
+- **s3** (the default): any S3-compatible bucket. Enter the bucket name,
+  optional folder prefix, endpoint and region, and store the access key and
+  secret key with `agnes admin data-app-files-secret set access_key` and `...
+  set secret_key` (with neither stored, the server's own ambient credentials
+  are used).
+- **gcs**: a Google Cloud Storage bucket, reached with the instance's own
+  service account, so there is no key to store. Enter the bucket name and an
+  optional prefix; the service account needs object access on that bucket.
+  Endpoint and region do not apply and are refused.
+- **local**: a folder on the instance's data disk, for single-host instances.
+  The folder defaults to `data-apps-files` inside the data directory; a
+  different **Root** must also be inside the data directory.
+
+Each app's files sit under their own folder named after the app's id. The
+store is separate from the artifacts and distribution stores, a save takes
+effect without a restart, and with no bucket set (s3 or gcs) apps report that
+file storage is not available. Once any app has files, the backend, bucket,
+prefix, endpoint and root cannot be changed, because the files would be left
+behind. The same section holds the per-app caps on file size, count and total
+size.
+
 Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
 instance unless **Corporate memory → Memory model** names another model, so
 enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
@@ -499,9 +532,10 @@ person's right to read a SharePoint document is based on. It has two values.
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
-  readers. In this release permissions are re-read only when an admin starts
-  a walk, so the data turns stale after `max_age_hours`; keep `collection`
-  until the release that refreshes permissions continuously.
+  readers. Once a library's first walk has completed, {{ brand }} keeps its
+  permissions and everyone's memberships current in the background (see
+  *How changes arrive* and *How membership changes arrive* under
+  [SharePoint document permissions](#sharepoint-document-permissions)).
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -552,10 +586,11 @@ documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
 files inside an archive. The first save starts that job and is refused with
 `sharepoint_origin_classification_pending` while it still has documents
-to go through; save again a few minutes later. When the origin of a
-document cannot be proven, it is treated as coming from SharePoint: a file
-uploaded without a source id into a collection that used to be a SharePoint
-scope is also hidden in `document` mode. It is also refused on an
+to go through; save again a few minutes later. A document counts as coming
+from SharePoint when it was read from SharePoint, sits in a collection that is
+a scope of any SharePoint connection, has no source and sits in a collection
+that holds documents read from SharePoint, or is a file inside such a
+document. Any other document keeps its usual readers. The save is also refused on an
 instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
@@ -570,7 +605,12 @@ within about 5 minutes:
   anything that changed just before, so nothing is missed;
 - the connection's notification subscriptions are deleted and created again
   with permission changes included; a notification that arrives in those
-  seconds is picked up by the 5-minute check;
+  seconds is picked up by the 5-minute check. A connection that has no
+  subscriptions yet gets none from the switch: create its webhook secret
+  (`agnes admin sharepoint webhook-secret rotate <connection-id>`) and then its
+  subscriptions (`POST /api/admin/sharepoint/connections/<connection-id>/subscriptions/ensure`)
+  before or right after the switch, or its permission changes
+  arrive only through the 5-minute check;
 - the connection's webhook secret moves into the vault; rotating it
   afterwards no longer shows the new value.
 
@@ -593,10 +633,13 @@ above).
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
 SharePoint `Sites.Selected`, both with the site role `read` on every
 connected site (one grant serves both), plus Microsoft Graph
-`User.Read.All`. The connection must use a certificate: SharePoint does not
-accept a client secret for these reads. `agnes admin sharepoint access
-consent-check <connection-id>` tests each of these and shows which one
-answers; once the panel below is shown, *Check consent* on the connection's
+`User.Read.All`. For group changes to arrive within minutes (Membership
+Change Tracking, below) it also needs Microsoft Graph `GroupMember.Read.All`;
+if you granted it to the app of an Entra group source, grant it to the
+SharePoint app too, or use one app registration for both. The connection must
+use a certificate: SharePoint does not accept a client secret for these reads.
+`agnes admin sharepoint access consent-check <connection-id>` tests each of
+these and shows which one answers; once the panel below is shown, *Check consent* on the connection's
 card does the same.
 
 **Permission walk.** `agnes admin sharepoint access walk <connection-id>`
@@ -615,15 +658,25 @@ it stopped.
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
 Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
-365 groups they own, whether their account is enabled, and the members of
-each SharePoint site group. A new person gets a snapshot within about 15
-minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+365 groups they own and whether their account is enabled. It also keeps the
+members of each SharePoint site group. In the `document` read model a new
+person gets a snapshot seconds after their first sign-in, and a sign-in with
+a snapshot older than `sharepoint.access.membership_refresh_interval_hours`
+renews it; otherwise a new person gets one within about 15 minutes. Each person's snapshot is renewed
+once it is older than `sharepoint.access.membership_refresh_interval_hours`,
+and site group members are read again every 15 minutes. A person whose
+Microsoft account was deleted gets an empty snapshot at the next renewal and
+reads nothing. In the `document` read model, a
+library with change notifications also refreshes the site groups of its site
+when a notification arrives, at most once per site every 30 seconds, so adding
+a person to a SharePoint site group or removing one takes effect within about
+two minutes instead of at the next scheduled refresh.
+If a refresh fails, even when
 Microsoft cannot be reached at all, the last complete snapshot is kept and the
 failure is shown as `last_attempt_failed` under site groups and membership
 snapshots.
 
-**When the panel appears.** The *Document permissions* panel and its two
+**When the panel appears.** The *Document permissions* panel and its
 buttons are on a SharePoint connection's card in
 [Data sources](/admin/data-sources) only once a walk of the connection has
 started (it is running or has finished) or the `document` read model is on. Until
@@ -668,8 +721,7 @@ It also counts:
 minutes it reads the library's permission changes and applies them to the
 ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
 older than `sharepoint.access.refresh_interval_hours`, which catches what no
-change list reports. Membership snapshots are renewed on the same interval,
-which catches a change in a Microsoft 365 or Entra group's members. A read
+change list reports. A read
 that failed is tried again after 10 minutes, so content hidden during a
 Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
@@ -719,6 +771,52 @@ lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
 
+**How membership changes arrive.** In the `document` read model,
+**Membership Change Tracking** reads Microsoft's list of directory changes
+every 5 minutes for each connection: people added to or removed from an Entra
+or Microsoft 365 group (as a member or an owner, also through a nested group),
+deleted and restored groups, and disabled or deleted accounts. Microsoft
+also notifies {{ brand }} of each such change, which starts that read at once.
+Each person affected has their snapshot renewed 30 seconds after the read, so
+a change takes effect within about 1–2 minutes, and within about 5.5 minutes
+when a notification is lost. The notifications need the connection's webhook
+secret and a public HTTPS address for the instance; without them only the
+5-minute read runs. {{ brand }} creates and renews them by itself and removes
+them when the `document` read model is switched off or the connection is
+deleted. The *Document permissions* panel and `agnes admin sharepoint access
+status <connection-id>` show it as *live* with the time of the last read and
+until when change notifications are set up, *delayed* when a read has not
+finished for 5 minutes, or *off* with the permission the app lacks. It is off
+when the app has no `GroupMember.Read.All`; it turns live by itself within an
+hour of the consent being granted, or at once when you run the consent check
+afterwards. When it is delayed, {{ brand }} renews every linked person's
+snapshot once, so a missed change still takes effect. While it is delayed or
+off every admin gets one notification, *Membership Change Tracking needs
+attention*, which goes away by itself once it is live again. When it is off,
+and in the `collection` read model, a group change reaches {{ brand }} only
+when that person's snapshot is renewed: after at most
+`membership_refresh_interval_hours` plus about 15 minutes, which is about 2
+hours 15 minutes at the default settings. A grant and a removal take the same
+time. A change of a SharePoint site group's
+members arrives within about two minutes when the library has change
+notifications, and within about 15 minutes otherwise.
+
+**Refreshing memberships now.** To apply a group change at once, renew the
+snapshot by hand. For one person, run `agnes admin sharepoint access
+membership-refresh --user <user-id>`; for everyone the connection reads,
+*Refresh memberships now* in the connection's *Document permissions* panel or
+`agnes admin sharepoint access membership-refresh <connection-id>`, which also
+re-reads all site groups. People refreshed by hand go before everyone whose
+snapshot is only due on schedule, and the refresh does not wait for a running
+permission walk: in the `document` read model a tenth of
+`sharepoint.access.rate_limit_ru_per_minute` is kept for membership refreshes,
+so the person reads by their current groups within seconds.
+People can also refresh their own snapshot, once a minute, with *Refresh my
+access* on Settings › Access (`/settings/access`) or `agnes auth
+sharepoint-refresh`.
+To also cut sign-in and existing tokens at once, deactivate them in
+{{ brand }} (`agnes admin deactivate <email>`).
+
 **When Microsoft forgets the position.** If Microsoft answers that
 {{ brand }}'s place in a library's change list is gone (for example after a
 change to the library's own settings), {{ brand }} re-reads the permissions
@@ -745,12 +843,14 @@ of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
 requests" — across every process only when the instance runs Redis
 coordination, otherwise per process; `refresh_interval_hours` (default 2)
-is how often a snapshot and the permissions of the known ACL Sets are
-renewed; `reconcile_interval_hours` (default 3) is how often a full
-reconcile runs; `max_age_hours` (default 24) is how old permission data may
-be before it counts as stale. A save is refused when
-`refresh_interval_hours` plus 20 % jitter and the 5-minute check is not less
-than `max_age_hours`.
+is how often the permissions of the known ACL Sets are renewed;
+`membership_refresh_interval_hours` (default 2) is how often each person's
+membership snapshot is renewed on schedule; `reconcile_interval_hours`
+(default 3) is how often a full reconcile runs; `max_age_hours` (default 24)
+is how old permission data may be before it counts as stale. A save is
+refused when `refresh_interval_hours` or
+`membership_refresh_interval_hours`, plus 20 % jitter and the 5-minute check,
+is not less than `max_age_hours`.
 
 **Relinking a Microsoft identity.** A person's account is linked to one
 Microsoft identity at their first SSO sign-in. A sign-in to the same account
@@ -878,18 +978,46 @@ and `/api/admin/telemetry/identities`.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
-  knowledge is shared with, the check result and the next step; its
+  knowledge reaches and its domain, the check result and the next step; opening a
+  proposal shows each piece of evidence with the person and kind of source it
+  came from (a chat links to its session transcript for admins, which is audited), who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
-  knowledge questions you can answer; the same review is in the CLI as `agnes admin
+  knowledge questions you can answer. Open questions shows one row per
+  question, with the questions that ask the same thing in different words
+  folded into it (same Conversation Topic and overlapping wording), and counts
+  the people and conversations behind all of them together. Open a row to read
+  every wording in full, see who owns its domain, set the domain and see the
+  conversations it came from. On an open question, **Draft with Agnes** opens
+  the chat with the question already typed in, quoted as data, asking for a
+  draft answer with sources and whether it is really a decision; nothing is
+  sent or saved until you send it and answer the question yourself. Answer,
+  Dismiss and Request a decision act on the whole group: one answer closes
+  every wording, and a later wording joins the closed question instead of
+  opening a new row, unless someone asks it again after the answer. A wording
+  that does not belong there can be split out from the row's panel; to put
+  questions together that were not grouped, select them and choose **Merge
+  into one question**. When {{ brand }} has no Conversation Topics to group by,
+  a row marked **similar** has look-alike questions; its panel lists them
+  under Similar questions with **Merge** and **Merge all**, and nothing is
+  merged until you choose to. An open knowledge question keeps its history when
+  {{ brand }} changes how it reads conversations and lists the Conversation
+  Topics it keeps coming back in; `agnes admin memory questions show <id>`
+  prints one question with its 200 most recent conversations and says when
+  there are more, and `agnes admin memory questions merge`, `split` and
+  `domain` do the same grouping from the CLI. The same review is in the CLI as `agnes admin
   memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
-  stored, the ones dropped with the reason (for example a quote that is not
-  the person's own words), and the ones waiting for a retry or given up after
-  repeated failures (`agnes admin memory pipeline`). Memory domains are shared with groups on
+  stored as signals or as open knowledge questions, the ones dropped with the
+  reason (for example a quote that is not the person's own words), the ones
+  waiting for a retry or given up after repeated failures, and those captured
+  before each one's outcome was recorded, which together add up to the number
+  found. It also lists the open memory proposals whose conversation evidence no stored
+  signal backs any more; review them before you set the memory approval policy
+  to `auto` (`agnes admin memory pipeline`). Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
@@ -902,6 +1030,10 @@ and `/api/admin/telemetry/identities`.
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
+
+### Memory search without embeddings
+
+Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all chat conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
 
 ## Best practices
 
