@@ -105,6 +105,7 @@ def bundle_item(item: Mapping) -> dict:
         "audience": item.get("scope") or ALL,
         "domain_ids": list(item.get("domain_ids") or []),
         "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
+        **({"disputed": True} if item.get("disputed") else {}),
     }
 
 
@@ -200,14 +201,30 @@ def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
     return {row["id"]: row for row in rows if row["id"] in wanted}
 
 
+def disputed_item_ids() -> frozenset[str]:
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().disputed_item_ids(reader=MemoryReader.organisation())
+
+
+def mark_disputed(items: Sequence[dict]) -> list[dict]:
+    disputed = disputed_item_ids() if items else frozenset()
+    return [{**item, "disputed": item["id"] in disputed} for item in items]
+
+
 def select_items(
-    audience: DeliveryAudience, *, domain_id: str | None = None, overlay: CandidateOverlay | None = None
+    audience: DeliveryAudience,
+    *,
+    domain_id: str | None = None,
+    overlay: CandidateOverlay | None = None,
+    disputed: bool = False,
 ) -> list[dict]:
     from src.repositories import memory_items_repo
 
     base_reader = audience.reader if overlay is None else MemoryReader.organisation()
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(reader=base_reader), overlay)
-    return sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    chosen = sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)], overlay)
+    return mark_disputed(chosen) if disputed and overlay is None else chosen
 
 
 def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
@@ -222,7 +239,7 @@ def agent_bundle(
 
     audience = delivery.audience if delivery else audience_for(subject)
     overlay = delivery.overlay if delivery else None
-    items = select_items(audience, overlay=overlay)
+    items = select_items(audience, overlay=overlay, disputed=delivery is None)
     ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
@@ -240,8 +257,8 @@ def agent_bundle(
 
 def domain_bundle_from(audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]) -> tuple[str, list[dict]]:
     domain_id = str(domain["id"])
-    selected = sharepoint_readable(
-        audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    selected = mark_disputed(
+        sharepoint_readable(audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)])
     )
     return render_domain_bundle(domain, selected), selected
 

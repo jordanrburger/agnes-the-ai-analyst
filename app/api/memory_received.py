@@ -29,6 +29,10 @@ class ReceivedItemOut(BaseModel):
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     evidence_count: int
     dismissed: bool
+    disputed: bool = Field(
+        default=False,
+        description="A newer statement contradicts this item and a person has not decided which one holds yet.",
+    )
     updated_at: str | None
 
 
@@ -51,8 +55,8 @@ def _received(user: dict, *, include_dismissed: bool) -> list[tuple[dict[str, An
         return []
     audience = audience_for(user)
     if not include_dismissed:
-        return [(item, False) for item in select_items(audience)]
-    everything = select_items(replace(audience, dismissed=frozenset()))
+        return [(item, False) for item in select_items(audience, disputed=True)]
+    everything = select_items(replace(audience, dismissed=frozenset()), disputed=True)
     return [(item, item["id"] in audience.dismissed) for item in everything]
 
 
@@ -83,6 +87,7 @@ def _out(rows: list[tuple[dict[str, Any], bool]]) -> list[ReceivedItemOut]:
                 audience=item.get("scope") or AUDIENCE_ALL,
                 evidence_count=counts.get(item["id"], 0),
                 dismissed=dismissed,
+                disputed=bool(item.get("disputed")),
                 updated_at=updated.isoformat() if isinstance(updated, datetime) else updated,
             )
         )

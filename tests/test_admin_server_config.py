@@ -13,6 +13,7 @@ Covers:
 - instance.yaml write happens at DATA_DIR/state/instance.yaml.
 """
 
+import base64
 import json
 import os
 
@@ -1561,6 +1562,27 @@ class TestSinkValueValidation:
     def test_a_plain_workspace_dir_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
         assert resp.status_code == 200, resp.text
+
+    def test_an_uploaded_tab_icon_is_saved(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        icon = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == icon
+
+    def test_an_embedded_tab_icon_that_is_not_an_image_is_refused(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        resp = self._post(
+            seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": "data:text/html,<script>alert(1)</script>"}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == "img/agnes-orb.png"
+
+    @pytest.mark.parametrize(("size", "status"), [(50 * 1024, 200), (50 * 1024 + 1, 422)])
+    def test_an_embedded_tab_icon_is_held_to_50_kb(self, size, status, seeded_app, tmp_path, monkeypatch):
+        icon = "data:image/x-icon;base64," + base64.b64encode(b"\0\0\1\0" + b"\0" * (size - 4)).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == status, resp.text
 
     @pytest.mark.parametrize(
         "value",

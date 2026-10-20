@@ -307,8 +307,8 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
     if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
         raise HTTPException(
             status_code=422,
-            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
-            "Open the SVG file in a text editor and paste everything in it.",
+            detail="Square logo mark takes SVG code or an <img> tag with an embedded image, not a web address. "
+            "Upload the file in Instance settings.",
         )
 
 
@@ -323,16 +323,24 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
 # save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
 # nothing to confirm, an unusable one is something to refuse.
 def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
-    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
-    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
-    merged into; a value equal to the stored one, blank or ``null`` is never refused.
-    """
     from app.instance_config import (
+        FAVICON_MAX_BYTES,
         THEME_CSS_VAR_MAP,
         clean_css_value,
         is_safe_link_href,
         is_safe_workspace_dir_name,
+        is_usable_favicon_data_uri,
     )
+
+    value = _changed_patch_value(before, sections, "instance", "favicon")
+    if value is not None and (
+        not isinstance(value, str)
+        or (value.strip().lower().startswith("data:") and not is_usable_favicon_data_uri(value))
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Browser tab icon takes an image up to {FAVICON_MAX_BYTES // 1024} KB, a web address or a path.",
+        )
 
     value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
@@ -1882,6 +1890,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
@@ -1893,7 +1902,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -3047,7 +3057,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
         "only data_apps.object_store.* (where hosted apps store their files), "
-        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -3096,6 +3107,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -4179,6 +4191,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "host_memory_reserve_bytes": {
+            "kind": "int",
+            "default": 0,
+            "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -6618,7 +6635,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "favicon": {
             "kind": "string",
-            "hint": "Favicon href — static path, data: URI, or absolute URL.",
+            "hint": "Favicon href: an uploaded image (a data: URI, up to 50 KB), a static path or an absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
         # The hint documents the per-item shape so the
