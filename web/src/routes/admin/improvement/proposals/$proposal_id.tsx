@@ -8,11 +8,13 @@ import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
 import {
   errorCode,
   PROPOSAL_NOT_OPEN,
+  PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
 import { itemPath, proposalPath } from '../../../../features/improvement/paths'
 import {
+  type ProposalHandlers,
   proposalAside,
   proposalHeader,
   proposalNotes,
@@ -57,6 +59,14 @@ function ProposalRoute() {
     if (errorCode(error) === PROPOSAL_NOT_OPEN) {
       toast('Someone decided this proposal already. Showing its current state.', 'error')
       setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === PROPOSAL_NOT_REEVALUABLE) {
+      toast(
+        'The checks are already running or the proposal was decided. Showing its current state.',
+        'error',
+      )
       void refresh()
       return
     }
@@ -109,20 +119,22 @@ function ProposalRoute() {
     onError: failed('Could not promote it'),
   })
 
+  const handlers: ProposalHandlers = {
+    isAdmin: bootstrap.user.is_admin,
+    approve: () => setDialog('approve'),
+    reject: () => setDialog('reject'),
+    requeue: () => {
+      if (!requeue.isPending) requeue.mutate()
+    },
+    retarget: () => setDialog('retarget'),
+    promote: () => setDialog('promote'),
+  }
+
   return (
     <DetailPage
       query={proposal}
-      header={(p) =>
-        proposalHeader(p, {
-          isAdmin: bootstrap.user.is_admin,
-          approve: () => setDialog('approve'),
-          reject: () => setDialog('reject'),
-          requeue: () => requeue.mutate(),
-          retarget: () => setDialog('retarget'),
-          promote: () => setDialog('promote'),
-        })
-      }
-      notes={(p) => proposalNotes(p, domains.data ?? [])}
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [])}
+      notes={(p) => proposalNotes(p, domains.data ?? [], handlers)}
       sections={(p) =>
         proposalSections(p, {
           client,

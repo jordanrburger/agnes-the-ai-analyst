@@ -283,10 +283,15 @@ export function CheckBadge({
   )
 }
 
+export type NextStepAction =
+  | { kind: 'link'; label: string; href: string }
+  | { kind: 'requeue' | 'reject' | 'approve'; label: string }
+
 export interface NextStep {
   label: string
   detail: string
   href?: string
+  action?: NextStepAction
 }
 
 export function nextStep(
@@ -318,6 +323,11 @@ export function nextStep(
       label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
+      action: {
+        kind: 'link',
+        label: `Share ${domainLabel(domains, first)}`,
+        href: accessPath(first),
+      },
     }
   }
   if (proposal.directive_findings.length > 0)
@@ -325,6 +335,7 @@ export function nextStep(
       label: 'Rewrite it as a statement',
       detail:
         'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
+      action: { kind: 'approve', label: 'Edit and approve' },
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
@@ -334,6 +345,7 @@ export function nextStep(
       label: 'Reject, or edit and re-check',
       detail:
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
+      action: { kind: 'reject', label: 'Reject' },
     }
   if (check.label === "Couldn't check") {
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
@@ -345,6 +357,7 @@ export function nextStep(
       return {
         label: 'Run the checks again',
         detail: `${checkText(check)}. Run the checks again from the proposal page, or decide without them.`,
+        action: { kind: 'requeue', label: 'Re-run checks' },
       }
     return {
       label: 'Decide without checks',
@@ -356,6 +369,7 @@ export function nextStep(
       label: 'Confirm it belongs in memory',
       detail:
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
+      action: { kind: 'approve', label: 'Approve' },
     }
   if (check.label === 'Checking' || check.label === 'Not checked yet')
     return {
@@ -367,6 +381,7 @@ export function nextStep(
   return {
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
+    action: { kind: 'approve', label: 'Approve' },
   }
 }
 
