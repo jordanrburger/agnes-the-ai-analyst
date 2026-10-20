@@ -153,6 +153,13 @@ def test_unavailable_or_off_means_no_notes(world):
     assert sm.personal_notes_agent(_session(), OWNER) is None
 
 
+def test_a_zero_budget_ships_no_notes_file(world, monkeypatch):
+    from src.corporate_memory.allocation import RulesBudget
+
+    monkeypatch.setattr(sm, "_budget", lambda: RulesBudget.from_settings({"rules_budget_tokens": 0}))
+    assert ARCNAME not in sm.session_memory_members(_session(), OWNER)
+
+
 def test_the_rule_file_carries_the_notes_and_the_recipe(world):
     text = _personal_file(_session())
     assert "- [m2] Answer in Czech.\n- [m1] Report volumes in hectolitres." in text

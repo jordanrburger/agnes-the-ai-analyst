@@ -15,7 +15,8 @@ user sees there, and when to send them.
   only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
   already has. It opens on **Overview** (one search across everything,
-  connections that need the user's sign-in, one card per kind) beside the
+  connections that need the user's sign-in, a count per kind that opens
+  a card on hover or tap) beside the
   tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
   opens a details panel beside the list. Agent templates are not here: they
   live in the Agents page's *Templates* view. What the Library holds depends

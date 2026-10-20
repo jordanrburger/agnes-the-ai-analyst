@@ -8368,6 +8368,7 @@ the page is `/settings/profile`.
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
+- /api/memory/proposals/{proposal_id}/statement
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
 - /api/memory/received/{item_id}/reports
@@ -8715,6 +8716,29 @@ names the semantic one, and queues its memory checks. The new proposal is
 admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
 for a memory proposal, `409 proposal_not_open` for a decided one and
 `422 empty_statement`. Audited as `memory.proposal_retargeted`.
+
+`PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
+waiting memory proposal and checks it again. Body: `{"statement",
+"expected_statement", "title"?}`; `expected_statement` is the statement the
+editor started from. It needs a person's credential (an agent credential is
+refused) and the right to decide the proposal: an admin, or a curator of every
+one of its domains; the owner of a metric a semantic-layer finding is about
+cannot edit, because that finding has no statement. In one transaction the
+proposal's statement (and title) is replaced, its directive findings are
+scanned again, the checks the check runner drafted are retired (checks a
+reviewer wrote are kept) and the proposal goes back to `drafted`. Then the
+check run is requested. Answers `200 {proposal, retired_checks, checks}` where
+`checks` is `queued`, `waiting` (the next check tick picks it up) or
+`budget_spent` (it runs once the daily check budget resets) or `disabled` (checks are off or the budget is 0). `expected_title`, when sent, must match the current title or the answer is `409 statement_changed`. Errors:
+`404 proposal_not_found`, `403 not_a_curator`, `422 unsupported_target_kind`
+(not a memory proposal), `409 proposal_not_open` for a decided one,
+`409 proposal_evaluating` while its checks run, `409 statement_changed` when
+the current statement is not `expected_statement` (someone edited it first),
+`422 empty_statement` and `422 nothing_to_edit` when neither statement nor
+title differs. Evaluations from before the edit no longer count: `verification` and
+`evaluation` are `null` until the new run starts, and an approval before then
+is recorded `unverified`. The new statement and title have contact details redacted, as a new proposal's do. The proposal then carries `original_statement`, the wording as first proposed, in the detail answers an admin reads and never for a curator or in a list; `discard_original: true` deletes it (admins only; a curator gets `403 admin_only_option`; the audit event records only that it was discarded). It is never copied into the approved item. Audited as `memory.proposal_statement_edited`; the
+text itself is not logged.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
@@ -9608,6 +9632,8 @@ When an agent grant for a named group takes effect (an approved share request, a
 
 Owner-facing inspect/approve/archive/delete over an agent's private memory notebook — the management counterpart to the "remember" tool (`POST /api/v1/sessions/{id}/memories`, above). The notes are memory items in a person's scope (`user:<id>`, a default agent's notebook) or an agent's (`agent:<id>` for every caller, `agent:<id>/user:<caller>` for one caller). `GET` admits the owner, who sees every note of the notebook, and an admin, who sees only a named agent's shared notes (`agent:<id>`) and gets `404 agent_not_found` on someone else's default agent, exactly like any other non-owner; `PATCH`/`DELETE` require ownership (403 `agent_not_owned` for an admin on someone else's agent, 404 for anyone else). Every route 404s `agent_not_found` for a non-owner/non-admin caller, and `memory_not_found` for a memory id that doesn't exist or belongs to a different agent than the path. Postgres-only: on the DuckDB app-state backend every route answers `501 requires_postgres_backend`. `DELETE` erases the note for good, with its history and the personal signals linked to it.
 
+While an admin views as someone, a default agent's notebook answers `404` and a named agent's lists only its shared notes: a person's notes and a caller's notes are never shown to anyone else.
+
 **C4 — "active" ≠ "in effect".** A new session receives an agent's active memories newest first, up to the agent's share of the session's memory budget (the personal share for a default agent's notebook; `memory.rules_budget_tokens` and its shares, see `docs/corporate-memory-v2.md` → *One memory budget*); with enough active memories, older ones — including a just-approved one sitting behind newer content — never reach the session. `GET` marks every `active` row with `in_budget: bool`, computed against that guaranteed share (room another part leaves unused can still let more in at spawn). The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
@@ -10126,6 +10152,28 @@ CLI: `agnes memory notes list|add|suggest|remove`; `add` and `suggest` record th
 
 - /api/me/memory/notes
 - /api/me/memory/notes/{memory_id}
+
+### `GET /api/me/conversations/search` — Past Conversation Search
+
+Keyword search over the asking person's own earlier plain web chats, for the assistant to use when their Memory Notes do not answer a question about an earlier chat (`app/api/me_conversations.py`). Reads the conversations Agnes already keeps (`chat_sessions` + `chat_messages`); no index or copy of the text is stored, and nothing is kept longer than the conversation itself.
+
+`GET /api/me/conversations/search?q=&k=` — `q` (1–2,000 characters, required), `k` (1–25, default 8) → `200 {source: "server", scope: "your_web_chats", query, results: [{conversation_id, conversation_title, message_id, role: "user" | "assistant", created_at, text, truncated, score}], searched_conversations, searched_turns, hint}`. Results are single turns ranked by BM25 over whole words, best first; a turn longer than 1,500 characters is cut to its start with `truncated: true`. `hint` is set when nothing matched.
+
+Scope is the asking person, and the call must come from where only that person reads the answer.
+
+- **Credential.** `require_session_or_user_pat(allow_stack_surface=True)`: an interactive session, the chat runtime's session-bound token (including the engine's `mcp-oauth` token that carries a `chat_session_id`) or the person's own PAT; never a restricted `SessionPrincipal`/`AgentPrincipal`, an agent PAT, a service or Storage API token. An MCP connector token (`is_mcp_connector_credential`: `mcp-oauth` with no `chat_session_id`) is refused, and a call that names no conversation must carry a person token payload (`is_person_token_payload`), so a headless-editor or Cowork PAT scope is refused too.
+- **Person.** `resolve_passthrough_human` (view-as and service accounts refused).
+- **Calling conversation.** `assert_session_reads_as_person` refuses every refused origin (shared, channel, Slack thread, routed Slack, webhook, agent PAT, unknown). The route also requires a `web` conversation of the same person (emails compared case-insensitively) with origin `session`, so a Slack DM, a scheduled run and an agent-API run are refused, and personal memory's audience rule `user_memory.session_agent_in_scope`: the person's own default agent, not a co-session, not a builder profile. A missing conversation fails closed.
+
+Every one of these refusals is `403 {"code": "not_a_person"}`. A person without the chat grant gets `403 {"code": "chat_not_granted"}`, and a call from a conversation started without memory `403 {"code": "memory_off_for_session"}`. The `past_conversations_search` tool is listed only for a caller that passes the same rule (`user_memory.caller_may_search_conversations`).
+
+Searched: the person's own `surface = 'web'` conversations with origin `session` (or none recorded) that are not co-sessions, with no agent or with their own default agent, holding user turns they typed and the assistant's turns. Never a conversation started without memory, an ephemeral or archived one, a channel thread, a builder conversation (`profile` set), the conversation the call comes from, or one with `private_since` set, unless the calling conversation is itself private to the same person. Only the most recent 5,000 turns are searched and only their first 20,000 characters; at most 32 distinct query words are used; Postgres full text picks at most 400 candidates (ordered by the summed IDF of the words they match, then newest first) and BM25 ranks those, so with very common words an older strong match can be missed.
+
+The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (`features.chat_user_memory` off or agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
+
+CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `past_conversations_search`.
+
+- /api/me/conversations/search
 
 ### `POST /api/v1/agents/{slug}/delegate` — @delegation between shared agents (Track C7 MVP)
 

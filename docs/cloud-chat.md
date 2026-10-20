@@ -2229,6 +2229,10 @@ chat turn a recorded thing instead of an in-memory one. See
 
 ### Bundled native runtime releases
 
+For an existing instance, follow the [manual native runtime migration
+runbook](native-runtime-migration.md), including complete workspace transfer,
+shared host capacity, backup verification and managed boot reconciliation.
+
 The manually dispatched **Native runtime release variant** workflow takes a
 published application digest and its full revision. It builds the sandbox from
 that image's own context and publishes a separate `native-runtime-<run>-<attempt>`

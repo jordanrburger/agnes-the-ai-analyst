@@ -214,7 +214,7 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     as_of = getattr(session, "started_at", None)
     subject = organisation_subject(session, owner)
     organisation = _organisation_ranked(subject, as_of)
-    notes_agent = personal_notes_agent(session, owner)
+    notes_agent = personal_notes_agent(session, owner) if budget.total > 0 else None
     personal: list[dict] | None = None
     recipe = ""
     if notes_agent is not None:

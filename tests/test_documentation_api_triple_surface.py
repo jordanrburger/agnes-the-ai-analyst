@@ -37,6 +37,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
+    "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -3649,6 +3650,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
         "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/statement": (
+        "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
+        "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

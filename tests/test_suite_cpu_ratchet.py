@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import pytest
+
 from scripts.ci.suite_cpu_ratchet import (
     BUDGET_SECONDS,
     UNRECORDED_TEST_SECONDS,
+    UnreadableBlobError,
     evaluate,
     file_cost,
+    git,
     recorded_seconds,
+    show,
 )
 from scripts.ci.suite_cpu_ratchet import defined_tests as functions_of
 
@@ -41,3 +46,19 @@ def test_growth_past_the_budget_counts_unless_the_file_names_an_exception():
     counted, excused, problems = evaluate(per_file, {"tests/a.py": "security"})
     assert (counted, excused, problems) == (1.0, BUDGET_SECONDS + 1, [])
     assert evaluate(per_file, {"tests/a.py": "because"})[2]
+
+
+def test_a_blob_present_in_the_tree_but_unreadable_fails_instead_of_reading_as_a_new_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    git("init", "-q")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(SOURCE)
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+    head = git("rev-parse", "HEAD").strip()
+    assert show(head, "tests/test_x.py") == SOURCE
+    assert show(head, "tests/test_absent.py") == ""
+    blob = git("rev-parse", f"{head}:tests/test_x.py").strip()
+    (tmp_path / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(UnreadableBlobError, match=f"tests/test_x.py exists at {head}"):
+        show(head, "tests/test_x.py")

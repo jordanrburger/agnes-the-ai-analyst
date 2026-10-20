@@ -229,3 +229,73 @@ def test_4912_opening_an_own_draft_in_the_agents_pane_starts_no_chat(browser, se
         assert created == []
     finally:
         context.close()
+
+
+def test_5019_link_to_an_empty_agent_session_opens_it_as_the_agent_conversation(browser, seeded_app):
+    from app.chat.config import ChatConfig
+
+    client = seeded_app["client"]
+    client.app.state.chat_config = ChatConfig(enabled=True)
+    token = seeded_app["admin_token"]
+    auth = {"Authorization": f"Bearer {token}"}
+    agent = client.post("/api/v1/agents", json={"name": "Board pack"}, headers=auth).json()
+    session = {
+        "id": "s-empty-5019",
+        "surface": "web",
+        "title": None,
+        "agent_id": agent["id"],
+        "agent_thread": None,
+        "message_count": 0,
+        "archived": False,
+        "started_at": "2026-10-20T08:00:00+00:00",
+        "last_message_at": None,
+        "pinned": False,
+        "paused": False,
+        "status": None,
+        "subject": None,
+        "memory_off": False,
+    }
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+
+    def serve(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if f"{parts.scheme}://{parts.netloc}" != ORIGIN:
+            route.abort()
+            return
+        if request.method == "GET" and parts.path.rstrip("/") == "/api/chat/sessions":
+            body = {"sessions": [session], "next_cursor": None} if parts.query else [session]
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+            return
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        try:
+            response = client.request(
+                request.method,
+                target,
+                headers={"Accept": request.headers.get("accept", "*/*"), **auth},
+                content=request.post_data_buffer,
+                follow_redirects=False,
+            )
+        except AttributeError:
+            route.fulfill(status=503, content_type="application/json", body="{}")
+            return
+        skipped = {"content-length", "content-encoding", "transfer-encoding"}
+        route.fulfill(
+            status=response.status_code,
+            headers={k: v for k, v in response.headers.items() if k.lower() not in skipped},
+            body=response.content,
+        )
+
+    context.route("**/*", serve)
+    tab = context.new_page()
+    try:
+        tab.goto(f"{ORIGIN}/chat?session={session['id']}")
+        tab.wait_for_function("() => !!window.__agnesAgentConversation", timeout=15000)
+        published = tab.evaluate("window.__agnesAgentConversation")
+        assert (published["agentId"], published["sessionId"], published["readOnly"]) == (
+            agent["id"],
+            session["id"],
+            False,
+        )
+    finally:
+        context.close()

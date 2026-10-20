@@ -20,6 +20,8 @@ import type {
   PromoteBody,
   ProposalSummary,
   RetargetBody,
+  StatementEdit,
+  StatementEditBody,
   ShareTarget,
   UsageResponse,
 } from './types'
@@ -41,6 +43,13 @@ export function improvementApi(api: ApiClient) {
     decide: (id: string, body: DecisionBody): Promise<Decision> =>
       unwrap(
         api.PATCH('/api/memory/proposals/{proposal_id}', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    editStatement: (id: string, body: StatementEditBody): Promise<StatementEdit> =>
+      unwrap(
+        api.PUT('/api/memory/proposals/{proposal_id}/statement', {
           params: { path: { proposal_id: id } },
           body,
         }),

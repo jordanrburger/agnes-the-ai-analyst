@@ -12,7 +12,3 @@
   `GET /api/memory/bundle?include=personal`, which answers them only to the
   person's own sign-in or personal access token, never to a chat session's
   token, a connector token or an admin viewing as the person.
-
-### Fixed
-- **An admin viewing as someone no longer sees that person's Memory Notes** on
-  `GET /api/me/memory/notes`; the route answers `403 view_as_not_allowed`.

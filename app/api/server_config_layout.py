@@ -629,6 +629,17 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
     },
+    "data_apps.host_memory_reserve_bytes": {
+        "label": "Host memory reserve",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Memory kept free from container allocations. Zero disables shared admission. "
+        "Before enabling, the operator must set persistent memory limits on every active "
+        "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
