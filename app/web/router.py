@@ -9745,6 +9745,10 @@ async def chat_page(
     tags render with empty href and the nav block short-circuits on
     ``{% if session.user %}``.
     """
+    return await run_in_threadpool(_chat_page_response, request, user, conn)
+
+
+def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     if not request.app.state.chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and

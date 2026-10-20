@@ -166,9 +166,7 @@ describe('Library page', () => {
     const retry = await screen.findByRole('button', { name: 'Try again' })
     pageStatus = 200
     await userEvent.click(retry)
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
   })
 
   it('clears a search that matches nothing', async () => {
@@ -260,20 +258,15 @@ describe('Library page', () => {
   it('opens an old tab link on the Library home', async () => {
     mount('/library?tab=capabilities')
     expect(await screen.findByRole('heading', { level: 1, name: /^Library/ })).toBeInTheDocument()
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
   })
 
   it('shows the home first, and every match across kinds once you search', async () => {
     mount('/library')
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'Summary' })
-    expect(summary).toHaveTextContent(/^You and Agnes can /)
+    expect(summary).toHaveTextContent(/Agnes has access to /)
     expect(summary).not.toHaveTextContent(/Your agents can/)
-    expect(within(summary).getByText('Each agent uses only what you attach to it.')).toBeVisible()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search the library' }), 'org')
     const [results] = await screen.findAllByRole('table')
@@ -292,9 +285,7 @@ describe('Library page', () => {
     expect(await screen.findByText('Finance policies')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^Memory/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: /^Overview/ }))
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
   })
 

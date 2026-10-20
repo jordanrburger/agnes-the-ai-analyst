@@ -224,6 +224,15 @@ def _caller_may_remember() -> bool:
     return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
+def _caller_may_search_conversations() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -752,6 +761,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
+            caller_may_search_fn=_caller_may_search_conversations,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")
