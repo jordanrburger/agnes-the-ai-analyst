@@ -10152,6 +10152,28 @@ CLI: `agnes memory notes list|add|suggest|remove`; `add` and `suggest` record th
 - /api/me/memory/notes
 - /api/me/memory/notes/{memory_id}
 
+### `GET /api/me/conversations/search` — Past Conversation Search
+
+Keyword search over the asking person's own earlier plain web chats, for the assistant to use when their Memory Notes do not answer a question about an earlier chat (`app/api/me_conversations.py`). Reads the conversations Agnes already keeps (`chat_sessions` + `chat_messages`); no index or copy of the text is stored, and nothing is kept longer than the conversation itself.
+
+`GET /api/me/conversations/search?q=&k=` — `q` (1–2,000 characters, required), `k` (1–25, default 8) → `200 {source: "server", scope: "your_web_chats", query, results: [{conversation_id, conversation_title, message_id, role: "user" | "assistant", created_at, text, truncated, score}], searched_conversations, searched_turns, hint}`. Results are single turns ranked by BM25 over whole words, best first; a turn longer than 1,500 characters is cut to its start with `truncated: true`. `hint` is set when nothing matched.
+
+Scope is the asking person, and the call must come from where only that person reads the answer.
+
+- **Credential.** `require_session_or_user_pat(allow_stack_surface=True)`: an interactive session, the chat runtime's session-bound token (including the engine's `mcp-oauth` token that carries a `chat_session_id`) or the person's own PAT; never a restricted `SessionPrincipal`/`AgentPrincipal`, an agent PAT, a service or Storage API token. An MCP connector token (`is_mcp_connector_credential`: `mcp-oauth` with no `chat_session_id`) is refused, and a call that names no conversation must carry a person token payload (`is_person_token_payload`), so a headless-editor or Cowork PAT scope is refused too.
+- **Person.** `resolve_passthrough_human` (view-as and service accounts refused).
+- **Calling conversation.** `assert_session_reads_as_person` refuses every refused origin (shared, channel, Slack thread, routed Slack, webhook, agent PAT, unknown). The route also requires a `web` conversation of the same person (emails compared case-insensitively) with origin `session`, so a Slack DM, a scheduled run and an agent-API run are refused, and personal memory's audience rule `user_memory.session_agent_in_scope`: the person's own default agent, not a co-session, not a builder profile. A missing conversation fails closed.
+
+Every one of these refusals is `403 {"code": "not_a_person"}`. A person without the chat grant gets `403 {"code": "chat_not_granted"}`, and a call from a conversation started without memory `403 {"code": "memory_off_for_session"}`. The `past_conversations_search` tool is listed only for a caller that passes the same rule (`user_memory.caller_may_search_conversations`).
+
+Searched: the person's own `surface = 'web'` conversations with origin `session` (or none recorded) that are not co-sessions, with no agent or with their own default agent, holding user turns they typed and the assistant's turns. Never a conversation started without memory, an ephemeral or archived one, a channel thread, a builder conversation (`profile` set), the conversation the call comes from, or one with `private_since` set, unless the calling conversation is itself private to the same person. Only the most recent 5,000 turns are searched and only their first 20,000 characters; at most 32 distinct query words are used; Postgres full text picks at most 400 candidates (ordered by the summed IDF of the words they match, then newest first) and BM25 ranks those, so with very common words an older strong match can be missed.
+
+The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (`features.chat_user_memory` off or agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
+
+CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `past_conversations_search`.
+
+- /api/me/conversations/search
+
 ### `POST /api/v1/agents/{slug}/delegate` — @delegation between shared agents (Track C7 MVP)
 
 Server-side handoff: a live, user-driven agent turn (agent A) hands ONE sub-request off to another agent the CALLER may run (agent B, named by `{slug}`), mid-turn, and gets B's answer back into A's turn. `{input: message: str (required)}` → `200 {status: "ok"|"denied"|"degraded", reason: str | null, agent_slug, answer: str | null, message: str | null}` — a denial or degrade is a normal `200` body, never an HTTP error: the caller (agent A's own in-process delegation tool) is expected to read `status`/`reason` and continue the turn on its own judgment.

@@ -310,3 +310,17 @@ def test_a_workspace_usage_limit_stops_the_run_instead_of_scoring_errored_rows(t
     headline = report.build(settings, items, None)["arms"]["a0"]["longmemeval"]["headline"]
     assert headline["j"] is None
     assert report._cell(headline) == "incomplete (5 of 6 errored)"
+
+
+def test_notes_are_paired_against_keyword_search_on_the_questions_both_answered() -> None:
+    search = [_row(f"q{i}", "single-hop", True) for i in range(30)] + [_row("adv", "adversarial", True, abstention=True)]
+    failed = {**_row("q0", "single-hop", False), "j": {"correct": False, "label": "ERROR", "reasoning": ""}}
+    notes = [failed] + [_row(f"q{i}", "single-hop", i % 3 == 0) for i in range(1, 30)] + [_row("only-notes", "single-hop", True)]
+    result = report.vs_keyword_search({"a2": search, "b1": notes})
+    locomo = result["b1"]["locomo"]
+    assert locomo["n"] == 29
+    assert locomo["keyword_search"] == 100.0 and locomo["notes"] == 31.0
+    assert locomo["delta"] == -69.0 and locomo["beyond_chance"] is True
+    assert locomo["ci95"][1] < 0
+    level = report.vs_keyword_search({"a2": search, "b1": search})["b1"]["locomo"]
+    assert level["delta"] == 0.0 and level["beyond_chance"] is False

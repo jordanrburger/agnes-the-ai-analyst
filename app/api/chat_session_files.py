@@ -1089,7 +1089,7 @@ async def list_session_files(
     outdated engine still surfaces that warning honestly once THIS chat has
     its own sandbox and its own listing fails — see ``_list_engine_files``.
     """
-    user, session = _owned_session_and_row_or_404(request, chat_id, user)
+    user, session = await asyncio.to_thread(_owned_session_and_row_or_404, request, chat_id, user)
     cfg = _chat_config(request)
     return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
 
@@ -1109,7 +1109,7 @@ async def list_files_for_chat(
     web route, the job's session row for the job route) — this function does
     no ownership check of its own.
     """
-    harvested = _harvested_entries(chat_id)
+    harvested = await asyncio.to_thread(_harvested_entries, chat_id)
     uploads = await asyncio.to_thread(_chat_upload_entries, user["email"], chat_id)
     stored = uploads + harvested
     if _files_source(cfg, sandbox_id) == "engine":
@@ -1154,7 +1154,7 @@ async def list_files_for_chat(
             )
             live = SessionFilesResponse(files=[], truncated=False, source="engine", supported=False)
         return _merge_harvested(live, stored)
-    files, truncated = _walk_session_files(user["email"], chat_id)
+    files, truncated = await asyncio.to_thread(_walk_session_files, user["email"], chat_id)
     host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
     return _merge_harvested(host, stored)
 
