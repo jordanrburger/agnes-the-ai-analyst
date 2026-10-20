@@ -647,6 +647,21 @@ class AuditRepository:
         ).fetchone()
         return int(row[0] or 0) if row else 0
 
+    def mcp_tool_call_groups(self, since: datetime) -> "list[dict[str, Any]]":
+        rows = self.conn.execute(
+            """SELECT CAST(timestamp AS DATE) AS day, user_id, client_ip,
+                      json_extract_string(params, '$.client') AS client,
+                      COUNT(*) AS calls
+                 FROM audit_log
+                WHERE action = 'mcp.tool_call'
+                  AND timestamp >= ?
+                  AND user_id IS NOT NULL
+                  AND COALESCE(json_extract_string(params, '$.surface'), '') != 'channel'
+                GROUP BY 1, 2, 3, 4""",
+            [since],
+        ).fetchall()
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4])} for r in rows]
+
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline
         (audit_log + sync_history + llm_usage + agent_scope_snapshots):

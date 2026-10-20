@@ -27,6 +27,7 @@ from app.auth.access import require_admin
 from app.api.activity import _should_audit
 from app.services import usage_stats
 
+from src import connector_activity
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -63,6 +64,8 @@ class AdoptionKpisResponse(BaseModel):
     tokens: int
     tool_calls: int
     tool_errors: int
+    connector_calls: int
+    connector_users: int
 
 
 class AdoptionDay(BaseModel):
@@ -74,6 +77,7 @@ class AdoptionDay(BaseModel):
     tokens: int
     skill_invocations: int
     active_users: int
+    connector_calls: int
 
 
 class AdoptionSeriesResponse(BaseModel):
@@ -92,6 +96,7 @@ class AdoptionTopUserRow(BaseModel):
     sessions: int
     prompts: int
     tokens: int
+    connector_calls: int
     last_active: str | None
     cost_usd: float | None
 
@@ -131,6 +136,7 @@ class AdoptionUserKpisResponse(BaseModel):
     tokens: int
     tool_calls: int
     tool_errors: int
+    connector_calls: int
     last_active: str | None
     distinct_tools: int
     distinct_skills: int
@@ -150,6 +156,7 @@ class AdoptionUserDay(BaseModel):
     tokens: int
     skill_invocations: int
     tool_calls: int
+    connector_calls: int
 
 
 class AdoptionUserSeriesResponse(BaseModel):
@@ -193,6 +200,46 @@ def _since_days(window: str) -> int:
     (24h == 1), so this is exact rather than a rounding."""
     delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
     return max(1, int(delta.total_seconds() // 86400))
+
+
+def _connector_calls(since: datetime) -> list[dict]:
+    groups = audit_repo().mcp_tool_call_groups(since)
+    return connector_activity.connector_calls(groups)
+
+
+def _connector_by_user(calls: list[dict]) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for row in calls:
+        totals[row["user_id"]] = totals.get(row["user_id"], 0) + row["calls"]
+    return totals
+
+
+def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[date, int]:
+    totals: dict[date, int] = {}
+    for row in calls:
+        if user_id is None or row["user_id"] == user_id:
+            totals[row["day"]] = totals.get(row["day"], 0) + row["calls"]
+    return totals
+
+
+def _session_identities(cutoff: datetime) -> tuple[set[str], set[str]]:
+    rows = usage_repo().adoption_top_users(cutoff, limit=100000)
+    ids = {r["user_id"] for r in rows if r.get("user_id")}
+    usernames = {r["username"] for r in rows if r.get("username")}
+    return ids, usernames
+
+
+def _connector_only_users(by_user: dict[str, int], cutoff: datetime) -> list[dict]:
+    ids, usernames = _session_identities(cutoff)
+    known = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
+    out = []
+    for uid, calls in by_user.items():
+        user = known.get(uid)
+        username = _username_for_user(user) if user else ""
+        if uid in ids or (username and username in usernames):
+            continue
+        out.append({"user_id": uid, "username": username or None, "calls": calls})
+    return out
 
 
 def _hours(seconds: int) -> float:
@@ -270,7 +317,14 @@ def _trend_start() -> date:
     return datetime.now(timezone.utc).date() - timedelta(days=_TREND_DAYS - 1)
 
 
-def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user: bool = False) -> list[dict]:
+def _build_series(
+    sessions_map: dict,
+    events_map: dict,
+    start: date,
+    connector_map: dict[date, int],
+    *,
+    per_user: bool = False,
+) -> list[dict]:
     """Zero-filled daily rows over the 30-day window. Missing days surface
     as zeros rather than gaps so the chart x-axis is continuous."""
     out = []
@@ -286,6 +340,7 @@ def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user
             "prompts": s.get("prompts", 0),
             "tokens": s.get("tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
+            "connector_calls": connector_map.get(d, 0),
         }
         if per_user:
             row["tool_calls"] = s.get("tool_calls", 0)
@@ -314,12 +369,17 @@ def adoption_kpis(
     ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
     """
     window = _norm_window(window)
-    k = usage_repo().adoption_kpis(_cutoff(window))
+    cutoff = _cutoff(window)
+    k = usage_repo().adoption_kpis(cutoff)
+    by_user = _connector_by_user(_connector_calls(cutoff))
+    connector_only = _connector_only_users(by_user, cutoff)
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
         "cost_usd": usage_stats.cost_usd_for_user(None, _since_days(window)),
-        "active_users": k["active_users"],
+        "active_users": k["active_users"] + len(connector_only),
+        "connector_calls": sum(by_user.values()),
+        "connector_users": len(by_user),
         "active_seconds": k["active_seconds"],
         "wall_seconds": k["wall_seconds"],
         "active_hours": _hours(k["active_seconds"]),
@@ -343,6 +403,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_sessions_series(start),
         repo.adoption_events_series(start),
         start,
+        _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc))),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -380,8 +441,35 @@ def adoption_top_users(
     would put the two figures back out of step."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
-    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
+    by_user = _connector_by_user(_connector_calls(cutoff))
+    rows = usage_repo().adoption_top_users(cutoff, limit=max(limit, 500), q=q)
     rows = _enrich_with_users(rows)
+    for r in rows:
+        r["connector_calls"] = by_user.get(r["user_id"], 0) if r.get("user_id") else 0
+    needle = (q or "").lower()
+    users_by_id = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
+    for extra in _connector_only_users(by_user, cutoff):
+        target = users_by_id.get(extra["user_id"]) or {}
+        email = target.get("email") or ""
+        if needle and needle not in (extra["username"] or "").lower() and needle not in email.lower():
+            continue
+        rows.append(
+            {
+                "user_id": extra["user_id"],
+                "username": extra["username"],
+                "name": target.get("name"),
+                "email": email or None,
+                "registered": bool(target),
+                "active_seconds": 0,
+                "sessions": 0,
+                "prompts": 0,
+                "tokens": 0,
+                "connector_calls": extra["calls"],
+                "last_active": None,
+            }
+        )
+    rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
+    rows = rows[:limit]
     # ONE priced read for the whole page. Per-row pricing meant three reads per
     # row — one of them a fold over that user's entire session list — so a
     # `limit=100` page issued hundreds of sequential queries (Devin Review on
@@ -458,6 +546,7 @@ def adoption_user_kpis(
     # `username=""` cannot match a stored username, so this is the same read
     # restricted to rows that carry a user_id — exactly what pricing covers.
     id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
+    connector_calls = sum(row["calls"] for row in _connector_calls(cutoff) if row["user_id"] == user_id)
     unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
     # A count alone cannot tell a trivial legacy session from an expensive one,
     # so the card would warn identically about $0.001 and $40 (Devin Review on
@@ -472,6 +561,7 @@ def adoption_user_kpis(
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
+        "connector_calls": connector_calls,
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
@@ -491,6 +581,10 @@ def adoption_user_series(
         repo.adoption_user_sessions_series(start, user_id, username),
         repo.adoption_user_events_series(start, user_id, username),
         start,
+        _connector_by_day(
+            _connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc)),
+            user_id,
+        ),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}

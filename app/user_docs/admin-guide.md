@@ -975,6 +975,10 @@ and `/api/admin/telemetry/identities`.
   {{ brand }}. The User, Model and Tag filters have a search box: type
   part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
+  The Connector activity tile, column and trend count tool calls people make
+  through Claude connectors, from a public address or a Claude web or desktop
+  client. People who only use a connector appear in the user table with no
+  sessions and count as active users.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
