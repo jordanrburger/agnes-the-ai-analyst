@@ -43,7 +43,7 @@
     "maxDiffRatio": 0.001,
     "masks": [
       ".page-header",
-      ".note:has(.note__actions)",
+      ".note:has(a, button)",
       ".index-toolbar",
       "#tbl-assign-to-strip",
       "#adminTablesConnectorNotice",
