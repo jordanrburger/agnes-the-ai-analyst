@@ -86,21 +86,17 @@ def _sidecar():
 
 
 @pytest.fixture
-def sandbox_network():
-    import docker
+def daemon_network():
+    from app.chat.docker_provider import INTERNAL_NETWORK_SUFFIX
 
-    client = _docker_or_skip()
     name = f"agnes-daemon-test-{secrets.token_hex(4)}"
     yield name
-    for net_name in (name, f"{name}-internal"):
-        try:
-            net = client.networks.get(net_name)
-        except docker.errors.NotFound:
-            continue
-        net.reload()
-        for container in net.containers:
-            container.remove(force=True)
-        net.remove()
+    docker = pytest.importorskip("docker")
+    with contextlib.suppress(docker.errors.DockerException):
+        client = docker.from_env()
+        for network_name in (name, f"{name}{INTERNAL_NETWORK_SUFFIX}"):
+            with contextlib.suppress(docker.errors.NotFound):
+                client.networks.get(network_name).remove()
 
 
 def _provider_and_client(base_url: str, network: str):
@@ -127,7 +123,8 @@ def _session_dir(tmp_path: Path) -> Path:
     return sdir
 
 
-def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch, sandbox_network):
+def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch, daemon_network: str):
+    _docker_or_skip()
     monkeypatch.setenv("APPS_RUNNER_TOKEN", RUNNER_TOKEN)
     monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", IMAGE.split(":")[0])
 
@@ -168,13 +165,14 @@ def test_docker_sandbox_full_roundtrip(tmp_path: Path, monkeypatch, sandbox_netw
             await prov.destroy(sandbox_id=handle.sandbox_id)
 
     with _sidecar() as base_url:
-        prov, client = _provider_and_client(base_url, sandbox_network)
+        prov, client = _provider_and_client(base_url, daemon_network)
         asyncio.run(_run(prov, client))
 
 
-def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatch, sandbox_network):
+def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatch, daemon_network: str):
     """`stage_file` writes to a container-only path; the `files` shim reads
     `/work/outputs` back the way `artifact_harvest` does."""
+    _docker_or_skip()
     monkeypatch.setenv("APPS_RUNNER_TOKEN", RUNNER_TOKEN)
     monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", IMAGE.split(":")[0])
 
@@ -199,5 +197,5 @@ def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatc
             await handle.kill(grace_sec=1.0)
 
     with _sidecar() as base_url:
-        prov, _client = _provider_and_client(base_url, sandbox_network)
+        prov, _client = _provider_and_client(base_url, daemon_network)
         asyncio.run(_run(prov))
