@@ -6324,10 +6324,14 @@
              + escapeHtml(label) + '</span>';
     }
 
-    function renderModeBadge(mode) {
+    function renderModeBadge(mode, serverOnly) {
         var m = (mode || 'local').toLowerCase();
         var tip = _MODE_TOOLTIPS[m] || '';
         var label = _MODE_LABELS[m] || m;
+        if (serverOnly && m !== 'internal') {
+            label = 'Server only';
+            tip = 'Queried on the server; agnes pull never copies it to laptops.';
+        }
         // Meaning over machine word, the same two-line cell the Source column
         // uses — not a coloured pill. See `.tbl-mode__sys` for why.
         return '<span title="' + escapeHtmlAttr(tip) + '">'
@@ -8800,7 +8804,7 @@
                   + '</span></td>';
 
             // ── Mode
-            html += '<td class="tbl-mode">' + renderModeBadge(t.query_mode) + renderEnforcementNote(t) + '</td>';
+            html += '<td class="tbl-mode">' + renderModeBadge(t.query_mode, t.server_only) + renderEnforcementNote(t) + '</td>';
 
             // ── Sync — same status vocabulary as /admin/sync, read straight
             // off the registry row this lens already fetched (#754's

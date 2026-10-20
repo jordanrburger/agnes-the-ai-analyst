@@ -18,7 +18,7 @@ export function sharingReadout(app: DataAppDetail): string {
 }
 
 export function appStatus(app: DataAppDetail): PageHeaderStatus {
-  if (app.kind === 'linked') return { label: 'Linked' }
+  if (app.kind === 'linked') return { label: 'External link' }
   if (app.state === 'running') return { label: 'Running', color: 'green-inverse' }
   if (app.state === 'failed') return { label: 'Failed', color: 'red' }
   if (app.state === 'stopped') return { label: 'Stopped' }

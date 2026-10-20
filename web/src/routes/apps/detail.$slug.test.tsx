@@ -155,7 +155,7 @@ describe('DataAppDetailPage', () => {
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('Linked')).toBeInTheDocument()
+    expect(screen.getByText('External link')).toBeInTheDocument()
   })
 
   it('shows the state_detail error as a warning note', async () => {
