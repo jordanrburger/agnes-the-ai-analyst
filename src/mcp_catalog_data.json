@@ -966,6 +966,28 @@
       ],
       "cannot_do_read": "Agnes cannot send, delete or move email.",
       "example_question": "Which emails from customers this week still need a reply?"
+    },
+    {
+      "slug": "google-chat",
+      "name": "Google Chat",
+      "description": "Search conversations, read messages and send messages in Google Chat.",
+      "category": "Productivity",
+      "endpoint": "https://chatmcp.googleapis.com/mcp/v1",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.google.com/workspace/chat/api/guides/configure-mcp-server",
+      "verified_note": "Google's own first-party Google Chat MCP server, part of the Google Workspace Developer Preview Program (same gate as Google Drive). Enable both the Google Chat API and the Google Chat MCP API in the Google Cloud project; sending messages also needs a Chat app configured in that project. Access inherits the connecting user's own spaces and messages.",
+      "summary": "Find conversations and messages and catch up on your spaces.",
+      "can_do_read": [
+        "Search your conversations and messages",
+        "Read messages and see who is in a space"
+      ],
+      "can_do_write": [
+        "Send messages to your spaces and chats",
+        "Mark conversations as read or unread"
+      ],
+      "cannot_do_read": "Agnes cannot send messages or change what you have read.",
+      "example_question": "What did my team discuss in our project space this week?"
     }
   ]
 }
