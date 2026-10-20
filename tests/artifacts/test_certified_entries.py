@@ -221,3 +221,43 @@ def test_auto_refresh_covers_a_certified_entry_only_with_the_switch_on_and_a_hea
     assert live.auto_refresh_candidates(pub) == ["big"]
     certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
     assert live.auto_refresh_candidates(pub) == []
+
+
+def test_a_certified_entry_over_two_tables_is_due_when_only_the_second_resyncs(catalog, sync_states, tmp_path):
+    import os
+    import time
+
+    from src.artifacts import certified_entries
+    from src.artifacts.queries import Query
+
+    parquet = tmp_path / "extracts" / "local" / "data" / "orders.parquet"
+    parquet.write_bytes(b"PAR1")
+    os.utime(parquet, (time.time() - 3600, time.time() - 3600))
+    catalog.rows.append({"id": "orders_tbl", "name": "orders", "query_mode": "local"})
+    first = datetime.now(UTC) - timedelta(minutes=5)
+    sync_states.states["subs_tbl"]["last_sync"] = first
+    sync_states.states["orders_tbl"] = {"hash": "h2", "last_sync": first, "key_kind": "id"}
+    query = Query(
+        name="big",
+        sql="",
+        description=None,
+        max_rows=None,
+        certified={"slug": SLUG, "params": {}},
+        pin={"tables": ["subs_tbl", "orders_tbl"]},
+    )
+    stored = {
+        "evidence": {
+            "kind": "certified_query",
+            "dependencies": [
+                {"table_id": "subs_tbl", "as_of": first.isoformat()},
+                {"table_id": "orders_tbl", "as_of": first.isoformat()},
+            ],
+        }
+    }
+    now = datetime.now(UTC)
+
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False
+    sync_states.states["orders_tbl"]["last_sync"] = first + timedelta(minutes=2)
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is True
+    catalog.rows[1]["query_mode"] = "remote"
+    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False
