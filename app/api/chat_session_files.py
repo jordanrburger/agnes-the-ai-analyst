@@ -1462,6 +1462,25 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_by
     return await asyncio.to_thread(resolved.read_bytes)
 
 
+class SessionFileTooLarge(Exception):
+    pass
+
+
+async def read_session_file_bytes(request: Request, session: Any, rel_path: str, max_bytes: int) -> bytes | None:
+    from app.api.chat import _chat_config_for_delivery
+
+    rel = _validate_rel_path(rel_path)
+    cfg = config_for_session_files(_chat_config_for_delivery(request), getattr(session, "sandbox_id", None))
+    try:
+        return await _preview_bytes({"email": session.user_email}, session.id, rel, cfg, max_bytes=max_bytes)
+    except _TooLargeToPreview:
+        raise SessionFileTooLarge from None
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            return None
+        raise
+
+
 @router.get("/sessions/{chat_id}/files/preview", response_model=SessionFilePreview)
 async def preview_session_file(
     chat_id: str,
