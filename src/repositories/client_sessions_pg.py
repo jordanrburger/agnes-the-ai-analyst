@@ -49,7 +49,7 @@ _FILLABLE = (
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
-_PURGE_LOCK_TIMEOUT = "5s"
+_PURGE_LOCK_TIMEOUT_SECONDS = 5
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
@@ -212,6 +212,16 @@ def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Own
     if current_verified and new_verified and new.user_id != current.user_id:
         raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
     return current
+
+
+def _purge_lock_timeout() -> str:
+    from app.instance_config import get_value
+
+    seconds = get_value("session_telemetry", "purge_lock_timeout_seconds", default=_PURGE_LOCK_TIMEOUT_SECONDS)
+    try:
+        return f"{max(1, int(seconds))}s"
+    except (TypeError, ValueError):
+        return f"{_PURGE_LOCK_TIMEOUT_SECONDS}s"
 
 
 def session_ref(client: str, client_session_id: str) -> str:
@@ -953,7 +963,9 @@ class ClientSessionsPgRepository:
     def _purge_private_batches_holding_slot(
         self, conn: Connection, client_session_id: str, user_id: str, since: date
     ) -> int:
+        timeout = _purge_lock_timeout()
         with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             purged, watermark = conn.execute(
                 sa.text(
                     "select (select batches_purged_at from private_client_sessions "
@@ -963,7 +975,7 @@ class ClientSessionsPgRepository:
             ).one()
         legacy_since = max(since, purged.astimezone(UTC).date()) if purged else since
         with conn.begin():
-            conn.execute(sa.text(f"set local lock_timeout = '{_PURGE_LOCK_TIMEOUT}'"))
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             deleted = conn.execute(
                 sa.text(
                     "delete from telemetry_batches where received_on >= :since "
@@ -973,7 +985,7 @@ class ClientSessionsPgRepository:
                 {"since": legacy_since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
             ).rowcount
         with conn.begin():
-            conn.execute(sa.text(f"set local lock_timeout = '{_PURGE_LOCK_TIMEOUT}'"))
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
             refs = [
                 session_ref(client, client_session_id)
                 for client in conn.execute(

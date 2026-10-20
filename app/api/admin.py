@@ -3609,6 +3609,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
             ),
         },
+        "purge_lock_timeout_seconds": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "How long erasing a private session's raw telemetry waits for a row another operation "
+                "holds before giving up; the CLI retries on its next push. Read on every purge."
+            ),
+        },
     },
     "knowledge": {
         "packaging": {
