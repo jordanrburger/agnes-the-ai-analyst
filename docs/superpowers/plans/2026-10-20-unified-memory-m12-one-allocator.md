@@ -20,11 +20,7 @@ Today a chat session gets memory from three separate places, each with its own s
 
 Nobody decides how the three compare. M12 gives them one shared budget of 15,000 tokens (40% organisation, 40% personal, 20% agent). Whatever one part doesn't use goes to the others. Example: a person with no notes chatting with their default agent gets up to 15,000 tokens of organisation knowledge instead of 6,000.
 
-M12 also lets a person's notes follow them to named agents, under three conditions:
-
-- the agent is one they own; or
-- they turned their notes on for that agent and its owner did not refuse it;
-- and in both cases, only in conversations that are theirs alone.
+M12 also lets a person's notes follow them to named agents they own, only in conversations that are theirs alone. Someone else's agent never receives them (its owner can read the conversations on it).
 
 `knowledge_search` finds their notes and labels each hit "your note". `agnes pull` copies their notes to their laptop, and refuses to write the file anywhere git would commit it.
 
@@ -35,7 +31,7 @@ M12 also lets a person's notes follow them to named agents, under three conditio
 - Configuration is four keys in a new `memory:` section, read on every call:
   - `rules_budget_tokens`, default `15000`;
   - `rules_share_organisation` `0.4`, `rules_share_personal` `0.4`, `rules_share_agent` `0.2`.
-- Postgres-only app state. Exactly one Alembic revision, in PR 2. No `src/db.py` step. The frozen DuckDB `agents` repo refuses `callers_personal_memory = False` with `RequiresPostgresBackend`, the way `src/repositories/agents.py:56` refuses `graph_mode`.
+- No migration (PR 2 dropped).
 - Cost is `ceil(len(rendered text) / 4)` tokens, the same estimate `token_estimate` (`src/corporate_memory/delivery.py:66`) already uses. A note is costed as its whole rendered line.
 - A note line is `- [id] (YYYY-MM-DD) text`. The date is `observed_at`. This applies to personal and agent notes alike.
 - The memory isolation sweep (`tests/db_pg/test_memory_isolation_sweep_pg.py`) stays green. Its `OWNER_READS` grows only by the two owner reads named in PR 3.
@@ -92,11 +88,11 @@ Gaps the map found:
 | PR | Contents | Migration | Behaviour change |
 |---|---|---|---|
 | **1** | Allocator, `memory:` settings, Private Conversation, one selection, one renderer, both providers, delete duplicates | none | Organisation-only sessions get up to 15,000 tokens. Notes reach the person's **own** named agents in private conversations. Schedules and agent-key runs on the default agent stop receiving notes. |
-| **2** | `agents.callers_personal_memory`, `user_memory_agent_optins`, opt-in route + CLI, owner flag on `PUT /api/v1/agents/{id}` | **one** | A caller can turn their notes on for someone else's agent. The owner can refuse. |
+| ~~2~~ | Dropped (see "PR 2: dropped") | — | — |
 | **3** | `knowledge_search` over notes with origin labels; `GET /api/memory/bundle?include=personal`; `agnes pull` writes `agnes_memory.md` behind a verified `.gitignore` | none | Notes searchable; notes on the laptop |
 | 4 (optional, R1) | `route_signal`: one capture dispatcher replacing the two `_route_batch` loops, with an outcome row for every signal | none | The `personal_audience` drop is offered to the person. Every signal has a recorded fate. |
 
-Each PR merges on its own and leaves the product working. PR 2 depends on PR 1's `SessionMemoryContext`. PR 3 depends on PR 1's selection. PR 4 is independent.
+Each PR merges on its own and leaves the product working. PR 3 depends on PR 1's selection. PR 4 is independent and is built on its own card.
 
 ## Review focus
 
@@ -106,7 +102,7 @@ Each PR merges on its own and leaves the product working. PR 2 depends on PR 1's
    - a schedule, an agent key, or started without memory;
    - the person's setting is off.
 2. **Mistyped budget settings** never exceed the budget and never raise: negative, `NaN`, a string, `1e12`, all zero, shares summing above 1.
-3. **Someone else's agent:** notes reach it only when the caller opted in and the owner has not refused, including an opt-in made before the owner refused (PR 2).
+3. **Someone else's agent:** never receives a caller's personal notes, in any conversation.
 4. **An analyst workspace that is a git repository:** the notes file is never staged, and a tracked file is never overwritten (PR 3).
 5. **A note approved after the conversation started** is never picked up mid-conversation (the engine refetches its tarball on every respawn).
 
@@ -179,7 +175,7 @@ Rules:
   - `chat_user_memory_available()`;
   - the person's mode is not `off`;
   - `personal_allowed_on(agent, person)` is true.
-- In PR 1, `personal_allowed_on` means the default agent, or an agent the person owns. PR 2 adds the opt-in.
+- `personal_allowed_on` means the default agent, or an agent the person owns.
 - `agent_id` is set only for a named agent (Ruling 8a).
 - An artifact companion or action-mode session gets `personal_user_id=None`.
 - A profiled session gets notes read-only, with no recipe.
@@ -193,7 +189,7 @@ Rules:
   
   Each asserts `context.personal_user_id is None`. One positive case (`session` on the default agent) asserts it equals the owner.
   - `test_own_named_agent_gets_notes_default_agent_gets_no_agent_id`.
-  - `test_someone_elses_agent_gets_no_notes_before_pr2`.
+  - `test_someone_elses_agent_never_gets_notes`.
 - [ ] **Step 2: Run** `.venv/bin/pytest tests/db_pg/test_chat_user_memory_pg.py -q` → new tests FAIL.
 - [ ] **Step 3: Implement** `session_memory.py`, and re-point `session_agent_in_scope` callers (`_resolve_caller` keeps its refusal codes).
 - [ ] **Step 4: Run** → PASS. `test_a_callers_note_reaches_only_that_callers_runs` still PASSES.
@@ -296,40 +292,9 @@ Notes:
 - [ ] Run `python3 scripts/verify_syncmap.py`, then `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`, then `--lane impacted`.
 - [ ] Run `/agnes-review --adversarial` and fix its findings. Open the PR non-draft only after it passes; do not arm auto-merge.
 
-## PR 2: the caller's opt-in and the owner's refusal
+## PR 2: dropped (ruled 2026-10-20)
 
-### Task 7: Storage
-
-**Files:**
-- Create: `migrations/versions/0367_memory_agent_optins.py`, plus a `migrations/shipped/` marker, renumbered with `scripts/dev/renumber_migration.py` right before queueing.
-- Modify:
-  - `src/db_pg.py` (the column, plus a `UserMemoryAgentOptin` model);
-  - `src/repositories/agents_pg.py` (the column);
-  - `src/repositories/agents.py` (DuckDB refuses `False`);
-  - `src/repositories/user_memory_settings_pg.py` (`agent_opt_in(user_id, agent_id) -> bool`, `set_agent_opt_in(user_id, agent_id, on: bool) -> None`);
-  - `src/repositories/memory_notes_pg.py::erase_user` (also deletes opt-ins).
-- Schema:
-  - `agents.callers_personal_memory BOOLEAN NOT NULL DEFAULT TRUE`;
-  - `user_memory_agent_optins(user_id, agent_id, created_at)`, PK `(user_id, agent_id)`, with both FKs `ON DELETE CASCADE`.
-- Test: extend `tests/db_pg/test_migrations*.py` per the migration test convention (exception 3).
-
-### Task 8: The rule, the route and the CLI
-
-**Files:**
-- Modify:
-  - `app/chat/session_memory.py::personal_allowed_on`: add `or (agent.callers_personal_memory and agent_opt_in(person, agent))`.
-  - `app/api/agents_admin.py`: `PUT /api/v1/agents/{id}` accepts `callers_personal_memory`.
-  - `cli/commands/agent.py`: `agnes agent update --callers-personal-memory on|off`, and `agnes agent personal-memory <agent> [on|off] [--json]`.
-  - `src/audit_events.py`, `src/audit_posture.py`, `docs/api-reference.md`, the MCP `_EXEMPT` list.
-- Create: `app/api/agent_personal_memory.py`:
-  - `GET` and `PUT /api/v1/agents/{agent_id}/personal-memory` → `{own_agent, owner_allows, opted_in, delivered}`;
-  - audited as `agent.personal_memory.set`;
-  - `409 own_agent`, `409 owner_refused`, `403` from a sandbox token.
-- Test: `tests/db_pg/test_agent_personal_memory_pg.py`:
-  - basic coverage: on, `own_agent`, `owner_refused`, sandbox `403`;
-  - exception 2: `test_opt_in_before_refusal_stops_delivery`.
-
-PR 2 also gets a changelog fragment, a user-docs line in `agents.md`, and the same review and lane steps as Task 6.
+Delivering a person's notes to someone else's agent on opt-in was dropped. The owner of a shared agent can read a non-owner's session on it (`app/api/agent_sessions.py`, `docs/source-permissions.md`), so a run on Bob's agent is never a conversation that is the caller's alone, and the caller's notes would reach Bob. Notes follow a person only to their default agent and the agents they own (PR 1). Without cross-owner delivery nothing needs the opt-in table or the owner flag, so M12 has no migration. Cross-owner delivery is a follow-up that needs a read-boundary design first.
 
 ## PR 3: notes in search and on the laptop
 
@@ -382,7 +347,7 @@ Organisation routing after capture (improvement agent, source gaps, decision req
 
 ## Rulings
 
-Three questions need an answer. The rest are settled on the conservative default unless someone objects.
+**Answered 2026-10-20:** R1, R4 and R5 as recommended (PR 4 is a separate card; gap (c) goes to the #4960 follow-up); R2, R3, R6, R7 and R8 on their defaults; PR 2 dropped for privacy (see above). The paid re-measure is tracked on #4851 for after 2026-11-01.
 
 **Questions**
 
@@ -407,7 +372,7 @@ Three questions need an answer. The rest are settled on the conservative default
 
 ## Not in M12
 
-- The web toggle for the opt-in (M14).
+- Cross-owner delivery (needs a read-boundary design).
 - Note-usage surfaces (M14).
 - Dropping `agent_memories` (its own PR).
 - Channel scopes.

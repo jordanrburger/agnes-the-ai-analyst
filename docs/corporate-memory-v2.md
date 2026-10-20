@@ -666,12 +666,26 @@ below).
 | `GET /api/sync/manifest` → `memory_domains[].md5` | The md5 of exactly the per-domain body above |
 | `knowledge_search` | Every selected item, ranked lexically (no embeddings needed) |
 
-**The core set.** The core set is chosen within the existing 6,000-token
-bundle budget, estimated over each item's title and statement. Items are ranked by the number of distinct people whose
+**The core set.** Items are ranked by the number of distinct people whose
 conversations support them, then by how many conversations retrieved them
-through `knowledge_search` in the last 30 days, then by recency; anything that does not fit stays reachable
-through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
-their own budget; one allocator across both is separate work (spec §8.3).
+through `knowledge_search` in the last 30 days, then by recency, and the core
+set is what fits the memory budget, estimated at four characters a token over
+each item's title, identity line and statement. Anything that does not fit
+stays reachable through `knowledge_search`.
+
+**One memory budget.** A chat session's memory is one selection cut by one
+budget (`app/chat/session_memory.py`, `src/corporate_memory/allocation.py`):
+the organisation's items, the person's own notes (`agnes_memory.md`) and the
+agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
+(default 15,000), split by `memory.rules_share_organisation`,
+`memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
+0.4, 0.2). A share a part leaves unused goes to the parts that still have
+items, in proportion to their shares; within a part, notes are taken newest
+first. Every key is read per call and editable in `/admin/server-config`; a
+mistyped value is clamped, never trusted. Paths with only organisation items
+(`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
+check runs) receive the whole budget. The company decisions file keeps its
+own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or

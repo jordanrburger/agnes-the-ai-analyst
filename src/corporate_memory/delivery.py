@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.allocation import greedy
 from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
 from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
 from src.corporate_memory.scope import ALL, MemoryReader
@@ -73,6 +74,15 @@ def _freshness(item: Mapping) -> float:
     return updated.timestamp() if isinstance(updated, datetime) else 0.0
 
 
+def rank_items(
+    items: Sequence[Mapping], *, support: Mapping[str, int], recent_use: Mapping[str, int]
+) -> list[Mapping]:
+    return sorted(
+        items,
+        key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
+    )
+
+
 def core_set(
     items: Sequence[Mapping],
     *,
@@ -80,18 +90,7 @@ def core_set(
     recent_use: Mapping[str, int],
     budget_tokens: int,
 ) -> list[Mapping]:
-    ranked = sorted(
-        items,
-        key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
-    )
-    chosen: list[Mapping] = []
-    remaining = budget_tokens
-    for item in ranked:
-        cost = token_estimate(item)
-        if cost <= remaining:
-            chosen.append(item)
-            remaining -= cost
-    return chosen
+    return greedy(rank_items(items, support=support, recent_use=recent_use), token_estimate, budget_tokens)
 
 
 def bundle_item(item: Mapping) -> dict:
@@ -233,7 +232,7 @@ def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay |
 
 
 def agent_bundle(
-    subject: Any, *, budget_tokens: int, now: datetime | None = None, delivery: CheckDelivery | None = None
+    subject: Any, *, budget_tokens: int | None, now: datetime | None = None, delivery: CheckDelivery | None = None
 ) -> dict:
     from src.repositories import memory_item_usage_repo, memory_items_repo
 
@@ -246,7 +245,8 @@ def agent_bundle(
         clock = clock.replace(tzinfo=UTC)
     support = _with_candidate_support(memory_items_repo().support_counts(ids, reader=audience.reader), overlay)
     recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock, reader=audience.reader)
-    chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
+    ranked = rank_items(items, support=support, recent_use=recent)
+    chosen = ranked if budget_tokens is None else greedy(ranked, token_estimate, budget_tokens)
     return {
         "mandatory": [],
         "approved": [bundle_item(item) for item in chosen],

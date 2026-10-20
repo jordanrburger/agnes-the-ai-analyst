@@ -2998,6 +2998,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "auth",
     "ai",
     "materialize",
+    "memory",
     "marketplace",
     "connectors",
     # `extraction` carries no switch of its own since the SharePoint feature
@@ -3320,6 +3321,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
+    "memory": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -5265,6 +5267,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "memory": {
+        "rules_budget_tokens": {
+            "kind": "int",
+            "default": 15000,
+            "hint": (
+                "Total size, in tokens (about four characters each), of the memory delivered to one chat "
+                "session: the organisation's items, the person's notes and the agent's notes together. "
+                "Between 0 and 200000. Applies to the next chat session, no restart."
+            ),
+        },
+        "rules_share_organisation": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the organisation's items, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_personal": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the person's own notes, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_agent": {
+            "kind": "float",
+            "default": 0.2,
+            "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
     },
     "company_decisions": {
