@@ -906,7 +906,8 @@ class ImprovementProposalsPgRepository:
             for action, target_id, conflict_ids in conn.execute(stmt):
                 if action == "resolve_conflict" and target_id:
                     disputed.add(target_id)
-                disputed.update(str(i) for i in conflict_ids or [] if i)
+                if isinstance(conflict_ids, list):
+                    disputed.update(str(i) for i in conflict_ids if i)
         return frozenset(disputed)
 
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:

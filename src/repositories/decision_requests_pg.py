@@ -351,14 +351,6 @@ class DecisionRequestsPgRepository:
                 conn, request_id, status=status, closed_by=actor_id, closed_at=sa.func.now(), close_note=note
             )
 
-    def open_memory_conflict(self, proposal_id: str) -> dict[str, Any] | None:
-        stmt = sa.select(self._t).where(
-            self._t.c.origin == ORIGIN_MEMORY_CONFLICT, self._t.c.origin_ref == proposal_id, self._t.c.status == OPEN
-        )
-        with self._engine.connect() as conn:
-            row = conn.execute(stmt).mappings().first()
-            return dict(row) if row else None
-
     def close_memory_conflict(
         self, conn: Connection, proposal_id: str, *, actor_id: str | None, note: str
     ) -> dict[str, Any] | None:
