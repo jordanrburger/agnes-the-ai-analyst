@@ -79,6 +79,14 @@
   gap: 20px;
 }
 
+.index-cards__footer:not(:empty) {
+  margin-top: var(--space-5);
+}
+
+.index-cards__footer > :first-child {
+  margin-top: 0;
+}
+
 .index-card {
   display: flex;
   flex-direction: column;
