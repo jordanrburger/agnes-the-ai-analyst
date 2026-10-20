@@ -106,6 +106,7 @@ from cli.commands.catalog import catalog_app
 from cli.commands.certification_request import certification_request_app
 from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
+from cli.commands.version import version_app
 from cli.commands.chat import chat_app
 from cli.commands.channel import channel_app
 from cli.commands.collections import collections_app
@@ -325,12 +326,6 @@ _MAINTENANCE_COMMANDS = frozenset(
 )
 
 
-# Commands that must not touch the network from the root callback. The
-# statusline runs on every status-bar refresh, and `agnes statusline
-# --session-start` is a SYNCHRONOUS SessionStart hook: the version probe's
-# 3 s timeout, paid whenever its 24 h cache lapses, would stall the bar or
-# the session start. The detached SessionStart `agnes update` already covers
-# version drift.
 _NO_PROBE_COMMANDS = frozenset({"statusline", "hook"})
 
 
@@ -439,8 +434,7 @@ def _notice_outdated_once(info) -> None:
 
 def _maybe_warn_outdated() -> None:
     """On CLI version drift, kick a detached background `agnes update` — no
-    prompt, no blocking. Detection is best-effort and cached (24h) by
-    `update_check`. Suppressed when `AGNES_NO_UPDATE_CHECK` is set (we're
+    prompt, no blocking. Suppressed when `AGNES_NO_UPDATE_CHECK` is set (we're
     already inside an update tree) or when the current command is itself an
     update-family command (the root callback runs before dispatch). A single
     `update.lock` guarantees only one update actually runs. Never raises."""
@@ -455,10 +449,11 @@ def _maybe_warn_outdated() -> None:
             from cli.config import get_server_url
             from cli.update_check import check
 
+            from cli.commands.self_upgrade import _is_editable_install
             from cli.profile import is_default
 
             info = check(get_server_url())
-            if info and info.is_outdated() and info.latest:
+            if info and info.is_outdated() and info.latest and not _is_editable_install():
                 if is_default():
                     _spawn_background_update(info.latest)
                 else:
@@ -572,6 +567,7 @@ app.add_typer(notifications_app, name="notifications", rich_help_panel=_PANEL_GE
 app.add_typer(push_devices_app, name="push-devices", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(update_app, name="update", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(changelog_app, name="changelog", rich_help_panel=_PANEL_GETTING_STARTED)
+app.add_typer(version_app, name="version", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(self_upgrade_app, name="self-upgrade", rich_help_panel=_PANEL_GETTING_STARTED)
 app.add_typer(desktop_app, name="desktop", rich_help_panel=_PANEL_GETTING_STARTED)
 # Hidden verb alias: `agnes self-update` resolves to the SAME callback as

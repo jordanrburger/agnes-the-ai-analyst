@@ -80,6 +80,14 @@ if ! id -u agnes-applier >/dev/null 2>&1; then
             --gid agnes-applier agnes-applier
 fi
 
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.pending.json ]; then
+    echo "Incomplete chat runtime transition requires operator recovery" >&2
+    exit 78
+fi
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
+    exec systemctl start agnes-chat-runtime-boot.service
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually
