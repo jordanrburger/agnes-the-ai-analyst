@@ -883,6 +883,15 @@ class ClientSessionsPgRepository:
             ).scalar()
             if not claimed:
                 return None
+            purged = conn.execute(
+                sa.text(
+                    "select batches_purged_at from private_client_sessions "
+                    "where client_session_id = :s and user_id = :u"
+                ),
+                {"s": client_session_id, "u": user_id},
+            ).scalar()
+            if purged:
+                since = max(since, purged.astimezone(UTC).date())
             deleted = conn.execute(
                 sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
                 {"since": since, "needle": client_session_id.encode()},
