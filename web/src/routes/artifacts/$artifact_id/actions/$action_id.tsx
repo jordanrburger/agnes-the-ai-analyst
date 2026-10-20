@@ -5,11 +5,11 @@ import { useReportActionPage } from '../../../../features/report-action/ReportAc
 import { DetailPage } from '../../../../patterns'
 import type { ActionEntity } from '../../../../features/report-action/api'
 
-type ActionSearch = { run?: string; v?: number }
+type ActionSearch = { preview?: string; v?: number }
 
 export const Route = createFileRoute('/artifacts/$artifact_id/actions/$action_id')({
   validateSearch: (raw: Record<string, unknown>): ActionSearch => ({
-    ...(typeof raw.run === 'string' && raw.run !== '' ? { run: raw.run } : {}),
+    ...(typeof raw.preview === 'string' && raw.preview !== '' ? { preview: raw.preview } : {}),
     ...(Number.isInteger(Number(raw.v)) && Number(raw.v) > 0 ? { v: Number(raw.v) } : {}),
   }),
   remountDeps: ({ params }) => `${params.artifact_id}/${params.action_id}`,
@@ -18,7 +18,7 @@ export const Route = createFileRoute('/artifacts/$artifact_id/actions/$action_id
 
 function ReportActionRoute() {
   const { artifact_id, action_id } = Route.useParams()
-  const { run, v } = Route.useSearch()
+  const { preview, v } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const searchStr = useLocation().searchStr
   useEffect(() => {
@@ -28,7 +28,7 @@ function ReportActionRoute() {
     api,
     artifactId: artifact_id,
     actionId: action_id,
-    runParam: run,
+    previewParam: preview,
     reportVersion: v,
     results: resultsFromSearch(searchStr),
   })

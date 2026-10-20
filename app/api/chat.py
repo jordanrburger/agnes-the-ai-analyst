@@ -277,6 +277,12 @@ class PreviewSkill(BaseModel):
     body: str = Field(default="", max_length=40_000)
 
 
+class ActionPreviewRef(BaseModel):
+    artifact: str = Field(min_length=1, max_length=200)
+    action: str = Field(min_length=1, max_length=64)
+    preview: str = Field(min_length=1, max_length=100)
+
+
 class CreateSessionBody(BaseModel):
     surface: str = "web"
     title: str | None = None
@@ -318,6 +324,13 @@ class CreateSessionBody(BaseModel):
     #: because a preview that outlived the tab would be a copy of unfinished
     #: work nobody asked us to keep.
     preview_skill: PreviewSkill | None = None
+    action_preview: ActionPreviewRef | None = Field(
+        default=None,
+        description="Open an ordinary chat with the agent a report action names, for a preview you prepared. The "
+        "server revalidates the preview and derives the agent; the task is never sent as a message and is not "
+        "part of the session's context. Refused together with profile, profile_context, agent_slug or "
+        "preview_skill.",
+    )
 
 
 def _get_manager(request: Request) -> ChatManager:
@@ -457,6 +470,26 @@ def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
         raise refused.http() from refused
 
 
+def _action_preview_for_create(ref: ActionPreviewRef, user: dict, request: Request) -> dict[str, Any]:
+    from app.artifacts.access import at_least, effective_level, resolve_agent_artifact
+    from app.auth.human_witnessed import deny_non_human
+    from app.instance_config import artifacts_config
+    from src.artifacts import action_runs
+    from src.artifacts.errors import ArtifactError
+
+    deny_non_human(user, request, what="Opening a report action in chat is")
+    if not artifacts_config().get("enabled"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    pub = resolve_agent_artifact(ref.artifact)
+    level = effective_level(user, pub) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    try:
+        return action_runs.load_preview(pub, user, ref.action, ref.preview, request)
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+
+
 def _run_start_toolset(session: Any, user: dict) -> dict[str, Any] | None:
     from app.chat.toolset_snapshot import snapshot_for_chat
     from src.agent_tool_preflight import failed_snapshot
@@ -526,7 +559,26 @@ async def create_session(
                 status_code=400,
                 detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
             ) from exc
-    agent_id = _resolve_agent_id(body.agent_slug, user)
+    agent_slug = body.agent_slug
+    action_run: dict[str, Any] | None = None
+    if body.action_preview is not None:
+        if (
+            body.profile is not None
+            or body.profile_context is not None
+            or body.agent_slug
+            or body.preview_skill is not None
+            or body.surface != Surface.WEB.value
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "kind": "action_preview_conflict",
+                    "hint": "an action preview opens an ordinary web chat and takes no profile, agent or skill preview",
+                },
+            )
+        action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
+        agent_slug = str(action_run["agent_id"])
+    agent_id = _resolve_agent_id(agent_slug, user)
     carried = uploads_for_new_chat(user, body.attach_upload_ids)
     try:
         s = await mgr.create_session(
@@ -551,6 +603,21 @@ async def create_session(
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
+    if action_run is not None:
+        audit_params.update(
+            {
+                "artifact_id": action_run["artifact_id"],
+                "version": action_run["version_number"],
+                "action_id": action_run["action_id"],
+                "preview_id": action_run["id"],
+            }
+        )
+        try:
+            from src.artifacts import action_runs
+
+            await asyncio.to_thread(action_runs.bind_preview_session, action_run["id"], s.id)
+        except Exception:
+            logger.warning("action preview %s: could not record session %s", action_run["id"], s.id, exc_info=True)
     if body.profile:
         # A companion (or any profiled) row tells itself apart from a plain
         # chat in the audit trail — the slug, never the context.

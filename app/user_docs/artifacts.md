@@ -544,55 +544,34 @@ new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
 page; it shows no status and carries no numbers. To use a particular
 result of a filtered table or chart, the author can add
 `results="revenue=<result id>"`, which hands over only that result's opaque id.
-The page lists the agent, the tools it may call and the limits on their
-arguments, so you know what the action can do before you start it.
+The page names the agent and shows nothing else until the reader prepares the
+action.
 
 A reader **prepares** an action first. {{ brand }} takes the numbers from
 that reader's own results on the server, never from the page, and shows the
-exact task, how many rows each input has, whether it was cut short, whether
-the numbers are verified and when they were computed. If the report was
+task as the author wrote it with those numbers in it, how many rows each input
+has, whether it was cut short, whether the numbers are verified and when they
+were computed. The result is a private preview that only that reader can open,
+valid for ten minutes; preparing again replaces it. If the report was
 republished while the page was open, preparing is refused and you open the
-action again on the current version. Nothing runs and nothing is recomputed
-between the preview and the confirmation. **Confirming** (only from a signed-in browser session, never
-with a token or from an agent) starts the pinned agent with that task. One run
-exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run.
+action again on the current version. Nothing is recomputed between the preview
+and the chat.
 
-A run may look things up freely, but it can make exactly one change in the
-outside system, and only after you approve it. When the agent is ready to
-change something, the run waits and shows the system, the tool and every
-detail of the change; allowing it lets that one call through, once. A change
-that differs from what you approved, a second change in the same run, or an
-approval you did not answer in time is refused. A change too large to show in
-full is refused rather than shortened. Only the person who started the run can
-approve it, and only from a signed-in browser session.
-
-After you confirm, the action page follows the run by itself. When the agent
-asks to make its change, the page shows the system, the tool and every
-argument in full, with **Allow** and **Deny**. Your answer is shown as
-delivered to the agent first and as acted on once the agent has done so. When
-the run ends you get a notification in your inbox that opens the run page,
-where the link to what was created, if any, opens in a new tab. If a run first
-reads `unknown` and a later check finds the change was made, you are notified
-again.
-
-The status of a run is `running`, `succeeded` (the change was made and the
-system confirmed it), `failed` (nothing was changed, for example because no
-change was approved), `unknown` (a change was sent but the result could not be
-confirmed, and {{ brand }} never retries it on its own, so check the outside
-system), `cancelled` or `expired`. When the system returns a link to what it
-created, such as a Linear issue or a Slack message, the run shows it. Read a run
-with `agnes artifact actions <id> --run <run id>`.
-
-Actions trust each connection's own declaration of which tools only read, so connect only sources you trust. A tool that is not declared read-only always waits for your approval, and a call that passes a password or token as an argument is refused, because connections supply their own sign-in.
+**Open in chat** starts an ordinary conversation with the pinned agent and
+puts the task in the message box, under a line saying it is a task proposed by
+the report author. Nothing is sent: you can read and edit it, and it goes only
+when you press Send. After that it behaves like any other chat, with your own
+permissions and the usual approval for anything that changes a connected
+system. Opening is refused when the preview expired or was replaced, the report
+was republished, you no longer have access to the numbers or the agent, or the
+link also names a conversation, comment, question or agent.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so
 nothing is lost while the feature is dark.
 
-If the agent's instructions or tools change after a version was published, its
-actions stop working until the author republishes them with `--actions`, which
-accepts the new agent.
+Actions need an agent the reader may run. Read what a version declares with
+`agnes artifact actions <id>`.
 
 ## The Artifacts page
 

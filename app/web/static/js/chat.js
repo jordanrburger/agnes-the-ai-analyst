@@ -2570,6 +2570,7 @@ function _setFoldCommentNote(chatId, label, text) {
  *  not come back. Called from every path that changes the composer's text
  *  or the open session. textContent only. */
 function _syncFoldCommentNote() {
+  _syncActionNote();
   const note = $("chat-subject-comment");
   const pinned = _foldCommentNote;
   if (!pinned) {
@@ -2588,6 +2589,76 @@ function _syncFoldCommentNote() {
   let label = pinned.label.trim();
   if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
   note.textContent = `· incorporating comment “${label}”`;
+}
+
+let _actionNote = null;
+
+function _setActionNote(chatId, preview) {
+  const agent = preview.agent && (preview.agent.name || preview.agent.id);
+  _actionNote = { chatId, label: preview.action_label || preview.action_id, agent: agent || "" };
+  _syncActionNote();
+}
+
+function _syncActionNote() {
+  const line = $("chat-action-note");
+  if (!line) return;
+  const ta = $("chat-input");
+  const pinned = _actionNote;
+  if (!pinned || pinned.chatId !== currentChatId || !ta || !ta.value.trim()) {
+    _actionNote = null;
+    line.hidden = true;
+    return;
+  }
+  const agent = pinned.agent ? ` · Agent: ${pinned.agent}` : "";
+  $("chat-action-note-text").textContent = `“${pinned.label}”${agent}. Review and edit it, then press Send.`;
+  line.hidden = false;
+}
+
+function _actionStartMessage(err) {
+  const code = String((err && err.code) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  const detail = err && err.detail;
+  if (detail && typeof detail.message === "string" && detail.message) {
+    return detail.hint ? `${detail.message} (${detail.hint})` : detail.message;
+  }
+  return "Could not open this action in chat. Prepare it again from the report.";
+}
+
+function _prefillActionPreview(sessionId, preview, inputGenAtStart) {
+  if (!sessionId || currentChatId !== sessionId) return;
+  if (_sessionHasTurns || _turnInFlight) return;
+  if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
+  const ta = $("chat-input");
+  if (!ta) return;
+  if (ta.value.trim()) {
+    if (window.appToast) {
+      window.appToast({ kind: "warn", msg: "The message box already has text, so the task was not added. Open the action again to retry." });
+    }
+    return;
+  }
+  _setComposerText(ta, preview.task);
+  if (ta.value !== preview.task) return;
+  autosizeComposer();
+  if (!_composerFocusRaisesKeyboard()) ta.focus();
+  _setActionNote(sessionId, preview);
+}
+
+async function _openActionPreviewChat(ref) {
+  hideCapabilities();
+  const inputGenAtStart = _composerInputGen;
+  try {
+    const [artifact, action, previewId] = [ref.artifact, ref.action, ref.preview].map(encodeURIComponent);
+    const preview = await api(`/api/artifacts/${artifact}/actions/${action}/previews/${previewId}`);
+    const sessionId = await newChat(null, null, { actionPreview: ref });
+    _prefillActionPreview(sessionId, preview, inputGenAtStart);
+  } catch (err) {
+    console.error("chat: could not open the report action in a chat", err);
+    if (!handleExpiredSession(err) && window.appToast) {
+      window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _actionStartMessage(err) });
+    }
+    if (!currentChatId) showCapabilities();
+    _syncAgentIdentity();
+  }
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -6419,6 +6490,29 @@ function _takeFoldCommentIdFromUrl() {
   }
 }
 
+const ACTION_PREVIEW_PARAMS = ["action_preview", "artifact", "action"];
+const ACTION_PREVIEW_CONFLICTS = ["session", "comment", "ask", "q", "agent"];
+
+function _takeActionPreviewFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const preview = url.searchParams.get("action_preview");
+    if (!preview) return null;
+    const artifact = url.searchParams.get("artifact");
+    const action = url.searchParams.get("action");
+    const conflict = !artifact || !action || ACTION_PREVIEW_CONFLICTS.some((key) => url.searchParams.has(key));
+    for (const key of [...ACTION_PREVIEW_PARAMS, ...ACTION_PREVIEW_CONFLICTS]) url.searchParams.delete(key);
+    window.history.replaceState({}, "", url.toString());
+    if (conflict) {
+      _linkedQuestionPending = "";
+      return { conflict: true };
+    }
+    return { artifact, action, preview };
+  } catch (_) {
+    return null;
+  }
+}
+
 /** Keep ``?session=<id>`` in the address bar aligned with the OPEN
  * conversation (issue #1914) — refreshing re-reads this into
  * ``data-initial-session`` (chat.html) and reopens the same session instead
@@ -9827,13 +9921,14 @@ if (document.documentElement.dataset.embedded === "pane" && window.parent !== wi
   } catch (_) {}
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (actionPreview) body.action_preview = actionPreview;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -9889,7 +9984,7 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
     subject: created.subject || null,
     artifact_chat: created.artifact_chat || null,
     memory_off: created.memory_off === true,
-    agent_is_default: _isDefaultAgentSlug(agentSlug),
+    agent_is_default: actionPreview ? (_agentById(created.agent_id) || {}).is_default === true : _isDefaultAgentSlug(agentSlug),
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -22517,6 +22612,7 @@ if (_recoveredDraftAttachments.length) {
   // Pre-seeded question (/chat?q=… — the detail pages' "Ask Agnes" links):
   // prefill the composer and focus, but never auto-send — a GET must stay
   // side-effect free (a reload would otherwise re-create sessions).
+  const _actionBoot = _takeActionPreviewFromUrl();
   const _seededQ = new URLSearchParams(window.location.search).get("q");
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
@@ -22591,7 +22687,14 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
-  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen)) _publishAgentConversation(null);
+  if (_actionBoot && _actionBoot.conflict) {
+    if (window.appToast) {
+      window.appToast({ kind: "warn", msg: "This link mixes a report action with another conversation, so nothing was opened. Open the action from the report again." });
+    }
+  } else if (_actionBoot && !currentChatId && !_hadInitialSession) {
+    _openActionPreviewChat(_actionBoot);
+  }
+  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
       hideCapabilities();

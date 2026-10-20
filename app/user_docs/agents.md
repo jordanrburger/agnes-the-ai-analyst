@@ -858,10 +858,10 @@ a warning; the entry is still kept.
 
 ## Limiting an agent to specific tools (action policy)
 
-An agent that will run an action on someone's behalf, such as creating one
-task or posting one message, can be limited to exactly the tools it needs and
-to fixed values for arguments like a destination channel. Only the agent's owner
-or an admin sets this:
+An agent can be limited to exactly the tools it needs and to fixed values for
+arguments like a destination channel. Report actions do not need a policy: they
+open an ordinary chat with the agent. Only the agent's owner or an admin sets
+this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy
