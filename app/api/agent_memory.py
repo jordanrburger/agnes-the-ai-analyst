@@ -1,6 +1,6 @@
 """The "remember" tool — `POST /api/v1/sessions/{id}/memories` (agent-api
 V1c Task 4). The in-sandbox-agent-facing write half of the memory notebook;
-`app.chat.agent_profile.materialize_memories` (V1c Task 3) is the read half.
+`app.chat.session_memory` is the read half.
 
 **C2 — bind the write to the CALLING session, never the path `{id}`.** The
 in-sandbox agent reaches this route through the secret broker
@@ -44,8 +44,6 @@ before it, and before any `principal.agent[...]` dereference.
 
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -62,8 +60,9 @@ from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import organization_capture_available, prepare_statement
-from src.memory_note_flags import CONTACT_DETAILS, note_flags
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.corporate_memory.scope import MemoryReader
+from src.memory_note_flags import CONTACT_DETAILS, note_flags
 from src.repositories import RequiresPostgresBackend, memory_notes_repo, memory_signals_repo, use_pg
 
 logger = logging.getLogger(__name__)

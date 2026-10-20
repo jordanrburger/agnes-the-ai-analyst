@@ -2477,6 +2477,36 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
     "company_decisions.enabled": {
         "label": "Company decision log",
         "area": "knowledge",

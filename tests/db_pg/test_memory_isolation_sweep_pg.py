@@ -235,15 +235,35 @@ def _urls(path, world):
         yield re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), "missing"), path)
 
 
-def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world):
+def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_its_owner(isolation_world, monkeypatch):
+    from app.auth import view_as
+
     world = isolation_world
     client = world.client
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+    )
+    viewers = (
+        ("admin", world.admin),
+        ("analyst", world.analyst),
+        ("outsider", world.outsider),
+        ("admin viewing as the analyst", {}),
+    )
+    admin_cookie = {"access_token": world.admin["Authorization"].removeprefix("Bearer ")}
     reached, owner_saw, governance_saw = set(), set(), False
     for method, path in _routes(client.app):
         for url in _urls(path, world):
             params = {"q": "analyst keeps private"} if "search" in path else {}
-            for viewer, headers in (("admin", world.admin), ("analyst", world.analyst), ("outsider", world.outsider)):
-                response = client.request(method, url, headers=headers, params=params)
+            for viewer, headers in viewers:
+                with monkeypatch.context() as patch:
+                    viewing_as = viewer.startswith("admin viewing as")
+                    if viewing_as:
+                        patch.setattr(view_as, "active_ticket", lambda: ticket)
+                    client.cookies.clear()
+                    response = client.request(
+                        method, url, headers=headers, params=params, cookies=admin_cookie if viewing_as else None
+                    )
+                    client.cookies.clear()
                 reached.add((method, path))
                 if viewer == "analyst" and (method, path) in OWNER_READS:
                     if SECRET in response.text:
@@ -255,6 +275,47 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
     assert OWNER_READS <= reached, f"the sweep no longer reaches {sorted(OWNER_READS - reached)}"
     assert owner_saw == OWNER_READS, f"an owner read stopped returning the owner's notes: {sorted(OWNER_READS - owner_saw)}"
     assert governance_saw, "an admin no longer sees an agent's shared notes"
+
+
+def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_chat(isolation_world, monkeypatch):
+    from app.auth import view_as
+    from src.repositories import memory_notes_repo
+
+    world = isolation_world
+    memory_notes_repo().create(
+        id="n_auto",
+        scope="user:analyst1",
+        content=f"Auto: {SECRET}.",
+        status="active",
+        created_by="analyst1",
+        reader=MemoryReader.notebook_of_user("analyst1"),
+        auto_applied_at=datetime.now(UTC),
+    )
+
+    from app.chat.config import ChatConfig
+
+    monkeypatch.setattr(world.client.app.state, "chat_config", ChatConfig(enabled=True, provider="kai-agent"), raising=False)
+
+    def as_cookie(headers):
+        return {"access_token": headers["Authorization"].removeprefix("Bearer ")}
+
+    world.client.cookies.clear()
+    own_chat = world.client.get("/chat", cookies=as_cookie(world.analyst))
+    assert own_chat.status_code == 200 and SECRET in own_chat.text
+
+    ticket = view_as.ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="analyst1", target_email="analyst@test.com"
+    )
+    monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
+    admin = as_cookie(world.admin)
+    world.client.cookies.clear()
+    viewed_chat = world.client.get("/chat", cookies=admin)
+    assert viewed_chat.status_code == 200 and SECRET not in viewed_chat.text
+    notes = world.client.get("/api/me/memory/notes", cookies=admin)
+    assert notes.status_code == 403 and notes.json()["detail"]["code"] == "view_as_not_allowed"
+    shared = world.client.get(f"/api/v1/agents/{NAMED_AGENT}/memories", cookies=admin)
+    assert shared.status_code == 200 and SHARED in shared.text and SECRET not in shared.text
+    world.client.cookies.clear()
 
 
 def _argument(name, world, conn):

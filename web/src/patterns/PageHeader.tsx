@@ -3,6 +3,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react'
 import { FactStrip, type StripFact } from './FactStrip'
 import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram, monogramInk } from './LogoOrMonogram'
+import { useLogoPlate } from './logoPlate'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { usePaneHost } from './PaneHost'
 
@@ -65,6 +66,7 @@ function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) 
 
 function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia) {
   const [failed, setFailed] = useState(false)
+  const { plate, onLoad } = useLogoPlate(shape === 'logo' ? src : null)
   if (node) {
     return (
       <span className="page-header__media" data-media="node" aria-hidden>
@@ -74,8 +76,14 @@ function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia
   }
   if (src && !failed) {
     return (
-      <span className="page-header__media" data-media="image" data-shape={shape} aria-hidden>
-        <img src={src} alt="" onError={() => setFailed(true)} />
+      <span
+        className="page-header__media"
+        data-media="image"
+        data-shape={shape}
+        data-logo-plate={plate ?? undefined}
+        aria-hidden
+      >
+        <img src={src} alt="" onLoad={onLoad} onError={() => setFailed(true)} />
       </span>
     )
   }

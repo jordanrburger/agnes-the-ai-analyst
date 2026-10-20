@@ -31,6 +31,7 @@ import {
   type TemplateDraft,
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
+import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { useRailHold } from '../../features/agents-list/useRailHold'
@@ -1113,8 +1114,17 @@ function AgentsRoute() {
       <ConversationPane
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
+        agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         sessionIsTopic={openTopicId !== null}
+        context={{
+          agent: openAgent,
+          schedules: schedulesByAgent.get(openAgent.id) ?? [],
+          topics: {
+            managed: topicsOn,
+            items: listTopics.isError ? null : listTopics.data,
+          },
+        }}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1145,8 +1155,26 @@ function AgentsRoute() {
         }
       />
     )
+  ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
+    <ConversationPane
+      agentId={search.open}
+      agentName=""
+      sessionId={search.session}
+      question={search.ask}
+      fullScreen={narrow}
+      panelOpen={agentPanel.open}
+      onPanel={agentPanel.set}
+      onClose={close}
+    />
   ) : null
 
+  const runStopping = useMemo(
+    () => ({
+      enabled: index.isError || index.data?.run_cancel_enabled === true,
+      offText: stopOffText(index.data?.is_admin ?? false),
+    }),
+    [index.isError, index.data?.run_cancel_enabled, index.data?.is_admin],
+  )
   const conversationOpen =
     openAgent !== null &&
     !search.schedule &&
@@ -1162,6 +1190,7 @@ function AgentsRoute() {
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
         schedulesLoading={ownerSchedules.isPending}
         client={client}
+        runStopping={runStopping}
         scheduleClient={scheduleClient}
         onSchedulesChanged={() => {
           badgeTouched.current = true

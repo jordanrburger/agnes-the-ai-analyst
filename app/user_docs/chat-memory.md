@@ -59,7 +59,11 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
-Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
+Your notes are used in your conversations with your default agent and with agents you own. Someone else's agent never receives them, because its owner can read the conversations on it.
+
+Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent. Scheduled runs and conversations started through an agent's key do not receive them either.
+
+A conversation has one memory budget, shared by your organisation's knowledge, your notes and the agent's own notes. When you have more notes than fit, the newest are used; the rest stay saved and still count.
 
 ## Notes {{ brand }} takes from your conversations
 
@@ -99,7 +103,7 @@ To write a note yourself, type it into the **Add a note** field and press **Add*
 
 The setting **Remember things about me** offers **Ask before saving**, **Save automatically** and **Don't remember**; **Save automatically** is the default. With **Don't remember**, the chat does not use your saved notes, does not search your earlier conversations and does not propose new ones, and your notes stay on the page until you choose one of the other two again. You can still suggest a fact for everyone from the line under an answer; only **Save for me** is refused.
 
-Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted.
+Your notes are yours alone. An admin cannot read them: they see only how many you have, and can erase them all, which is also what happens when your account is deleted. That holds while an admin views {{ brand }} as you, too: your notes, the Memory page and the notes above the chat box are not shown to them.
 
 ## From Claude Code or Codex
 
