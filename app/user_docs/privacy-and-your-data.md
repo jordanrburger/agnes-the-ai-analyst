@@ -114,11 +114,12 @@ is listed with its token counts, cost, models, timing, and which tools, skills
 and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, or is still erasing
 another private session, the next `agnes push` finishes the job. Marking it at the start is still the safest: what was sent in the
 seconds before you marked it stayed on the server until then. The server also
-keeps the raw telemetry it received for up to 7 days; marking a session private
-erases the raw copies of that session too, except copies received before the
-server could tell sessions apart in them (a transition that ends 7 days after an
-update) that were sent under someone else's account or a shared one: those stay
-until the 7 days are up.
+keeps the raw telemetry it received for about a week; marking a session private
+erases the raw copies of that session too, with two exceptions that stay until
+that week is up: copies received before the server could tell sessions apart in
+them (a transition that ends about a week after an update) that were sent under
+someone else's account or a shared one, and records your client sent in a form
+the server does not recognise, which it cannot tie to a session.
 
 Marking a session private does not stop live telemetry from sending it: the
 session keeps arriving and is stored without its content, so it is still

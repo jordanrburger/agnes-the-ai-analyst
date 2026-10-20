@@ -922,30 +922,44 @@ class ClientSessionsPgRepository:
 
     def purge_private_batches(self, client_session_id: str, user_id: str, since: date) -> int | None:
         with self._engine.connect() as conn:
-            claimed = conn.execute(
-                sa.text("select pg_try_advisory_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
-            ).scalar()
-            conn.commit()
-            if not claimed:
-                return None
+            released = False
             try:
-                return self._purge_private_batches_holding_slot(conn, client_session_id, user_id, since)
-            finally:
-                conn.rollback()
-                conn.execute(sa.text("select pg_advisory_unlock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE})
+                claimed = conn.execute(
+                    sa.text("select pg_try_advisory_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
+                ).scalar()
                 conn.commit()
+                if not claimed:
+                    released = True
+                    return None
+                try:
+                    return self._purge_private_batches_holding_slot(conn, client_session_id, user_id, since)
+                except sa.exc.DBAPIError as exc:
+                    if not _lock_unavailable(exc):
+                        raise
+                    return None
+                finally:
+                    conn.rollback()
+                    released = bool(
+                        conn.execute(
+                            sa.text("select pg_advisory_unlock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
+                        ).scalar()
+                    )
+                    conn.commit()
+            finally:
+                if not released:
+                    conn.invalidate()
 
     def _purge_private_batches_holding_slot(
         self, conn: Connection, client_session_id: str, user_id: str, since: date
     ) -> int:
         with conn.begin():
-            purged = conn.execute(
+            purged, watermark = conn.execute(
                 sa.text(
-                    "select batches_purged_at from private_client_sessions "
-                    "where client_session_id = :s and user_id = :u"
+                    "select (select batches_purged_at from private_client_sessions "
+                    "where client_session_id = :s and user_id = :u), clock_timestamp()"
                 ),
                 {"s": client_session_id, "u": user_id},
-            ).scalar()
+            ).one()
         if purged:
             since = max(since, purged.astimezone(UTC).date())
         window = "received_on >= :since and (cast(:after as timestamptz) is null or received_at >= :after)"
@@ -963,7 +977,7 @@ class ClientSessionsPgRepository:
                 for client in conn.execute(
                     sa.text(
                         "select client from client_sessions where client_session_id = :s and owner_user_id = :u "
-                        "order by client for share"
+                        "order by client for share nowait"
                     ),
                     {"s": client_session_id, "u": user_id},
                 ).scalars()
@@ -974,10 +988,10 @@ class ClientSessionsPgRepository:
             ).rowcount
             conn.execute(
                 sa.text(
-                    "update private_client_sessions set batches_purged_at = now() "
+                    "update private_client_sessions set batches_purged_at = :watermark "
                     "where client_session_id = :s and user_id = :u"
                 ),
-                {"s": client_session_id, "u": user_id},
+                {"s": client_session_id, "u": user_id, "watermark": watermark},
             )
         return deleted
 
