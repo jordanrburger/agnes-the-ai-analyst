@@ -29,16 +29,35 @@ def list_files(storage: Storage, tags: list[str]) -> list[dict]:
             f"{storage.base}/files?{tag_query(tags, PAGE_SIZE, offset)}",
             headers=storage.auth(),
         )
-        items = page if isinstance(page, list) else []
-        files.extend(items)
-        if len(items) < PAGE_SIZE:
+        if not isinstance(page, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("tags"), list) for item in page
+        ):
+            raise UploadError("files list: unexpected response, expected an array of files with tags")
+        files.extend(item for item in page if set(tags) <= set(item["tags"]))
+        if len(page) < PAGE_SIZE:
             return files
         offset += PAGE_SIZE
 
 
-def select_for_pruning(files: list[dict], keep: int) -> list[dict]:
-    newest_first = sorted(files, key=lambda item: (str(item.get("created", "")), int(item["id"])), reverse=True)
-    return newest_first[keep:]
+def duplicate_samples(files: list[dict], unique_tag_prefix: str) -> list[dict]:
+    if not unique_tag_prefix:
+        return []
+    seen: set[str] = set()
+    extras: list[dict] = []
+    for item in sorted(files, key=lambda entry: int(entry["id"])):
+        unique_tags = [tag for tag in item.get("tags", []) if tag.startswith(unique_tag_prefix)]
+        if any(tag in seen for tag in unique_tags):
+            extras.append(item)
+        seen.update(unique_tags)
+    return extras
+
+
+def select_for_pruning(files: list[dict], keep: int, unique_tag_prefix: str = "") -> list[dict]:
+    extras = duplicate_samples(files, unique_tag_prefix)
+    extra_ids = {int(item["id"]) for item in extras}
+    remaining = [item for item in files if int(item["id"]) not in extra_ids]
+    newest_first = sorted(remaining, key=lambda item: int(item["id"]), reverse=True)
+    return extras + newest_first[keep:]
 
 
 def delete_file(storage: Storage, file_id: str) -> None:
@@ -69,8 +88,8 @@ def upload(storage: Storage, path: Path, tags: list[str], permanent: bool, once_
     return 0
 
 
-def prune(storage: Storage, tags: list[str], keep: int) -> int:
-    doomed = select_for_pruning(list_files(storage, tags), keep)
+def prune(storage: Storage, tags: list[str], keep: int, unique_tag_prefix: str) -> int:
+    doomed = select_for_pruning(list_files(storage, tags), keep, unique_tag_prefix)
     removed = 0
     for item in doomed:
         try:
@@ -94,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     pr = commands.add_parser("prune")
     pr.add_argument("--tag", action="append", required=True, dest="tags")
     pr.add_argument("--keep", type=int, required=True)
+    pr.add_argument("--unique-tag-prefix", default="")
     args = parser.parse_args(argv)
     token = os.environ.get("KEBOOLA_STORAGE_TOKEN", "")
     api_url = os.environ.get("KEBOOLA_API_URL", "")
@@ -116,8 +136,8 @@ def main(argv: list[str] | None = None) -> int:
         storage.verify_token()
         if args.command == "upload":
             return upload(storage, args.path, args.tags, args.permanent, args.once_tag)
-        return prune(storage, args.tags, args.keep)
-    except (UploadError, KeyError, OSError) as error:
+        return prune(storage, args.tags, args.keep, args.unique_tag_prefix)
+    except (UploadError, KeyError, ValueError, OSError) as error:
         print(f"::warning::Keboola files backup failed: {error}")
         return 0
 

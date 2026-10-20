@@ -63,6 +63,41 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      - name: Store the results in Keboola
+        timeout-minutes: 12
+        continue-on-error: true
+        run: python3 scripts/ci/test_results_upload.py ci-results
+        env:
+          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW: CI
+          EVENT_NAME: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+
+  backup:
+    needs: store
+    if: ${{ !cancelled() && needs.store.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Fetch the collected-test lists
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: collected-tests-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          path: collected-tests
+
       - name: Keep the collected-test lists in Keboola Files
         timeout-minutes: 10
         continue-on-error: true
@@ -91,20 +126,5 @@ jobs:
           python3 scripts/ci/keboola_files.py upload --path "collected-tests-$RUN_ID.tar.gz" \
             --tag agnes-ci --tag collected-tests --tag "run-$RUN_ID" --tag "event-$RUN_EVENT" \
             --permanent "${once[@]}"
-          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag collected-tests --keep "$KEEP_FILES"
-
-      - name: Store the results in Keboola
-        timeout-minutes: 12
-        continue-on-error: true
-        run: python3 scripts/ci/test_results_upload.py ci-results
-        env:
-          KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
-          KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
-          KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          WORKFLOW: CI
-          EVENT_NAME: ${{ github.event.workflow_run.event }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          BASE_SHA: ${{ steps.base.outputs.base_sha }}
-          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          python3 scripts/ci/keboola_files.py prune --tag agnes-ci --tag collected-tests --keep "$KEEP_FILES" \
+            --unique-tag-prefix daily-sample-
