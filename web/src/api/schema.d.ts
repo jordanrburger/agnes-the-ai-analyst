@@ -34596,6 +34596,8 @@ export interface components {
             };
             /** Label */
             label: string;
+            /** Reason */
+            reason?: string | null;
             /** Runnable */
             runnable?: boolean | null;
         };

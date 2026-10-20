@@ -403,14 +403,14 @@ def test_a_legacy_running_action_can_no_longer_ask_for_or_make_a_change(actions_
     }
     assert action_dispatch.admit("chat-legacy", frame, 1).kind == "refuse"
     retired = env["runs"].get(run_id)
-    assert retired["status"] == "failed" and retired["error_code"] == "execution_retired"
+    assert retired["status"] == "unknown" and retired["error_code"] == "execution_retired"
 
     second = _legacy_running_run(env, "chat-legacy-2")
     authority = SimpleNamespace(action_mode=True, session_id="chat-legacy-2")
     with pytest.raises(action_dispatch.DispatchRefused) as refused:
         action_dispatch.prepare_guard(authority, {"mutating": True}, {}, {"team": "ENG"}, lambda *_a: None)
     assert refused.value.code == "execution_retired"
-    assert env["runs"].get(second)["status"] == "failed"
+    assert env["runs"].get(second)["status"] == "unknown"
 
 
 def test_a_queued_start_job_settles_its_run_without_starting_anything(actions_env):

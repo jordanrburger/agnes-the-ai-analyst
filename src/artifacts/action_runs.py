@@ -70,11 +70,10 @@ def view(run: dict[str, Any], *, owner: bool, reveal: bool = True) -> dict[str, 
 
 
 def describe(version: dict[str, Any], action: dict[str, Any], reader: dict) -> dict[str, Any]:
-    from src.repositories import agents_repo
-
-    agent = agents_repo().get_runnable_by_slug(_reader_id(reader), action["agent_id"])
-    if agent is None:
-        return {"agent": None, "runnable": False}
+    try:
+        agent = runnable_agent(action["agent_id"], reader)
+    except ArtifactError as exc:
+        return {"agent": None, "runnable": False, "reason": exc.message}
     return {"agent": {"id": agent["id"], "name": agent.get("name")}, "runnable": True}
 
 
@@ -304,8 +303,9 @@ def retire_queued_start(run_id: str) -> str | None:
     run = repo.get(run_id)
     if run is None or run["status"] != "running":
         return None
-    _finish(repo, run_id, "failed", from_statuses=("running",), error_code="execution_retired")
-    return "failed"
+    outcome = "unknown" if run.get("session_id") else "failed"
+    _finish(repo, run_id, outcome, from_statuses=("running",), error_code="execution_retired")
+    return outcome
 
 
 def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) -> dict[str, Any]:

@@ -5,6 +5,7 @@ import type { components } from '../../api/schema'
 export type ActionDeclaration = components['schemas']['ActionDeclaration']
 export type ActionsList = components['schemas']['ActionsList']
 export type ActionPreview = components['schemas']['ActionPreview']
+export type ActionRun = components['schemas']['ActionRun']
 
 export interface ActionEntity {
   artifactId: string
@@ -27,6 +28,7 @@ export const reportActionKeys = {
   actions: (artifactId: string) => ['report-action', artifactId, 'actions'] as const,
   preview: (artifactId: string, actionId: string, previewId: string) =>
     ['report-action', artifactId, actionId, 'preview', previewId] as const,
+  run: (artifactId: string, runId: string) => ['report-action', artifactId, 'run', runId] as const,
 }
 
 export function reportActionApi(api: ApiClient) {
@@ -47,6 +49,12 @@ export function reportActionApi(api: ApiClient) {
         api.POST('/api/artifacts/{artifact_id}/actions/{action_id}/prepare', {
           params: { path: { artifact_id: artifactId, action_id: actionId } },
           body: { expected_version: version, results },
+        }),
+      ),
+    run: (artifactId: string, runId: string): Promise<ActionRun> =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/action-runs/{run_id}', {
+          params: { path: { artifact_id: artifactId, run_id: runId } },
         }),
       ),
     preview: (artifactId: string, actionId: string, previewId: string): Promise<ActionPreview> =>

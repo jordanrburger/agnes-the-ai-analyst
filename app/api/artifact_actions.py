@@ -26,6 +26,7 @@ class ActionDeclaration(BaseModel):
     inputs: dict[str, str]
     agent: dict[str, Any] | None = None
     runnable: bool | None = None
+    reason: str | None = None
 
 
 class ActionsList(BaseModel):

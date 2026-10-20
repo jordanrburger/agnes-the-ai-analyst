@@ -31,6 +31,7 @@ export function useReportActionPage({
   artifactId,
   actionId,
   previewParam,
+  runParam,
   reportVersion,
   results,
 }: {
@@ -38,6 +39,7 @@ export function useReportActionPage({
   artifactId: string
   actionId: string
   previewParam?: string
+  runParam?: string
   reportVersion?: number
   results: Record<string, string>
 }): DetailPageProps<ActionEntity> {
@@ -71,6 +73,13 @@ export function useReportActionPage({
     retry: false,
   })
   const preview = previewQuery.data
+  const runQuery = useQuery({
+    queryKey: reportActionKeys.run(artifactId, runParam ?? ''),
+    queryFn: () => client.run(artifactId, runParam ?? ''),
+    enabled: Boolean(runParam),
+    retry: false,
+  })
+  const earlierRun = runQuery.data
 
   const declared = list.data?.actions.find((a) => a.id === actionId)
   const headVersion = list.data?.version ?? null
@@ -135,6 +144,43 @@ export function useReportActionPage({
         ),
       },
     ]
+    if (earlierRun) {
+      out.push({
+        id: 'earlier-run',
+        title: 'Earlier run',
+        body: (
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            <FactList
+              facts={[
+                { label: 'Status', value: earlierRun.status },
+                ...(earlierRun.error_code
+                  ? [{ label: 'Reason', value: earlierRun.error_code }]
+                  : []),
+                ...(earlierRun.external_link
+                  ? [
+                      {
+                        label: 'Result',
+                        value: (
+                          <AppLink
+                            href={earlierRun.external_link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {earlierRun.external_link}
+                          </AppLink>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+            <p className="tw:m-0">
+              This run started before report actions opened a chat. It cannot be continued.
+            </p>
+          </div>
+        ),
+      })
+    }
     if (previewId && previewQuery.isPending) {
       out.push({
         id: 'loading',

@@ -1885,6 +1885,17 @@
             "title": "Label",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "runnable": {
             "anyOf": [
               {
