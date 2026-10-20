@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,7 +8,6 @@ from typing import Any, Literal
 
 from src.corporate_memory.capture_gate import Gate
 from src.corporate_memory.signal_pass import MemorySignalDraft
-from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.signals import EXCERPTABLE_KINDS
 
 logger = logging.getLogger(__name__)
@@ -29,10 +27,6 @@ OUTCOME_STORED = "stored"
 DROPPED_PREFIX = "dropped:"
 
 SPEAKER_ERASED = "speaker_erased"
-
-
-def content_hash(text: str) -> str:
-    return hashlib.sha256(normalise_statement(text).encode("utf-8")).hexdigest()
 
 
 def dropped(reason: str) -> str:
@@ -85,7 +79,7 @@ def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
         return SPEAKER_ERASED
     if notebook.known(statement):
         return "duplicate"
-    if notebook.declined(content_hash(statement)):
+    if notebook.declined(statement):
         return "declined"
     return None
 

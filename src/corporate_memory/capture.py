@@ -16,7 +16,7 @@ from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.agent_capture import capturing_agent, route_agent
-from src.corporate_memory.personal_capture import personal_owner, route_personal
+from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
 from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
@@ -24,7 +24,7 @@ from src.corporate_memory.signal_pass import (
     draft_or_drop,
     missing_knowledge_draft,
 )
-from src.corporate_memory.signal_routing import OUTCOME_STORED, content_hash, dropped, route_signal
+from src.corporate_memory.signal_routing import OUTCOME_STORED, dropped, route_signal
 from src.corporate_memory.withdrawal import finish_superseded, reconcile_superseded
 from src.db_transient import is_transient_db_error
 from src.repositories import memory_signals_repo

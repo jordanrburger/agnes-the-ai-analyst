@@ -10,7 +10,7 @@ from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.capture_gate import AGENT_LESSON, Gate
-from src.corporate_memory.personal_capture import NEAR_DUPLICATE_SCORE, PERSONAL_LOOKBACK_DAYS
+from src.corporate_memory.personal_capture import NEAR_DUPLICATE_SCORE, PERSONAL_LOOKBACK_DAYS, content_hash
 from src.corporate_memory.signal_routing import Notebook, route_batch, route_counts
 from src.corporate_memory.retrieval import lexical_score
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo, users_repo
@@ -181,7 +181,9 @@ def _notebook(signals, agent: dict) -> Notebook:
         check_key="agent_signal",
         reason="From a conversation with this agent on {when}",
         known=lambda statement: _known(statement, agent),
-        declined=lambda digest: signals.agent_declined(agent_id=agent_id, content_hash=digest, reader=reader),
+        declined=lambda statement: signals.agent_declined(
+            agent_id=agent_id, content_hash=content_hash(statement), reader=reader
+        ),
         mark_routed=signals.mark_agent_routed,
         session_id=lambda row: None,
         on_written=written,

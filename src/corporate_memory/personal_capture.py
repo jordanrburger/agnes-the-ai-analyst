@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
 
+import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -29,6 +30,10 @@ def personal_capture_on() -> bool:
     from app.chat.user_memory import chat_user_memory_available
 
     return bool(switch_value("personal_memory_capture")) and chat_user_memory_available()
+
+
+def content_hash(text: str) -> str:
+    return hashlib.sha256(normalise_statement(text).encode("utf-8")).hexdigest()
 
 
 def _lookback_start() -> datetime:
@@ -158,8 +163,8 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
         check_key="personal_signal",
         reason="From your conversation on {when}",
         known=lambda statement: _duplicate(statement, owner_user_id),
-        declined=lambda digest: signals.personal_declined(
-            owner_user_id=owner_user_id, content_hash=digest, reader=reader
+        declined=lambda statement: signals.personal_declined(
+            owner_user_id=owner_user_id, content_hash=content_hash(statement), reader=reader
         ),
         mark_routed=signals.mark_personal_routed,
         session_id=lambda row: row["thread_id"] if row["source"] == "chat" else None,

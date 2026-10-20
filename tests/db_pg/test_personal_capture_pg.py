@@ -34,7 +34,7 @@ def world(pg_engine, monkeypatch, tmp_path):
 
 
 def _store(thread, *statements):
-    from src.corporate_memory.signal_routing import content_hash
+    from src.corporate_memory.personal_capture import content_hash
     from src.repositories import memory_signals_repo
 
     rows = [
