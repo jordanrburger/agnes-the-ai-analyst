@@ -620,7 +620,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 |---|---|---|---|
 | `GET` | `/api/admin/data-packages` | — | List all packages (flat array). Accepts `?include_table_ids=true` to embed table id arrays. |
 | `POST` | `/api/admin/data-packages` | see §4.3 | Create — `name` + `slug` required |
-| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array and `related_tools` |
+| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array (`{id, name, display_name}`, sorted by `display_name`) and `related_tools` |
 | `GET` | `/api/admin/data-packages/overview` | — | Everything the admin index at `/admin/data-packages` shows in one payload: every package and memory domain with its counts, drilldown link and sharing grants, plus the distributable tables no package carries. Sorted by name |
 | `GET` | `/api/admin/data-packages/{pkg_id}/overview` | — | Everything the package detail page shows in one payload: header, tables with sync freshness, sharing grants with their reach, at-a-glance facts. Accepts `?from=access&group=<id>` or `?from=simulate&user=<id>` for the back link. 404 for an unknown package |
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
@@ -7956,7 +7956,8 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
-  with per-table `sync_state`/`last_synced_at` and sync state, a memory
+  with per-table `display_name` (the catalog's name, the list is sorted by it)
+  and `sync_state`/`last_synced_at`, a memory
   domain's active items that reach the caller (`{id, title, content, status,
   revision, scope, audience}`, `audience` deprecated, empty while `corporate_memory_v2` is off), a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
