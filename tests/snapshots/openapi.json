@@ -25240,23 +25240,13 @@
               }
             ],
             "title": "Title"
-          },
-          "ws_ticket": {
-            "title": "Ws Ticket",
-            "type": "string"
-          },
-          "ws_url": {
-            "title": "Ws Url",
-            "type": "string"
           }
         },
         "required": [
           "id",
           "surface",
           "memory_off",
-          "attached_upload_ids",
-          "ws_ticket",
-          "ws_url"
+          "attached_upload_ids"
         ],
         "title": "ConversationSession",
         "type": "object"

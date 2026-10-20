@@ -9735,6 +9735,10 @@ async def chat_page(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    return await run_in_threadpool(_chat_page_response, request, user, conn)
+
+
+def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     """Web chat UI — streams Claude Code sessions over WebSocket.
 
     Goes through ``_build_context`` so the page inherits the standard
