@@ -40,10 +40,10 @@ def test_in_a_repository_the_notes_are_never_staged(tmp_path):
     assert ".claude/rules/.gitignore" in staged
 
 
-def test_a_rule_that_re_includes_the_file_is_refused(tmp_path):
+def test_a_rule_that_re_includes_the_file_is_refused_and_an_earlier_copy_removed(tmp_path):
+    write_personal_rules(tmp_path, NOTES)
     workspace = _repository(tmp_path)
     rules = workspace / ".claude/rules"
-    rules.mkdir(parents=True)
     (rules / ".gitignore").write_text("agnes_memory.md\n!agnes_memory.md\n", encoding="utf-8")
 
     with pytest.raises(PersonalRulesRefused, match="re-includes"):

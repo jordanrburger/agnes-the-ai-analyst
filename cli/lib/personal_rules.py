@@ -93,9 +93,10 @@ def _write_personal_rules(workspace: Path, text: str | None) -> bool:
         )
     _ensure_ignore_line(rules_dir)
     if in_repository and not _ignored(rules_dir, USER_NOTES_FILENAME):
+        target.unlink(missing_ok=True)
         raise PersonalRulesRefused(
             f"git does not ignore {target} (a .gitignore rule re-includes it), so your notes would be "
-            "committed; the notes file was not written"
+            "committed; the notes file was not written and an earlier copy was removed"
         )
     _write_private(target, text)
     return True
