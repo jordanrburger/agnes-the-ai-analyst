@@ -9,7 +9,11 @@ export type OverviewGrant = components['schemas']['AccessOverviewGrant']
 export type OverviewResource = components['schemas']['AccessOverviewResource']
 export type GrantBatchItem = components['schemas']['GrantBatchItem']
 
+export type GroupMember = components['schemas']['MemberResponse']
+export type UsersSummary = components['schemas']['UsersSummaryResponse']
+
 export const OVERVIEW_KEY = ['admin-access-overview'] as const
+export const MEMBERS_KEY = ['admin-access-members'] as const
 
 export function accessApi(api: ApiClient) {
   return {
@@ -25,6 +29,44 @@ export function accessApi(api: ApiClient) {
       unwrap(api.DELETE('/api/admin/grants/{grant_id}', { params: { path: { grant_id } } })),
     batch: (items: GrantBatchItem[]) =>
       unwrap(api.POST('/api/admin/grants:batch', { body: { items } })),
+    createGroup: (name: string, description: string) =>
+      unwrap(api.POST('/api/admin/groups', { body: { name, description: description || null } })),
+    updateGroup: (group_id: string, body: { name?: string; description?: string }) =>
+      unwrap(api.PATCH('/api/admin/groups/{group_id}', { params: { path: { group_id } }, body })),
+    deleteGroup: (group_id: string) =>
+      unwrap(api.DELETE('/api/admin/groups/{group_id}', { params: { path: { group_id } } })),
+    members: (group_id: string): Promise<GroupMember[]> =>
+      unwrap(api.GET('/api/admin/groups/{group_id}/members', { params: { path: { group_id } } })),
+    addMember: (group_id: string, email: string) =>
+      unwrap(
+        api.POST('/api/admin/groups/{group_id}/members', {
+          params: { path: { group_id } },
+          body: { email },
+        }),
+      ),
+    removeMember: (group_id: string, user_id: string) =>
+      unwrap(
+        api.DELETE('/api/admin/groups/{group_id}/members/{user_id}', {
+          params: { path: { group_id, user_id } },
+        }),
+      ),
+    invite: (email: string) =>
+      api.POST('/api/users', {
+        body: { email, name: email.split('@')[0] ?? email, send_invite: false },
+      }),
+    people: async (search: string) =>
+      (
+        await unwrap(
+          api.GET('/api/users', { params: { query: { search, limit: 20, active: true } } }),
+        )
+      ).map((person) => ({ id: person.id, email: person.email, name: person.name })),
+    summary: (): Promise<UsersSummary> => unwrap(api.GET('/api/users/summary')),
+    searchResources: async (resource_type: string, q: string) =>
+      (await unwrap(
+        api.GET('/api/admin/access/resources/{resource_type}/search', {
+          params: { path: { resource_type }, query: { q, limit: 50 } },
+        }),
+      )) as Record<string, unknown>[],
   }
 }
 

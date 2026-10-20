@@ -1,7 +1,39 @@
 {
   "path": "/admin/access",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Access",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true,
+    "redirect": "access_view"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/access",
+    "flipped": "2026-10-20",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_access.html",
+        "app/web/static/js/admin_access.js",
+        "app/web/static/js/components/group_drawer.js",
+        "app/web/static/js/components/table_policy.js",
+        "app/web/static/js/components/ds_dropdown.js",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/group_drawer.css",
+        "app/web/static/css/section_card.css",
+        "app/web/static/css/table_policy.css"
+      ],
+      "react": [
+        "web/src/routes/admin/access/index.tsx",
+        "web/src/features/admin-access/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
