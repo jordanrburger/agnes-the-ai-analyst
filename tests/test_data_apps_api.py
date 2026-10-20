@@ -1625,6 +1625,32 @@ class TestReap:
         assert row["state"] == "error"
         assert row["state_detail"] == "wake/deploy timed out"
 
+    def test_reap_idle_recovers_two_minute_old_deploying_app_only_when_ready(
+        self, admin_client, fake_runner, fresh_deploying_app
+    ):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            conn.execute("UPDATE data_apps SET updated_at = now() - INTERVAL 2 MINUTE WHERE slug = 'fresh1'")
+        finally:
+            conn.close()
+
+        fake_runner._status = {"container": "running", "ready": False}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == [] and body["timed_out"] == []
+
+        fake_runner._status = {"container": "running", "ready": True}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == ["fresh1"]
+
+        conn = get_system_db()
+        try:
+            assert DataAppsRepository(conn).get_by_slug("fresh1")["state"] == "running"
+        finally:
+            conn.close()
+
     def test_reap_idle_leaves_fresh_deploying_app_untouched(self, admin_client, fake_runner, fresh_deploying_app):
         """A `deploying` row that's genuinely still in flight (recent
         `updated_at`) must not be touched by the stale-deploying scan."""

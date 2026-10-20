@@ -166,6 +166,7 @@ _FILES_CACHE_TTL_MAX = 86400
 # a normal container pull/start, short enough that an operator doesn't wait a
 # full idle_timeout_s cycle to find out a wake silently failed.
 _DEPLOY_STALE_TIMEOUT_S = 600
+_DEPLOY_RECOVER_AFTER_S = 60
 
 # Marker the reconcile scan leaves in `state_detail` on the FIRST sweep that
 # finds a `running` row's container dead, so `error` is only written once a
@@ -657,6 +658,17 @@ def _finish_pending_deployment(row: dict) -> None:
             _finish_deployment(latest["id"], row, state="succeeded", sha=row.get("deployed_sha") or latest["sha"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
+
+
+def _fail_pending_deployment(row: dict, error: str) -> None:
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(row["id"])
+        if latest is not None and latest["state"] == "deploying":
+            _finish_deployment(latest["id"], row, state="failed", error=error)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
 
 
 @contextlib.contextmanager
@@ -4099,7 +4111,11 @@ async def reap_idle_data_apps(
             continue
         if updated_at.tzinfo is None:
             updated_at = updated_at.replace(tzinfo=UTC)
-        if (now - updated_at).total_seconds() <= _DEPLOY_STALE_TIMEOUT_S:
+        age = (now - updated_at).total_seconds()
+        if age <= _DEPLOY_RECOVER_AFTER_S:
+            continue
+        stale = age > _DEPLOY_STALE_TIMEOUT_S
+        if not stale and _op_lease_held(row["slug"]):
             continue
         ready = False
         try:
@@ -4109,10 +4125,14 @@ async def reap_idle_data_apps(
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
         if ready:
             repo.set_state(row["id"], "running")
+            _finish_pending_deployment(row)
             logger.info("reap-idle: %s was actually ready; recovered to running", row["slug"])
             recovered.append(row["slug"])
             continue
+        if not stale:
+            continue
         repo.set_state(row["id"], "error", "wake/deploy timed out")
+        _fail_pending_deployment(row, "wake/deploy timed out")
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
