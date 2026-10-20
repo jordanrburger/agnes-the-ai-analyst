@@ -994,15 +994,18 @@ async def _harvested_download(chat_id: str, rel: str) -> Response | None:
     )
 
 
-async def _harvested_preview_bytes(chat_id: str, rel: str) -> bytes | None:
+async def _harvested_preview_bytes(chat_id: str, rel: str, max_bytes: int = _PREVIEW_MAX_BYTES) -> bytes | None:
     """Preview bytes from the harvested copy, honouring the same size
     ceiling as the live paths."""
     row = _harvested_row_for_path(chat_id, rel)
     if row is None:
         return None
-    if int(row.get("size_bytes") or 0) > _PREVIEW_MAX_BYTES:
+    if int(row.get("size_bytes") or 0) > max_bytes:
         raise _TooLargeToPreview
-    return await _harvested_bytes(row)
+    data = await _harvested_bytes(row)
+    if data is not None and len(data) > max_bytes:
+        raise _TooLargeToPreview
+    return data
 
 
 def _merge_harvested(live: SessionFilesResponse, harvested: list[dict]) -> SessionFilesResponse:
@@ -1442,18 +1445,18 @@ async def _preview_bytes(user: dict, chat_id: str, rel: str, cfg: object, max_by
         except EngineFileTooLarge:
             raise _TooLargeToPreview from None
         except EngineFilesUnavailable:
-            harvested = await _harvested_preview_bytes(chat_id, rel)
+            harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
             if harvested is not None:
                 return harvested
             logger.warning("chat_session_files: engine preview unavailable for session %s", chat_id, exc_info=True)
             raise _engine_unavailable_502() from None
         if data is not None:
             return data
-        return await _harvested_preview_bytes(chat_id, rel)
+        return await _harvested_preview_bytes(chat_id, rel, max_bytes)
     try:
         resolved = _resolve_file_or_404(user["email"], chat_id, rel)
     except HTTPException:
-        harvested = await _harvested_preview_bytes(chat_id, rel)
+        harvested = await _harvested_preview_bytes(chat_id, rel, max_bytes)
         if harvested is None:
             raise
         return harvested
