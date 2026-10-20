@@ -30,6 +30,7 @@ belongs in the edit loop instead:
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
 * a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
+* a direct ``markitdown``/``magika`` import outside ``src/ingest/markitdown_import.py``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::
@@ -1093,6 +1094,63 @@ def check_cloud_provider_dependencies(
     return findings
 
 
+MARKITDOWN_IMPORT_HELPER = "src/ingest/markitdown_import.py"
+_DOTENV_LOADING_MODULES = frozenset({"markitdown", "magika"})
+_DYNAMIC_IMPORTERS = {"import_module", "__import__", "importorskip"}
+
+
+def _dotenv_loading_module(name: str) -> bool:
+    return name.split(".")[0] in _DOTENV_LOADING_MODULES
+
+
+def _dotenv_loading_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, a.lineno, a.end_lineno) for a in node.names if _dotenv_loading_module(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _dotenv_loading_module(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    if not isinstance(node, ast.Call) or not node.args or _call_name(node) not in _DYNAMIC_IMPORTERS:
+        return []
+    target = node.args[0]
+    if isinstance(target, ast.Constant) and isinstance(target.value, str) and _dotenv_loading_module(target.value):
+        return [(target.value, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or path == MARKITDOWN_IMPORT_HELPER:
+            continue
+        source = sources.get(path) or ""
+        if not any(module in source for module in _DOTENV_LOADING_MODULES):
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _dotenv_loading_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="markitdown is imported only through import_markitdown()",
+                        message=(
+                            f"`{module}` is imported directly. magika, a markitdown dependency, loads the nearest "
+                            f"`.env` into `os.environ` at import, so every import goes through "
+                            f"`src.ingest.markitdown_import.import_markitdown()`, which switches dotenv loading off "
+                            f"for the import only."
+                        ),
+                        mirror=MARKITDOWN_IMPORT_HELPER,
+                    )
+                )
+    return findings
+
+
 @dataclass(frozen=True)
 class _OsBindings:
     os: frozenset[str]
@@ -1584,6 +1642,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
         *check_async_route_blocking_repo(added, sources),
+        *check_markitdown_imports(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
