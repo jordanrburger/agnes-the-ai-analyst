@@ -21,12 +21,10 @@ import {
   relativeAgo,
   type QuietRowActions,
 } from '../../patterns'
-import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { agentsState } from './AgentsUseIt'
 import {
   cardAttention,
   cardKind,
-  connectionLogo,
   connectionMark,
   EntryMark,
   glyphOf,
@@ -88,14 +86,6 @@ export interface LedgerColumn {
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
-}
-
-const CHIP_KIND: Partial<Record<LedgerColumn['view'], ResourceKind>> = {
-  data: 'data',
-  files: 'collection',
-  skills: 'skill',
-  connections: 'connection',
-  apps: 'app',
 }
 
 export function ledger(entries: readonly Entry[]): LedgerColumn[] {
@@ -255,6 +245,14 @@ function kindName(entry: Entry): string {
   return KIND_NAME[tabOfSection(entry.section.key) ?? 'all'] ?? 'Item'
 }
 
+const TAB_NAME: Partial<Record<ViewId, string>> = {
+  data: 'Data',
+  files: 'Files',
+  skills: 'Skills',
+  connections: 'Connections',
+  apps: 'Apps',
+}
+
 function SummaryCard({
   column: c,
   look,
@@ -267,40 +265,41 @@ function SummaryCard({
   go: (view: ViewId) => (event: MouseEvent) => void
 }) {
   const total = c.of ?? c.count
+  const waiting = c.of !== undefined ? c.of - c.count : 0
   return (
     <div className="library-home__card-body">
       <div className="library-home__card-head">
-        {look ? <KindTile kind={look.kind} tone={look.tone} size={32} /> : null}
-        <span>
-          <span className="library-home__card-number">
-            {c.count}
-            {c.of !== undefined && c.of !== c.count ? (
-              <span className="library-home__of"> of {c.of}</span>
-            ) : null}
-          </span>
-          <span className="library-home__label">{c.label}</span>
+        {look ? <KindTile kind={look.kind} tone={look.tone} size={28} /> : null}
+        <span className="library-home__card-title">
+          {c.count} {c.noun}
+          {waiting > 0 && <span className="library-home__card-wait"> · {waiting} waiting</span>}
         </span>
       </div>
       {c.items.length > 0 && (
-        <ul className="library-home__names">
+        <ul className="library-home__card-list">
           {c.items.map((item) => (
             <li key={item.entry?.key ?? item.name}>
-              <ResourceChip
-                kind={CHIP_KIND[c.view] ?? 'data'}
-                glyph={item.entry ? glyphOf(item.entry) : undefined}
-                logo={item.entry ? connectionLogo(item.entry) : undefined}
-                name={item.name}
-                size="sm"
-                neutral
-                state={item.ready === false ? 'warning' : 'ok'}
-                stateLabel={
-                  item.ready === false && item.entry
-                    ? cardAttention(item.entry) || undefined
-                    : undefined
+              <AppLink
+                href={
+                  item.entry
+                    ? `/library?sel=${encodeURIComponent(item.entry.key)}`
+                    : `/library?view=${c.view}`
                 }
-                href={item.entry ? `/library?sel=${encodeURIComponent(item.entry.key)}` : undefined}
-                onClick={item.entry ? onOpenEntry(item.entry) : undefined}
-              />
+                className="library-home__card-row"
+                onClick={item.entry ? onOpenEntry(item.entry) : go(c.view)}
+              >
+                {item.entry
+                  ? (connectionMark(item.entry, 20) ?? (
+                      <KindTile kind={glyphOf(item.entry)} tone={toneOf(item.entry)} size={20} />
+                    ))
+                  : null}
+                <span className="library-home__card-name">{item.name}</span>
+                {item.ready === false && item.entry ? (
+                  <span className="library-home__card-state">
+                    {cardAttention(item.entry) || 'Sign in'}
+                  </span>
+                ) : null}
+              </AppLink>
             </li>
           ))}
         </ul>
@@ -310,7 +309,7 @@ function SummaryCard({
         className="library-home__card-link"
         onClick={go(c.view)}
       >
-        See all {total} →
+        See all {total} in {TAB_NAME[c.view] ?? 'the Library'} →
       </AppLink>
     </div>
   )
