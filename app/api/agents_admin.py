@@ -21,12 +21,14 @@ import hashlib
 import json
 import logging
 import re
+import time
 import uuid
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import duckdb
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_serializer
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
@@ -1098,6 +1100,29 @@ def list_agents(
     }
 
 
+class _PhaseClock:
+    def __init__(self) -> None:
+        self.last = time.perf_counter()
+        self.marks: list[tuple[str, float]] = []
+
+    def lap(self, name: str) -> None:
+        now = time.perf_counter()
+        self.marks.append((name, now - self.last))
+        self.last = now
+
+    def header(self) -> str:
+        return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in self.marks)
+
+
+_phase_clock: ContextVar[_PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
+
+
+def _lap(name: str) -> None:
+    clock = _phase_clock.get()
+    if clock is not None:
+        clock.lap(name)
+
+
 def _agent_rows(user: dict, *, runnable: bool = False, index_only: bool = False) -> list[dict[str, Any]]:
     with request_memo():
         return _agent_rows_in_request(user, runnable, index_only)
@@ -1173,7 +1198,9 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
 def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False) -> list[dict[str, Any]]:
     repo = agents_repo()
     uid = user["id"]
+    _lap("rows_pre")
     rows, granted_for_caller = _owned_and_granted_rows(uid)
+    _lap("rows_owned_granted")
     if runnable:
         rows = [r for r in rows if r.get("owner_user_id") == uid or r["id"] in granted_for_caller]
     # ONE scope read for the whole page — `_serialize` hydrates an empty
@@ -1181,16 +1208,19 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
     # would turn this listing into an N+1 (mirrors the retired `/agents`
     # builder router's own batched read, Devin Review on #1520).
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in rows]) if rows else {}
+    _lap("rows_scopes")
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
     artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
     voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
+    _lap("rows_bindings_voice")
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
     shared_ids = {str(r["id"]) for r in rows if r.get("owner_user_id") != uid}
     if shared_ids:
         schedules_by_agent.update(_running_schedule_counts(shared_ids))
+    _lap("rows_schedule_counts")
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -1198,20 +1228,26 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         {r["owner_user_id"] for r in rows if r.get("owner_user_id") and r["owner_user_id"] != uid}
     )
     owner_names = users_repo().get_info_by_ids(foreign_owner_ids) if foreign_owner_ids else {}
+    _lap("rows_owner_names")
     # ONE classification for the whole page (never per row) — the same
     # `AuthContext` `build_agent_card` reads for every row's `management`
     # block, so a PAT caller's cards agree with each other on why they can't
     # manage an agent from here.
     auth = build_auth_context(user)
+    _lap("rows_auth")
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    _lap("rows_sign_in_modes")
     policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
+    _lap("rows_action_policies")
     for r in rows:
         prime(("agent_row", r["id"]), r)
         prime(("sign_in_modes", r["id"]), modes_by_agent.get(r["id"], {}))
         prime(("action_policy", r["id"]), policies_by_agent.get(r["id"], {}))
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
+    _lap("rows_shared_via")
     caller_is_admin = is_user_admin(uid)
+    _lap("rows_admin_check")
     sharepoint_by_agent = (
         {}
         if index_only
@@ -1220,6 +1256,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
+    _lap("rows_sharepoint_personal")
     data = [
         _serialize(
             r,
@@ -1242,6 +1279,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
         for r in rows
     ]
+    _lap("rows_serialize")
     sharing = sharing_summaries(
         [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
         actor_is_admin=auth.is_admin,
@@ -1250,6 +1288,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
     for d in data:
         if d["id"] in sharing:
             d["card"]["sharing"] = sharing[d["id"]]
+    _lap("rows_sharing")
     return data
 
 
@@ -1381,6 +1420,7 @@ def _index_row(
 @router.get("/index", response_model=AgentsIndexResponse)
 def agents_index(
     request: Request,
+    response: Response,
     user: dict = Depends(require_session_token),
 ) -> AgentsIndexResponse:
     """Everything the agents list draws: the caller's own and shared agents as
@@ -1392,19 +1432,35 @@ def agents_index(
     from app.services.agent_ingredients import knowledge_source_names_for
     from app.switches import switch_value
 
-    rows = _agent_rows(user, index_only=True)
-    names = knowledge_source_names_for(user)
-    runs = run_states_for_owner(user["id"])
-    health = run_health_for_agents([d["id"] for d in rows if d.get("mine")]) or {}
-    chat_enabled = chat_is_available(request.app)
-    return AgentsIndexResponse(
-        agents=[_index_row(d, names=names, runs=runs, health=health) for d in rows],
-        attention_total=sum(runs.attention.values()),
-        chat_enabled=chat_enabled,
-        can_chat=chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat"),
-        is_admin=is_user_admin(user["id"]),
-        run_cancel_enabled=bool(switch_value("agent_run_cancel")),
-    )
+    is_admin = is_user_admin(user["id"])
+    clock = _PhaseClock() if is_admin else None
+    token = _phase_clock.set(clock)
+    try:
+        rows = _agent_rows(user, index_only=True)
+        _lap("rows")
+        names = knowledge_source_names_for(user)
+        _lap("names")
+        runs = run_states_for_owner(user["id"])
+        _lap("runs")
+        health = run_health_for_agents([d["id"] for d in rows if d.get("mine")]) or {}
+        _lap("health")
+        chat_enabled = chat_is_available(request.app)
+        can_chat = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
+        _lap("chat_access")
+        body = AgentsIndexResponse(
+            agents=[_index_row(d, names=names, runs=runs, health=health) for d in rows],
+            attention_total=sum(runs.attention.values()),
+            chat_enabled=chat_enabled,
+            can_chat=can_chat,
+            is_admin=is_admin,
+            run_cancel_enabled=bool(switch_value("agent_run_cancel")),
+        )
+        _lap("build")
+    finally:
+        _phase_clock.reset(token)
+    if clock is not None:
+        response.headers["Server-Timing"] = clock.header()
+    return body
 
 
 def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
