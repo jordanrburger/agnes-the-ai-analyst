@@ -33,6 +33,7 @@ _DELETE_CHUNK = 1000
 MAX_PAGE = 500
 
 
+
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
 
 UNPLACED = "__unplaced__"
@@ -964,7 +965,7 @@ class SessionFacetsPgRepository:
 
 
 def any_flag_sql() -> str:
-    """ "This conversation deserves a second look", as PostgreSQL text.
+    """"This conversation deserves a second look", as PostgreSQL text.
 
     The sessions browser's review queue lives in another repository over
     another table (`usage_session_summary`), and that query is built as SQL

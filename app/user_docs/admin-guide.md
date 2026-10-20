@@ -1031,8 +1031,8 @@ and `/api/admin/telemetry/identities`.
   conversations, shown as **Themes** and **Categories** on the page; select a
   Category to read its conversations. Conversations that are not in a
   Category yet are counted as **Unplaced**. Until the first grouping has been
-  named, the page shows **Needs Conversation Topics** with the reason (for
-  example that **Group conversations into topics** is off under
+  placed in Categories, the page shows **No Conversation Categories yet** with
+  the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
   --category` takes a Category's name or id.
 - [Issue reports](/admin/issues): problems people reported. If you turn on

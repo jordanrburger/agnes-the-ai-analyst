@@ -1252,9 +1252,11 @@ facet definitions change removes it:
 
 Until the instance has a named Category, the taxonomy is not live: `summary`
 and `audit` answer `taxonomy: {available: false, reason}`, with the clustering
-gate's reason (clustering off, the embeddings extra missing) or "the first
-fit has not been named yet", and the page shows "Needs Conversation Topics"
-in place of the Themes and Categories tables and the Unplaced audit card. The
+gate's reason (clustering off, the embeddings extra missing) or the note that
+no topic refit has placed Topics in Categories yet. The page then shows one
+"No Conversation Categories yet" section in place of the Themes and
+Categories tables, with Configure when clustering is off, and the Unplaced
+audit card reads "No Conversation Categories yet". The
 `unplaced` check counts nothing then, so the review queue is not flooded with
 every conversation on an instance that has never clustered.
 

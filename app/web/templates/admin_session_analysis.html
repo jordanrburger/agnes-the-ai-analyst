@@ -498,7 +498,7 @@
     const note = $('sa-cat-note');
     note.innerHTML = '';
     if (taxonomy && !taxonomy.available) {
-      el.innerHTML = `<tr><td class="sa-empty">Needs Conversation Topics: ${esc(taxonomy.reason || 'the first fit has not been named yet')}</td></tr>`;
+      el.innerHTML = `<tr><td class="sa-empty">No Conversation Categories yet: ${esc(taxonomy.reason || '')}.</td></tr>`;
       return;
     }
     if (!rows || !rows.length) {
@@ -928,9 +928,6 @@
 
   // -- audit --------------------------------------------------------------
 
-  // Each card opens the rows behind ITS OWN count, using the same condition
-  // the server counted with. A single unioned table cannot answer "which
-  // conversations are unplaced" once a row also trips another check.
   function auditCard(label, value, hint, flagged, check) {
     const sel = check && auditState.flag === check;
     return `<div class="sa-audit-card ${flagged ? 'is-flagged' : ''} ${check ? 'is-clickable' : ''}
@@ -966,7 +963,7 @@
       auditCard('Unplaced', a.taxonomy.available ? share(a.unplaced) : '—',
         a.taxonomy.available
           ? `${a.unplaced} not in any Conversation Category yet`
-          : `Needs Conversation Topics: ${a.taxonomy.reason || 'the first fit has not been named yet'}`,
+          : 'No Conversation Categories yet',
         a.unplaced > 0, 'unplaced') +
       auditCard('Missing label or summary', share(a.unlabelled),
         `${a.unlabelled} the extractor left unnamed`, a.unlabelled > 0, 'unlabelled') +

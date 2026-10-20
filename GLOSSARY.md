@@ -760,12 +760,12 @@ A recurring kind of request on one instance, found by grouping similar conversat
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
 
 **Conversation Category**:
-A group of related Conversation Topics on one instance, named for the work they share.
-_Avoid_: Category (alone), task category, subtheme
+A group of related Conversation Topics on one instance, named for the work they share. On the Session analysis page, where nothing else competes for the words, Theme, Category and Topic are used alone; everywhere else they take their full names.
+_Avoid_: Category (alone, outside the Session analysis page), task category, subtheme
 
 **Conversation Theme**:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
-_Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
+_Avoid_: Theme (alone, outside the Session analysis page; that is the Agnes UI's colour scheme), domain, area
 
 **Unplaced**:
 An analysed conversation that has no Conversation Category: it fell in no Topic of the latest grouping, has not been grouped yet, or its Topic has not been placed in a Category yet. Unplaced conversations are counted as one line, never folded into a Theme. Probe and test conversations are counted on their own and are never Unplaced.

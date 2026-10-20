@@ -42,7 +42,6 @@ export const QUALITY_LABELS: Record<Quality, string> = {
 
 const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
 
-
 function reverse<K extends string>(labels: Record<K, string>, label: string): K | undefined {
   return (Object.keys(labels) as K[]).find((key) => labels[key] === label)
 }

@@ -5,8 +5,8 @@
   table and a **Categories** table, with conversations not in a Category counted as **Unplaced**.
   `GET /api/admin/session-analysis/summary` returns `by_theme` and `by_category` (rows carry
   `category_id`, `category_name`, `theme_id`, `theme_name`) and a `taxonomy` availability; until
-  the first grouping is named the page shows **Needs Conversation Topics** with the reason instead
-  of an empty table.
+  Topics are placed in Categories the page shows **No Conversation Categories yet** with the reason
+  instead of an empty table.
 - **BREAKING** The `category` filter on `/api/admin/session-analysis/facets`, on
   `/api/admin/sessions/list`, `/search` and `/kpis`, and `agnes admin sessions … --category` now
   means Conversation Category, matched by id or name; `__unplaced__` replaces `__unclassified__`.

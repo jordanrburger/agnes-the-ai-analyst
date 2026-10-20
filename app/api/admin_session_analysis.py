@@ -582,7 +582,10 @@ def _taxonomy(repo: Any) -> dict:
     if repo.taxonomy_live():
         return {"available": True, "reason": None}
     _cfg, reason = _clustering_availability(needs_embedder=False)
-    return {"available": False, "reason": reason or "the first fit has not been named yet"}
+    return {
+        "available": False,
+        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+    }
 
 
 @router.get("/summary", response_model=SessionAnalysisSummary)

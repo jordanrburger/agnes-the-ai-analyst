@@ -1703,7 +1703,10 @@ yet) form one row whose ids are `null`, shown as "Unplaced"; probes are never
 in it. `taxonomy` says whether the breakdown can be read: `available` is false
 until the instance has a named Category, and `reason` then gives the
 clustering gate's reason (clustering off, the embeddings extra missing) or
-says the first fit has not been named yet.
+says no topic refit has placed Topics in Categories yet. Until then
+`category=__unplaced__` matches every analysed conversation, as the single
+`null` row does. A name matches every Category that carries it; the page
+always filters by id.
 
 `audit` runs the Stage-1 quality checks — the share of verdicts the model
 was unsure of, the share that contradict the sentiment the same extraction

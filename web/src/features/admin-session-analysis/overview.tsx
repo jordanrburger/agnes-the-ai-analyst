@@ -6,6 +6,7 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  Note,
   StateView,
   matchesAllTerms,
   type Column,
@@ -129,10 +130,10 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
   return rows.slice().sort(by[ordering])
 }
 
-function SuccessBadge({ rate }: { rate: number }) {
-  const color = rate >= 70 ? 'green-inverse' : rate < 40 ? 'red' : 'gray-inverse'
+function SuccessCell({ rate }: { rate: number }) {
+  if (rate >= 40) return <>{`${rate}%`}</>
   return (
-    <Badge variant="pill" color={color}>
+    <Badge variant="pill" color="red">
       {`${rate}%`}
     </Badge>
   )
@@ -142,7 +143,7 @@ const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
   { id: 'category', header: 'Category', cell: categoryName },
   { id: 'theme', header: 'Theme', cell: (row) => (row.category_id ? themeName(row) : '—') },
   { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
-  { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
+  { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
   { id: 'tokens', header: 'Tokens', cell: (row) => fmtTokens(row.tokens) },
   { id: 'cost', header: 'Cost', cell: (row) => fmtMoney(row.cost) },
   {
@@ -156,23 +157,41 @@ export function categoryKey(row: CategoryRow): string {
   return row.category_id ?? UNPLACED
 }
 
-function NeedsTopics({ taxonomy }: { taxonomy: TaxonomyAvailability }) {
+export const NO_CATEGORIES = 'No Conversation Categories yet'
+
+function sentence(text: string | null | undefined): string {
+  if (!text) return ''
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
+}
+
+export function CategoriesUnavailable({
+  taxonomy,
+  analysisOn,
+  clusteringOn,
+}: {
+  taxonomy: TaxonomyAvailability
+  analysisOn: boolean
+  clusteringOn: boolean
+}) {
+  if (!analysisOn) return <StateView state="empty" message={`${NO_CATEGORIES}.`} />
   return (
-    <StateView
-      state="empty"
-      message={`Needs Conversation Topics: ${taxonomy.reason ?? 'the first fit has not been named yet'}.`}
-    />
+    <Note
+      tone="neutral"
+      heading={NO_CATEGORIES}
+      action={
+        clusteringOn
+          ? undefined
+          : { label: 'Configure', href: '/admin/server-config#session_analysis' }
+      }
+    >
+      {clusteringOn
+        ? `${sentence(taxonomy.reason)} Refit topics in the Topics section to start one.`
+        : sentence(taxonomy.reason)}
+    </Note>
   )
 }
 
-export function ThemesTable({
-  rows,
-  taxonomy,
-}: {
-  rows: ThemeRow[]
-  taxonomy: TaxonomyAvailability
-}) {
-  if (!taxonomy.available) return <NeedsTopics taxonomy={taxonomy} />
+export function ThemesTable({ rows }: { rows: ThemeRow[] }) {
   const total = rows.reduce((sum, row) => sum + row.total, 0)
   return (
     <IndexBody<ThemeRow>
@@ -180,7 +199,7 @@ export function ThemesTable({
         { id: 'theme', header: 'Theme', cell: themeName },
         { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
         { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, total)}%` },
-        { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
+        { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
       ]}
       rows={rows}
       rowKey={(row) => row.theme_id ?? UNPLACED}
@@ -193,18 +212,15 @@ export function ThemesTable({
 
 export function CategoriesTable({
   rows,
-  taxonomy,
   term,
   ordering,
   onOpen,
 }: {
   rows: CategoryRow[]
-  taxonomy: TaxonomyAvailability
   term: string
   ordering: CategoryOrdering
   onOpen: (category: string) => void
 }) {
-  if (!taxonomy.available) return <NeedsTopics taxonomy={taxonomy} />
   const shown = sortCategories(
     rows.filter((row) => matchesAllTerms([categoryName(row), themeName(row)].join(' '), term)),
     ordering,
@@ -228,20 +244,18 @@ export function CategoriesTable({
 
 export function categoryActions({
   rows,
-  taxonomy,
   term,
   setTerm,
   ordering,
   setOrdering,
 }: {
   rows: CategoryRow[]
-  taxonomy: TaxonomyAvailability
   term: string
   setTerm: (term: string) => void
   ordering: CategoryOrdering
   setOrdering: (ordering: CategoryOrdering) => void
 }): ReactNode {
-  if (rows.length === 0 || !taxonomy.available) return undefined
+  if (rows.length === 0) return undefined
   return (
     <>
       <ListSearch

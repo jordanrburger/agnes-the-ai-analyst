@@ -11,6 +11,7 @@ import {
 } from './api'
 import { OutcomeChip, Pager, QUALITY_LABELS, rowKey } from './conversations'
 import { fmtN, pct, placementLabel } from './format'
+import { NO_CATEGORIES } from './overview'
 import { FLAGS, hrefFor, type SaSearch } from './search'
 
 export function auditTiles(audit: Audit): KpiTile[] {
@@ -31,7 +32,7 @@ export function auditTiles(audit: Audit): KpiTile[] {
       value: audit.taxonomy.available ? share(audit.unplaced) : '—',
       footnote: audit.taxonomy.available
         ? `${fmtN(audit.unplaced)} not in any Conversation Category yet`
-        : `Needs Conversation Topics: ${audit.taxonomy.reason ?? 'the first fit has not been named yet'}`,
+        : NO_CATEGORIES,
     },
     {
       label: 'Missing label or summary',
