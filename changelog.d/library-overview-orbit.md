@@ -4,8 +4,7 @@
   says what Agnes can use ("Agnes has access to 9 data sources and 10
   documents, and can work with 3 skills, 3 tools and 2 apps") next to an orbit
   of your real items around the Agnes orb; hover a count, or tap it on a
-  phone, to see what is in it, and the orbit lights up those items. A "Learn
-  how agents use your data" link opens the Library's documentation, and a calm
+  phone, to see what is in it, and the orbit lights up those items. A calm
   strip under the hero lists the tools waiting for your sign-in, one button
   each. On an instance with
   its own logo the items float without the Agnes orb. Below, "Popular with

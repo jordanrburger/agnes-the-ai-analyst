@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from 'react'
 import { Button, ButtonInline, HoverCard, Kbd, Popover } from '@keboola/design'
-import { ArrowRightIcon, CheckIcon, PlusIcon, UsersIcon } from '@keboola/design/icons'
+import { CheckIcon, PlusIcon, UsersIcon } from '@keboola/design/icons'
 import {
   AppLink,
   DebouncedSearchInput,
@@ -617,14 +617,6 @@ export function LibraryHome({
                 ))}
             {said.length > 0 ? '.' : null}
           </p>
-          <span className="library-home__cta">
-            <Button variant="secondary" asChild>
-              <AppLink href="/documentation/finding-data">
-                Learn how agents use your data
-                <ArrowRightIcon aria-hidden size={16} />
-              </AppLink>
-            </Button>
-          </span>
         </div>
         {orbit.length > 0 && (
           <div className="library-home__visual" style={rise(2)}>
