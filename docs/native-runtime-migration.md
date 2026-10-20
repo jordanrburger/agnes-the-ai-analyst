@@ -81,6 +81,28 @@ Keep `rehearsal.json` beside the descriptor. `record-preflight` consumes the
 capacity report on standard input and binds validated rehearsal and capacity
 evidence to this capture. `preflight` checks that binding.
 
+If a stopped native capture remains in maintenance beyond the evidence freshness
+window, collect fresh complete allocation and host evidence and repeat the
+exact-release rehearsal validation. Do not relabel old evidence with a new time.
+Keep the descriptor, release, host container topology and allocation limits
+unchanged. Then explicitly refresh the existing capture:
+
+```sh
+python3 /opt/agnes/native_runtime/maintenance.py refresh-preflight \
+  --capture-id '<same-capture>' --configuration '/opt/agnes/native-rollouts/descriptor.json' \
+  < fresh-capacity.json
+```
+
+Keep the fresh `rehearsal.json` beside that original descriptor. Refresh checks
+stopped writers, original container identities, fresh evidence, unchanged
+configuration and topology, and the current full host budget under the shared
+admission lock. It retains hashes of both generations of evidence. Existing
+backups and import results remain subject to their original proof checks.
+`record-preflight` still cannot replace evidence after maintenance starts.
+Refresh refuses a resumed, switched or previously started runtime transition;
+an incomplete transition requires operator recovery. Refresh can be repeated
+before a transition, retaining each evidence replacement in the capture history.
+
 1. Run `inventory` to capture every engine-backed conversation and its engine
    generation and full-history revision.
 2. Run `prepare`. It verifies the pinned release bundle, serializes against

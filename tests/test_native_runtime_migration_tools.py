@@ -284,3 +284,136 @@ def test_migration_environment_preserves_host_docker_controls_and_uses_stdin(mon
     for value in ("INVALID-NAME=private-value", "TOKEN=first\nsecond", "TOKEN=first\rsecond", "TOKEN=first\x00second"):
         with pytest.raises(ValueError):
             migration_environment({"Config": {"Env": [value]}})
+
+
+def test_stopped_capture_refreshes_expired_evidence_without_changing_release_or_topology():
+    from datetime import UTC, datetime, timedelta
+
+    from capacity import memory_budget
+    from maintenance import refresh_preflight
+    from rehearsal_gate import CASES, digest, validate
+
+    now = datetime.now(UTC)
+    config = {
+        "mode": "native",
+        "instance": "example",
+        "application_image": "image@sha256:" + "a" * 64,
+        "sandbox_tag": "agnes-chat-sandbox:native-" + "b" * 64,
+        "sandbox_count": 2,
+        "sandbox_memory_bytes": 100,
+        "sandbox_cpus": 1,
+        "host_memory_bytes": 1000,
+        "host_cpus": 4,
+        "reserve_memory_bytes": 100,
+        "reserve_cpus": 1,
+    }
+    inventory = {
+        "instance": "example",
+        "collected_at": now.isoformat(),
+        "memory": {"MemTotal": 1000},
+        "cpu_count": 4,
+        "containers": [{"name": "app", "memory_limit": 100, "image": "image", "id": "app-id", "status": "exited"}],
+    }
+    report = {
+        **config,
+        "cases": [{"name": name, "passed": True, "evidence": "retained-rehearsal"} for name in CASES],
+        "host_budget_sha256": digest(
+            memory_budget(
+                inventory,
+                **{
+                    key: config[key]
+                    for key in (
+                        "sandbox_count",
+                        "sandbox_memory_bytes",
+                        "sandbox_cpus",
+                        "reserve_memory_bytes",
+                        "reserve_cpus",
+                    )
+                },
+            )
+        ),
+    }
+    fresh = {
+        "instance": "example",
+        "collected_at": now.isoformat(),
+        "window_start": (now - timedelta(days=30)).isoformat(),
+        "window_end": now.isoformat(),
+        "measurement": "sandbox_allocations",
+        "includes_paused": True,
+        "coverage_complete": True,
+        "source_evidence": "fresh-lifecycle-evidence",
+        "peak_allocated_sandboxes": 2,
+        "host_inventory": inventory,
+    }
+    stale_at = now - timedelta(days=2)
+    stale = {
+        **fresh,
+        "collected_at": stale_at.isoformat(),
+        "window_start": (stale_at - timedelta(days=30)).isoformat(),
+        "window_end": stale_at.isoformat(),
+        "host_inventory": {
+            **inventory,
+            "collected_at": stale_at.isoformat(),
+            "containers": [{**inventory["containers"][0], "status": "running"}],
+        },
+    }
+    state = {
+        "application": {"Id": "app-id"},
+        "stopped": True,
+        "configuration_sha256": "immutable-config",
+        "preflight": stale,
+        "rehearsal_sha256": "original-report",
+    }
+    rows = [maintenance_container("app-id", "app", running=False)]
+    info = {"MemTotal": 1000, "NCPU": 4}
+    with pytest.raises(ValueError):
+        validate(config, report, stale)
+    refreshed = refresh_preflight(state, config, report, fresh, rows, info, "immutable-config", "fresh-report")
+    assert refreshed["preflight"] == fresh
+    assert refreshed["configuration_sha256"] == "immutable-config"
+    assert refreshed["preflight_refreshes"] == [
+        {
+            "previous_preflight_sha256": digest(stale),
+            "previous_rehearsal_sha256": "original-report",
+            "replacement_preflight_sha256": digest(fresh),
+            "replacement_rehearsal_sha256": "fresh-report",
+            "collected_at": fresh["collected_at"],
+        }
+    ]
+    assert state["preflight"] == stale
+    repeated = refresh_preflight(refreshed, config, report, fresh, rows, info, "immutable-config", "fresh-report")
+    assert len(repeated["preflight_refreshes"]) == 2
+    assert repeated["preflight_refreshes"][1]["previous_preflight_sha256"] == digest(fresh)
+    for flag in ("resumed", "switched", "transition_started"):
+        with pytest.raises(ValueError):
+            refresh_preflight(
+                {**state, flag: True}, config, report, fresh, rows, info, "immutable-config", "fresh-report"
+            )
+    with pytest.raises(ValueError):
+        refresh_preflight(state, config, report, fresh, rows, info, "changed-config", "fresh-report")
+    with pytest.raises(ValueError):
+        refresh_preflight(
+            state, config, report, fresh, [{**rows[0], "Id": "new-app-id"}], info, "immutable-config", "fresh-report"
+        )
+    with pytest.raises(ValueError):
+        refresh_preflight(
+            state,
+            config,
+            report,
+            fresh,
+            rows + [maintenance_container("new", "new")],
+            info,
+            "immutable-config",
+            "fresh-report",
+        )
+    with pytest.raises(ValueError):
+        refresh_preflight(
+            state,
+            {**config, "application_image": "different-release"},
+            report,
+            fresh,
+            rows,
+            info,
+            "immutable-config",
+            "fresh-report",
+        )

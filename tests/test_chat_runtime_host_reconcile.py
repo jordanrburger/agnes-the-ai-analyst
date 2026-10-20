@@ -1,4 +1,5 @@
 import configparser
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -65,6 +66,7 @@ def machine(tmp_path, monkeypatch):
             "HostConfig": {"RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}},
         }
     calls = []
+    allocation_probe = {"enabled": False, "started": False, "observations": []}
     host_info = {"MemTotal": 1024**3, "NCPU": 4}
     for row in rows.values():
         row["HostConfig"]["Memory"] = 64 * 1024**2
@@ -87,6 +89,30 @@ def machine(tmp_path, monkeypatch):
 
     def run(args, **kwargs):
         calls.append(list(args))
+        if allocation_probe["enabled"]:
+            phase = (
+                "up"
+                if "up" in args
+                else "standalone"
+                if args[:2] == ["docker", "start"]
+                else "health"
+                if args[:2] == ["docker", "ps"] and allocation_probe["started"]
+                else None
+            )
+            if phase:
+                descriptor = os.open(state / "host-memory-admission.lock", os.O_RDWR)
+                try:
+                    try:
+                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        blocked = True
+                    else:
+                        blocked = False
+                    allocation_probe["observations"].append((phase, blocked))
+                finally:
+                    os.close(descriptor)
+                if phase == "up":
+                    allocation_probe["started"] = True
         if any(item in args for item in failures):
             return SimpleNamespace(returncode=1, stdout="", stderr="failed")
         output = ""
@@ -103,7 +129,7 @@ def machine(tmp_path, monkeypatch):
             if "--format" in args:
                 output = json.dumps(config)
             if "up" in args:
-                targets = args[args.index("--wait-timeout") + 2 :]
+                targets = args[args.index("-d") + 1 :]
                 for name, entry in config["services"].items():
                     if targets and name not in targets:
                         continue
@@ -113,14 +139,19 @@ def machine(tmp_path, monkeypatch):
                         name,
                         {
                             "Id": name,
+                            "Name": "/" + name,
                             "Config": {
-                                "Labels": {"com.docker.compose.project": "agnes", "com.docker.compose.service": name}
+                                "Image": entry.get("image", "legacy"),
+                                "Labels": {"com.docker.compose.project": "agnes", "com.docker.compose.service": name},
                             },
                             "State": {},
                             "HostConfig": {},
                         },
                     )
                     rows[name]["State"] = {"Running": True, "Health": {"Status": "healthy"}}
+                    rows[name]["HostConfig"]["Memory"] = entry.get(
+                        "mem_limit", rows[name]["HostConfig"].get("Memory", 0)
+                    )
                     rows[name]["HostConfig"]["RestartPolicy"] = {
                         "Name": entry.get("restart", "no"),
                         "MaximumRetryCount": 0,
@@ -165,6 +196,7 @@ def machine(tmp_path, monkeypatch):
         root=root,
         original_env=original_env,
         host_info=host_info,
+        allocation_probe=allocation_probe,
     )
     yield data
     sock.close()
@@ -368,18 +400,55 @@ def test_maintenance_entrypoint_restores_only_declared_standalone_apps(machine, 
     target = yaml.safe_load(compose_path.read_text())
     target["services"]["apps-runner"]["mem_limit"] = 1024**3
     compose_path.write_text(yaml.safe_dump(target))
+    transition = []
     with pytest.raises(ValueError, match="exceed host RAM"):
-        host.reconcile(maintenance_state=state, configuration=config)
+        host.reconcile(
+            maintenance_state=state, configuration=config, before_transition=lambda: transition.append("started")
+        )
+    assert not transition
     assert not (machine.app / "runtime-control").exists()
     target["services"]["apps-runner"]["mem_limit"] = 64 * 1024**2
     compose_path.write_text(yaml.safe_dump(target))
-    record = host.reconcile(maintenance_state=state, configuration=config)
+    machine.allocation_probe["enabled"] = True
+    record = host.reconcile(
+        maintenance_state=state, configuration=config, before_transition=lambda: transition.append("started")
+    )
+    assert transition == ["started"]
+    assert ("up", True) in machine.allocation_probe["observations"]
+    assert ("standalone", True) in machine.allocation_probe["observations"]
+    assert ("health", False) in machine.allocation_probe["observations"]
+    assert all("--wait" not in call for call in machine.calls if "up" in call)
     assert record["provider"] == "docker"
     assert machine.rows["data-app"]["State"]["Running"]
     assert machine.rows["data-app"]["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped"
     assert ["systemctl", "start", "agnes-state-applier.timer"] not in machine.calls
     assert host.digest(host.UPGRADE_PATH) == host.digest(machine.app / "agnes-auto-upgrade.sh")
     assert (machine.app / ".env").stat().st_mode & 0o777 == 0o640
+    del machine.rows["data-app"]
+    machine.rows["redeployed-app"] = {
+        "Id": "redeployed-app",
+        "Name": "/agnes-dataapp-report",
+        "Config": {"Image": "report:v2", "Labels": {}},
+        "State": {"Running": False},
+        "HostConfig": {"Memory": 448 * 1024**2, "RestartPolicy": {"Name": "unless-stopped"}},
+    }
+    machine.rows["native-sandbox"] = {
+        "Id": "native-sandbox",
+        "Name": "/agnes-chat-live",
+        "Config": {"Image": TAG, "Labels": {}},
+        "State": {"Running": True},
+        "HostConfig": {"Memory": 128 * 1024**2, "RestartPolicy": {"Name": "no"}},
+    }
+    before_boot = len(machine.calls)
+    host.boot(machine.app, docker_socket=machine.socket)
+    assert not machine.rows["redeployed-app"]["State"]["Running"]
+    assert machine.rows["native-sandbox"]["State"]["Running"]
+    assert not any(call[:2] == ["docker", "start"] for call in machine.calls[before_boot:])
+    machine.rows["native-sandbox"]["HostConfig"]["Memory"] += 1
+    before_refusal = len(machine.calls)
+    with pytest.raises(ValueError, match="exceed host RAM"):
+        host.boot(machine.app, docker_socket=machine.socket)
+    assert not any("up" in call for call in machine.calls[before_refusal:])
 
 
 def test_acme_profile_topology_stays_identical_across_repeated_boots(machine):

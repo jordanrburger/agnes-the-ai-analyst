@@ -11,6 +11,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -439,7 +441,7 @@ def finish(plan):
         if current["Name"] != original["Name"] or current["Config"]["Image"] != original["Config"]["Image"]:
             raise ValueError("Standalone writer identity changed")
         if not current["State"].get("Running"):
-            command(["docker", "start", original["Id"]], directory=plan["app_dir"])
+            raise ValueError("Standalone writer stopped before finalization")
         policy = original["HostConfig"]["RestartPolicy"]
         value = policy["Name"]
         if value == "on-failure" and policy.get("MaximumRetryCount"):
@@ -492,47 +494,72 @@ def install_boot_units(plan):
     command(["systemctl", "enable", "agnes-chat-runtime-boot.service"], directory=app_dir)
 
 
-def apply(plan, *, verify_stopped):
-    verify_stopped()
-    app_dir, control = plan["app_dir"], plan["control"]
-    control.mkdir(mode=0o700, exist_ok=True)
-    trusted(control)
-    recovery = control / ("recovery-" + uuid4().hex)
-    recovery.mkdir(mode=0o700)
-    for name in (".env", OVERLAY):
-        if (app_dir / name).exists():
-            atomic(recovery / name, (app_dir / name).read_text())
-    plan["record"]["restart_policies"] = {row["Id"]: row["HostConfig"]["RestartPolicy"] for row in plan["rows"]}
-    plan["record"]["required_services"] = list(
-        dict.fromkeys(
-            [
-                *plan["required_services"],
-                *[name for name, entry in plan["overlay"]["services"].items() if "image" in entry],
-            ]
+def start_standalone(plan):
+    for original in plan["record"].get("standalone_writers", []):
+        current = json.loads(command(["docker", "inspect", original["Id"]], directory=plan["app_dir"]))[0]
+        if current["Name"] != original["Name"] or current["Config"]["Image"] != original["Config"]["Image"]:
+            raise ValueError("Standalone writer identity changed")
+        if not current["State"].get("Running"):
+            command(["docker", "start", original["Id"]], directory=plan["app_dir"])
+
+
+def wait_healthy(plan):
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            healthy(plan)
+            return
+        except ValueError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
+def apply(plan, *, verify_stopped, before_transition=None):
+    with plan.get("allocation_lock", nullcontext)():
+        verify_stopped()
+        if before_transition is not None:
+            before_transition()
+        app_dir, control = plan["app_dir"], plan["control"]
+        control.mkdir(mode=0o700, exist_ok=True)
+        trusted(control)
+        recovery = control / ("recovery-" + uuid4().hex)
+        recovery.mkdir(mode=0o700)
+        for name in (".env", OVERLAY):
+            if (app_dir / name).exists():
+                atomic(recovery / name, (app_dir / name).read_text())
+        plan["record"]["restart_policies"] = {row["Id"]: row["HostConfig"]["RestartPolicy"] for row in plan["rows"]}
+        plan["record"]["required_services"] = list(
+            dict.fromkeys(
+                [
+                    *plan["required_services"],
+                    *[name for name, entry in plan["overlay"]["services"].items() if "image" in entry],
+                ]
+            )
         )
-    )
-    pending = dict(plan["record"], recovery_directory=str(recovery), phase="starting")
-    atomic(control / PENDING, json.dumps(pending) + "\n")
-    disable_restart(plan, plan["captured"])
-    upgrade = Path(plan.get("upgrade_path", UPGRADE_PATH))
-    if upgrade.exists():
-        trusted(upgrade)
-        atomic(recovery / "agnes-auto-upgrade.sh", upgrade.read_text())
-    atomic(upgrade, (app_dir / "agnes-auto-upgrade.sh").read_text(), 0o755)
-    install_boot_units(plan)
-    plan["overlay"] = json.loads(json.dumps(plan["overlay"]))
-    for entry in plan["overlay"]["services"].values():
-        entry["restart"] = "no"
-    args = install(plan)
-    if plan["provider"] == "docker":
-        stop_kai(plan)
-    command(
-        [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
-        directory=app_dir,
-        environment=plan["environment"],
-        timeout=600,
-    )
-    healthy(plan)
+        pending = dict(plan["record"], recovery_directory=str(recovery), phase="starting")
+        atomic(control / PENDING, json.dumps(pending) + "\n")
+        disable_restart(plan, plan["captured"])
+        upgrade = Path(plan.get("upgrade_path", UPGRADE_PATH))
+        if upgrade.exists():
+            trusted(upgrade)
+            atomic(recovery / "agnes-auto-upgrade.sh", upgrade.read_text())
+        atomic(upgrade, (app_dir / "agnes-auto-upgrade.sh").read_text(), 0o755)
+        install_boot_units(plan)
+        plan["overlay"] = json.loads(json.dumps(plan["overlay"]))
+        for entry in plan["overlay"]["services"].values():
+            entry["restart"] = "no"
+        args = install(plan)
+        if plan["provider"] == "docker":
+            stop_kai(plan)
+        command(
+            [*args, "up", "-d", *plan["record"].get("selected_services", [])],
+            directory=app_dir,
+            environment=plan["environment"],
+            timeout=600,
+        )
+        start_standalone(plan)
+    wait_healthy(plan)
     atomic(control / RECORD, json.dumps(plan["record"], indent=2) + "\n")
     pending.update(plan["record"], phase="healthy")
     atomic(control / PENDING, json.dumps(pending) + "\n")
@@ -595,7 +622,17 @@ def target_inventory(plan, rows, retired_names=()):
     return projected
 
 
-def reconcile(*, maintenance_state, configuration):
+def load_maintenance(app_dir):
+    module_path = app_dir / "native_runtime/maintenance.py"
+    trusted(module_path)
+    sys.path.insert(0, str(module_path.parent))
+    spec = importlib.util.spec_from_file_location("agnes_runtime_maintenance_verifier", module_path)
+    maintenance = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(maintenance)
+    return maintenance
+
+
+def reconcile(*, maintenance_state, configuration, before_transition=None):
     if not maintenance_state.get("stopped") or maintenance_state.get("resumed"):
         raise ValueError("A stopped, unrestarted maintenance capture is required")
     if not maintenance_state.get("backups") or not all(
@@ -609,12 +646,7 @@ def reconcile(*, maintenance_state, configuration):
         raise ValueError("Verified complete migration and runtime settings are required")
     app_dir = Path(configuration.get("application_root", "/opt/agnes"))
     state_dir = Path(configuration.get("state_root", str(Path(configuration.get("data_root", "/data")) / "state")))
-    module_path = app_dir / "native_runtime/maintenance.py"
-    trusted(module_path)
-    sys.path.insert(0, str(module_path.parent))
-    spec = importlib.util.spec_from_file_location("agnes_runtime_maintenance_verifier", module_path)
-    maintenance = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(maintenance)
+    maintenance = load_maintenance(app_dir)
     maintenance.PROJECT = configuration.get("compose_project", "agnes")
     maintenance.BOOT_HOLD = tuple(maintenance_state["boot_hold_units"])
     all_rows = {row["Id"]: row for row in maintenance.containers()}
@@ -657,15 +689,70 @@ def reconcile(*, maintenance_state, configuration):
         data_root=configuration.get("data_root", "/data"),
     )
 
-    def verify_target():
-        with maintenance.memory_admission_lock(configuration):
-            maintenance.assert_stopped(maintenance_state)
-            rows = maintenance.containers()
-            projected = target_inventory(plan, rows, configuration.get("retired_container_names", []))
-            info = json.loads(maintenance.run(["docker", "info", "--format", "{{json .}} "]))
-            maintenance.live_switch_budget(projected, info, configuration)
+    plan["record"]["memory_configuration"] = {
+        key: configuration[key]
+        for key in (
+            "host_memory_bytes",
+            "host_cpus",
+            "sandbox_count",
+            "sandbox_memory_bytes",
+            "sandbox_cpus",
+            "reserve_memory_bytes",
+            "reserve_cpus",
+        )
+    }
+    plan["record"]["memory_configuration"]["retired_container_names"] = configuration.get("retired_container_names", [])
+    plan["allocation_lock"] = lambda: maintenance.memory_admission_lock(configuration)
 
-    return apply(plan, verify_stopped=verify_target)
+    def verify_target():
+        maintenance.assert_stopped(maintenance_state)
+        verify_budget(plan, maintenance, configuration)
+
+    return apply(plan, verify_stopped=verify_target, before_transition=before_transition)
+
+
+def verify_budget(plan, maintenance, configuration, *, future_capacity=True):
+    rows = maintenance.containers()
+    retired = configuration.get("retired_container_names", [])
+    if not future_capacity:
+        observed = {row["Name"].lstrip("/") for row in rows}
+        retired = [name for name in retired if name in observed]
+        maintenance.validate_retired_containers(rows, retired)
+    projected = target_inventory(plan, rows, retired)
+    info = json.loads(maintenance.run(["docker", "info", "--format", "{{json .}} "]))
+    if future_capacity:
+        maintenance.live_switch_budget(projected, info, configuration)
+        return
+    if info["MemTotal"] != configuration["host_memory_bytes"] or info["NCPU"] != configuration["host_cpus"]:
+        raise ValueError("The current host differs from the rehearsed resources")
+    caps = [row.get("HostConfig", {}).get("Memory", 0) for row in projected if row["Name"].lstrip("/") not in retired]
+    caps.append(configuration["reserve_memory_bytes"])
+    if any(type(cap) is not int or cap <= 0 for cap in caps):
+        raise ValueError("Every planned container and host reserve must have a positive memory cap")
+    if sum(caps) > info["MemTotal"]:
+        raise ValueError("Planned container caps and host reserve exceed host RAM")
+
+
+def start_recorded_runtime(plan, args, *, restore_standalone=False):
+    configuration = plan["record"].get("memory_configuration")
+    maintenance = load_maintenance(plan["app_dir"]) if configuration is not None else None
+    if configuration is not None:
+        configuration = dict(configuration, state_root=plan["record"]["state_dir"])
+    allocation_lock = maintenance.memory_admission_lock(configuration) if maintenance else nullcontext()
+    with allocation_lock:
+        if maintenance is not None:
+            verify_budget(plan, maintenance, configuration, future_capacity=False)
+        if plan["provider"] == "docker":
+            stop_kai(plan)
+        command(
+            [*args, "up", "-d", *plan["record"].get("selected_services", [])],
+            directory=plan["app_dir"],
+            environment=plan["environment"],
+            timeout=600,
+        )
+        if restore_standalone:
+            start_standalone(plan)
+    wait_healthy(plan)
 
 
 def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock")):
@@ -694,29 +781,14 @@ def boot(app_dir, *, finalize=False, docker_socket=Path("/var/run/docker.sock"))
         for entry in plan["overlay"]["services"].values():
             entry["restart"] = "no"
         args = install(plan)
-        if plan["provider"] == "docker":
-            stop_kai(plan)
-        command(
-            [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
-            directory=app_dir,
-            environment=plan["environment"],
-            timeout=600,
-        )
+        start_recorded_runtime(plan, args, restore_standalone=True)
         return finish(plan)
     plan = prepare(
         app_dir, Path(record["state_dir"]), record["application_image"], docker_socket=docker_socket, restoring=True
     )
     plan["record"] = record
     args = install(plan)
-    if plan["provider"] == "docker":
-        stop_kai(plan)
-    command(
-        [*args, "up", "-d", "--wait", "--wait-timeout", "180", *plan["record"].get("selected_services", [])],
-        directory=app_dir,
-        environment=plan["environment"],
-        timeout=600,
-    )
-    healthy(plan)
+    start_recorded_runtime(plan, args)
     return record
 
 

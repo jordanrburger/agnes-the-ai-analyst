@@ -16,6 +16,7 @@ from pathlib import Path
 
 from capacity import memory_budget
 from migrate_workspaces import atomic_json, sha256
+from rehearsal_gate import digest
 from rehearsal_gate import validate as validate_rehearsal
 
 ROOT = Path("/opt/agnes/native-rollouts")
@@ -167,6 +168,61 @@ def live_switch_budget(rows, info, configuration):
         reserve_cpus=configuration["reserve_cpus"],
         retired_container_names=configuration.get("retired_container_names", []),
     )
+
+
+def evidence_topology(capacity):
+    rows = capacity["host_inventory"]["containers"]
+    transient = {"status", "running", "paused", "restarting", "health"}
+    result = {row["name"]: {key: value for key, value in row.items() if key not in transient} for row in rows}
+    if len(result) != len(rows):
+        raise ValueError("Host evidence contains ambiguous container names")
+    return result
+
+
+def refresh_preflight(state, configuration, report, capacity, rows, info, configuration_sha256, rehearsal_sha256):
+    if (
+        configuration["mode"] != "native"
+        or not state.get("application")
+        or not state.get("stopped")
+        or not state.get("preflight")
+    ):
+        raise ValueError("Evidence refresh requires an existing stopped native capture")
+    if any(state.get(key) for key in ("resumed", "switched", "transition_started")):
+        raise ValueError("A closed or transitioning capture cannot refresh evidence")
+    if state["configuration_sha256"] != configuration_sha256:
+        raise ValueError("Evidence refresh cannot change the immutable configuration")
+    validate_rehearsal(configuration, report, capacity)
+    if evidence_topology(state["preflight"]) != evidence_topology(capacity):
+        raise ValueError("Evidence refresh cannot change the captured host topology or allocations")
+    observed = {row["Name"].lstrip("/"): row for row in rows}
+    if len(observed) != len(rows) or set(observed) != set(evidence_topology(capacity)):
+        raise ValueError("Fresh host evidence does not match the current container topology")
+    for name, evidence in evidence_topology(capacity).items():
+        current = observed[name]
+        if evidence["memory_limit"] != current.get("HostConfig", {}).get("Memory", 0):
+            raise ValueError("Fresh host evidence does not match current container allocations")
+        checks = {
+            "image": current["Config"]["Image"],
+            "image_id": current.get("Image"),
+            "cpu_limit": current.get("HostConfig", {}).get("NanoCpus"),
+            "restart_policy": (current.get("HostConfig", {}).get("RestartPolicy") or {}).get("Name"),
+            "id": current["Id"],
+            "container_id": current["Id"],
+        }
+        if any(key in evidence and evidence[key] != value for key, value in checks.items()):
+            raise ValueError("Fresh host evidence does not match current container identity or configuration")
+    live_switch_budget(rows, info, configuration)
+    history = [
+        *state.get("preflight_refreshes", []),
+        {
+            "previous_preflight_sha256": digest(state["preflight"]),
+            "previous_rehearsal_sha256": state["rehearsal_sha256"],
+            "replacement_preflight_sha256": digest(capacity),
+            "replacement_rehearsal_sha256": rehearsal_sha256,
+            "collected_at": capacity["collected_at"],
+        },
+    ]
+    return {**state, "preflight": capacity, "rehearsal_sha256": rehearsal_sha256, "preflight_refreshes": history}
 
 
 def migration_environment(app):
@@ -609,6 +665,7 @@ def main():
             "resume",
             "preflight",
             "record-preflight",
+            "refresh-preflight",
         ],
     )
     parser.add_argument("--capture-id", required=True)
@@ -668,16 +725,15 @@ def main():
         if args.action == "preflight":
             valid = config["mode"] != "native"
             if not valid and state.get("preflight") and state.get("rehearsal_sha256") == sha256(report_path):
-                if state.get("application"):
-                    valid = Path("/proc/sys/kernel/random/boot_id").read_text().strip() == state[
-                        "original_boot"
-                    ] and not state.get("resumed")
-                else:
-                    try:
-                        validate_rehearsal(config, report, state["preflight"])
-                        valid = True
-                    except (ValueError, KeyError, TypeError):
-                        pass
+                try:
+                    validate_rehearsal(config, report, state["preflight"])
+                    if any(state.get(key) for key in ("resumed", "switched", "transition_started")):
+                        raise ValueError("The capture cannot authorize another transition")
+                    if state.get("application"):
+                        assert_stopped(state)
+                    valid = True
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
             print(json.dumps({"preflight_valid": valid}))
             return
         if args.action == "record-preflight":
@@ -688,6 +744,17 @@ def main():
             state.update(preflight=capacity, rehearsal_sha256=sha256(report_path))
             atomic_json(state_path, state)
             print(json.dumps({"preflight_recorded": True}))
+            return
+        if args.action == "refresh-preflight":
+            capacity = json.load(sys.stdin)
+            with memory_admission_lock(config):
+                assert_stopped(state)
+                rows = containers()
+                info = json.loads(run(["docker", "info", "--format", "{{json .}}"]))
+                updated = refresh_preflight(state, config, report, capacity, rows, info, identity, sha256(report_path))
+                assert_stopped(state)
+                atomic_json(state_path, updated)
+            print(json.dumps({"preflight_refreshed": True, "refresh_count": len(updated["preflight_refreshes"])}))
             return
         if args.action == "inventory":
             app = application(containers())
@@ -852,9 +919,11 @@ def main():
                 raise ValueError("Cannot load installed runtime reconciliation helper")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            state["transition_started"] = True
-            atomic_json(state_path, state)
-            module.reconcile(maintenance_state=state, configuration=config)
+            def before_transition():
+                state["transition_started"] = True
+                atomic_json(state_path, state)
+
+            module.reconcile(maintenance_state=state, configuration=config, before_transition=before_transition)
             state["switched"] = True
             atomic_json(state_path, state)
             print(json.dumps({"runtime_switched": True, "configuration_sha256": state["configuration_sha256"]}))
