@@ -186,3 +186,28 @@ def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, cert
 
     now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
     assert next_scheduled_sweep(certified["query"]["id"], now) == now
+
+
+def test_auto_refresh_covers_a_certified_entry_only_with_the_switch_on_and_a_healthy_certification(
+    svc, repos, certified, live
+):
+    certification = certified["certify"]()
+    certified["check"](certification)
+    sql_entry = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders", "description": None}
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY), sql_entry])
+
+    assert live.auto_refresh_candidates(pub) == []
+
+    certified["repo"].set_refresh_on_open(certified["query"]["id"], True)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+    due = {q["name"]: q["auto_refresh_due"] for q in live.manifest_for(pub, viewer={"id": "u1"})["queries"]}
+    assert due == {"big": True, "raw_orders": False}
+
+    out = live.refresh_shared(pub, actor_user_id="u1", only=["big", "raw_orders"], auto=True)
+    assert out["refreshed"] is True
+    assert repos["data"].get(pub["id"], "big")["refreshed_at"] is not None
+    assert repos["data"].get(pub["id"], "raw_orders") is None
+    assert live.auto_refresh_candidates(pub) == []
+
+    certified["check"](certification, age=timedelta(hours=30))
+    assert live.auto_refresh_candidates(pub) == []

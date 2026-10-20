@@ -136,6 +136,18 @@ def _lapse(
     return reason
 
 
+def refreshable_on_open(query: Query, now: datetime) -> bool:
+    from src.repositories import certified_queries_repo
+
+    definition = certified_queries_repo().get(str((query.pin or {}).get("certified_query_id") or ""))
+    if definition is None or not definition.get("refresh_on_open"):
+        return False
+    definition, cert, check, superseded = _load(query)
+    if cert is None or _lapse(query, definition, cert, superseded) is not None:
+        return False
+    return evaluate_health(definition, cert, check, now).state == HEALTHY
+
+
 def resolve_for_run(query: Query) -> Resolution:
     from src.repositories import users_repo
 
