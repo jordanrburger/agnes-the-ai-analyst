@@ -108,6 +108,10 @@ export function requestStatusBadge(row: Pick<DecisionRequest, 'status' | 'pendin
 
 const ERROR_TEXT: Record<string, string> = {
   memory_conflict_choice_required: 'Choose what corporate memory keeps.',
+  memory_conflict_statement_too_long:
+    'The chosen statement is longer than a decision allows. Decide the change in memory review instead.',
+  memory_conflict_not_organisation_wide:
+    'This knowledge is kept for a group, not the whole organisation, so it is decided in memory review.',
   memory_conflict_statement_mismatch:
     'For a conflict in corporate memory, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:

@@ -14,6 +14,8 @@ CHOICE_NEW = "new"
 CHOICE_CURRENT = "current"
 CHOICES = (CHOICE_NEW, CHOICE_CURRENT)
 MAX_ITEM_READINGS = 4
+MAX_DECISION_STATEMENT = 2000
+ORGANISATION_SCOPE = "all"
 REQUESTED_VIA = "chat"
 
 
@@ -59,6 +61,11 @@ def _context(count: int) -> str:
     )
 
 
+def _organisation_wide(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> bool:
+    scopes = [(proposal.get("payload") or {}).get("scope"), *(i.get("scope") for i in items)]
+    return all((scope or ORGANISATION_SCOPE) == ORGANISATION_SCOPE for scope in scopes)
+
+
 def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     from src.corporate_memory.conflict_owner import contradicted_item_ids, item_domains
     from src.corporate_memory.scope import MemoryReader
@@ -69,12 +76,11 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     items_repo = memory_items_repo()
     found = (items_repo.get(n, reader=MemoryReader.organisation()) for n in named)
     items = [i for i in found if i is not None and i.get("status") == "active"]
-    if not items:
+    if not items or not _organisation_wide(proposal, items):
         return None
     domains = item_domains([i["id"] for i in items])
     domain_sets = [domains.get(i["id"], []) for i in items]
     domain_sets.append(list((proposal.get("payload") or {}).get("domain_ids") or []))
-    organisation_wide = all((i.get("scope") or "all") == "all" for i in items)
     subject = _clip(items[0].get("title") or proposal.get("subject"), 300)
     repo = decision_requests_repo()
     return {
@@ -83,7 +89,7 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
         "question_key": repo.question_key(f"memory conflict {proposal['id']}"),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
-        "domain_id": request_domain(domain_sets) if organisation_wide else None,
+        "domain_id": request_domain(domain_sets),
         "origin": ORIGIN_MEMORY_CONFLICT,
         "origin_ref": proposal["id"],
         "requested_by": None,
@@ -130,6 +136,7 @@ def check_choice(request: dict[str, Any], choice: str | None) -> None:
 
 
 def chosen_statement(request: dict[str, Any], choice: str) -> str:
+    from src.corporate_memory.conflict_owner import contradicted_item_ids
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo, memory_items_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
@@ -137,16 +144,21 @@ def chosen_statement(request: dict[str, Any], choice: str) -> str:
     proposal = improvement_proposals_repo().get(request["origin_ref"], reader=MemoryReader.organisation())
     if proposal is None or proposal.get("status") not in OPEN_STATUSES:
         raise DecisionError("memory_conflict_proposal_not_open", 409)
-    if choice == CHOICE_NEW:
-        return str((proposal.get("payload") or {}).get("statement") or "")
-    item = memory_items_repo().get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
-    if item is None or item.get("status") != "active":
+    items_repo = memory_items_repo()
+    items = [items_repo.get(i, reader=MemoryReader.organisation()) for i in contradicted_item_ids(proposal)]
+    target = items_repo.get(proposal.get("target_id") or "", reader=MemoryReader.organisation())
+    if target is None or target.get("status") != "active":
         raise DecisionError("memory_conflict_target_not_active", 409)
-    return str(item.get("statement") or "")
+    if not _organisation_wide(proposal, [i for i in items if i is not None]):
+        raise DecisionError("memory_conflict_not_organisation_wide", 409)
+    payload = proposal.get("payload") or {}
+    return str(payload.get("statement") if choice == CHOICE_NEW else target.get("statement") or "")
 
 
 def decision_payload(request: dict[str, Any], choice: str, payload: dict[str, Any]) -> dict[str, Any]:
     chosen = chosen_statement(request, choice)
+    if len(chosen.strip()) > MAX_DECISION_STATEMENT:
+        raise DecisionError("memory_conflict_statement_too_long", 422)
     given = " ".join(str(payload.get("statement") or "").split())
     if given and given != " ".join(chosen.split()):
         raise DecisionError("memory_conflict_statement_mismatch", 422)
