@@ -557,6 +557,7 @@ _POSTING_TOOLS = frozenset(
         "agent_task_list",
         "ask_contact",
         "remember_standing_instruction",
+        "agent_schedule_propose",
     )
 )
 

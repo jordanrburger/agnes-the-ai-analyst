@@ -127,7 +127,7 @@ export function scheduleBase(s: ScheduleRow) {
     id: s.id,
     tone: scheduleHealth(s).tone,
     title: s.name,
-    context: cadenceWords(s.schedule_label, s.schedule, s.next_run_at),
+    context: cadenceWords(s.schedule_label, s.schedule, s.next_run_at, s.timezone),
     contextHint: s.schedule,
     outcome: outcome.main,
     outcomeTone: outcome.tone,

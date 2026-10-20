@@ -8849,7 +8849,8 @@ export interface paths {
          * Connection Access Status
          * @description Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
          *     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
-         *     membership snapshots, and readiness for the `document` read model.
+         *     membership snapshots, Membership Change Tracking (`null` unless the `document` read model is on), and
+         *     readiness for the `document` read model.
          */
         get: operations["connection_access_status_api_admin_sharepoint_connections__connection_id__access_get"];
         put?: never;
@@ -8893,9 +8894,10 @@ export interface paths {
         put?: never;
         /**
          * Check Consent
-         * @description Live, read-only probes of the permissions the document model needs: Graph content read and
-         *     `/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.
-         *     Nothing is stored.
+         * @description Live probes, read-only against Graph and SharePoint, of the permissions the document model needs: Graph content read and
+         *     `/permissions` on one drive, Graph directory read of one linked user, the Graph group and user delta
+         *     feeds Membership Change Tracking reads, and SharePoint REST site groups. A delta feed that answers ends
+         *     that feed's consent backoff, so Membership Change Tracking reads it at once instead of after the backoff.
          */
         post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
         delete?: never;
@@ -21642,7 +21644,7 @@ export interface paths {
         /**
          * My Effective Access
          * @description Same payload as /api/admin/users/{id}/effective-access but scoped to
-         *     the calling user. Drives the /me/profile page's read-only access summary —
+         *     the calling user. Drives the /settings/profile page's read-only access summary —
          *     so non-admin callers can self-audit without elevation. Admins get the
          *     same explicit grant breakdown as everyone else (no short-circuit) so
          *     the profile page audits the actual grant graph; runtime authorization
@@ -22226,7 +22228,7 @@ export interface paths {
          * @description The calling user's own profile: account, group memberships, admin mode,
          *     notification links, voice language and session diagnostics.
          *
-         *     Self-scoped read backing the `/me/profile` page. The session diagnostics
+         *     Self-scoped read backing the `/settings/profile` page. The session diagnostics
          *     (decoded claims, token fingerprint) describe the browser session cookie,
          *     so a PAT caller gets `null` for both.
          */
@@ -24570,7 +24572,7 @@ export interface paths {
          * @description Google redirects the browser here after consent (or refusal).
          *
          *     A landing page, not a JSON API: every outcome is a 303 to
-         *     ``/me/connections`` — ``?connected=<connection>`` on success, else
+         *     ``/settings/connections`` — ``?connected=<connection>`` on success, else
          *     ``?connect_error=<code>``. ``error_description`` is accepted and ignored:
          *     it is attacker-controllable text on a URL anyone can craft.
          */
@@ -24617,10 +24619,10 @@ export interface paths {
          * Connect Source Credential
          * @description Start connecting your own account for ``connection``: 302 to Google's consent screen.
          *
-         *     A browser navigation (the Connect button on ``/me/connections``, the link
+         *     A browser navigation (the Connect button on ``/settings/connections``, the link
          *     in a ``credential_missing`` refusal, or the URL ``agnes sources connect``
          *     prints). Without a session it bounces through login and returns here.
-         *     Failures land back on ``/me/connections`` with a fixed banner code.
+         *     Failures land back on ``/settings/connections`` with a fixed banner code.
          */
         get: operations["connect_source_credential_api_source_credentials__connection__connect_get"];
         put?: never;
@@ -26548,6 +26550,26 @@ export interface paths {
          *     switch is off; `501` on a DuckDB app-state instance.
          */
         post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-schedule-proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Propose Schedule
+         * @description Record a recurring run the agent proposes for its owner, from inside the owner's live web chat. Nothing is scheduled: the proposal is inert until the owner opens `confirm_url` in a browser and presses Create schedule. The agent and the owner come from the session, never from the body. The time zone is the one given, else the owner's, else the instance default, and is frozen into the proposal. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent`, `429 too_many_pending_proposals`.
+         */
+        post: operations["propose_schedule_api_v1_agent_schedule_proposals_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28619,9 +28641,73 @@ export interface paths {
         post?: never;
         /**
          * Remove Push Device
-         * @description Remove one of the caller's push devices. Another account's device answers 404.
+         * @description Remove one of the caller's push devices.
+         *
+         *     Allowed for the personal access token that registered the device, or for any of the caller's credentials that
+         *     names the device's current registration_generation. A token that was replaced by a newer registration removes
+         *     nothing. Another account's device answers 404.
          */
         delete: operations["remove_push_device_api_v1_me_push_devices__device_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedule-proposals/{proposal_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Schedule Proposal
+         * @description One schedule proposal an agent made for the caller, with its exact terms, the next run times in its time zone and its state (`pending`, `created`, `declined` or `expired`). Anyone but the owner gets `404 proposal_not_found`.
+         */
+        get: operations["get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Schedule Proposal
+         * @description Create the schedule a proposal describes, running unattended as the caller. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Confirming twice returns the same schedule without creating another. `409 proposal_expired` / `proposal_declined` / `schedule_name_taken`, `400 schedule_limit`.
+         */
+        post: operations["confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedule-proposals/{proposal_id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Schedule Proposal
+         * @description Decline a schedule proposal; nothing is scheduled. Only the owner's own browser session can do this. Declining twice is harmless; `409 proposal_already_created` once the schedule exists.
+         */
+        post: operations["decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -30501,9 +30587,10 @@ export interface paths {
         /**
          * Receive Sharepoint Webhook
          * @description Graph validation handshake + change-notification delivery — see the
-         *     module docstring for the full contract. Always ``200``/``202``/``413``;
-         *     never a status that reveals whether ``connection_id`` names a real
-         *     SharePoint connection or a configured secret.
+         *     module docstring for the full contract. ``200``/``202``/``413``, or ``503``
+         *     when a notification that passed the ``clientState`` check could not be
+         *     recorded (Graph retries it); never a status that reveals whether
+         *     ``connection_id`` names a real SharePoint connection or a configured secret.
          */
         post: operations["receive_sharepoint_webhook_api_webhooks_sharepoint__connection_id__post"];
         delete?: never;
@@ -32913,30 +33000,6 @@ export interface paths {
          *     it would be very hard to walk back if the routing is revisited.
          */
         get: operations["me_mcp_redirect_me_mcp_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/profile": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Profile Page
-         * @description User profile — self-service view of identity and group memberships.
-         *
-         *     Renders the user's account info plus a list of group memberships joined
-         *     against ``user_groups`` (with the source label so users can tell which
-         *     were added by an admin, by Google sync, or seeded at deploy).
-         */
-        get: operations["profile_page_me_profile_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -40880,6 +40943,13 @@ export interface components {
              */
             state: "started" | "already_started";
         };
+        /** ConfirmScheduleProposalOut */
+        ConfirmScheduleProposalOut: {
+            /** Created */
+            created: boolean;
+            proposal: components["schemas"]["ScheduleProposalOut"];
+            schedule?: components["schemas"]["ScheduleOut"] | null;
+        };
         /** ConfirmScopeBody */
         ConfirmScopeBody: {
             /**
@@ -40920,6 +40990,7 @@ export interface components {
             entries: components["schemas"]["AccessEntryCounts"];
             /** Max Age Hours */
             max_age_hours: number;
+            membership_change_tracking: components["schemas"]["MembershipChangeTracking"] | null;
             /** Membership Snapshots */
             membership_snapshots: {
                 [key: string]: number;
@@ -42092,6 +42163,8 @@ export interface components {
             } | null;
             /** Schedule */
             schedule: string;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** CreateServiceAccountRequest */
         CreateServiceAccountRequest: {
@@ -47071,10 +47144,30 @@ export interface components {
             days: number;
             /** Items Delivered */
             items_delivered: number;
+            /**
+             * Proposals Applied
+             * @description Decided proposals that were approved.
+             */
+            proposals_applied: number;
+            /**
+             * Proposals Checked
+             * @description Proposals made in the window whose memory checks have finished.
+             */
+            proposals_checked: number;
             /** Proposals Created */
             proposals_created: number;
+            /**
+             * Proposals Decided
+             * @description Proposals made in the window that someone has approved or rejected.
+             */
+            proposals_decided: number;
             /** Proposals Open */
             proposals_open: number;
+            /**
+             * Proposals Verified
+             * @description Checked proposals whose checks showed a clear lift.
+             */
+            proposals_verified: number;
             /** Share Approved */
             share_approved: number | null;
             /** Share Verified */
@@ -50278,12 +50371,55 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** MembershipChangeTracking */
+        MembershipChangeTracking: {
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Resources */
+            resources: components["schemas"]["MembershipTrackingResource"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "delayed" | "off";
+            /** Subscriptions */
+            subscriptions: components["schemas"]["MembershipTrackingSubscription"][];
+        };
         /** MembershipRefreshStarted */
         MembershipRefreshStarted: {
             /** Deduped */
             deduped: boolean;
             /** Job Id */
             job_id: string | null;
+        };
+        /** MembershipTrackingResource */
+        MembershipTrackingResource: {
+            /** Consent Denied Until */
+            consent_denied_until: string | null;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "delayed" | "off";
+        };
+        /** MembershipTrackingSubscription */
+        MembershipTrackingSubscription: {
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "groups" | "users";
         };
         /** MemoryActionRequest */
         MemoryActionRequest: {
@@ -50569,6 +50705,8 @@ export interface components {
             confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
+            /** Conversation Url */
+            conversation_url?: string | null;
             /** Evidence Kind */
             evidence_kind: string;
             /** Evidence Quote */
@@ -53309,6 +53447,11 @@ export interface components {
             /** Judgement */
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];
+            /**
+             * Proposals Open
+             * @description Distinct memory proposals created in the window that are still open, each counted once.
+             */
+            proposals_open: number;
             signals: components["schemas"]["SignalVolumeOut"];
             /** Stages */
             stages: components["schemas"]["StageOut"][];
@@ -53970,10 +54113,20 @@ export interface components {
         ProfileAccount: {
             /** Active */
             active?: boolean | null;
+            /**
+             * Can Change Password
+             * @default false
+             */
+            can_change_password: boolean;
             /** Created At */
             created_at?: string | null;
             /** Email */
             email: string;
+            /**
+             * Has Password
+             * @default false
+             */
+            has_password: boolean;
             /** Id */
             id: string;
             /** Name */
@@ -54144,6 +54297,17 @@ export interface components {
         PromptPutRequest: {
             /** Content */
             content: string;
+        };
+        /** ProposeScheduleRequest */
+        ProposeScheduleRequest: {
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Schedule */
+            schedule: string;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** PublishFileBody */
         PublishFileBody: {
@@ -54368,6 +54532,8 @@ export interface components {
              * Format: date-time
              */
             last_seen_at: string;
+            /** Registration Generation */
+            registration_generation: number;
             /** Topic */
             topic: string;
         };
@@ -54386,6 +54552,8 @@ export interface components {
         PushDeviceRegistered: {
             /** Id */
             id: string;
+            /** Registration Generation */
+            registration_generation: number;
         };
         /** PushDeviceRegistration */
         PushDeviceRegistration: {
@@ -55887,8 +56055,48 @@ export interface components {
             schedule: string;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** ScheduleProposalOut */
+        ScheduleProposalOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Confirm Url */
+            confirm_url?: string | null;
+            /** Created At */
+            created_at: string;
+            /** Decided At */
+            decided_at?: string | null;
+            /** Expires At */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Next Runs
+             * @default []
+             */
+            next_runs: string[];
+            /** Prompt */
+            prompt: string;
+            /** Schedule */
+            schedule: string;
+            /** Schedule Id */
+            schedule_id?: string | null;
+            /** Schedule Label */
+            schedule_label?: string | null;
+            /** Status */
+            status: string;
+            /** Timezone */
+            timezone: string;
         };
         /**
          * ScheduleRowOut
@@ -55941,6 +56149,8 @@ export interface components {
             schedule: string;
             /** Schedule Label */
             schedule_label?: string | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /**
          * ScheduleRunOut
@@ -61719,6 +61929,8 @@ export interface components {
             } | null;
             /** Schedule */
             schedule?: string | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /**
          * UpdateServiceAccountRequest
@@ -116469,6 +116681,55 @@ export interface operations {
             };
         };
     };
+    propose_schedule_api_v1_agent_schedule_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposeScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_owner_schedules_api_v1_agent_schedules_get: {
         parameters: {
             query?: never;
@@ -122333,7 +122594,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description push_not_enabled */
+            /** @description push_not_enabled: push is off or not set up for the requested environment */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -122344,7 +122605,10 @@ export interface operations {
     };
     remove_push_device_api_v1_me_push_devices__device_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The device's current registration_generation, to remove it with a credential other than the one that registered it. */
+                registration_generation?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -122378,6 +122642,147 @@ export interface operations {
             };
             /** @description push_device_not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_schedule_proposal_api_v1_schedule_proposals__proposal_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmScheduleProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_schedule_proposal_api_v1_schedule_proposals__proposal_id__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -129606,37 +130011,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    profile_page_me_profile_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

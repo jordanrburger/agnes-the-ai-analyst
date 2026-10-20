@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
-import { FactList, Note, type Fact } from '../../patterns'
+import { FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { ApiError } from '../../api/errors'
 import type { MeProfileApi, Profile, RefetchResult } from './api'
 
@@ -55,7 +55,27 @@ function Refetch({ api }: { api: MeProfileApi }) {
         Refetch from Google (dry-run)
       </Button>
       {status ? <p>{status}</p> : null}
-      {result ? <FactList facts={facts} layout="rows" /> : null}
+      {result ? <FactList facts={facts} layout="columns" /> : null}
+    </div>
+  )
+}
+
+export function AccountDetailsBody({ profile }: { profile: Profile }) {
+  const exp = profile.session_claims?.exp
+  const facts: Fact[] = [
+    { key: 'id', label: 'User ID', value: profile.account.id },
+    { key: 'email', label: 'Email', value: profile.account.email },
+  ]
+  if (typeof exp === 'number')
+    facts.push({
+      key: 'exp',
+      label: 'Session expires',
+      value: <Timestamp value={new Date(exp * 1000).toISOString()} />,
+    })
+  return (
+    <div>
+      <p>If an admin asks for your account details, these are the ones they need.</p>
+      <FactList facts={facts} layout="columns" />
     </div>
   )
 }
@@ -88,11 +108,11 @@ export function TroubleshootingBody({ profile, api }: { profile: Profile; api: M
   return (
     <div>
       <h3>User record</h3>
-      <FactList facts={userFacts} layout="rows" />
+      <FactList facts={userFacts} layout="columns" />
       <h3>Session JWT (decoded)</h3>
       <p>Raw token never displayed; fingerprint correlates with logs.</p>
       {claims ? (
-        <FactList facts={claimFacts} layout="rows" />
+        <FactList facts={claimFacts} layout="columns" />
       ) : (
         <Note tone="neutral">No session token in the request — are you signed in via cookie?</Note>
       )}
@@ -100,7 +120,7 @@ export function TroubleshootingBody({ profile, api }: { profile: Profile; api: M
       <p>
         Read from <code>user_group_members</code>.
       </p>
-      <FactList facts={syncFacts} layout="rows" />
+      <FactList facts={syncFacts} layout="columns" />
       {profile.debug_auth_enabled ? <Refetch api={api} /> : null}
     </div>
   )

@@ -292,7 +292,9 @@ def list_specs(
     source_type: Optional[str] = typer.Option(None, "--source-type", help="Show only this source type"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """What each source type's ``--config`` needs, straight off the specs the
+    """Show what each source type's --config needs.
+
+    Read straight off the specs the
     admin API validates against (``src/connection_specs.py``) — so a new
     connector documents itself here the moment it registers one."""
     types = connection_source_types() if source_type is None else (source_type,)
@@ -364,7 +366,7 @@ def add_connection(
         help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
     ),
 ):
-    """Add a named source connection, for any source type that has a spec.
+    """Add a named source connection of any supported source type.
 
     The config comes from ``--config '<json>'`` (or ``--config-file``), which
     is the one shape that works for every current and future source type;
@@ -489,8 +491,9 @@ def rename_connection(
     connection_id: str = typer.Argument(..., help="Connection id"),
     name: str = typer.Argument(..., help="New name"),
 ):
-    """Rename a named source connection — CLI counterpart to the source
-    card's overflow menu ``Rename…`` item (source-card redesign §8).
+    """Rename a named source connection.
+
+    The CLI counterpart to the source card's overflow menu ``Rename…`` item.
 
     Sends only ``{"name": ...}``: the update endpoint carries forward
     everything else — config, confirmed scopes, extraction schedule state —
@@ -578,7 +581,9 @@ def set_secret(
         "like a SharePoint cert+key PEM that cannot travel through the prompt",
     ),
 ):
-    """Set or clear a connection's vault secret. The value is read from a
+    """Set or clear a connection's vault secret.
+
+    The value is read from a
     hidden prompt, or — for multiline material like a combined cert+key
     PEM — from a file via ``--from-file`` (the path is argv, the secret
     never is).

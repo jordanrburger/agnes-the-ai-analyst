@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
+from app.auth.password_state import can_change_password, has_password
 from src.repositories import audit_repo, usage_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -722,6 +723,8 @@ class ProfileAccount(BaseModel):
     name: str | None = None
     active: bool | None = None
     created_at: datetime | str | None = None
+    has_password: bool = False
+    can_change_password: bool = False
 
 
 class ProfileSessionClaims(BaseModel):
@@ -824,7 +827,7 @@ def get_profile(
     """The calling user's own profile: account, group memberships, admin mode,
     notification links, voice language and session diagnostics.
 
-    Self-scoped read backing the `/me/profile` page. The session diagnostics
+    Self-scoped read backing the `/settings/profile` page. The session diagnostics
     (decoded claims, token fingerprint) describe the browser session cookie,
     so a PAT caller gets `null` for both.
     """
@@ -868,6 +871,8 @@ def get_profile(
             name=user.get("name"),
             active=user.get("active"),
             created_at=user.get("created_at"),
+            has_password=has_password(user["id"]),
+            can_change_password=can_change_password(user["id"]),
         ),
         memberships=memberships,
         is_admin=is_user_admin(user["id"], conn),

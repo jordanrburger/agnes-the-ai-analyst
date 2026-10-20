@@ -26,6 +26,7 @@ import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SidePanel, type SidePanelBar } from './SidePanel'
+import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
@@ -135,6 +136,7 @@ export interface IndexPageBase {
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
   aside?: IndexAside | IndexAsideLegacy
+  nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
@@ -375,6 +377,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     intro,
     notice,
     aside,
+    nav,
     children,
   } = props
   const host = usePaneHost()
@@ -482,15 +485,17 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     </SidePanel>
   )
   if (!aside)
-    return (
+    return withSideNav(
+      nav,
       <TooltipProvider>
         <IndexLayoutContext.Provider value={layout}>
           {list}
           {children}
         </IndexLayoutContext.Provider>
-      </TooltipProvider>
+      </TooltipProvider>,
     )
-  return (
+  return withSideNav(
+    nav,
     <TooltipProvider>
       <IndexLayoutContext.Provider value={layout}>
         <div ref={setFrame} className={docked ? 'index-page-frame is-docked' : 'index-page-frame'}>
@@ -509,7 +514,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {!docked && aside.open && (legacy ? legacy.panel : panel)}
         {children}
       </IndexLayoutContext.Provider>
-    </TooltipProvider>
+    </TooltipProvider>,
   )
 }
 

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, CheckBudget
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
@@ -55,6 +55,7 @@ LEASE_SECONDS = 2 * ATTEMPT_TIMEOUT_S + 60
 MAX_REGRESSION_CHECKS = 2
 MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
+COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
 CHECK_RUNNER_ACTOR = "memory-check-runner"
 CHECK_RUN_LOCK = "corporate-memory-check"
@@ -135,6 +136,16 @@ def _session_cost(session_id: str) -> float:
     except Exception:
         logger.exception("memory checks: reading the cost of session %s failed", session_id)
         return 0.0
+
+
+def _settle_costs(now: datetime) -> int:
+    try:
+        return memory_checks_repo().settle_costs_from_ledger(
+            finished_since=now - COST_SETTLE_WINDOW, finished_before=now - LEDGER_LAG
+        )
+    except Exception:
+        logger.exception("memory checks: settling check costs against the ledger failed")
+        return 0
 
 
 def _settle(
@@ -637,6 +648,16 @@ def _run_positions(
     return {reason for future in futures if (reason := future.result()) is not None}
 
 
+def _scorable(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> bool:
+    repo = memory_checks_repo()
+    needed = required_attempts(int(evaluation["runs_per_arm"]))
+    return all(
+        sum(1 for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation()) if a["status"] in RESULT_STATUSES)
+        >= needed
+        for run in runs.values()
+    )
+
+
 def _execute(
     evaluation: Mapping,
     proposal_id: str,
@@ -667,7 +688,10 @@ def _execute(
     if reason == _DECIDED:
         return _abandon(evaluation)
     if reason == _BUDGET:
-        return _exhaust(evaluation, proposal_id)
+        if not _scorable(evaluation, runs):
+            return _exhaust(evaluation, proposal_id)
+        _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
+        return EXHAUSTED
     if reason == _ERROR:
         return _finish(evaluation, proposal_id, "error")
     return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
@@ -759,6 +783,7 @@ def _tick(
     proposal_ids: Sequence[str] | None,
 ) -> dict:
     stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0, "failed": 0}
+    stats["costs_settled"] = _settle_costs(moment)
     stats["stale"] = _sweep_stale(moment, owner)
     stats["orphaned"] = _requeue_orphans(moment)
     if not _room_for_an_attempt(deadline):

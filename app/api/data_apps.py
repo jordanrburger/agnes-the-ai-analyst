@@ -373,6 +373,7 @@ def try_acquire_op_lease(slug: str) -> tuple[bool, str]:
     try:
         acquired = coordination().lease_acquire(_op_lease_name(slug), holder, ttl_s=op_lease_ttl_s())
     except CoordinationUnavailable:
+        logger.warning("data app %s: op lease unavailable, proceeding unserialized", slug, exc_info=True)
         return True, holder
     return acquired, holder
 

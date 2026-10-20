@@ -64,7 +64,7 @@ def _manual_token_hint() -> None:
     server = get_server_url().rstrip("/")
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
-        f"  1. Open {server}/me/profile#tokens\n"
+        f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
         "  3. agnes auth import-token --token <paste-token>",
         err=True,

@@ -175,7 +175,7 @@ def test_a_personal_source_without_a_credential_asks_for_sign_in(seeded_app):
     assert row["connection"] == {
         "scope": "per_user",
         "state": "sign_in_needed",
-        "connect_path": "/me/connections",
+        "connect_path": "/settings/connections",
         "catalog_slug": None,
         "catalog_name": None,
     }

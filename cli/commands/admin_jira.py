@@ -21,7 +21,10 @@ def _fail(resp) -> None:
 
 @admin_jira_secret_app.command("status")
 def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """Where each Jira secret and setting resolves from (config / vault / env / unset). Never a value."""
+    """Show where each Jira secret and setting resolves from, never a value.
+
+    A value resolves from config, vault, env or is unset.
+    """
     resp = api_get(_API)
     if resp.status_code != 200:
         _fail(resp)

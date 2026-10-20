@@ -326,6 +326,23 @@ def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
     assert latest["cost_usd"] == pytest.approx(5.01)
 
 
+def test_a_budget_stop_after_every_arm_has_enough_answers_scores_the_evaluation(world, monkeypatch):
+    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=1)
+    proposal, _ = _update_proposal(world)
+
+    def overspend(call, session_id):
+        if call == 5:
+            _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC), session_id=session_id)
+
+    executor = _executor(errors={5: "turn_failed"}, on_call=overspend)
+    stats = _run(executor)
+    latest = _latest(proposal["id"])
+    assert executor.calls == 5
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert _status(proposal["id"]) == "verified"
+    assert stats["finished"] == 1
+
+
 def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeypatch):
     from src.corporate_memory import check_budget
 
@@ -338,7 +355,7 @@ def test_parallel_attempts_stop_where_the_budget_would_be_crossed(world, monkeyp
     latest = _latest(proposal["id"])
     assert flight["peak"] == 4
     assert executor.calls == 4
-    assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
 
 
 def test_a_proposal_the_budget_stopped_is_checked_once_the_budget_has_room(world):
@@ -1164,6 +1181,30 @@ def test_check_runs_record_cost_and_fingerprints(world):
     assert candidate["overlay"] == [proposal["id"]]
     baseline = next(r for r in runs if r["arm"] == "baseline")
     assert baseline["retrieval_set"] == [item_id]
+
+
+def test_a_cost_the_ledger_records_late_is_settled_on_a_later_tick(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert latest["status"] == "verified"
+    assert [a["cost_usd"] for a in _attempts(latest["id"])] == [0.0] * PLANNED_ONE_CHECK
+    for session_id in executor.sessions:
+        _seed_llm_call(cost_usd=0.25, created_at=datetime.now(UTC), session_id=session_id)
+    _seed_llm_call(
+        cost_usd=0.1, created_at=latest["started_at"], purpose="memory_check_draft", subject_id=proposal["id"]
+    )
+    later = datetime.now(UTC) + timedelta(minutes=5)
+    _run(executor, now=later)
+    _run(executor, now=later)
+    settled = _latest(proposal["id"])
+    assert [a["cost_usd"] for a in _attempts(settled["id"])] == pytest.approx([0.25] * PLANNED_ONE_CHECK)
+    runs = memory_checks_repo().runs_for_evaluation(settled["id"], reader=MemoryReader.organisation())
+    assert [r["cost_usd"] for r in runs] == pytest.approx([0.25 * r["attempts"] for r in runs])
+    assert settled["cost_usd"] == pytest.approx(latest["cost_usd"] + 0.1 + 0.25 * PLANNED_ONE_CHECK)
 
 
 def _eligible(ids):

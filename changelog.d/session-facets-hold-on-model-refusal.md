@@ -1,2 +1,0 @@
-### Fixed
-- Session analysis no longer skips chat conversations when the AI provider refuses the configured model, rejects the credentials, or reports an exhausted budget. Before, each conversation was marked as failed and the run moved past it, so a mistyped `session_analysis.model` left every conversation in the batch permanently unanalysed while the job still reported success. Now the run stops after the first refusal, keeps its place, and the job fails with the provider's error, so the conversations are analysed once the model is fixed.

@@ -238,7 +238,7 @@ Create a new project called "Q4 strategy review" under work. Then enter plan mod
 
 ### B. Process your emails (requires Google Workspace connected)
 
-Once GWS is set up (connect the plugin from your [Library](/library), then authorize it under [My connections](/me/connections)), paste:
+Once GWS is set up (connect the plugin from your [Library](/library), then authorize it under [My connections](/settings/connections)), paste:
 
 ```
 Search my Gmail for unread messages from the past 7 days. Extract anything that looks like a task or decision request, categorize by urgency (urgent / important / fyi), and produce an HTML dashboard at temp/email-digest.html with a one-line summary and link back to each message. Then tell me how many minutes it should take to clear urgent.
