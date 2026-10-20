@@ -1,10 +1,3 @@
-"""private client sessions: when the raw telemetry batches of a private session were deleted
-
-Revision ID: 0367_private_batches_purged
-Revises: 0366_agent_schedule_proposals
-Create Date: 2026-10-20
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

@@ -864,14 +864,7 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
-            purged = conn.execute(
-                sa.text(
-                    "select batches_purged_at from private_client_sessions "
-                    "where client_session_id = :s and user_id = :u"
-                ),
-                {"s": client_session_id, "u": user_id},
-            ).scalar()
-            since = (purged or min(row.first_received_at for row in sessions)).astimezone(UTC).date()
+            since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
 
@@ -893,8 +886,12 @@ class ClientSessionsPgRepository:
             if purged:
                 since = max(since, purged.astimezone(UTC).date())
             deleted = conn.execute(
-                sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
-                {"since": since, "needle": client_session_id.encode()},
+                sa.text(
+                    "delete from telemetry_batches where received_on >= :since "
+                    "and (cast(:after as timestamptz) is null or received_at >= :after) "
+                    "and position(:needle in body) > 0"
+                ),
+                {"since": since, "after": purged, "needle": client_session_id.encode()},
             ).rowcount
             conn.execute(
                 sa.text(
