@@ -789,6 +789,7 @@ from app.api.mcp_streamable import _mcp_oauth_discovery_routes
 from app.api.mcp_streamable import mount_root_route as _mcp_streamable_mount_root_route
 from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.me import router as me_router
+from app.api.me_conversations import router as me_conversations_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.push_devices import router as push_devices_router
@@ -3816,6 +3817,7 @@ def create_app() -> FastAPI:
     app.include_router(push_devices_router)
     app.include_router(me_preferences_router)
     app.include_router(me_memory_router)
+    app.include_router(me_conversations_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
