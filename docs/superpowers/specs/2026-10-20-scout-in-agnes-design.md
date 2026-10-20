@@ -242,7 +242,7 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
   - **Scope.** Only marked sessions, behind the switch (my call). Withholding every private session, BigQuery passthrough ones included, would change admin session analytics for every instance. That is a separate decision, recorded in the PR body.
   - **Where it lands.** Slice A3 sweeps every such route.
 - **Past-chat search** (PR #5014) already excludes private sessions unless the caller's own session is private to the same person. Repository-touched chats are therefore findable only from the person's own private sessions, the same boundary as here.
-- **Memory written in a marked session counts as repository-derived.** A note the CoS writes with `memory_write_mode: auto` in a session that read the repository carries provenance `{source: personal_knowledge_repository, via: session}`. It follows every §12 rule: personal delivery only, never rescoped to `agent:<A>`.
+- **Memory written in a marked session counts as repository-derived.** A note the CoS writes with `memory_write_mode: auto` in a session that read the repository carries provenance `{source: personal_repo, via: session}`. It follows every §12 rule: personal delivery only, never rescoped to `agent:<A>`.
 - **The person's own laptop telemetry.** `agnes telemetry enable` captures Claude Code content from every folder, including `~/Scout`, and admins read it. Scout's link step writes a vault-level `.claude/settings.json` that turns OTLP content capture off for the vault. The user docs page says this. That is Scout-side (R1).
 
 **Accepted, stated plainly:**
@@ -531,7 +531,7 @@ The CoS `decide()` rules table then gains an `answer from repository: federation
 
 Reviewed with the brain coordinator on 20 Oct.
 
-**Shape.** One source kind on the one capture dispatcher (M12 PR 4, `feat/memory-capture-dispatcher`): **`personal_knowledge_repository`**.
+**Shape.** One source kind on the one capture dispatcher (M12 PR 4, #5040, `feat/memory-capture-dispatcher`): **`personal_repo`**, the identifier #5040 uses, routed to `personal_note` only (`PERSONAL_ONLY_SOURCES`).
 
 **Trigger.** The index job (§7), when `knowledge_repository_capture` is on and the person's `user_memory_settings.mode` is not `off`.
 
@@ -548,7 +548,7 @@ Reviewed with the brain coordinator on 20 Oct.
 
 **Candidates.**
 - **What a statement is.** One standalone statement about the person's own work, written in the house style of `remember`.
-- **Provenance:** `{source: personal_knowledge_repository, path, commit_sha, visibility_at_capture}`.
+- **Provenance:** `{source: personal_repo, path, commit_sha, visibility_at_capture}`.
 - **Private-sourced items are pinned to the owner.** An item whose source was private at capture time, or is private now, is never promoted out of the personal scope: not by M13, not by any later path. It is never used to answer another person's agent. Promotion refuses it with `422 private_source_note`.
 - **Destination: always `user:<owner>`.** The routing table sends this source kind to `personal_note` only. It never routes to `organisation`, `agent_lesson` or `open_question`.
 - **Fate: the person's own setting** (Jordan's U5 ruling, 15 Oct). It is one Ask/Auto setting, default Auto.
