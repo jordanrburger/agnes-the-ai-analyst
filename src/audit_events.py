@@ -1575,8 +1575,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sharepoint.consent_checked": AuditEvent(
         "sharepoint.consent_checked",
-        "read",
-        "An admin ran the read-only consent check of a SharePoint connection's Graph and SharePoint REST access.",
+        "mutation",
+        "An admin ran the consent check of a SharePoint connection's Graph and SharePoint REST access; a passing directory "
+        "delta probe ends that feed's Membership Change Tracking consent backoff.",
     ),
     "user.identity_relink": AuditEvent(
         "user.identity_relink",

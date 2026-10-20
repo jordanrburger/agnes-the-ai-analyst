@@ -5009,6 +5009,12 @@ button.resource-chip:active {
   pointer-events: none;
 }
 
+.bulk-bar__clearance {
+  box-sizing: content-box;
+  padding-bottom: 32px;
+  pointer-events: none;
+}
+
 .bulk-bar__card {
   display: flex;
   align-items: center;

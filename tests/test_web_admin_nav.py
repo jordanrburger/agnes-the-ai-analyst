@@ -32,13 +32,17 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+import pytest
+
 from app.web.spa import load_spa_routes
 from app.web.admin_nav import (
     ADMIN_NAV_HOME,
     ADMIN_NAV_OFFNAV,
     ADMIN_NAV_SECTIONS,
     resolve_active_href,
+    resolve_active_section_key,
     resolve_section_tabs,
+    visible_sections,
 )
 
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
@@ -743,7 +747,8 @@ def test_attention_counts_land_on_the_row_that_opens_the_queue():
     counts = attention_counts([("/admin/store/submissions", 2), ("/admin/improvement", 3), ("/nowhere", 9)])
     assert counts["/admin/store/submissions"] == 2
     assert counts["/admin/improvement"] == 3
-    assert counts["section:library"] == 5
+    assert counts["section:library"] == 2
+    assert counts["section:improvement"] == 3
     assert "/nowhere" not in counts
 
 
@@ -765,7 +770,7 @@ def test_only_decisions_waiting_on_an_admin_are_counted():
             ]
         }
     )
-    assert counts == {"/admin/improvement": 3, "section:library": 3}
+    assert counts == {"/admin/improvement": 3, "section:improvement": 3}
 
 
 def test_agents_item_carries_its_own_tab_strip():
@@ -796,3 +801,152 @@ def test_there_is_no_standalone_requests_page_or_menu_row():
         e for s in ADMIN_NAV_SECTIONS for e in s.get("items", ()) if e["href"] == "/admin/agents"
     )
     assert agents["gloss"] == "Every agent people built, and requests to share one"
+
+
+IMPROVEMENT_TABS = [
+    ("Review", "/admin/improvement"),
+    ("Corporate memory", "/admin/improvement/items"),
+    ("Conflicts", "/admin/improvement/conflicts"),
+    ("Source gaps", "/admin/improvement/source-gaps"),
+    ("Open questions", "/admin/improvement/questions"),
+    ("Loop health", "/admin/improvement/health"),
+    ("Impact", "/admin/improvement/impact"),
+]
+
+
+def _labelled_halves(sections: list[dict]) -> list[tuple[str, str]]:
+    return [(s["divider_before"], s["key"]) for s in sections if s.get("divider_before")]
+
+
+def test_the_two_halves_are_labelled():
+    assert _labelled_halves(ADMIN_NAV_SECTIONS) == [("Manage", "people"), ("Maintain", "library")]
+
+
+def test_improvement_is_its_own_destination_in_the_manage_half():
+    keys = [s["key"] for s in ADMIN_NAV_SECTIONS]
+    assert keys.index("access") < keys.index("improvement") < keys.index("library")
+    section = next(s for s in ADMIN_NAV_SECTIONS if s["key"] == "improvement")
+    assert section["href"] == "/admin/improvement"
+    assert "items" not in section
+    assert [(t["label"], t["href"]) for t in section["tabs"]] == IMPROVEMENT_TABS
+    content = next(s for s in ADMIN_NAV_SECTIONS if s["key"] == "library")
+    assert "Improvement" not in [i["label"] for i in content["items"]]
+
+
+def test_a_section_level_when_drops_the_whole_section():
+    assert "improvement" in [s["key"] for s in visible_sections(lambda flag: True)]
+    off = visible_sections(lambda flag: flag != "can_corporate_memory")
+    assert "improvement" not in [s["key"] for s in off]
+    assert _labelled_halves(off) == [("Manage", "people"), ("Maintain", "library")]
+
+
+def test_a_dropped_section_hands_its_divider_to_the_next_visible_one():
+    import app.web.admin_nav as nav
+
+    opener = {"key": "a", "label": "A", "icon": "x", "href": "/admin/a", "divider_before": "Half", "when": "off"}
+    follower = {"key": "b", "label": "B", "icon": "x", "href": "/admin/b"}
+    original = nav.ADMIN_NAV_SECTIONS
+    nav.ADMIN_NAV_SECTIONS = [opener, follower]
+    try:
+        assert nav.visible_sections(lambda flag: False) == [{**follower, "divider_before": "Half"}]
+        assert follower.get("divider_before") is None
+    finally:
+        nav.ADMIN_NAV_SECTIONS = original
+
+
+def test_entry_level_when_still_filters_rows_and_badges_still_land():
+    studio_off = visible_sections(lambda flag: flag != "can_studio")
+    content = next(s for s in studio_off if s["key"] == "library")
+    assert "Studio" not in [i["label"] for i in content["items"]]
+    assert "Marketplaces" in [i["label"] for i in content["items"]]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/improvement",
+        "/admin/improvement/proposals/abc-123",
+        "/admin/improvement/items",
+        "/admin/improvement/items/mem-1",
+        "/admin/improvement/conflicts",
+        "/admin/improvement/source-gaps",
+        "/admin/improvement/questions",
+        "/admin/improvement/health",
+        "/admin/improvement/impact",
+    ],
+)
+def test_every_improvement_page_lights_the_section_and_one_tab(path):
+    assert resolve_active_section_key(path) == "improvement"
+    tabs = resolve_section_tabs(path)
+    assert [(t["label"], t["href"]) for t in tabs] == IMPROVEMENT_TABS
+    assert sum(t["active"] for t in tabs) == 1
+
+
+def test_the_proposal_detail_page_keeps_the_review_tab_lit():
+    active = [t["label"] for t in resolve_section_tabs("/admin/improvement/proposals/abc") if t["active"]]
+    assert active == ["Review"]
+
+
+def _rail_for(seeded_app, monkeypatch, path, memory_on):
+    from app.web import spa
+
+    monkeypatch.setattr("app.web.router.delivery_enabled", lambda: memory_on)
+    monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: memory_on)
+    resp = seeded_app["client"].get(
+        path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}", "Accept": "text/html"}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.text
+
+
+class TestImprovementSectionRendering:
+    def test_the_rail_shows_improvement_as_a_flat_row_when_memory_is_on(self, seeded_app, monkeypatch) -> None:
+        html = _rail_for(seeded_app, monkeypatch, "/admin/users", True)
+        menu = _rail_admin_menu(html)
+        assert 'href="/admin/improvement"' in menu
+        assert "Improvement" in menu
+        assert menu.index("Access") < menu.index('href="/admin/improvement"') < menu.index(">Maintain<")
+
+    def test_the_rail_has_no_improvement_row_when_memory_is_off(self, seeded_app, monkeypatch) -> None:
+        html = _rail_for(seeded_app, monkeypatch, "/admin/users", False)
+        menu = _rail_admin_menu(html)
+        assert 'href="/admin/improvement"' not in menu
+        assert ">Maintain<" in menu and ">Manage<" in menu
+
+    def test_content_no_longer_lists_improvement(self, seeded_app, monkeypatch) -> None:
+        html = _rail_for(seeded_app, monkeypatch, "/admin/marketplaces", True)
+        body = html.split('id="admin-nav-body-library"', 1)[1].split("</div>", 1)[0]
+        assert "/admin/improvement" not in body
+
+
+class TestCuratorImprovementEntry:
+    def _decide(self, monkeypatch, *, admin, reachable, user=None):
+        from app.web.router import _memory_review_nav_enabled
+
+        monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: admin)
+        monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", lambda u: reachable)
+        return _memory_review_nav_enabled({"id": "u1"} if user is None else user)
+
+    def test_a_curator_gets_the_entry(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=False, reachable=True) is True
+
+    def test_a_plain_user_gets_nothing(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=False, reachable=False) is False
+
+    def test_an_admin_keeps_the_admin_menu_instead(self, monkeypatch) -> None:
+        assert self._decide(monkeypatch, admin=True, reachable=True) is False
+
+    def test_no_user_gets_nothing(self, monkeypatch) -> None:
+        from app.web.router import _memory_review_nav_enabled
+
+        assert _memory_review_nav_enabled(None) is False
+
+    def test_a_failing_lookup_hides_the_entry(self, monkeypatch) -> None:
+        from app.web.router import _memory_review_nav_enabled
+
+        def boom(user):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
+        monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
+        assert _memory_review_nav_enabled({"id": "u1"}) is False

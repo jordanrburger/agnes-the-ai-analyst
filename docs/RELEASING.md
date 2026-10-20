@@ -1066,17 +1066,19 @@ per (workflow, event, conclusion), extrapolated by stratum, and the report says
 so. Job results are cached per run id (`actions/cache`), so the previous
 window is free after the first week.
 
-The `report` job (`actions: read`) writes the step summary and uploads the
-report; the `publish` job (`issues: write` only) comments it on the issue
-`[ci] weekly cost and quality` (created if missing, assigned to the owner) and
-keeps the alarm issue `[ci] Actions spend above budget`: opened or updated with
-the top cost drivers while the run-rate exceeds the budget, closed by the first
-later week under it.
+One job (`contents: read`, `actions: read`) writes the step summary, uploads the
+full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+Slack message through the same incoming webhook as the nightly report (secret
+`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+(red when above, green otherwise), change against the previous window, the top
+five cost drivers, the quality figures and whether the numbers were sampled.
+The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
+without job names and still sent. No issue is created or closed any more.
 
-Settings are repository variables, not `instance.yaml` keys, because they
-configure a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000) and
-`CI_OWNER` (default `jhvlk-keb`). Change them under Settings, Secrets and
-variables, Actions, Variables; the next run reads them. Run it now with
+The setting is a repository variable, not an `instance.yaml` key, because it
+configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
+Change it under Settings, Secrets and variables, Actions, Variables; the next
+run reads it. Run it now with
 `gh workflow run ci-cost-report.yml`; run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 

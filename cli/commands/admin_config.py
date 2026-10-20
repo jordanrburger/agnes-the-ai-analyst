@@ -184,7 +184,9 @@ def apply_config(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit a machine-readable diff (--dry-run only)"),
 ) -> None:
-    """Apply a YAML file to the server-config overlay through the same
+    """Apply a YAML file to the server-config overlay.
+
+    It goes through the same
     validated path as the admin UI: POST /api/admin/server-config.
 
     Section allowlisting, deep-merge, danger-zone confirmation, and audit

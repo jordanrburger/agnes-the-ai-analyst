@@ -77,7 +77,7 @@ def status(as_json: bool = typer.Option(False, "--json")):
 
 @admin_product_events_app.command("send-test")
 def send_test(as_json: bool = typer.Option(False, "--json")):
-    """Post one synthetic `product.test` event to the receiver now.
+    """Post one synthetic product.test event to the receiver now.
 
     `POST /api/admin/product-events/send-test`. Works while reporting is off;
     exits 1 when the receiver did not accept it."""
@@ -186,9 +186,9 @@ def _secret_action(action: str, path: str, label: str, prompt: str) -> None:
 
 @admin_product_events_app.command("auth-header")
 def auth_header(action: str = typer.Argument(..., help="set | clear | status")):
-    """Set, clear or show the receiver's auth header (one `Name: value` line).
+    """Set, clear or show the receiver's auth header.
 
-    A write-only vault secret: `PUT`/`DELETE`/`GET
+    The header is one `Name: value` line. A write-only vault secret: `PUT`/`DELETE`/`GET
     /api/admin/product-events/auth-header`. `set` never takes the value on the
     command line: it prompts with hidden input on a terminal, or reads one line
     from stdin when piped."""

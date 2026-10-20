@@ -67,3 +67,38 @@ function WithSelectionDemo() {
 }
 
 export const WithSelection: Story = { render: () => <WithSelectionDemo /> }
+
+const MANY_ROWS: Row[] = Array.from({ length: 40 }, (_, index) => ({
+  id: `row-${index}`,
+  title: `Chat ${index + 1}`,
+  owned: true,
+}))
+
+function ScrolledToEndDemo() {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(['row-39']))
+  return (
+    <>
+      <IndexBody
+        columns={[{ id: 'title', header: 'Chat', cell: (r: Row) => r.title }]}
+        rows={MANY_ROWS}
+        rowKey={(r) => r.id}
+        state="ready"
+        messages={{ loading: 'Loading…', empty: 'No chats.' }}
+        selection={{
+          selected,
+          onChange: setSelected,
+          label: (r) => `Select ${r.title}`,
+          selectable: (r) => r.owned,
+        }}
+      />
+      <BulkBar
+        count={selected.size}
+        label="Actions for selected chats"
+        actions={[{ label: 'Archive', onClick: () => setSelected(new Set()) }]}
+        onClear={() => setSelected(new Set())}
+      />
+    </>
+  )
+}
+
+export const LastRowsStayReachable: Story = { render: () => <ScrolledToEndDemo /> }

@@ -1,3 +1,0 @@
-### Added
-- Agent panel: choose an agent's name in a conversation header to open a panel beside the conversation with what the agent does, who owns it and what it can reach. It also opens without a conversation, from the menu of an agent's card on the agents page. Owners get a link to the agent builder and the team channels they belong to with the agent; someone an agent is shared with sees its details only; an admin sees what admins could already inspect; a channel-only member gets no panel. For the personal artifact agent, the conversation menu's **Agent settings** now opens the panel, which links on to its settings page.
-- `GET /api/v1/agents/{agent_id}/panel` returns the panel's content, scoped to the caller's relationship to the agent.

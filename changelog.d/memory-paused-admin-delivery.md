@@ -1,2 +1,0 @@
-### Fixed
-- Corporate memory now honours an admin's paused admin mode: a request carrying the pause, such as the memory pages in the browser where it was set, receives only the memory the admin's groups grant, in the memory domain pages, their item counts, the received-items list and the bundles and search answered for that request. Before, a paused admin still received every memory domain, so a "what does everyone see" check made that way was wrong. The pause is per browser, so `agnes pull` and other token-authenticated commands still run as an admin.

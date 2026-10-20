@@ -633,10 +633,13 @@ above).
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
 SharePoint `Sites.Selected`, both with the site role `read` on every
 connected site (one grant serves both), plus Microsoft Graph
-`User.Read.All`. The connection must use a certificate: SharePoint does not
-accept a client secret for these reads. `agnes admin sharepoint access
-consent-check <connection-id>` tests each of these and shows which one
-answers; once the panel below is shown, *Check consent* on the connection's
+`User.Read.All`. For group changes to arrive within minutes (Membership
+Change Tracking, below) it also needs Microsoft Graph `GroupMember.Read.All`;
+if you granted it to the app of an Entra group source, grant it to the
+SharePoint app too, or use one app registration for both. The connection must
+use a certificate: SharePoint does not accept a client secret for these reads.
+`agnes admin sharepoint access consent-check <connection-id>` tests each of
+these and shows which one answers; once the panel below is shown, *Check consent* on the connection's
 card does the same.
 
 **Permission walk.** `agnes admin sharepoint access walk <connection-id>`
@@ -768,12 +771,33 @@ lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
 [SharePoint read model](#sharepoint-read-model).
 
-**How membership changes arrive.** Microsoft sends no notification when
-someone joins or leaves an Entra or Microsoft 365 group, so such a change
-reaches {{ brand }} only when that person's snapshot is renewed: after at most
+**How membership changes arrive.** In the `document` read model,
+**Membership Change Tracking** reads Microsoft's list of directory changes
+every 5 minutes for each connection: people added to or removed from an Entra
+or Microsoft 365 group (as a member or an owner, also through a nested group),
+deleted and restored groups, and disabled or deleted accounts. Microsoft
+also notifies {{ brand }} of each such change, which starts that read at once.
+Each person affected has their snapshot renewed 30 seconds after the read, so
+a change takes effect within about 1–2 minutes, and within about 5.5 minutes
+when a notification is lost. The notifications need the connection's webhook
+secret and a public HTTPS address for the instance; without them only the
+5-minute read runs. {{ brand }} creates and renews them by itself and removes
+them when the `document` read model is switched off or the connection is
+deleted. The *Document permissions* panel and `agnes admin sharepoint access
+status <connection-id>` show it as *live* with the time of the last read and
+until when change notifications are set up, *delayed* when a read has not
+finished for 5 minutes, or *off* with the permission the app lacks. It is off
+when the app has no `GroupMember.Read.All`; it turns live by itself within an
+hour of the consent being granted, or at once when you run the consent check
+afterwards. When it is delayed, {{ brand }} renews every linked person's
+snapshot once, so a missed change still takes effect. While it is delayed or
+off every admin gets one notification, *Membership Change Tracking needs
+attention*, which goes away by itself once it is live again. When it is off,
+and in the `collection` read model, a group change reaches {{ brand }} only
+when that person's snapshot is renewed: after at most
 `membership_refresh_interval_hours` plus about 15 minutes, which is about 2
-hours 15 minutes at the default settings, and about half of that on average. A
-grant and a removal take the same time. A change of a SharePoint site group's
+hours 15 minutes at the default settings. A grant and a removal take the same
+time. A change of a SharePoint site group's
 members arrives within about two minutes when the library has change
 notifications, and within about 15 minutes otherwise.
 
@@ -1006,6 +1030,10 @@ and `/api/admin/telemetry/identities`.
   [Session analysis](/admin/session-analysis), and gets a comment when more
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
+
+### Memory search without embeddings
+
+Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all chat conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
 
 ## Best practices
 

@@ -6,6 +6,7 @@ from typing import Any
 
 from connectors.sharepoint.access.acl_delta import effects_from, page_state, plan_acl_page
 from connectors.sharepoint.access.ancestry import ParentSource
+from connectors.sharepoint.access.delta_feed import DeltaBudgetSpent, iter_delta_pages
 from connectors.sharepoint.access.drive_sync import next_round, renews_synced_at
 from connectors.sharepoint.access.enumerate import ACL_PREFER, latest_cursor
 from connectors.sharepoint.access.http import AccessHttp
@@ -25,10 +26,6 @@ logger = logging.getLogger(__name__)
 
 GONE_FOLLOW_UPS = ["acl_refresh_all", "membership_refresh", "walk"]
 DELTA_BUDGET_S = 30.0
-
-
-class _BudgetSpent(Exception):
-    pass
 
 
 async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
@@ -64,7 +61,7 @@ async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
                         stats,
                         deadline,
                     )
-                except _BudgetSpent:
+                except DeltaBudgetSpent:
                     return {**stats, "continue": True}
                 except SharePointGraphError as exc:
                     if exc.status_code != 410:
@@ -108,13 +105,10 @@ async def _read_feed(
     url = sync["acl_cursor"]
     if not url:
         raise SharePointGraphError("the drive has no ACL cursor", status_code=410)
-    while url:
-        page = await http.get_json(url, headers={"Prefer": ACL_PREFER})
-        rows = list(page.get("value") or [])
+    async for page in iter_delta_pages(http, url, deadline=deadline, headers={"Prefer": ACL_PREFER}):
+        rows = page.rows
         stats["pages"] += 1
         stats["rows"] += len(rows)
-        next_link = page.get("@odata.nextLink")
-        cursor = str(next_link or page.get("@odata.deltaLink") or "") or None
         known_roots = repo.acl_roots(connection_id, drive_id)
         plan = plan_acl_page(rows, known_roots, folders)
         reads: dict[str, Any] = {}
@@ -128,15 +122,12 @@ async def _read_feed(
         resolver = ParentSource(http, drive_id, parents)
         file_roots = {f.item_id: await resolver.nearest_acl_root(f.item_id, state.roots) for f in plan.files}
         effects = effects_from(plan, reads, state, file_roots)
-        report = repo.commit_acl_page(connection_id, drive_id, epoch, effects, cursor)
+        report = repo.commit_acl_page(connection_id, drive_id, epoch, effects, page.cursor)
         folders = state.folders
         stats["changed_sets"] += len(report.changed)
         log_exclusions(connection_id, site_id, drive_id, report.changed)
         if site_group_entries:
             log_hidden_membership_entries(connection_id, site_id, drive_id, site_group_entries)
-        url = str(next_link) if next_link else None
-        if url and time.monotonic() > deadline:
-            raise _BudgetSpent
     return await _verify_unverified(http, repo, connection_id, drive_id, epoch, folders, stats)
 
 
