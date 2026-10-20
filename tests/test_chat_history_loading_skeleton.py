@@ -58,6 +58,7 @@ def _node(script: str) -> dict:
         # The redraw announces itself so the file chips can come back on it.
         "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
+        "const window = {};\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"
         "const _resetUserNoteIndex = () => {};\n"
@@ -81,6 +82,7 @@ def _node(script: str) -> dict:
         "const _flushUserNoteDismissals = () => {};\n"
         "const _clearTranscriptItems = () => {};\n"
         "let _agentsLoaded = Promise.resolve();\n"
+        "async function _agentForGreeting(id) { await _agentsLoaded; return _agentById(id); }\n"
         "let _agentByIdImpl = () => null;\n"
         "const _agentById = (...args) => _agentByIdImpl(...args);\n"
         "let _currentAgentId = null;\n"
