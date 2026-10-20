@@ -339,7 +339,7 @@ def sample_scope(
 
 
 def selected_selector(value: str) -> str:
-    return COVERAGE if value.strip().lower() == COVERAGE else IMPACTED
+    return COVERAGE if value == COVERAGE else IMPACTED
 
 
 def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None) -> tuple[str, list[str], str]:
