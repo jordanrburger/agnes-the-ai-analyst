@@ -177,6 +177,11 @@ A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.
 
+An admin can add a collected table to a data package, so it can be shared with
+groups like any other table. It is a server-only table: people who receive the
+package query it on the server, and `agnes pull` does not copy it to laptops.
+The app writes the table, so its columns can change under the package.
+
 Deleting an app also deletes the tables it collected, so you can later create an app with the same
 name and start fresh. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
