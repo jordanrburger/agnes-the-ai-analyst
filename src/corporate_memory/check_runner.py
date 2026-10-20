@@ -185,7 +185,8 @@ def _settle(
 
 
 def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
-    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation))
+    if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation)):
+        file_for_proposal(proposal_id)
     return FINISHED
 
 

@@ -186,6 +186,10 @@ class _Run:
     def _after_write(self, proposal_id: str) -> None:
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if proposal is not None and is_conflict(proposal) and conflict_owner(proposal) is None:
+            file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         try:
@@ -246,8 +250,6 @@ class _Run:
         self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
         self._after_write(proposal["id"])
-        if is_conflict(proposal) and conflict_owner(proposal) is None:
-            file_for_proposal(proposal["id"])
 
     def _states_a_rule(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}

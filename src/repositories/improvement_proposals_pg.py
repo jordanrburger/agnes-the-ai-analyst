@@ -976,13 +976,12 @@ class ImprovementProposalsPgRepository:
         reader.require_organisation()
         proposals = self._proposals
         conflicts = proposals.c.payload["conflict_item_ids"]
+        is_array = sa.func.jsonb_typeof(conflicts) == "array"
+        conflict_count = sa.case((is_array, sa.func.jsonb_array_length(conflicts)), else_=0)
         stmt = sa.select(proposals.c.action, proposals.c.target_id, conflicts).where(
             proposals.c.target_kind == TARGET_KIND_MEMORY,
             proposals.c.status.in_(OPEN_STATUSES),
-            sa.or_(
-                proposals.c.action == "resolve_conflict",
-                sa.and_(sa.func.jsonb_typeof(conflicts) == "array", sa.func.jsonb_array_length(conflicts) > 0),
-            ),
+            sa.or_(proposals.c.action == "resolve_conflict", conflict_count > 0),
         )
         disputed: set[str] = set()
         with self._engine.connect() as conn:
