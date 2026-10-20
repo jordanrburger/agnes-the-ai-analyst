@@ -317,7 +317,7 @@ def test_an_owner_contradicting_a_group_scoped_item_waits_for_memory_review(env,
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_items_repo, user_groups_repo
 
-    client, tokens, finance = env
+    _client, _tokens, finance = env
     readers = next(g for g in user_groups_repo().list_all() if g["name"] == "Finance readers")
     item_id, proposal_id = _contradiction(monkeypatch, "owner1", finance, item_scope=f"group:{readers['id']}")
 

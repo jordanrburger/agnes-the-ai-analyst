@@ -141,29 +141,38 @@ class DecisionRequestsPgRepository:
         with self._engine.connect() as conn:
             return {r[0] for r in conn.execute(stmt)}
 
-    def file_open(self, row: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+    def _file_once(self, conn: Connection, row: dict[str, Any]) -> tuple[dict[str, Any], bool, bool] | None:
         requester = row["requested_by"]
+        inserted = conn.execute(
+            pg_insert(self._t)
+            .values(**{**row, "status": OPEN, "confirmed_at": sa.func.now()})
+            .on_conflict_do_nothing(index_elements=[self._t.c.question_key], index_where=sa.text("status = 'open'"))
+            .returning(*self._t.c)
+        ).first()
+        if inserted is not None:
+            created = dict(inserted._mapping)
+            if requester is not None:
+                self._vote(conn, created["id"], requester, row["requested_via"])
+            return created, True, True
+        existing = self._open_for_key(conn, row["question_key"])
+        if existing is None:
+            return None
+        voted = requester is not None and self._vote(conn, existing["id"], requester, row["requested_via"])
+        return existing, False, voted
+
+    def file_open(self, row: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
         for _ in range(_FILE_RETRIES):
             with self._engine.begin() as conn:
-                inserted = conn.execute(
-                    pg_insert(self._t)
-                    .values(**{**row, "status": OPEN, "confirmed_at": sa.func.now()})
-                    .on_conflict_do_nothing(
-                        index_elements=[self._t.c.question_key], index_where=sa.text("status = 'open'")
-                    )
-                    .returning(*self._t.c)
-                ).first()
-                if inserted is not None:
-                    created = dict(inserted._mapping)
-                    if requester is not None:
-                        self._vote(conn, created["id"], requester, row["requested_via"])
-                    return created, True, True
-                existing = self._open_for_key(conn, row["question_key"])
-                if existing is None:
-                    continue
-                voted = requester is not None and self._vote(conn, existing["id"], requester, row["requested_via"])
-                return existing, False, voted
+                filed = self._file_once(conn, row)
+            if filed is not None:
+                return filed
         raise RequestStateError("filing_did_not_settle")
+
+    def file_open_within(self, conn: Connection, row: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
+        filed = self._file_once(conn, row)
+        if filed is None:
+            raise RequestStateError("filing_did_not_settle")
+        return filed
 
     def insert_draft(self, row: dict[str, Any]) -> dict[str, Any]:
         with self._engine.begin() as conn:

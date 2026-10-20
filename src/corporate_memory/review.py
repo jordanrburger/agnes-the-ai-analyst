@@ -382,10 +382,33 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     try:
-        return decide(proposal_id, decision="approve", actor_id=owner, policy_decision="auto")
+        result = decide(proposal_id, decision="approve", actor_id=owner, policy_decision="auto")
     except ReviewError as exc:
         logger.info("memory auto-apply declined for %s: %s", proposal_id, exc.code)
         return None
+    if owner is not None:
+        _audit_owner_resolution(proposal_id, result, owner)
+    return result
+
+
+def _audit_owner_resolution(proposal_id: str, result: dict, owner: str) -> None:
+    from src.audit_helpers import log_safe
+
+    item = result.get("item")
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "decision": "approve",
+            "action": (result.get("proposal") or {}).get("action"),
+            "item_id": item["id"] if item else None,
+            "decided_as": "policy",
+            "resolving_author": owner,
+        },
+        result="success",
+        client_kind="system",
+    )
 
 
 def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:
