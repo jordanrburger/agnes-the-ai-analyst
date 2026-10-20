@@ -2,7 +2,7 @@
 
 Runs in the root typer callback before subcommand dispatch. Failure is
 silent — we never block a working `agnes` command on a best-effort version
-probe. Result is cached in `$AGNES_CONFIG_DIR/update_check.json` for 24h so
+probe. Result is cached in `$AGNES_CONFIG_DIR/update_check.json` so
 we don't hammer the server on every invocation.
 
 Disable with `AGNES_NO_UPDATE_CHECK=1`.
@@ -20,7 +20,7 @@ from typing import Optional
 from cli.config import _config_dir
 
 _CACHE_FILENAME = "update_check.json"
-_CACHE_TTL_SECONDS = 24 * 60 * 60  # 24h on a successful probe
+_CACHE_TTL_SECONDS = 60 * 60
 _NEGATIVE_CACHE_TTL_SECONDS = 5 * 60  # 5min on a failed probe, to avoid
 # re-probing 3s of silence (drop-packet networks: corporate firewall, VPN)
 # on every `agnes` invocation.
@@ -173,7 +173,7 @@ def check(
     ):
         age = now - cache["checked_at"]
         cached_latest = cache.get("latest")
-        # Positive cache — keep for 24h. Negative cache (failed probe,
+        # Positive cache — keep for the TTL. Negative cache (failed probe,
         # latest=None) — keep for 5min so we don't re-probe the 3s
         # timeout on every command when the server is silently dropping.
         ttl = _CACHE_TTL_SECONDS if cached_latest else _NEGATIVE_CACHE_TTL_SECONDS

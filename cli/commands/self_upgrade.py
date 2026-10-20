@@ -822,7 +822,7 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     """
     # Always invalidate the cache — an explicit `agnes self-upgrade` is
     # the user asking "is there a newer version RIGHT NOW", not "use the
-    # 24h cached answer". The cache exists to keep the implicit warning
+    # cached answer". The cache exists to keep the implicit warning
     # loop in the root callback (`agnes <anything>`) from re-probing
     # `/cli/latest` on every invocation; it has no place gating the
     # explicit upgrade command.

@@ -100,6 +100,7 @@ never lands in your shell history.
 | `agnes search "<term>"` | Searches everything: documents, knowledge, tables, metrics, glossary, plugins |
 | `agnes pull` | Downloads fresh copies of your data |
 | `agnes update` | Brings the CLI, your workspace, plugins and data up to date |
+| `agnes version` | Shows your CLI version, the newest one on the server and how the last update went |
 | `agnes status` | Shows whether your workspace is set up and when data last synced |
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
 | `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
@@ -338,6 +339,9 @@ automatically when a Claude Code session starts or ends in that folder:
   anything from earlier sessions that didn't get sent, and downloads fresh
   data. It never delays your session. A new CLI version takes effect in the
   next session.
+- **Outside Claude Code too,** any `agnes` command checks at most once an
+  hour whether the server has a newer CLI. If it does, the CLI updates itself
+  in the background and the new version takes effect from your next command.
 - **Also at session start,** {{ brand }} checks how the last update went. If
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
@@ -357,6 +361,8 @@ kept.
 
 ## Keeping it healthy
 
+- **Which version do you have?** Run `agnes version`. It asks the server
+  for the newest version right away and shows whether you are up to date.
 - **Something seems broken or out of date?** Run `agnes update`. It is the
   standard repair command and is safe to run as often as you like.
 - **Does a command say the CLI can no longer upgrade itself?** It is
