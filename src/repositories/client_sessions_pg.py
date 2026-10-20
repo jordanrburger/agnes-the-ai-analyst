@@ -1164,6 +1164,7 @@ class ClientSessionsPgRepository:
 
     def purge_owner(self, user_id: str, email: str | None = None) -> int:
         with self._engine.begin() as conn:
+            conn.execute(sa.text("select pg_advisory_xact_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE})
             conn.execute(
                 sa.text(
                     "update client_identities set user_id = null, assigned_by = null, assigned_at = null "
