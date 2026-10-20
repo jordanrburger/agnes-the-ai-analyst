@@ -1,5 +1,6 @@
 import { Badge, Button, Checkbox } from '@keboola/design'
 import { X } from '@keboola/design/icons'
+import { useQueries } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { DialogShell } from './DialogShell'
 import { ChoiceList } from './ChoiceList'
@@ -36,6 +37,7 @@ export interface ResourcePickerProps {
   empty?: string
   onSubmit: (chosen: PickerItem[]) => Promise<void> | void
   onDismiss: () => void
+  source?: string
 }
 
 const ALL = '__all__'
@@ -48,38 +50,29 @@ export function pickerKey(item: PickerItem): string {
   return `${item.kind}:${item.id}`
 }
 
-function useServerSearch(kind: PickerKind | undefined, term: string) {
+function useServerSearch(source: string, kinds: readonly PickerKind[], term: string) {
   const [settled, setSettled] = useState('')
-  const [found, setFound] = useState<{ key: string; items: PickerItem[] } | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const search = kind?.search
-  const key = `${kind?.key ?? ''}\u0000${settled}\u0000${attempt}`
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(term.trim()), SETTLE_MS)
     return () => window.clearTimeout(timer)
   }, [term])
 
-  useEffect(() => {
-    if (!search || settled.length < SEARCH_MIN_CHARS) return
-    let live = true
-    setFailed(false)
-    search(settled).then(
-      (items) => live && setFound({ key, items }),
-      () => live && setFailed(true),
-    )
-    return () => {
-      live = false
-    }
-  }, [search, settled, key])
-
-  const ready = found?.key === key && settled === term.trim()
+  const queries = useQueries({
+    queries: kinds.map((kind) => ({
+      queryKey: ['resource-picker', source, kind.key, settled],
+      queryFn: () => kind.search?.(settled) ?? Promise.resolve([]),
+      enabled: settled.length >= SEARCH_MIN_CHARS,
+    })),
+  })
+  const current = settled === term.trim()
+  const ready = current && queries.every((q) => q.isSuccess)
   return {
-    items: ready ? found.items : [],
+    items: ready ? queries.flatMap((q) => q.data ?? []) : [],
+    active: kinds.length > 0,
     ready,
-    failed: failed && settled === term.trim(),
-    retry: () => setAttempt((n) => n + 1),
+    failed: current && queries.some((q) => q.isError),
+    retry: () => queries.forEach((q) => q.isError && void q.refetch()),
     short: term.trim().length < SEARCH_MIN_CHARS,
   }
 }
@@ -96,6 +89,7 @@ export function ResourcePicker({
   empty = 'Nothing to choose from yet.',
   onSubmit,
   onDismiss,
+  source = title,
 }: ResourcePickerProps) {
   const listed = kinds.filter((kind) => (kind.items?.length ?? 0) > 0 || kind.search)
   const showAll = listed.filter((kind) => kind.items?.length).length > 1
@@ -111,7 +105,12 @@ export function ResourcePicker({
   const [error, setError] = useState<string | undefined>()
 
   const current = kinds.find((kind) => kind.key === kindKey)
-  const server = useServerSearch(current?.search ? current : undefined, term)
+  const searchKinds = current?.search
+    ? [current]
+    : kindKey === ALL
+      ? listed.filter((kind) => kind.search)
+      : []
+  const server = useServerSearch(source, searchKinds, term)
   const glyphOf = (item: PickerItem) =>
     kinds.find((kind) => kind.key === item.kind)?.glyph ?? 'fallback'
   const rows: PickerItem[] = current?.search
@@ -136,7 +135,7 @@ export function ResourcePicker({
     setBusy(true)
     setError(undefined)
     try {
-      await onSubmit(chosen)
+      await onSubmit(chosen.filter((item) => !unavailable?.(item)))
       close()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -198,13 +197,33 @@ export function ResourcePicker({
     >
       {(visible, state) =>
         state === 'nothing_found' ? (
-          <StateView state="nothing_found" message="Nothing matches your search." />
+          server.active && !server.short && (!server.ready || server.items.length > 0) ? null : (
+            <StateView state="nothing_found" message="Nothing matches your search." />
+          )
         ) : (
           renderRows(visible)
         )
       }
     </LongList>
   )
+  const alsoFound =
+    !current?.search && server.active && !server.short ? (
+      server.failed ? (
+        <StateView
+          state="failed"
+          message="Searching the larger kinds failed."
+          action={
+            <Button variant="secondary" onClick={server.retry}>
+              Try again
+            </Button>
+          }
+        />
+      ) : !server.ready ? (
+        <StateView state="loading" message="Searching…" />
+      ) : (
+        renderRows(server.items)
+      )
+    ) : null
 
   function renderRows(items: PickerItem[]) {
     return (
@@ -232,7 +251,8 @@ export function ResourcePicker({
     )
   }
 
-  const searchable = current?.search || rows.length > QUICK_FILTER_THRESHOLD
+  const searchable =
+    Boolean(current?.search) || server.active || rows.length > QUICK_FILTER_THRESHOLD || term !== ''
 
   return (
     <DialogShell
@@ -281,7 +301,10 @@ export function ResourcePicker({
                 placeholder={current?.search ? `Search ${current.label.toLowerCase()}` : undefined}
               />
             )}
-            <div className="resource-picker__rows">{list}</div>
+            <div className="resource-picker__rows">
+              {list}
+              {alsoFound}
+            </div>
           </div>
         </div>
       )}

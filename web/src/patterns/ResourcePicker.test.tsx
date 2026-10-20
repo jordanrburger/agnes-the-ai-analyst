@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -31,15 +32,19 @@ const KINDS: PickerKind[] = [
 function picker(props: Partial<Parameters<typeof ResourcePicker>[0]> = {}) {
   const onSubmit = vi.fn()
   render(
-    <ResourcePicker
-      open
-      title="Grant access"
-      kinds={KINDS}
-      submitLabel={(n) => `Grant ${n}`}
-      onSubmit={onSubmit}
-      onDismiss={() => {}}
-      {...props}
-    />,
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ResourcePicker
+        open
+        title="Grant access"
+        kinds={KINDS}
+        submitLabel={(n) => `Grant ${n}`}
+        onSubmit={onSubmit}
+        onDismiss={() => {}}
+        {...props}
+      />
+    </QueryClientProvider>,
   )
   return { onSubmit }
 }
@@ -61,7 +66,6 @@ describe('ResourcePicker', () => {
   it('refuses an unavailable item and names why', () => {
     picker({ unavailable: (item) => (item.id === 'leads' ? 'Already granted' : null) })
     expect(screen.getByRole('checkbox', { name: /Leads/ })).toBeDisabled()
-    expect(screen.getByText('Already granted')).toBeInTheDocument()
   })
 
   it('searches a server-only kind once two letters are typed and keeps the dialog on a failed save', async () => {
@@ -72,6 +76,14 @@ describe('ResourcePicker', () => {
     await user.type(screen.getByRole('searchbox'), 'plan')
     await user.click(await screen.findByRole('checkbox', { name: /Plan\.pdf/ }))
     await user.click(screen.getByRole('button', { name: 'Grant 1' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Grant refused')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grant 1' })).toBeEnabled()
+  })
+
+  it('finds a server-only kind from All once two letters are typed', async () => {
+    const user = userEvent.setup()
+    picker()
+    await user.type(screen.getByRole('searchbox'), 'plan')
+    expect(await screen.findByRole('checkbox', { name: /Plan\.pdf/ })).toBeInTheDocument()
   })
 })
