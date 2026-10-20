@@ -94,7 +94,8 @@ def slack_payload(
             field(
                 f"Coverage selector ({basis})",
                 event_lines(section["overall"], section["by_event"])
-                + f"\n• not evaluated (commits missing from the checkout): {section['runs_not_evaluated']}",
+                + f"\n• evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
+                f"(cap {section['green_sample_cap']}); the rest not evaluated: {section['runs_not_evaluated']}",
             ),
             field(
                 "Coverage selector misses",

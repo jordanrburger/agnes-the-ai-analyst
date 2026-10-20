@@ -24,6 +24,8 @@ jobs:
       KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
       KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
       GH_TOKEN: ${{ github.token }}
+      RECALL_COVERAGE_MAX_DEFECT_RUNS: "200"
+      RECALL_COVERAGE_GREEN_SAMPLE: "60"
       RECALL_SLACK_GREEN: "#2EB67D"
       RECALL_SLACK_RED: "#E01E5A"
       RECALL_SLACK_MAX_MISSES: "8"
@@ -58,7 +60,7 @@ jobs:
           if [ -f coverage-map-download/coverage-map.json.gz ]; then
             map_args=(--coverage-map coverage-map-download/coverage-map.json.gz)
           fi
-          python3 scripts/ci/shadow_recall.py --flaky-report flakiness-report.json --coverage-select "${map_args[@]}" --json shadow-recall.json --markdown shadow-recall.md
+          python3 scripts/ci/shadow_recall.py --flaky-report flakiness-report.json --jobs "$(nproc)" --coverage-select --coverage-max-defect-runs "$RECALL_COVERAGE_MAX_DEFECT_RUNS" --coverage-green-sample "$RECALL_COVERAGE_GREEN_SAMPLE" "${map_args[@]}" --json shadow-recall.json --markdown shadow-recall.md
 
       - name: Keep the reports
         if: ${{ hashFiles('shadow-recall.md') != '' }}

@@ -39,6 +39,8 @@ DEFAULT_WINDOW_DAYS = 28
 DEFAULT_EVENTS = ("schedule", "workflow_dispatch", "push", "merge_group", "workflow_run")
 DEFAULT_MAX_RUNS = 400
 DEFAULT_MISSES_SHOWN = 15
+DEFAULT_COVERAGE_DEFECT_RUNS = 200
+DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 
@@ -220,6 +222,14 @@ def misses(replayed: list[dict[str, Any]], shown: int) -> list[dict[str, Any]]:
     return rows[:shown]
 
 
+def spread(items: list[Any], count: int) -> list[Any]:
+    if count <= 0:
+        return []
+    if len(items) <= count:
+        return list(items)
+    return [items[(index * len(items)) // count] for index in range(count)]
+
+
 def side_by_side(replayed: list[dict[str, Any]], shown: int) -> dict[str, Any]:
     evaluated = [row for row in replayed if row.get("coverage") is not None]
     swapped = [{**row, **row["coverage"]} for row in evaluated]
@@ -278,7 +288,10 @@ def render_markdown(report: dict[str, Any]) -> str:
             "",
             f"### Coverage selector ({used})",
             "",
-            f"Not evaluated (commits not in the checkout): {section['runs_not_evaluated']}.",
+            (
+                f"Evaluated: every run with a real defect plus {section['green_runs_sampled']} sampled green runs "
+                f"(cap {section['green_sample_cap']}); not evaluated: {section['runs_not_evaluated']}."
+            ),
             "",
             "| Selector on the same runs | Runs with real failures | Change-level recall | Test-level recall | Median size |",
             "| --- | --- | --- | --- | --- |",
@@ -306,6 +319,8 @@ def build_report(
     shown: int,
     coverage_map: Path | None = None,
     evaluate_coverage: bool = False,
+    coverage_max_defect_runs: int = DEFAULT_COVERAGE_DEFECT_RUNS,
+    coverage_green_sample: int = DEFAULT_COVERAGE_GREEN_SAMPLE,
     source_label: str = "keboola",
 ) -> dict[str, Any]:
     failures = new_failures(runs)
@@ -323,17 +338,9 @@ def build_report(
         jobs.append((run.run_id, run.head_sha, paths))
         kept.append(run)
     outputs = replay(jobs, workers)
-    coverage_outputs: dict[str, dict[str, Any]] = {}
-    if evaluate_coverage:
-        coverage_jobs = [
-            (run.run_id, run.base_sha, run.head_sha, str(coverage_map) if coverage_map else "")
-            for run in kept
-            if run.base_sha and run.head_sha
-        ]
-        coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
     excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "test_file_gone": 0}
-    replayed = []
-    for run, output in zip(kept, outputs, strict=True):
+    counted_by_run: dict[str, set[str]] = {}
+    for run in kept:
         counted = set()
         for test in run.failing:
             if test in excluded:
@@ -344,6 +351,24 @@ def build_report(
                 excluded_counts["test_file_gone"] += 1
             else:
                 counted.add(test)
+        counted_by_run[run.run_id] = counted
+    coverage_outputs: dict[str, dict[str, Any]] = {}
+    sampled_green = 0
+    if evaluate_coverage:
+        evaluable = [run for run in kept if run.base_sha and run.head_sha]
+        defect_runs = [run for run in evaluable if counted_by_run[run.run_id]][-max(0, coverage_max_defect_runs) :]
+        green_runs = spread([run for run in evaluable if not counted_by_run[run.run_id]], coverage_green_sample)
+        sampled_green = len(green_runs)
+        chosen = {run.run_id for run in defect_runs + green_runs}
+        coverage_jobs = [
+            (run.run_id, run.base_sha, run.head_sha, str(coverage_map) if coverage_map else "")
+            for run in evaluable
+            if run.run_id in chosen
+        ]
+        coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
+    replayed = []
+    for run, output in zip(kept, outputs, strict=True):
+        counted = counted_by_run[run.run_id]
         found = coverage_outputs.get(run.run_id)
         coverage = None
         if found is not None and "error" not in found:
@@ -367,7 +392,13 @@ def build_report(
         by_event[row["event"]].append(row)
     coverage_section = None
     if evaluate_coverage:
-        coverage_section = {"map_used": coverage_map is not None, **side_by_side(replayed, shown)}
+        coverage_section = {
+            "map_used": coverage_map is not None,
+            "green_runs_sampled": sampled_green,
+            "green_sample_cap": coverage_green_sample,
+            "defect_run_cap": coverage_max_defect_runs,
+            **side_by_side(replayed, shown),
+        }
     return {
         "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "window_days": window_days,
@@ -404,6 +435,18 @@ def main(argv: list[str] | None = None) -> int:
         help="also replay scripts/ci/coverage_select.py over the same runs, side by side",
     )
     parser.add_argument(
+        "--coverage-max-defect-runs",
+        type=int,
+        default=DEFAULT_COVERAGE_DEFECT_RUNS,
+        help="most recent runs with a real defect the coverage selector evaluates",
+    )
+    parser.add_argument(
+        "--coverage-green-sample",
+        type=int,
+        default=DEFAULT_COVERAGE_GREEN_SAMPLE,
+        help="runs without a real defect, spread over the window, the coverage selector evaluates for size",
+    )
+    parser.add_argument(
         "--coverage-map", type=Path, help="gzipped map for --coverage-select; the rule layer alone without"
     )
     parser.add_argument("--from-dir", type=Path, help="read <table>.csv exports from this directory instead of Keboola")
@@ -434,6 +477,8 @@ def main(argv: list[str] | None = None) -> int:
         args.misses,
         args.coverage_map if args.coverage_map and args.coverage_map.is_file() else None,
         args.coverage_select,
+        args.coverage_max_defect_runs,
+        args.coverage_green_sample,
         "csv export" if args.from_dir else "keboola",
     )
     args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
