@@ -11,7 +11,10 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
-from src.corporate_memory.checks import request_item_rechecks
+from src.anonymization import redact_contact_details
+from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
+from src.corporate_memory.check_budget import CheckBudget, budget_usd
+from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
@@ -22,6 +25,7 @@ from src.repositories import improvement_proposals_repo, memory_checks_repo, mem
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_APPLIED,
+    STATUS_EVALUATING,
     STATUS_REJECTED,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
@@ -41,6 +45,11 @@ logger = logging.getLogger(__name__)
 
 REVISING_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 POLICY_DECISIONS = frozenset({"review", "auto"})
+CHECKS_QUEUED = "queued"
+CHECKS_BUDGET_SPENT = "budget_spent"
+CHECKS_WAITING = "waiting"
+CHECKS_DISABLED = "disabled"
+CHECKS_UNCHANGED = "unchanged"
 
 
 class ReviewError(Exception):
@@ -231,6 +240,8 @@ def decide(
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
                 payload["edited_fields"] = edited_fields(original, payload) if edits else []
+                if "statement" in payload["edited_fields"] and not original.get("original_statement"):
+                    payload["original_statement"] = original.get("statement")
             if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
@@ -276,6 +287,95 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
+    }
+
+
+def _same_statement(left: Any, right: Any) -> bool:
+    return " ".join(str(left or "").split()) == " ".join(str(right or "").split())
+
+
+def _checks_request_outcome(proposal_id: str) -> str:
+    config = get_memory_config()
+    if config is not None and budget_usd(config) > 0 and not CheckBudget(config).has_room():
+        return CHECKS_BUDGET_SPENT
+    status = request_memory_checks([proposal_id]).get("status")
+    if status == "queued":
+        return CHECKS_QUEUED
+    return CHECKS_DISABLED if status == "disabled" else CHECKS_WAITING
+
+
+def edit_statement(
+    proposal_id: str,
+    *,
+    expected_statement: str,
+    statement: str,
+    title: str | None = None,
+    expected_title: str | None = None,
+    discard_original: bool = False,
+    curated: set[str] | None = None,
+) -> dict:
+    if discard_original and curated is not None:
+        raise ReviewError("admin_only_option", 403)
+    proposals = improvement_proposals_repo()
+    discarded_only = False
+    with memory_items_repo().transaction() as conn:
+        proposal = proposals.lock(proposal_id, conn=conn)
+        if proposal is None:
+            raise ReviewError("proposal_not_found", 404)
+        original = proposal["payload"] or {}
+        if curated is not None and original.get("admin_only") is True:
+            raise ReviewError("not_a_curator", 403)
+        _require_curated(curated, original.get("domain_ids") or [])
+        if (proposal.get("target_kind") or TARGET_KIND_MEMORY) != TARGET_KIND_MEMORY:
+            raise ReviewError("unsupported_target_kind", 422)
+        if proposal["status"] not in OPEN_STATUSES:
+            raise ReviewError("proposal_not_open", 409)
+        if proposal["status"] == STATUS_EVALUATING:
+            raise ReviewError("proposal_evaluating", 409)
+        if not _same_statement(expected_statement, original.get("statement")):
+            raise ReviewError("statement_changed", 409)
+        if expected_title is not None and not _same_statement(expected_title, original.get("title")):
+            raise ReviewError("statement_changed", 409)
+        payload = merged_payload(
+            original,
+            {
+                "statement": redact_contact_details(statement),
+                "title": redact_contact_details(title) if title is not None else None,
+            },
+        )
+        if not payload["statement"]:
+            raise ReviewError("empty_statement", 422)
+        edited = edited_fields(original, payload)
+        payload.pop("original_statement", None)
+        if not discard_original and "statement" in edited:
+            payload["original_statement"] = original.get("original_statement") or original.get("statement")
+        elif not discard_original and original.get("original_statement"):
+            payload["original_statement"] = original["original_statement"]
+        if not edited and discard_original and original.get("original_statement"):
+            proposals.drop_payload_key(proposal_id, "original_statement", conn=conn)
+            discarded_only = True
+        elif not edited:
+            raise ReviewError("nothing_to_edit", 422)
+        else:
+            findings = [f.to_dict() for f in scan_for_agent_directives(payload["statement"])]
+            proposals.requeue_with_payload(proposal_id, payload=payload, directive_findings=findings, conn=conn)
+            retired = memory_checks_repo().retire_checks(
+                proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn
+            )
+    if discarded_only:
+        return {
+            "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
+            "edited": [],
+            "retired_checks": 0,
+            "discarded_original": True,
+            "checks": CHECKS_UNCHANGED,
+        }
+    return {
+        "proposal": proposals.get(proposal_id, reader=MemoryReader.organisation()),
+        "edited": edited,
+        "retired_checks": retired,
+        "discarded_original": discard_original,
+        "checks": _checks_request_outcome(proposal_id),
     }
 
 
@@ -382,10 +482,33 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
         return None
     try:
-        return decide(proposal_id, decision="approve", actor_id=owner, policy_decision="auto")
+        result = decide(proposal_id, decision="approve", actor_id=owner, policy_decision="auto")
     except ReviewError as exc:
         logger.info("memory auto-apply declined for %s: %s", proposal_id, exc.code)
         return None
+    if owner is not None:
+        _audit_owner_resolution(proposal_id, result, owner)
+    return result
+
+
+def _audit_owner_resolution(proposal_id: str, result: dict, owner: str) -> None:
+    from src.audit_helpers import log_safe
+
+    item = result.get("item")
+    log_safe(
+        user_id=None,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "decision": "approve",
+            "action": (result.get("proposal") or {}).get("action"),
+            "item_id": item["id"] if item else None,
+            "decided_as": "policy",
+            "resolving_author": owner,
+        },
+        result="success",
+        client_kind="system",
+    )
 
 
 def retire_item(item_id: str, *, curated: set[str] | None = None) -> dict:

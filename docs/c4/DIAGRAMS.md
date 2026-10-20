@@ -1013,7 +1013,7 @@ flowchart LR
   e_apiDuckdbSessions -->|"Per-connection attach token [in-process]"| e_wkKeboola
   e_apiSqlGate -->|"Catalog snapshot of local relations [in-process]"| e_apiDuckdbSessions
   e_apiDecisions -->|"company_decisions, company_decision_usage, decision_requests…"| e_apiRepositories
-  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
+  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics, glossary and the asking person's past…"| e_apiRepositories
   e_wkOrchestrator -->|"Takes the DuckLake writer singleton [in-process]"| e_apiDuckdbSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -1341,7 +1341,7 @@ flowchart LR
   e_apiCollectionsIngest -->|"Content-addressed corpus files [File]"| e_stateDisk
   e_apiCollectionsIngest -->|"Per-collection ingest lease [Redis]"| e_coordination
   e_apiCollectionsIngest -->|"corpus_files, corpus_chunks and the derived table's registry row [SQL]"| e_appState
-  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
+  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics, glossary and the asking person's past…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Active decisions in the caller's audience as binding results [in-process]"| e_apiDecisions
   e_apiKnowledgeSearch -->|"BM25 indexes on the DuckDB backend [DuckDB]"| e_appState
   e_apiSharepointAccess -->|"corpus_files origin, content dependencies and the read model's inputs [SQL]"| e_appState
@@ -2016,6 +2016,7 @@ flowchart LR
   e_apiUsage -->|"One-shot chat tail tickets [Redis]"| e_coordination
   e_apiSessionTelemetry -->|"Usage projection and telemetry merge [in-process]"| e_apiSessionPipeline
   e_apiSessionTelemetry -->|"Queues client-session-projection [job queue]"| e_wkSessionAnalysis
+  e_apiSessionTelemetry -->|"Queues private-session-batch-purge [job queue]"| e_wkSessionAnalysis
   e_apiSessionTelemetry -->|"Searches and purges session transcripts [File]"| e_stateDisk
   e_apiSessionTelemetry -->|"client_sessions and usage rows [SQL]"| e_appState
   e_apiSessionTelemetry -->|"Records product events [in-process]"| e_apiProductEvents
@@ -3068,6 +3069,7 @@ flowchart LR
   e_apiInstanceAdmin -->|"Runs the session collector on the scheduler's call [in-process]"| e_wkSessionCollector
   e_apiUsage -->|"Queues session-facets and session-topics-fit [job queue]"| e_wkSessionAnalysis
   e_apiSessionTelemetry -->|"Queues client-session-projection [job queue]"| e_wkSessionAnalysis
+  e_apiSessionTelemetry -->|"Queues private-session-batch-purge [job queue]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync

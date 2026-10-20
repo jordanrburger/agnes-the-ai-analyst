@@ -9745,6 +9745,10 @@ async def chat_page(
     tags render with empty href and the nav block short-circuits on
     ``{% if session.user %}``.
     """
+    return await run_in_threadpool(_chat_page_response, request, user, conn)
+
+
+def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     if not request.app.state.chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
@@ -10180,8 +10184,9 @@ async def chat_page(
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
 
     from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
 
-    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"))
+    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB

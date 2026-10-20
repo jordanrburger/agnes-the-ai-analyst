@@ -8472,6 +8472,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/taxonomy/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Taxonomy Health
+         * @description Per-node health of the conversation taxonomy over a trailing window.
+         *
+         *     One row per live Conversation Theme, Category or Topic at `level`: conversations and
+         *     distinct users, success rate, the behavioural share of failures and the failure-type mix,
+         *     memory signals per conversation by kind, and the share of conversations an attributed
+         *     memory item reached. A conversation counts toward the node its current path places it
+         *     in; probes and unplaced conversations count toward none.
+         */
+        get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/tools": {
         parameters: {
             query?: never;
@@ -21662,6 +21688,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Past Conversations
+         * @description Search the asking person's own earlier web chat conversations by keyword (BM25).
+         *
+         *     Searched: the person's own plain web chats, the ones with their default agent. Never another
+         *     person's, never a shared conversation, a Slack, channel or agent-API conversation, a
+         *     conversation with any other agent, a conversation started without memory or archived, the
+         *     conversation the call comes from, or a conversation that became private by reading data as the
+         *     person, unless the call comes from one of their own private conversations. Only the person's
+         *     most recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result
+         *     is one turn, user or assistant, with its conversation id and time; long turns are shortened to
+         *     their first 1,500 characters.
+         *
+         *     The call must come from the person alone: their own session or personal access token, or their
+         *     own plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack
+         *     conversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own
+         *     token, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when
+         *     the person has no chat access. The search follows the person's memory settings:
+         *     `memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the
+         *     person chose Don't remember, and `memory_off_for_session` from a conversation started without
+         *     memory.
+         */
+        get: operations["search_past_conversations_api_me_conversations_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/display-name": {
         parameters: {
             query?: never;
@@ -23144,6 +23208,37 @@ export interface paths {
          *     read. Only `to: "memory"` is supported.
          */
         post: operations["retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/statement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Memory Proposal Statement
+         * @description Replace the statement (and optionally the title) of a waiting memory proposal and check it again.
+         *
+         *     Needs a person's credential and the right to decide the proposal: an admin, or a curator of every one of its
+         *     domains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are
+         *     running (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.
+         *     `expected_statement` is the statement the editor started from; if the proposal's statement is different now,
+         *     someone edited it first and the answer is `409 statement_changed`.
+         *     The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
+         *     reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
+         *     what happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the
+         *     daily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin
+         *     changes that). `expected_title` guards a title change the way `expected_statement` guards the statement.
+         */
+        put: operations["edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -26150,7 +26245,10 @@ export interface paths {
          *     received as live session telemetry are erased, the raw export batches that
          *     carry them are deleted, the analysis derived from them (facets, memory
          *     signals, improvement-proposal evidence) is deleted, and telemetry that
-         *     arrives later is stored the same way. Idempotent; a
+         *     arrives later is stored the same way. The raw batches are deleted
+         *     asynchronously by a background job, one session at a time per instance,
+         *     so `removed.batches` is 0; when the job cannot be queued, the response
+         *     lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
          *     session id the server has not seen yet is recorded too and applies only to
          *     telemetry that arrives attributed to the caller. Answers 404 when a stored
          *     copy of the session is not attributed to the caller.
@@ -41724,10 +41822,6 @@ export interface components {
             surface: string;
             /** Title */
             title?: string | null;
-            /** Ws Ticket */
-            ws_ticket: string;
-            /** Ws Url */
-            ws_url: string;
         } & {
             [key: string]: unknown;
         };
@@ -47816,6 +47910,11 @@ export interface components {
             kind: "bug" | "wrong_answer" | "request" | "question" | "other";
             /** Page Url */
             page_url?: string | null;
+            /**
+             * Screenshot File
+             * @description A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached as the report's screenshot. PNG, JPEG, WebP or GIF, stored as a PNG of at most 3 MiB. Only for a call made from inside one of the reporter's own conversations.
+             */
+            screenshot_file?: string | null;
             /** Title */
             title: string;
         };
@@ -50767,6 +50866,12 @@ export interface components {
             audience?: string | null;
             /** Content */
             content?: string | null;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Id */
             id: string;
             /** Revision */
@@ -51149,6 +51254,11 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Original Statement
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
+             */
+            original_statement?: string | null;
             /** Policy Decision */
             policy_decision: string | null;
             /**
@@ -51233,6 +51343,11 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Original Statement
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
+             */
+            original_statement?: string | null;
             /** Policy Decision */
             policy_decision: string | null;
             /**
@@ -51439,6 +51554,40 @@ export interface components {
              * @enum {string}
              */
             to: "memory" | "semantic_model";
+        };
+        /** MemoryStatementEditIn */
+        MemoryStatementEditIn: {
+            /**
+             * Discard Original
+             * @description Also delete the stored original wording, for when it held something that must not be kept. Admins only: a curator sending it gets 403 admin_only_option.
+             * @default false
+             */
+            discard_original: boolean;
+            /**
+             * Expected Statement
+             * @description The statement the editor was looking at; a different current one is a 409.
+             */
+            expected_statement: string;
+            /**
+             * Expected Title
+             * @description The title the editor was looking at; required to change the title safely.
+             */
+            expected_title?: string | null;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryStatementEditOut */
+        MemoryStatementEditOut: {
+            /**
+             * Checks
+             * @enum {string}
+             */
+            checks: "queued" | "waiting" | "budget_spent" | "disabled" | "unchanged";
+            proposal: components["schemas"]["MemoryProposalOut"];
+            /** Retired Checks */
+            retired_checks: number;
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
@@ -53253,6 +53402,51 @@ export interface components {
         PasswordUpdate: {
             /** Password */
             password: string;
+        };
+        /** PastConversationSearchOut */
+        PastConversationSearchOut: {
+            /** Hint */
+            hint?: string | null;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["PastTurnOut"][];
+            /**
+             * Scope
+             * @default your_web_chats
+             */
+            scope: string;
+            /** Searched Conversations */
+            searched_conversations: number;
+            /** Searched Turns */
+            searched_turns: number;
+            /**
+             * Source
+             * @default server
+             */
+            source: string;
+        };
+        /** PastTurnOut */
+        PastTurnOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Conversation Title */
+            conversation_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Message Id */
+            message_id: string;
+            /** Role */
+            role: string;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * PatchDataAppRequest
@@ -60810,6 +61004,71 @@ export interface components {
             /** Tried */
             tried: string;
         };
+        /** TaxonomyHealth */
+        TaxonomyHealth: {
+            /** Days */
+            days: number;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "topic" | "category" | "theme";
+            /** Nodes */
+            nodes: components["schemas"]["TaxonomyNodeHealth"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** TaxonomyNodeHealth */
+        TaxonomyNodeHealth: {
+            /** Attributed Conversations */
+            attributed_conversations: number;
+            /** Attributed Share */
+            attributed_share: number | null;
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** Behavioral Share */
+            behavioral_share: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Failure Types */
+            failure_types: {
+                [key: string]: number;
+            };
+            /** Failures */
+            failures: number;
+            /** Knowledge Missing */
+            knowledge_missing: number;
+            /** Name */
+            name: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Signals */
+            signals: {
+                [key: string]: number;
+            };
+            /** Signals Per Conversation */
+            signals_per_conversation: {
+                [key: string]: number | null;
+            };
+            /** Status */
+            status: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Success Rate */
+            success_rate: number | null;
+            /** Users */
+            users: number;
+        };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
             /** Chat Id */
@@ -63869,6 +64128,11 @@ export interface components {
              * @default 0
              */
             attachment_count: number;
+            /**
+             * Attachment File
+             * @description A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached to the comment. Only for a call made from inside one of the author's own conversations.
+             */
+            attachment_file?: string | null;
             /** Body */
             body: string;
         };
@@ -81792,6 +82056,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionAnalysisSummary"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get: {
+        parameters: {
+            query?: {
+                level?: "topic" | "category" | "theme";
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyHealth"];
                 };
             };
             /** @description Not authenticated */
@@ -106550,6 +106862,56 @@ export interface operations {
             };
         };
     };
+    search_past_conversations_api_me_conversations_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for, at most 2,000 characters */
+                q: string;
+                /** @description How many turns to return, best match first */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastConversationSearchOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_display_name_api_me_display_name_patch: {
         parameters: {
             query?: never;
@@ -109950,6 +110312,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryStatementEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryStatementEditOut"];
                 };
             };
             /** @description Not authenticated */

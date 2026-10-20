@@ -218,7 +218,7 @@ apiCollectionsIngest -> stateDisk "Content-addressed corpus files" "File"
 apiCollectionsIngest -> coordination "Per-collection ingest lease" "Redis"
 apiCollectionsIngest -> appState "corpus_files, corpus_chunks and the derived table's registry row" "SQL"
 
-apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics and glossary" "in-process"
+apiKnowledgeSearch -> apiRepositories "Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns" "in-process"
 apiKnowledgeSearch -> apiDecisions "Active decisions in the caller's audience as binding results" "in-process"
 apiKnowledgeSearch -> appState "BM25 indexes on the DuckDB backend" "DuckDB"
 
@@ -433,6 +433,7 @@ apiUsage -> coordination "One-shot chat tail tickets" "Redis"
 
 apiSessionTelemetry -> apiSessionPipeline "Usage projection and telemetry merge" "in-process"
 apiSessionTelemetry -> wkSessionAnalysis "Queues client-session-projection" "job queue"
+apiSessionTelemetry -> wkSessionAnalysis "Queues private-session-batch-purge" "job queue"
 apiSessionTelemetry -> stateDisk "Searches and purges session transcripts" "File"
 apiSessionTelemetry -> appState "client_sessions and usage rows" "SQL"
 apiSessionTelemetry -> apiProductEvents "Records product events" "in-process"

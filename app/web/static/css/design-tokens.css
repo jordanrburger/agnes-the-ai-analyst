@@ -84,6 +84,8 @@
     --ds-surface-sunken: #eaeef2;
     --ds-border: #e4e7ee;
     --ds-border-light: #f0f2f6;
+    --ds-logo-plate-light: #ffffff;
+    --ds-logo-plate-dark: #141a30;
 
     /* Text — primary / secondary / muted on light surfaces. Primary
        is near-black for body copy; muted is for chrome (timestamps,

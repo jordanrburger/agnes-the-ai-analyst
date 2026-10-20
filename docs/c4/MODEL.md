@@ -538,7 +538,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
-  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
+  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -911,10 +911,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 *Component · Python, Postgres FTS*
 
-Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
+Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, DuckDB full-text index maintenance, and Past Conversation Search: /api/me/conversations/search and the past_conversations_search tool rank the asking person's own plain web chat turns by BM25 over Postgres full-text matches, refused unless only that person reads the answer (their own plain web chat or token; view-as, shared, Slack, channel, scheduled and agent conversations and agent or connector credentials are refused). RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
+  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
   - → `apiDecisions` Company decisions API — Active decisions in the caller's audience as binding results [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
   - → `apiSharepointAccess` SharePoint read scope — Scopes chunk search and digest reads [in-process]
@@ -1520,6 +1520,7 @@ Ingests Claude Code and Codex OTLP logs and traces from analyst machines into cl
 - Uses:
   - → `apiSessionPipeline` Session pipeline — Usage projection and telemetry merge [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Queues client-session-projection [job queue]
+  - → `wkSessionAnalysis` Session facet analysis — Queues private-session-batch-purge [job queue]
   - → `stateDisk` Instance data disk — Searches and purges session transcripts [File]
   - → `appState` App state — client_sessions and usage rows [SQL]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -2625,7 +2626,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export, client-session projection and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction and Conversation Topic naming [in-process]
@@ -2637,6 +2638,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
 - Used by:
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
+  - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
   - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
