@@ -373,12 +373,16 @@ def _mcp_source_ids_without_any_grant(source_ids: Iterable[str]) -> set:
     if not ids:
         return set()
     from src.repositories import resource_grants_repo
+    from src.request_memo import memoized
 
     from app.resource_types import ResourceType
 
-    granted_anywhere = {
-        g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
-    }
+    granted_anywhere = memoized(
+        ("mcp_source_ids_with_any_grant",),
+        lambda: {
+            g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.MCP_SOURCE.value)
+        },
+    )
     return ids - granted_anywhere
 
 
@@ -711,11 +715,15 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
         return False
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
+    from src.request_memo import memoized
 
-    group_ids = list(_user_group_ids(user_id))
-    return tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), group_ids) and mcp_source_is_visible_to(
-        user_id, tool.get("source_id")
+    group_ids = sorted(_user_group_ids(user_id))
+    tool_id = tool.get("tool_id")
+    granted = memoized(
+        ("tool_granted_to_groups", tool_id, tuple(group_ids)),
+        lambda: tool_registry_repo().is_granted_to_groups(tool_id, group_ids),
     )
+    return granted and mcp_source_is_visible_to(user_id, tool.get("source_id"))
 
 
 def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:

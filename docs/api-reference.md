@@ -1200,6 +1200,7 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
+- /api/admin/users/{user_id}/knowledge-repository
 - /api/admin/users/{user_id}/memory
 - /api/admin/users/{user_id}/memory/summary
 - /api/admin/users/{user_id}/revoke-sessions
@@ -1422,7 +1423,8 @@ a domain only through an approved proposal (`PATCH
 /api/memory/proposals/{proposal_id}` with `domain_ids`). The per-domain item
 routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
 /api/admin/memory-domains/{domain_id}/items/{item_id}` were removed with the
-legacy store (#3838).
+legacy store. `GET /api/admin/memory-domains/{domain_id}` lists the
+domain's active items as `{id, title, status, revision, disputed}`.
 
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
@@ -1777,6 +1779,47 @@ every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
+The `taxonomy` routes (Session Analysis v2) read and curate the
+Conversation Taxonomy: durable Conversation Themes, Categories and Topics
+that survive refits. All are admin-only and Postgres-only (typed `501` on
+DuckDB). `GET taxonomy` returns `{run, placement, nodes}`: the active run,
+how many analysed conversations have a Conversation Category (`placed`),
+have none (`unplaced`, which includes a Topic with no Category yet) or are
+`probe`, and
+every active or dormant node with `level`, `parent_id`, `name`,
+`description`, `name_pinned`, `status`, `conversations` and `health`: the
+node's row from `GET taxonomy/health` below over the trailing `days`
+(1–365, default 30), `null` for a retired or merged node. `GET
+taxonomy/nodes/{node_id}?limit=&days=` returns one node (any status, so a merged
+or retired node stays readable) with its `path`, live `children` and up to
+`limit` member `conversations` nearest the Topic centre first; it is
+audited as `session_analysis.taxonomy.node_view`. The MCP tool
+`admin_session_taxonomy` reads these routes with `limit=0` and never
+returns member conversations. `GET
+taxonomy/events?since=&until=&kind=&node_id=&limit=` lists taxonomy events
+newest first; `kind` repeats, `since`/`until` are UTC days.
+
+The writes each take effect in one transaction, write a taxonomy event
+naming the admin as `actor_user_id`, and are audited as
+`session_analysis.taxonomy.<verb>`. They answer `{node, changed}`, `404`
+for an unknown node, `409` when a node is retired or merged or the target is
+not active, and `422` for a wrong level. `POST
+taxonomy/nodes/{id}/rename` `{name, description?}` renames and pins the
+node, so the naming job never renames it. `POST .../move` `{parent_id}`
+moves a Topic under an active Category or a Category under an active
+Theme. `POST .../merge` `{into_id}` merges two nodes at the same level: the
+node becomes `merged`, its live children move to the survivor, and its
+conversations resolve to the survivor. `POST .../retire` retires the node
+and clears its children's parent, so the conversations under it are
+Unplaced until they are placed again: a retired Topic's by the next fit, a
+retired Category's Topics by the next naming pass. `POST taxonomy/rebuilds` queues a
+`session-taxonomy-name` job in rebuild mode that regroups the named,
+unpinned Topics into Categories and Themes with the current ones in view,
+keeps pinned nodes in place, and retires unpinned Categories and Themes it
+leaves empty; it answers `{"status": "skipped", reason}` when clustering is
+off, no run is active, or there are no Categories yet. A cold refit is
+`POST topics/refit?cold=true` above.
+
 `GET taxonomy/health?level=topic|category|theme&days=30` returns one
 row per live Conversation Topic, Category or Theme at `level` (default
 `topic`) over the trailing `days` (1–365, default 30), windowed on each
@@ -1808,6 +1851,14 @@ and `null` rates.
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
+- /api/admin/session-analysis/taxonomy
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}
+- /api/admin/session-analysis/taxonomy/events
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/rename
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/move
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire
+- /api/admin/session-analysis/taxonomy/rebuilds
 - /api/admin/session-analysis/taxonomy/health
 
 ### `/api/admin/activity` — Activity feed
@@ -4637,6 +4688,20 @@ client-supplied. A 201 triggers a `BackgroundTasks` post of a `{"text": …}`
 summary to `issues.webhook_url` (env `AGNES_ISSUES_WEBHOOK_URL`) when one is
 configured; `webhook_delivered_at` on the row records whether it landed.
 
+`screenshot_file` attaches a file from a chat conversation's workspace as the
+report's screenshot, named as the conversation sees it (`uploads/<name>` for
+a file the user added, `outputs/<name>` for one the agent wrote). It is how
+the chat agent files a pasted screenshot without the image passing through
+the model. The conversation is the one the caller's token belongs to, and it
+must be the reporter's own: a call from outside a chat answers
+`400 not_in_a_chat`, a file the conversation does not hold (or a conversation
+that is not the reporter's) `404 chat_file_not_found`, and a malformed path
+`400 invalid_chat_file`. PNG, JPEG, WebP and GIF are accepted and stored as a
+PNG of at most 3 MiB (`413 screenshot_too_large`, `400 screenshot_not_image`).
+The file is read before the report is created, so a refused file files
+nothing, and the screenshot is on the row before the operator and support
+mirrors run.
+
 `GET /api/issues/mine[?status=active|open|awaiting_customer|resolved|all&limit=]`
 lists the caller's own reports, newest activity first. `status` filters on
 exact equality except for the two tokens that are not stored values: `all` is
@@ -4758,7 +4823,10 @@ the same deferral, and the same deadline, as `expect_screenshot` on the
 report. With `attachment_count` of at least `1` the `body` may be empty: a
 comment can be only files. It is stored as `""`, and if none of its files
 reaches the tracker it is not sent at all. Blank text with no files announced
-is `400 missing_body`.
+is `400 missing_body`. `attachment_file` attaches one file from the caller's
+chat conversation to the comment in the same request, with the same rules and
+refusals as `screenshot_file` on the report and the comment upload's size cap
+(`413 upload_too_large`); it counts toward the five files a comment may carry.
 
 Once the support tracker has closed a report's replies
 (`external_replies_closed`, set only by `/api/support/changes` below), both
@@ -6093,8 +6161,8 @@ Asks for a company decision, sent to the people who decide for its domain. Same 
 - `GET /api/decision-requests/{request_id}` returns one request, or 404 when you cannot see it. A draft is visible only to its person.
 - `POST /api/decision-requests/{request_id}/confirmation` (the draft's person) opens a draft, or adds your vote to an open request for the same question. `DELETE /api/decision-requests/{request_id}` discards a draft.
 - `POST /api/decision-requests/{request_id}/votes` adds your vote to an open request you can see.
-- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains).
-- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
+- `PATCH /api/decision-requests/{request_id}` edits `context` or `readings` (the requester), or moves it with `domain_id` (decision rights on both domains). A `memory_conflict` request is routed by the domains of the items it contradicts and cannot move (`409 memory_conflict_not_movable`).
+- `POST /api/decision-requests/{request_id}/decision` (decision rights on the request's domain) answers it: a new decision (`title`, `statement`, optional `rationale`, `decided_by_user_id`, `decided_at`, `review_by`, `source_refs`, `contradicted_item_ids`), or `link_decision_id`, an active decision you also hold rights on. A request with `origin` `memory_conflict` also needs `memory_conflict_choice`: `new` applies the newer statement to corporate memory, `current` keeps the item and rejects the proposal; the decision's `statement` is the chosen one, so leave it out or give the same text (`422 memory_conflict_statement_mismatch` otherwise) (`422 memory_conflict_choice_required` without it, `422 memory_conflict_decided_by_self` for a decision recorded on someone else's behalf, `422 memory_conflict_needs_new_decision` with `link_decision_id`, `422 memory_conflict_statement_too_long` over 2000 characters, `422 memory_conflict_statement_empty` when the chosen statement is empty, `422 not_a_memory_conflict` for `memory_conflict_choice` on any other request, `409 memory_conflict_not_organisation_wide` for knowledge kept for one group, which is never filed as a request and is decided in memory review, `409 memory_conflict_proposal_not_open` and `409 memory_conflict_target_not_active` when memory moved on since the request was filed, and `memory_conflict_<code>` for any other memory review error raised while applying the choice). It returns `{request, decision_id, decision_status}`. A decision recorded for another decider is `pending` and the request stays open until they confirm it. Deciding marks the Open Knowledge Question with the same key `decided`.
 - `POST /api/decision-requests/{request_id}/declination` (decision rights) and `/withdrawal` (the requester, or an admin) close an open request with a `note`.
 
 ### `/api/certification-requests` — Certification requests
@@ -8235,6 +8303,50 @@ sharepoint-refresh`.
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
+### `/api/me/knowledge-repository` — Personal Knowledge Repository
+
+A person's own git copy of their Scout vault, hosted by Agnes for them alone,
+behind the `knowledge_repository` switch (Postgres only). Every route resolves
+the caller's own repository from their own credential: there is no user id in
+the path, so nobody can address another person's. Agent tokens, chat-sandbox
+and connector tokens, service accounts and view-as answer `404`, as does an
+admin for anyone's repository but their own. Creating one needs membership of
+`knowledge_repository.include_groups`.
+
+- `GET /api/me/knowledge-repository` — clone address, size, last push, head,
+  Local-Only Paths; `exists: false` with `can_create` when there is none.
+- `POST /api/me/knowledge-repository` — create it (`201`); `403
+  knowledge_repository_not_available` outside the rollout groups, `409
+  knowledge_repository_exists`.
+- `DELETE /api/me/knowledge-repository` — delete it for good (`204`).
+- `PUT /api/me/knowledge-repository/local-only-paths` — body `{"paths": [...]}`;
+  replaces the list (`422 invalid_local_only_path`). Files already on `main`
+  that the new list covers are removed from `main` in a server commit and listed
+  in `removed_from_head`; older commits still hold them.
+
+The repository itself is `GET|POST /knowledge-repository.git/{path}`, git
+smart-HTTP with the person's own token as the Basic-auth password. A push is
+refused, with nothing written, when it is not a fast-forward of `main` alone
+(`repository_ref_refused`), touches a Local-Only Path (`local_only_path_pushed`
+with the path's top folder; the machine plumbing in `always_local_paths` plus
+the paths the person added, matched ignoring case), carries a secret file such as `.env*`,
+`.mcp.json`, `*.pem` or `id_rsa*` (`secret_file_pushed`), or passes
+`max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
+the code as the `[remote rejected]` reason.
+
+- /api/me/knowledge-repository
+- /api/me/knowledge-repository/local-only-paths
+
+### `/api/admin/knowledge-repositories` — Personal Knowledge Repository counts
+
+Admins see counts and sizes and can erase one; they never read a repository's
+content or its paths (the second content exemption from the Admin
+short-circuit, [`docs/RBAC.md`](RBAC.md)). `GET` lists owner, size, created
+and last push; `DELETE /api/admin/users/{user_id}/knowledge-repository` erases
+one person's repository without reading it.
+
+- /api/admin/knowledge-repositories
+
 ### `/api/me/phone-numbers` and `/api/me/phone-calls` — Phone Enrolment and phone-call history
 
 A person's verified phone numbers: a phone call to an agent is accepted only
@@ -8367,9 +8479,9 @@ the page is `/settings/profile`.
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
   caller (an admin sees every active item), each
-  `{id, title, content, status, revision, scope, audience}` (`audience` is the
-  deprecated name of `scope`, kept for one release). Empty while
-  `corporate_memory_v2` is off.
+  `{id, title, content, status, revision, scope, audience, disputed}` (`audience` is the
+  deprecated name of `scope`, kept for one release; `disputed` is true while an
+  open proposal contradicts the item). Empty while `corporate_memory_v2` is off.
 - /api/memory/impact
 - /api/memory/items
 - /api/memory/items/{item_id}
@@ -9534,7 +9646,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
-- /api/upload/private-sessions/{session_id} — `PUT`: marks the caller's own Claude Code or Codex session private. The session keeps its token counts, models, timing and which tools it called (tool name, timing, error flag, and from a tool's input only the skill name of `Skill` and the subagent type of `Task`/`Agent`); its content goes: prompts, responses, thinking, tool inputs and outputs, error messages and the `command` attribute of the events already received over `/api/otlp/v1` are erased, the raw export batches carrying the session id are deleted, the facets, memory signals and improvement-proposal evidence derived from it are deleted, and later telemetry for the session is stored the same way and without a raw batch. → `{status, session_id, removed: {sessions, events, batches, facets, memory_signals}, failed}` (`failed` names a derived store that could not be cleared; the client retries). Idempotent. A session id not seen yet is recorded too and applies only to telemetry that arrives attributed to the caller. `404 session_not_found` when a stored copy of the session is not attributed to the caller (another account's, or not attributed yet). Called by `agnes mark-private` and retried by `agnes push`; servers that support it advertise `session-private` in `X-Agnes-Accepts`. Postgres only (`501` on DuckDB).
+- /api/upload/private-sessions/{session_id} — `PUT`: marks the caller's own Claude Code or Codex session private. The session keeps its token counts, models, timing and which tools it called (tool name, timing, error flag, and from a tool's input only the skill name of `Skill` and the subagent type of `Task`/`Agent`); its content goes: prompts, responses, thinking, tool inputs and outputs, error messages and the `command` attribute of the events already received over `/api/otlp/v1` are erased, the raw export batches carrying the session id are deleted, the facets, memory signals and improvement-proposal evidence derived from it are deleted, and later telemetry for the session is stored the same way and without a raw batch. → `{status, session_id, removed: {sessions, events, batches, facets, memory_signals}, failed}` (`failed` names a derived store that could not be cleared, or `telemetry_batches` when the background job that deletes the raw batches could not be queued; the client retries. The raw batches are deleted asynchronously by the `private-session-batch-purge` worker job, one session at a time per instance, so how soon depends on the worker's backlog, and `removed.batches` is 0). Idempotent. A session id not seen yet is recorded too and applies only to telemetry that arrives attributed to the caller. `404 session_not_found` when a stored copy of the session is not attributed to the caller (another account's, or not attributed yet). Called by `agnes mark-private` and retried by `agnes push`; servers that support it advertise `session-private` in `X-Agnes-Accepts`. Postgres only (`501` on DuckDB).
 - /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`. Optional form field `memory_manifest` (at most 262,144 characters, else `422`): a JSON list of `{"id", "revision"}`, the corporate-memory items the workspace's `agnes pull` bundle carried when the session started (`agnes push` sends it). The items the caller can still receive are recorded as `delivered` to the session's conversation (`memory_item_usage`, `source='analyst'`, `thread_id` = the transcript's `sessionId`, the same key its facets use), and the response adds `memory_delivered` (rows newly written). A malformed manifest records nothing and never fails the upload; an upload without it behaves as before.
 - /api/upload/sessions/{filename} — `DELETE` one of the caller's own uploaded transcripts and everything derived from it. It also deletes the caller's own analyst `memory_item_usage` rows for the session id the filename names, even when no transcript was ever uploaded, which is how `/agnes-private` erases the searches a never-uploaded session recorded. `removed.memory_usage` counts them.
 
@@ -9658,7 +9770,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 While an admin views as someone, a default agent's notebook answers `404` and a named agent's lists only its shared notes: a person's notes and a caller's notes are never shown to anyone else.
 
-**C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
+**C4 — "active" ≠ "in effect".** A new session receives an agent's active memories newest first, up to the agent's share of the session's memory budget (the personal share for a default agent's notebook; `memory.rules_budget_tokens` and its shares, see `docs/corporate-memory-v2.md` → *One memory budget*); with enough active memories, older ones — including a just-approved one sitting behind newer content — never reach the session. `GET` marks every `active` row with `in_budget: bool`, computed against that guaranteed share (room another part leaves unused can still let more in at spawn). The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
@@ -10146,7 +10258,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/rules/agent_memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn selection into `.claude/rules/agent_memory.md` (`app.chat.session_memory`). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
 
 The note records the authenticated caller as `written_by_user_id`. `replaces` names an active note of the same agent that the caller may replace — any note for the agent's owner, only a note they wrote for anyone else — or the write is `404 {"code": "replaced_memory_not_found"}`.
 

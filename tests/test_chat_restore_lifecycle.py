@@ -981,7 +981,7 @@ class TestDeepLinkRestoreIsNotSilent:
 
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
+            "  let hydrated;",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         # Still the panel for an ORDINARY restore failure (404, a 5xx) —
@@ -1005,7 +1005,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
+            "  let hydrated;",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         assert "} else if (hydrated.authStatus !== 401) {" in opener
@@ -1073,11 +1073,12 @@ class TestConcurrentOpensCannotClobberEachOther:
         # The success path, the error path, and (TEAG-158/Devin Review on
         # #2814) a third check after `await _agentsLoaded` — the empty-
         # history branch's own await, which a newer open can also outlive.
-        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
-        # The check sits between the fetch and any rendering.
-        fetch = body.index("history = await api(")
-        first_render = body.index("renderMessage(m)")
+        assert body.count("gen !== _openGeneration") == 4, "envelope fetch, success, error, and post-greeting lookup"
+        fetch = body.index("envelope = await _sharedGet(")
+        first_render = body.index("_renderHistoryTail(")
         assert fetch < body.index("gen !== _openGeneration") < first_render
+        live = _slice(_chat_js(), "function _progressiveLive(job) {", "function _cancelProgressiveRender()")
+        assert "job.gen === _openGeneration" in live and "job.chatId === currentChatId" in live
 
 
 class TestRestoredSessionOpensAtTheLatestMessage:
@@ -1155,7 +1156,9 @@ class TestReattachShowsThatSomethingIsRunning:
             "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
-        assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
+        assert body.index("_resetTranscriptDom();") < body.index("let history = [];")
+        reset = _slice(_chat_js(), "function _resetTranscriptDom() {", "function _dropProvisionalPaint()")
+        assert 'host.innerHTML = "";' in reset and "clearThinkingPlaceholder();" in reset
 
 
 class TestSubmitCarriesAnIdempotencyKey:

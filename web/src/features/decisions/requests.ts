@@ -112,6 +112,8 @@ const ERROR_TEXT: Record<string, string> = {
     'The chosen statement is longer than a decision allows. Decide the change in memory review instead.',
   memory_conflict_not_organisation_wide:
     'This knowledge is kept for a group, not the whole organisation, so it is decided in memory review.',
+  memory_conflict_statement_empty:
+    'The chosen statement is empty, so it cannot become a decision. Choose the other statement or decide the change in memory review.',
   memory_conflict_statement_mismatch:
     'For a conflict in corporate memory, the decision states the chosen statement. Leave the statement out.',
   memory_conflict_needs_new_decision:

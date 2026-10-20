@@ -11,11 +11,12 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 | `a0` no memory | nothing |
 | `a1` full context | the whole history, every session dated |
 | `a2` raw-turn RAG | the 10 best-matching raw turns (BM25, lexical only), dated |
-| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn. It is read through the engine's own delivery path (`app/api/kai.py` `_user_memory_agent` and `_user_memory_members`), gates included; a gate that refuses stops the run rather than scoring an empty notebook. Each note's `created_at` is backdated to the date of the session that wrote it, so once the notebook shows saved dates (M8, #4247) they match the conversation, not the run |
+| `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn. It is read through the one session-memory selection both chat providers deliver (`app/chat/session_memory.py` `select_session_memory`), gates and budget included; a gate that refuses stops the run rather than scoring an empty notebook. Each note's `created_at` and `observed_at` are backdated to the date of the session that wrote it, so the date each note line shows matches the conversation, not the run |
 | `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
 | `b1e2e` end-to-end | the question asked to the same agent through `/responses`, its own model and tools; reported beside the headline, never pooled with it |
+| `b2` automatic capture | the same `agnes_memory.md`, read the same way with the same gates, after automatic capture wrote it: every session is replayed by the bench user signed in to web chat, with no instruction to save, then session analysis reads those conversations and saves notes under the user's Auto setting. LoCoMo only; see [B2](#b2-automatic-capture) |
 
-`a0`–`b1i` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
+`a0`–`b2` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
 
 Judges:
 - **LongMemEval:** the official per-type prompts, verbatim (`xiaowu0162/LongMemEval@9e0b455f`).
@@ -35,6 +36,7 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
+| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | none | the B2 bar (#4846): `--arms a1,b1i,b2` |
 | `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | none | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
@@ -78,6 +80,61 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 
 `stack.sh up` adds about 5 minutes when the sandbox image and pnpm store are cached.
 
+## B2: automatic capture
+
+B2 measures the notes Agnes saves on its own, from what a person typed in web chat, when nobody asks it to remember
+anything. It follows the unified-memory spec §12 (`docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md`)
+and runs on LoCoMo only.
+
+For each conversation (one LoCoMo item):
+1. **Check the gates.** The harness turns capture on through `POST /api/admin/server-config`:
+   - `features.personal_memory_capture`;
+   - session analysis over the chat corpus;
+   - corporate memory, with its checks' budget at 0.
+
+   It then confirms in-process that capture would run for the bench user:
+   - the switch and chat user memory are on;
+   - corporate memory is on;
+   - session analysis reads the chat corpus;
+   - the user's memory setting is Auto.
+
+   Any refusal stops the item.
+2. **Relay through signed-in web chat.** The user signs in with a password, as a person does, so the conversations
+   are typed by that person (origin `session`). Automatic capture never reads a PAT-driven conversation like B1's.
+   - Each LoCoMo session is one web conversation, with one owner line per turn.
+   - The partner's lines in between are quoted as `>` lines. The personal pass drops quoted lines, so only what the
+     owner said is read.
+   - The first turn opens with B1's header: who the partner is, and the date.
+   - B1's single-turn relay cannot be reused here: each of its sessions is one paragraph over the personal pass's
+     600-character limit, and nine of `conv-26`'s exceed its 4,000-character turn limit, so capture would read
+     nothing.
+   - Every turn is checked against the personal pass's own `typed_text` before it is sent; a turn whose owner line
+     would be dropped stops the run.
+3. **Let capture run.** After the last conversation has been quiet for the export's settle window (5 minutes), the
+   harness runs `session-facets` jobs through `POST /api/jobs` until every conversation has its facets and a complete
+   capture row. That job is the session-facets and signals pass, the personal routing and the M9b check that applies a
+   note under Auto. Drains are serialised across the pool.
+4. **Backdate and read.**
+   - Each new note is backdated to the date of the conversation that wrote it, found through its source session.
+   - Notes captured from any other conversation, such as an abandoned earlier attempt, are erased.
+   - The notebook is then read exactly as B1's is.
+
+`<arm>/items/locomo/<item>/capture.json` counts the notes captured and applied, captured and still waiting for the
+person (the check declined them), saved by the agent itself during the relay, not attributable to a conversation
+(so not backdated), and erased. It also holds the jobs run and the capture cost.
+
+The report adds a section for issue #4846 AC-4, which B2 must meet. Each check needs A1, B1i and B2 in the same run:
+- B2 keeps at least B1i's share of A1's headline score;
+- B2 scores above 0 on questions about the conversation partner;
+- B2 scores above 0 on the temporal questions.
+
+It also prints each notebook arm's ingest cost per correct answer.
+
+```bash
+scripts/bench_memory/stack.sh reset
+.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2
+```
+
 ## What the report holds
 
 `bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
@@ -88,7 +145,7 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 - the LoCoMo owner/partner split, which separates questions about the notebook's owner from questions about the
   other speaker;
 - A2's evidence recall at k.
-- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b1e2e`) paired with A2 over the questions
+- **Notes against keyword search:** each notes setup (`b1`, `b1i`, `b2`, `b1e2e`) paired with A2 over the questions
   both answered (LoCoMo adversarial questions left out): both accuracies, the difference in points, its 95% paired
   bootstrap interval, and whether the difference is clearly bigger than chance (the interval excludes zero).
   Two known gaps:
@@ -153,7 +210,10 @@ The instance's settings are in `instance.yaml`:
 - `chat_user_memory` on;
 - the kai-agent provider;
 - broker MCP on;
-- `chat.agent_memory_writes_per_hour: 1000`, because the default of 20 rate-limits a replay.
+- `chat.agent_memory_writes_per_hour: 1000`, because the default of 20 rate-limits a replay;
+- `chat.rate_messages_per_hour: 1000` and `chat.daily_anthropic_spend_usd: 0` (no per-person cap; `--max-usd` caps
+  the run), because B2 sends one person's 211 turns in about two hours, and the defaults (100 messages an hour,
+  $20 a day) would stop it partway.
 
 The first ingest provisions a pool of bench users through the real API. Each user is created by the admin,
 redeems a reset link, logs in, and mints a PAT. Its default agent is set to `memory_write_mode=auto`. Each user

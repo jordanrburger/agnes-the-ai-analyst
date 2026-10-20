@@ -10159,6 +10159,15 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    from app.auth.identity_fingerprint import fingerprint, identity_parts
+
+    chat_parts = identity_parts(user) or ("", "", False)
+    ctx["chat_identity"] = {
+        "viewer": chat_parts[0],
+        "reader": chat_parts[1],
+        "view_as": chat_parts[2],
+        "ident": fingerprint(user) or "",
+    }
     # The media dialog's `accept` list and its visible hint come from the SAME
     # allowlist the upload endpoint validates against. Hand-written copies are
     # what let the browse picker hide a format the server had started
