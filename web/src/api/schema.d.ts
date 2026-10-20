@@ -8492,6 +8492,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tree
+         * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
+         *
+         *     `placement` counts the analysed conversations that have a Conversation
+         *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
+         *     grouped, or in a Topic with no Category yet), or were set aside as probe
+         *     and test traffic (`probe`).
+         */
+        get: operations["get_tree_api_admin_session_analysis_taxonomy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Events
+         * @description Taxonomy events, newest first: what was created, renamed, moved, merged, split, went dormant or was retired.
+         */
+        get: operations["get_events_api_admin_session_analysis_taxonomy_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/taxonomy/health": {
         parameters: {
             query?: never;
@@ -8512,6 +8557,130 @@ export interface paths {
         get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Node
+         * @description One node with its path, its live child nodes and its member conversations, nearest the Topic centre first.
+         */
+        get: operations["get_node_api_admin_session_analysis_taxonomy_nodes__node_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Node
+         * @description Merge this node into another node at the same level; its children move to the survivor.
+         */
+        post: operations["merge_node_api_admin_session_analysis_taxonomy_nodes__node_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Node
+         * @description Move a Topic to another active Category, or a Category to another active Theme.
+         */
+        post: operations["move_node_api_admin_session_analysis_taxonomy_nodes__node_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename Node
+         * @description Rename a node and pin the name, so later regroupings keep it.
+         */
+        post: operations["rename_node_api_admin_session_analysis_taxonomy_nodes__node_id__rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire Node
+         * @description Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again.
+         */
+        post: operations["retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/rebuilds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Categories
+         * @description Queue a rebuild of the Categories and Themes over the named Topics.
+         *
+         *     The job reruns grouping with the current Categories and Themes in view,
+         *     keeps pinned nodes where they are, and records every change as a
+         *     taxonomy event naming this admin.
+         */
+        post: operations["rebuild_categories_api_admin_session_analysis_taxonomy_rebuilds_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -51814,6 +51983,11 @@ export interface components {
              */
             updated_at: string;
         };
+        /** MergeRequest */
+        MergeRequest: {
+            /** Into Id */
+            into_id: string;
+        };
         /** MetricCatalog */
         MetricCatalog: {
             /** Count */
@@ -52071,6 +52245,11 @@ export interface components {
         MoveFileBody: {
             /** Target Collection Id */
             target_collection_id: string;
+        };
+        /** MoveRequest */
+        MoveRequest: {
+            /** Parent Id */
+            parent_id: string;
         };
         /** MutableNoticeKind */
         MutableNoticeKind: {
@@ -55470,6 +55649,16 @@ export interface components {
              */
             confirm_reattach: boolean;
         };
+        /** RebuildResult */
+        RebuildResult: {
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "enqueued" | "skipped";
+        };
         /** ReceivedItemOut */
         ReceivedItemOut: {
             /**
@@ -56003,6 +56192,13 @@ export interface components {
             revision_id: string;
             /** Text */
             text: string;
+        };
+        /** RenameRequest */
+        RenameRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
         };
         /** RenameSessionBody */
         RenameSessionBody: {
@@ -61196,6 +61392,62 @@ export interface components {
             /** Tried */
             tried: string;
         };
+        /** TaxonomyConversation */
+        TaxonomyConversation: {
+            /** Conversation Start */
+            conversation_start: string | null;
+            /** Distance */
+            distance: number | null;
+            /** Source */
+            source: string;
+            /** Task Label */
+            task_label: string | null;
+            /** Task Succeeded */
+            task_succeeded: boolean | null;
+            /** Task Summary */
+            task_summary: string | null;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** TaxonomyEditResult */
+        TaxonomyEditResult: {
+            /** Changed */
+            changed: boolean;
+            node: components["schemas"]["TaxonomyNode"];
+        };
+        /** TaxonomyEvent */
+        TaxonomyEvent: {
+            /** Actor User Id */
+            actor_user_id: string | null;
+            /** After */
+            after: {
+                [key: string]: unknown;
+            } | null;
+            /** Before */
+            before: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Node Id */
+            node_id: string;
+            /** Related Node Id */
+            related_node_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+        };
+        /** TaxonomyEvents */
+        TaxonomyEvents: {
+            /** Events */
+            events: components["schemas"]["TaxonomyEvent"][];
+        };
         /** TaxonomyHealth */
         TaxonomyHealth: {
             /** Days */
@@ -61217,6 +61469,71 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TaxonomyNode */
+        TaxonomyNode: {
+            /** Absent Cold Refits */
+            absent_cold_refits: number;
+            /**
+             * Conversations
+             * @description Placed conversations in the active run under this node.
+             * @default 0
+             */
+            conversations: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string | null;
+            /** First Run Id */
+            first_run_id: string | null;
+            /** @description Per-node health over the trailing `days` window; null for a retired or merged node. */
+            health?: components["schemas"]["TaxonomyNodeHealth"] | null;
+            /** Id */
+            id: string;
+            /** Last Run Id */
+            last_run_id: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "theme" | "category" | "topic";
+            /** Merged Into Id */
+            merged_into_id: string | null;
+            /** Name */
+            name: string | null;
+            /** Name Pinned */
+            name_pinned: boolean;
+            /** Named At */
+            named_at: string | null;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "dormant" | "retired" | "merged";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TaxonomyNodeDetail */
+        TaxonomyNodeDetail: {
+            /** Children */
+            children: components["schemas"]["TaxonomyNode"][];
+            /** Conversations */
+            conversations: components["schemas"]["TaxonomyConversation"][];
+            /** Conversations Total */
+            conversations_total: number;
+            /** Days */
+            days: number;
+            node: components["schemas"]["TaxonomyNode"];
+            /** Path */
+            path: components["schemas"]["TaxonomyNode"][];
         };
         /** TaxonomyNodeHealth */
         TaxonomyNodeHealth: {
@@ -61260,6 +61577,37 @@ export interface components {
             success_rate: number | null;
             /** Users */
             users: number;
+        };
+        /** TaxonomyPlacement */
+        TaxonomyPlacement: {
+            /** Placed */
+            placed: number;
+            /** Probe */
+            probe: number;
+            /** Unplaced */
+            unplaced: number;
+        };
+        /** TaxonomyRun */
+        TaxonomyRun: {
+            /** Completed At */
+            completed_at: string | null;
+            /** Fit Mode */
+            fit_mode: string;
+            /** Id */
+            id: string;
+            /** K */
+            k: number | null;
+            /** N Conversations */
+            n_conversations: number | null;
+        };
+        /** TaxonomyTree */
+        TaxonomyTree: {
+            /** Days */
+            days: number;
+            /** Nodes */
+            nodes: components["schemas"]["TaxonomyNode"][];
+            placement: components["schemas"]["TaxonomyPlacement"];
+            run: components["schemas"]["TaxonomyRun"] | null;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -82320,6 +82668,109 @@ export interface operations {
             };
         };
     };
+    get_tree_api_admin_session_analysis_taxonomy_get: {
+        parameters: {
+            query?: {
+                /** @description Window, in days, for each node's health. */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyTree"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_events_api_admin_session_analysis_taxonomy_events_get: {
+        parameters: {
+            query?: {
+                /** @description Only events on or after this day (UTC). */
+                since?: string | null;
+                /** @description Only events before this day (UTC). */
+                until?: string | null;
+                /** @description Only events of these kinds. */
+                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                /** @description Only events naming this node. */
+                node_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEvents"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get: {
         parameters: {
             query?: {
@@ -82341,6 +82792,303 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaxonomyHealth"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_api_admin_session_analysis_taxonomy_nodes__node_id__get: {
+        parameters: {
+            query?: {
+                /** @description How many member conversations to return. */
+                limit?: number;
+                /** @description Window, in days, for each node's health. */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyNodeDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_node_api_admin_session_analysis_taxonomy_nodes__node_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_node_api_admin_session_analysis_taxonomy_nodes__node_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_node_api_admin_session_analysis_taxonomy_nodes__node_id__rename_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_categories_api_admin_session_analysis_taxonomy_rebuilds_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildResult"];
                 };
             };
             /** @description Not authenticated */

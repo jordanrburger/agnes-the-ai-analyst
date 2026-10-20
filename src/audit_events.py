@@ -235,6 +235,37 @@ CATALOG: dict[str, AuditEvent] = {
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
     ),
+    "session_analysis.taxonomy.rename": AuditEvent(
+        "session_analysis.taxonomy.rename",
+        "mutation",
+        "An admin renamed a Conversation Theme, Category or Topic, pinning the name against the naming job.",
+    ),
+    "session_analysis.taxonomy.move": AuditEvent(
+        "session_analysis.taxonomy.move",
+        "mutation",
+        "An admin moved a Conversation Topic to another Category, or a Category to another Theme.",
+    ),
+    "session_analysis.taxonomy.merge": AuditEvent(
+        "session_analysis.taxonomy.merge",
+        "mutation",
+        "An admin merged two Conversation Taxonomy nodes at the same level.",
+    ),
+    "session_analysis.taxonomy.retire": AuditEvent(
+        "session_analysis.taxonomy.retire",
+        "mutation",
+        "An admin retired a Conversation Taxonomy node; its children lost their parent.",
+    ),
+    "session_analysis.taxonomy.rebuild": AuditEvent(
+        "session_analysis.taxonomy.rebuild",
+        "mutation",
+        "An admin queued a rebuild of the Conversation Categories and Themes, one LLM grouping call or more.",
+    ),
+    "session_analysis.taxonomy.node_view": AuditEvent(
+        "session_analysis.taxonomy.node_view",
+        "read",
+        "An admin opened one Conversation Taxonomy node with its member conversations "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "session_topics_refit": AuditEvent(
         "session_topics_refit",
         "mutation",

@@ -1758,6 +1758,47 @@ every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
+The `taxonomy` routes (Session Analysis v2) read and curate the
+Conversation Taxonomy: durable Conversation Themes, Categories and Topics
+that survive refits. All are admin-only and Postgres-only (typed `501` on
+DuckDB). `GET taxonomy` returns `{run, placement, nodes}`: the active run,
+how many analysed conversations have a Conversation Category (`placed`),
+have none (`unplaced`, which includes a Topic with no Category yet) or are
+`probe`, and
+every active or dormant node with `level`, `parent_id`, `name`,
+`description`, `name_pinned`, `status`, `conversations` and `health`: the
+node's row from `GET taxonomy/health` below over the trailing `days`
+(1–365, default 30), `null` for a retired or merged node. `GET
+taxonomy/nodes/{node_id}?limit=&days=` returns one node (any status, so a merged
+or retired node stays readable) with its `path`, live `children` and up to
+`limit` member `conversations` nearest the Topic centre first; it is
+audited as `session_analysis.taxonomy.node_view`. The MCP tool
+`admin_session_taxonomy` reads these routes with `limit=0` and never
+returns member conversations. `GET
+taxonomy/events?since=&until=&kind=&node_id=&limit=` lists taxonomy events
+newest first; `kind` repeats, `since`/`until` are UTC days.
+
+The writes each take effect in one transaction, write a taxonomy event
+naming the admin as `actor_user_id`, and are audited as
+`session_analysis.taxonomy.<verb>`. They answer `{node, changed}`, `404`
+for an unknown node, `409` when a node is retired or merged or the target is
+not active, and `422` for a wrong level. `POST
+taxonomy/nodes/{id}/rename` `{name, description?}` renames and pins the
+node, so the naming job never renames it. `POST .../move` `{parent_id}`
+moves a Topic under an active Category or a Category under an active
+Theme. `POST .../merge` `{into_id}` merges two nodes at the same level: the
+node becomes `merged`, its live children move to the survivor, and its
+conversations resolve to the survivor. `POST .../retire` retires the node
+and clears its children's parent, so the conversations under it are
+Unplaced until they are placed again: a retired Topic's by the next fit, a
+retired Category's Topics by the next naming pass. `POST taxonomy/rebuilds` queues a
+`session-taxonomy-name` job in rebuild mode that regroups the named,
+unpinned Topics into Categories and Themes with the current ones in view,
+keeps pinned nodes in place, and retires unpinned Categories and Themes it
+leaves empty; it answers `{"status": "skipped", reason}` when clustering is
+off, no run is active, or there are no Categories yet. A cold refit is
+`POST topics/refit?cold=true` above.
+
 `GET taxonomy/health?level=topic|category|theme&days=30` returns one
 row per live Conversation Topic, Category or Theme at `level` (default
 `topic`) over the trailing `days` (1–365, default 30), windowed on each
@@ -1789,6 +1830,14 @@ and `null` rates.
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
+- /api/admin/session-analysis/taxonomy
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}
+- /api/admin/session-analysis/taxonomy/events
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/rename
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/move
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire
+- /api/admin/session-analysis/taxonomy/rebuilds
 - /api/admin/session-analysis/taxonomy/health
 
 ### `/api/admin/activity` — Activity feed

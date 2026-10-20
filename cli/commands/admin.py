@@ -35,6 +35,7 @@ from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_semantic import admin_semantic_app
+from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
@@ -102,6 +103,12 @@ admin_app.add_typer(
     admin_sessions_app,
     name="sessions",
     help="Browse Claude Code sessions across all users.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(
+    session_analysis_app,
+    name="session-analysis",
+    help="Read and curate the Conversation Taxonomy.",
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
