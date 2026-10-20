@@ -136,7 +136,7 @@ Scout keeps "vault" as its own word; the Scout repository's docs say "the vault,
 
 | Check | Refusal |
 |---|---|
-| The pusher holds the current Repository Writer Lease (§5) | `409 repository_lease_not_held` / `repository_lease_lost` |
+| The pusher holds the current Repository Writer Lease (§5). Enforced from A2 on; A1 ships before the lease exists and accepts the owner's fast-forward pushes without it, which is safe while only the laptop writes | `409 repository_lease_not_held` / `repository_lease_lost` |
 | Only `refs/heads/main`, fast-forward only, no tags | `422 repository_ref_refused` |
 | No path under the person's Local-Only Paths (§4.2) | `422 local_only_path_pushed` with the path's top folder |
 | No file that is a known secret carrier: `.mcp.json`, `.env*`, `*.pem`, `id_rsa*`, `.scout-secrets/` | `422 secret_file_pushed` |
@@ -205,14 +205,16 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
 - `RepositoryReader.owner(user_id)`: the person on their own credential, outside any chat session (REST with a user PAT or a browser session, the CLI, hosted MCP outside chat).
 - `RepositoryReader.session(session)`: inside a chat session. Admitted only when the session is, or can become, a Private Session of the repository's owner. It reuses the six conditions of `docs/source-permissions.md` → *Private sessions*:
   1. the reader is the starter;
-  2. the origin reads as a person: `session`, `user_pat`, `schedule`, `slack_dm`;
+  2. the origin is on the repository's own fixed list: `session`, `user_pat`, `schedule`, `slack_dm`. The list is separate from the passthrough list: an origin added to passthrough later (CS2 handles `cos_thread` "like `schedule`") does not reach the repository unless this list changes too;
   3. not a co-session, and no other live participant;
   4. no agent, or an agent the starter owns;
   5. not a Slack channel thread;
   6. not a delegated child of a session that is not private to the same starter;
   7. **new:** not a session whose origin is an agent-to-agent one: `cos_thread`, `cos_helper`, or any later origin whose output another person reads.
 
-  **Why condition 7.** CS2 adds a `cos_thread` origin "handled like `schedule`". Its answer runs in an agent-task session whose starter is the owner, with no other live participant. Under conditions 1–6 alone, that session would qualify and could read the repository. Condition 7 closes this in `src/source_access/session_audience.py`, for passthrough reads as well as repository reads. A6 adds it, and Matyáš's CS2 PR names the new origins in the refused list.
+  **Why condition 7.** CS2 adds a `cos_thread` origin "handled like `schedule`". Its answer runs in an agent-task session whose starter is the owner, with no other live participant. Under conditions 1–6 alone, that session would qualify and could read the repository. Condition 7 closes this in `src/source_access/session_audience.py`, for passthrough reads as well as repository reads.
+
+  **When it lands.** Condition 7 ships with **A3**, the first slice whose tools read repository content in a session, not with A6. Together with condition 2's own list, repository reads are refused for `cos_thread` and `cos_helper` whatever order CS2 and A6 land in. A6 extends the guard to passthrough reads and to the rest of §11. Matyáš's CS2 PR names the new origins in the refused list.
 
   The first admitted read **claims** the session private in the same `UPDATE … RETURNING` the passthrough read uses, writing `source_access.session_private` with the reason `knowledge_repository`. A refused read answers `403 session_not_private` and marks nothing.
 - `RepositoryReader.capture(user_id)`: the capture source kind (§12). It sees the latest indexed tree minus daily action-item files, private notes included (#486 §7.3), and passes each file's label along.
@@ -258,7 +260,7 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
 
 ## 7. Index and search
 
-**Index job.** `knowledge-repository-index` (worker) is enqueued after each push.
+**Index job.** `knowledge-repository-index` (worker) is enqueued after **every change of HEAD**: each push, and each server-made commit (a path added to Local-Only Paths, §4.2). Index rows and memory withdrawal (§12) therefore follow HEAD whoever moved it, and a removed path stops appearing in search as soon as that job runs.
 
 - It diffs `indexed_sha..head_sha` and re-indexes added and changed Markdown files.
 - It deletes removed ones and moves renamed ones (rename detection).
@@ -556,10 +558,16 @@ Reviewed with the brain coordinator on 20 Oct.
   - A wrong note only ever reaches its owner, so this is the case U5 already decided.
 - **Third parties.** The model check refuses a candidate whose subject is another person rather than the owner. Many Scout pages are machine-written from mail and Slack and are about colleagues. "Jana is on leave in November" is about Jana; "I cover Jana's accounts in November" is about the owner.
 
-**Withdrawal.** The index finds these by diffing SC2's per-file labels between commits (§7). A note is retired when a later push:
+**Withdrawal.** The index finds these by diffing SC2's per-file labels between commits (§7).
+
+**Re-validation on every change of a cited path.** Whenever a HEAD change touches a path that a repository-derived note cites (an edit included, not only a deletion), the index re-validates the note against the path's new text with the same model check:
+- if the new text still supports the statement, the note's provenance moves to the new commit;
+- if not, because the statement was removed or corrected, the note is retired, and a corrected statement may be captured afresh.
+
+The note is also retired, without a model call, when a later change:
 - deletes the cited path;
 - moves it under a Local-Only Path;
-- or leaves its `commit_sha` unreachable from HEAD (after an erase and re-link). The index re-validates the path at HEAD: if the statement's source text is still there, the note's provenance moves to the HEAD commit; if not, the note is retired.
+- or leaves its `commit_sha` unreachable from HEAD (after an erase and re-link), and the path at HEAD fails the re-validation above.
 
 This mirrors how Approved Upstream evidence is withdrawn when the upstream note is deleted.
 
@@ -648,14 +656,14 @@ Scout-repo slices of this design are `R1`–`R3`. `SC1` and `SC2` are the Scout 
 | P1 | Scout | **= Scout card SC1. Scout reads Agnes.** Agnes as a Scout custom connector over hosted MCP with a PAT (exists today, no Agnes change). Through the Scout coordinator | — | A laptop briefing cites a table or memory item it got from Agnes |
 | A1 | Agnes | **Repository hosting** (§3, §4.2, §6 reader, admin counts and erase, `RBAC.md` exemption, `agnes groups list --json` over the share targets if missing (§7), isolation sweep for the git route, user docs page `app/user_docs/` "Your Personal Knowledge Repository") | — | A person creates and pushes a repository. A second person, an admin, a paused admin, an agent PAT and view-as all get `404` on fetch. A push touching a plumbing path from §4.2 (for example `.scout-cache/`), or a path the person added such as a trading folder, is refused `local_only_path_pushed`, while a push of `knowledge-base/personal/` is accepted. `GET /api/admin/knowledge-repositories` shows counts and no paths |
 | R1 | Scout | **`scoutctl repo link | sync | unlink`**: filtered mirror, commit map, replay, snapshot first commit, Local-Only list from Agnes, OTLP content off for the vault | A1; #453 build plan Task 11 (writes `.scout-state/privacy-policy.json` and the label manifest on each sync, refuses Local-Only paths) | A laptop vault links and syncs. A commit made directly on the mirror replays onto the laptop as one commit. A Local-Only file never appears in the mirror's history |
-| A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing, owner force-release | A1 | Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
+| A2 | Agnes | **Repository Writer Lease** (§5): table, REST, CLI, MCP, push fencing (switched on for every push from this slice), owner force-release | A1 | A push without the lease is refused `repository_lease_not_held`. Laptop holds the lease; a second acquire gets `409 repository_lease_held`. A push with an old generation is refused. An expired lease is taken over |
 | R2 | Scout | Lease in the runners: acquire, renew, release, `lease_held` / `lease_unavailable` skips | A2, R1 | A laptop run while Agnes holds the lease is skipped and recorded |
-| A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
+| A3 | Agnes | **Index and search** (§7, §6 session reader and private claim, conditions 2 and 7 for repository reads, OTLP content off, admin-transcript sweep, `Private Session` honoured on every admin transcript route) | A1 | The owner's conversation with their own agent finds a note by content and by backlink, and the session is private. The same tool in a session on someone else's agent, or in a session whose origin is `cos_thread`, is refused `session_not_private`. An admin search returns nothing. `knowledge_search` is unchanged |
 | S2 | throwaway | **Spike** (in flight): one real Scout mode in a native sandbox; measures time, tools, connector gaps, git | — | Findings note in the shared notes folder; §8.2 updated if needed |
 | A4 | Agnes | **Runtime seams** (§8.2, §8.4, §8.5): the sandbox repository route, server-held lease for runs, `max_run_minutes` with its ceiling, `scout` sandbox template, marketplace `git-subdir` check | A2, A3, S2 | A CoS sandbox clones and pushes its owner's repository with no credential in the sandbox. A run of 45 minutes completes under a 60-minute ceiling. A run on someone else's agent cannot clone |
 | A5 | Agnes | **Linking and schedules from Scout** (§8.1, §8.3, §9): the link proposal (CoS settings plus remote slots, confirmed once in the browser), Schedule Proposals filed with the owner's PAT for their own CoS, `holds_repository_lease`, no double brief, laptop wrap-ups posted into the CoS conversation with the owner's PAT (§8.8), the switch dependency refusal, tool listing with catalog ids | A4, CS1 | `scoutctl repo link` prints a link. The owner confirms in the browser. The briefing runs in Agnes at 08:00 as the owner and posts into the CoS conversation, and the CoS sends no second brief |
 | R3 | Scout | **Hosted mode**: `/scout-run <mode>`, hosted brain assembly, `connectors.agnes.yaml`, `runtime: remote` dispatch, budget gate on `agent_usage`, health merges Agnes runs, long modes split into rows | A5 | All Scout modes complete in Agnes within 60 minutes each. `scoutctl health` shows Agnes runs next to laptop runs |
-| A6 | Agnes | **Disclosure rule** (§11): condition 7 for agent-to-agent origins (§6), the session mark, the `decide()` deny, cos-seat delivery as "on someone else's behalf", rescope refusal, cos task context without private transcripts; the brief split (excerpt built in a private run, only the owner's answer returns); the isolation sweep extended to CoS seats | CS2, CS3, CS4, CS7, A3 | Bob's CoS asks Alice's CoS something that only Alice's repository answers. Alice's CoS answers from her other sources, says it does not know, or briefs Alice. Bob's side receives only Alice's own answer. The decision row shows `deny / personal_knowledge_repository` whenever the mark is present |
+| A6 | Agnes | **Disclosure rule** (§11): condition 7 extended to passthrough reads (§6; repository reads have it from A3), the session mark, the `decide()` deny, cos-seat delivery as "on someone else's behalf", rescope refusal, cos task context without private transcripts; the brief split (excerpt built in a private run, only the owner's answer returns); the isolation sweep extended to CoS seats | CS2, CS3, CS4, CS7, A3 | Bob's CoS asks Alice's CoS something that only Alice's repository answers. Alice's CoS answers from her other sources, says it does not know, or briefs Alice. Bob's side receives only Alice's own answer. The decision row shows `deny / personal_knowledge_repository` whenever the mark is present |
 | A7 | Agnes | **Capture source and delivery** (§12): `RepositoryReader.capture`, extraction with the third-party refusal, backfill, withdrawal, the eligibility rule and private claim in `select_session_memory` / `_personal_notes`, the sub-share in `allocate` and `RulesBudget`, the rescope refusal, the sweep case | A3, M12 PR 1, M12 PR 4 | A pushed topic note yields at most five personal notes in that run, each citing path and commit, active or pending by the person's setting. Deleting the note retires them. A non-private session and an `agent:<A>` reader never receive one. None ever reaches an organisation proposal |
 | #453 | Scout | **= Scout card SC2 (#453):** `visibility: private` and `federation_scope:`, through the Scout coordinator | — | Scout's shared surfaces never carry private notes. The index stores the label |
 
