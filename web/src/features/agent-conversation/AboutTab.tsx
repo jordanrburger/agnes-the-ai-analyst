@@ -165,7 +165,7 @@ export function AboutTab({
               <ul className="agent-panel-about__schedules">
                 {schedules.map((s) => (
                   <li key={s.id} title={s.name}>
-                    {cadenceWords(s.schedule_label, s.schedule, s.next_run_at)}
+                    {cadenceWords(s.schedule_label, s.schedule, s.next_run_at, s.timezone)}
                     {s.enabled ? null : <span className="agent-panel-about__state"> · paused</span>}
                   </li>
                 ))}

@@ -199,6 +199,7 @@ __all__ = [
     # Agent memories (v102, agent-api V1c)
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
+    "agent_schedule_proposals_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -239,6 +240,7 @@ __all__ = [
     "sharepoint_acl_repo",
     "sharepoint_drive_sync_repo",
     "sharepoint_memberships_repo",
+    "sharepoint_directory_sync_repo",
     "graph_alias_provenance_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
@@ -335,6 +337,8 @@ __all__ = [
     "session_failure_issues_repo",
     "voice_calls_repo",
     "user_phone_numbers_repo",
+    "push_devices_repo",
+    "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "agent_voice_extensions_repo",
@@ -807,6 +811,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
         PG: ("src.repositories.agent_schedules_pg", "AgentSchedulesPgRepository"),
     },
+    "agent_schedule_proposals": {
+        PG: ("src.repositories.agent_schedule_proposals_pg", "AgentScheduleProposalsPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -968,6 +975,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_memberships": {
         PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
+    },
+    "sharepoint_directory_sync": {
+        PG: ("src.repositories.sharepoint_directory_sync_pg", "SharePointDirectorySyncPgRepository"),
     },
     "graph_alias_provenance": {
         PG: ("src.repositories.graph_alias_provenance_pg", "GraphAliasProvenancePgRepository"),
@@ -1254,6 +1264,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_phone_numbers": {
         PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "push_devices": {
+        PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
+    },
+    "push_deliveries": {
+        PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
@@ -1747,6 +1763,10 @@ def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
 
 
+def agent_schedule_proposals_repo() -> Any:
+    return _build("agent_schedule_proposals")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -1873,6 +1893,10 @@ def sharepoint_drive_sync_repo() -> Any:
 
 def sharepoint_memberships_repo() -> Any:
     return _build("sharepoint_memberships")
+
+
+def sharepoint_directory_sync_repo() -> Any:
+    return _build("sharepoint_directory_sync")
 
 
 def graph_alias_provenance_repo() -> Any:
@@ -2263,6 +2287,14 @@ def voice_calls_repo() -> Any:
 
 def user_phone_numbers_repo() -> Any:
     return _build("user_phone_numbers")
+
+
+def push_devices_repo() -> Any:
+    return _build("push_devices")
+
+
+def push_deliveries_repo() -> Any:
+    return _build("push_deliveries")
 
 
 def agent_pauses_repo() -> Any:

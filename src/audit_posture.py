@@ -318,6 +318,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
     ),
+    "POST /api/admin/sharepoint/users/{user_id}/membership-refresh": "sharepoint.membership_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": "sharepoint.acl_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
@@ -374,6 +375,10 @@ POSTURE: dict[str, str] = {
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
+    "PUT /api/v1/me/push-devices": "push.device.register",
+    "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
+    "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
+    "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
@@ -428,6 +433,9 @@ POSTURE: dict[str, str] = {
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
     "POST /api/v1/agents/run-due": "agent_schedules.run_due.tick",
     "POST /api/v1/agents/{slug}/schedules": "agent_schedules.create",
+    "POST /api/v1/agent-schedule-proposals": "agent_schedule_proposals.create",
+    "POST /api/v1/schedule-proposals/{proposal_id}/confirm": "agent_schedules.create",
+    "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -750,6 +758,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
     "POST /api/me/setup-code": "setup_code_minted",
+    "POST /api/me/sharepoint-access/membership-refresh": "sharepoint.membership_refresh_self",
     # -- app.api.memory --------------------------------------------------------
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
@@ -759,6 +768,10 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
     "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
+    "POST /api/memory/open-questions/merge": "memory.open_questions_merged",
+    "PUT /api/memory/open-questions/{question_id}/split": "memory.open_question_split",
+    "DELETE /api/memory/open-questions/{question_id}/split": "memory.open_question_unsplit",
+    "PUT /api/memory/open-questions/{question_id}/domain": "memory.open_question_domain_set",
     "POST /api/decisions": "decision.record",
     "PATCH /api/decisions/{decision_id}": "decision.update",
     "POST /api/decisions/{decision_id}/supersession": "decision.supersede",
@@ -1512,6 +1525,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/admin/push-secrets": "push.secret.read",
+    "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
@@ -1602,6 +1617,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/files/shared/{token}": "agent.session_file_shared_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
+    "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -1836,6 +1852,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
     "GET /api/setup/install": "exempt:static",
+    "GET /api/home": "exempt:self",
     "GET /api/auth/login-options": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
@@ -2268,6 +2285,7 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
+    "GET /agents/schedule-proposals/{proposal_id}": "exempt:ui_support",
     "GET /channels/new": "exempt:ui_support",
     "GET /channels/{channel_id}/settings": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
@@ -2308,6 +2326,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /first-time-setup": "exempt:ui_support",
     "GET /_legacy/first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
+    "GET /_legacy/home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
     "GET /_legacy/whats-new": "exempt:static",
@@ -2390,7 +2409,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
-    "GET /_legacy/me/profile": "exempt:ui_support",
+    "GET /settings": "exempt:ui_support",
+    "GET /settings/profile": "exempt:ui_support",
+    "GET /settings/notifications": "exempt:ui_support",
+    "GET /settings/connections": "exempt:ui_support",
+    "GET /settings/memory": "exempt:ui_support",
+    "GET /settings/access": "exempt:ui_support",
+    "GET /settings/api": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
     # Memory — its own named destination when `named_browse_destinations` is
     # on, folded into the Library (302) when it is off; unconditionally
@@ -2933,6 +2958,7 @@ JOB_POSTURE: dict[str, str] = {
     "sp-acl-refresh": "job.run",
     "sp-reconcile": "job.run",
     "sp-freshness-dispatch": "job.run",
+    "sp-directory-delta": "job.run",
     "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
@@ -2940,6 +2966,8 @@ JOB_POSTURE: dict[str, str] = {
     "agent_run": "job.run",
     "voice-call-post": "job.run",
     "voice-call-sweep": "job.run",
+    "push-deliver": "job.run",
+    "push-maintenance": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -3168,6 +3196,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
+    "agent_schedule_propose": "agent_schedule_proposals.create",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

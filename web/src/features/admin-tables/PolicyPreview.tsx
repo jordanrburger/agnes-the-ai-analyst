@@ -10,7 +10,8 @@ import {
   type ResultCell,
 } from '../../patterns'
 import type { PolicyClient } from './policyApi'
-import { errorText, personaOf, previewTable } from './policyModel'
+import { personaOf, previewTable } from './policyModel'
+import { errorText } from './register'
 import { plural } from './model'
 
 function count(n: number | null | undefined): string {

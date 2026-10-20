@@ -43,6 +43,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `slack` Slack — Socket Mode connection; threaded replies and digests
   - → `telegram` Telegram — Notifications and verification codes
   - → `twilio` Twilio — Enrolment calls
+  - → `apns` Apple Push Notification service — Push notifications to the iPhone app
   - → `smtpRelay` SMTP relay — Sends email
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
   - → `supportTracker` Support tracker — Mirrors problem reports
@@ -85,7 +86,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
   - ← `administrator` Administrator — /admin console [HTTPS]
   - ← `spa` Web SPA — Same-origin JSON REST [HTTPS]
   - ← `cli` agnes CLI — Manifest, downloads, queries, push [HTTPS + bearer PAT]
-  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat [HTTPS + bearer PAT]
+  - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat, push device registration [HTTPS + bearer PAT]
   - ← `claudeCode` Claude Code workspace — OTLP session telemetry [HTTPS]
   - ← `codex` Codex workspace — MCP and OTLP telemetry [HTTPS]
   - ← `clientApp` Client application — Agent API and trigger webhooks [HTTPS]
@@ -304,6 +305,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiVaultSecrets` Vault secret endpoints — Fernet-encrypted system_secrets [in-process]
   - ← `apiProductEvents` Product events — The switch, the settings and the receiver's vault secrets [in-process]
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
+  - ← `apiPushDevices` Push devices and notification queue — push.apns settings and the push_notifications switch [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
@@ -396,6 +398,7 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
   - → `coordination` Coordination backend — Auth rate-limit buckets [Redis]
   - → `apiPatResolver` Caller resolution — Mints the session JWT and signs connect state [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `wkRuntime` Job runtime — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
 - Used by:
   - ← `apiIdentityApi` Users, groups and tokens API — Sends invite setup and password-reset mail [in-process]
   - ← `apiMcp` MCP server — OAuth 2.1 access tokens [in-process]
@@ -860,7 +863,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
-  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
+  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
@@ -873,6 +876,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - → `apiSharepointAccess` SharePoint read scope — Scopes file lists, previews, search, folder authorization and reindex counts to what the caller may read [in-process]
 - Used by:
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
+  - ← `entra` Microsoft Entra ID — Change notifications on /groups and /users (Membership Change Tracking) [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
   - ← `wkCrawler` SharePoint crawler — Upserts and purges corpus file rows and sweeps fact orphans [in-process]
   - ← `wkFacts` Fact extraction — Ships facts through the facts ingest core [in-process]
@@ -946,7 +950,7 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules (an agent may only propose one from the owner's live web chat with the agent_schedule_propose tool; the schedule exists once the owner presses Create on the confirmation page, a browser-only step that refuses every sandbox credential, PAT and connector token), signed inbound triggers, voice settings, pausing and resuming an agent (owner; a stored pause stops its schedules, runs, chat turns and brokered model calls), the agent tasks an unattended run keeps per subject (the task_continue and agent_task_list tools, the final delivery of post_to_conversation, and the owner's list, cancel and retry), the agent's contact list (owner consent that the agent may share what it worked on with a person who can run it) and the ask_contact tool, which asks one contact a question, puts the task to wait and yields the run, with the addressee's answer route (human credential only, the question's stored state decides between answer, late answer and ignored), the agent panel's read model (what an owner, a recipient or an admin may see of an agent) and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
@@ -1466,13 +1470,14 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
   - → `apiNotify` Notifications and operator mirrors — Notification inbox [in-process]
-  - → `coordination` Coordination backend — CLI login state [Redis]
+  - → `coordination` Coordination backend — CLI login state; the once-a-minute Refresh my access lease [Redis]
   - → `stateDisk` Instance data disk — Initial workspace settings in the overlay [File]
   - → `appState` App state — Onboarding state, prompts, notifications and setup tokens [SQL]
   - → `apiVoice` Voice calls — Phone-number enrolment call and verification [in-process]
+  - → `wkRuntime` Job runtime — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
 - Used by:
   - ← `apiChatClient` Chat browser client — Telegram link during onboarding [HTTPS]
-  - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
+  - ← `cliAuth` Sign-in and tokens — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Documentation and the connector manifest [HTTPS]
   - ← `cliConverge` Init, update and hooks — Server-rendered CLAUDE.md, the initial workspace template, connector params, the CLI wheel, the macOS app [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — News and UI preview feedback [HTTPS]
@@ -1607,6 +1612,20 @@ Report-a-problem REST with attachments, mirrored to an external tracker, the inb
   - ← `cliSupport` Status, diagnostics and issues — Issue reports [HTTPS]
   - ← `spaPersonal` Personal pages — Issue reports [HTTPS]
 
+##### Push devices and notification queue — `apiPushDevices`
+
+*Component · FastAPI*
+
+PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
+
+- Uses:
+  - → `appState` App state — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — push.apns settings and the push_notifications switch [in-process]
+  - → `coordination` Coordination backend — Pending-card markers and the registration rate limit [Redis]
+  - → `wkPush` Push delivery — Queues a push-deliver job per device [job queue]
+- Used by:
+  - ← `apiNotify` Notifications and operator mirrors — enqueue_push entry point for push notifications [in-process]
+
 ##### Notifications and operator mirrors — `apiNotify`
 
 *Component · Python*
@@ -1614,6 +1633,7 @@ Report-a-problem REST with attachments, mirrored to an external tracker, the inb
 publish_notification stores an inbox row and publishes on notify:{user}, which the gateway's notifications WebSocket relays; the same component posts sync failures and issue reports to operator webhooks and mirrors reports to the external support tracker. Best-effort: a failed delivery never breaks the action that caused it.
 
 - Uses:
+  - → `apiPushDevices` Push devices and notification queue — enqueue_push entry point for push notifications [in-process]
   - → `coordination` Coordination backend — Publishes notify:{user} [Redis]
   - → `webhookReceivers` Webhook receivers — Sync-failure and issue-report posts to operator webhooks [HTTPS]
   - → `supportTracker` Support tracker — Files reports and comments with a shared secret [HTTPS]
@@ -1629,6 +1649,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiIssues` Issue reports and support mirror — Mirrors reports and comments to the tracker [in-process]
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
+  - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
@@ -1851,7 +1872,8 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, participants and user_workdirs [SQL]
-  - → `coordination` Coordination backend — Per-user session status pub/sub [Redis]
+  - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [Redis]
+  - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
   - → `gwArtifactChat` Ask Agnes in artifacts — Enforces artifact bindings and attaches approval previews to artifact writes [in-process]
@@ -2130,6 +2152,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
+  - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
@@ -2139,14 +2162,16 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
-  - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
+  - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
+  - ← `apiAuthProviders` Sign-in providers — An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part [job queue]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
   - ← `apiJiraConnector` Jira connector — Queues a deduplicated jira-refresh [job queue]
-  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
+  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part [job queue]
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
+  - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -2216,6 +2241,20 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
+
+##### Push delivery — `wkPush`
+
+*Component · Python, HTTPS*
+
+The push-deliver job: one APNs push notification per ledger row. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
+
+- Uses:
+  - → `apns` Apple Push Notification service — One push request per device, signed with an ES256 provider token [HTTPS]
+  - → `appState` App state — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
+  - → `coordination` Coordination backend — Reads presence and pending-card markers [Redis]
+- Used by:
+  - ← `apiPushDevices` Push devices and notification queue — Queues a push-deliver job per device [job queue]
+  - ← `wkRuntime` Job runtime — push-deliver jobs [in-process]
 
 ##### Product-event jobs — `wkProductEventsJobs`
 
@@ -2427,13 +2466,13 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
 
 *Component · Python, Microsoft Graph, SharePoint REST*
 
-Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
+Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups; a person an admin marks due now goes before everyone due on schedule, the users part asks for the next due person before each one and records the start of each attempt before its Graph calls, and it runs one at a time per connection under its own lease, not the slot shared with walks; in the document read model walks and other access reads use 90 % of the resource-unit budget so a tenth stays free for it. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive listing, item permissions, site groups and role definitions [Microsoft Graph, SharePoint REST]
   - → `entra` Microsoft Entra ID — App-only tokens; users' transitive groups, owned groups and account state [Microsoft Graph]
-  - → `appState` App state — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
-  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+  - → `appState` App state — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
+  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease [Redis]
 - Used by:
   - ← `wkRuntime` Job runtime — sp-acl-walk, sp-membership-refresh [in-process]
   - ← `wkSpFreshness` SharePoint freshness — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
@@ -2443,16 +2482,17 @@ Admin-started permission walk per drive: one Graph delta listing with the sharin
 
 *Component · Python, Microsoft Graph*
 
-Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation, and a change notification also queues a refresh of the drive's site groups, at most one per site every 30 seconds; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done.
+Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation, and a change notification also queues a refresh of the drive's site groups, at most one per site every 30 seconds; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done. In the document read model the dispatcher also starts Membership Change Tracking: sp-directory-delta reads the tenant's group and user delta feeds and marks each linked person affected due 30 seconds later, storing the marks and the cursor in one transaction; a 403 turns the feed off for an hour and a lost cursor marks everyone due. The same job keeps the connection's /groups and /users change notification subscriptions: creates them, renews them before expiry or after a reauthorization notice, re-creates them after a secret rotation, deletes leftover directory subscriptions of the connection, and the dispatcher removes them when the document read model is off.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive delta, item permissions and change subscriptions [Microsoft Graph]
   - → `wkSpPermissions` SharePoint permission store — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
   - → `wkCrawler` SharePoint crawler — Corpus ingest and purge of changed content, Graph transport [in-process]
-  - → `appState` App state — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
+  - → `entra` Microsoft Entra ID — Directory delta of groups and users (Membership Change Tracking), members of a changed group; /groups and /users change notification subscriptions [Microsoft Graph]
+  - → `appState` App state — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
   - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
 - Used by:
-  - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
+  - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch, sp-directory-delta [in-process]
 
 ##### Document conversion — `wkConvert`
 
@@ -2847,15 +2887,16 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiStore` Store guardrails — Review-in-flight marker [Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [Redis]
-  - ← `apiOnboarding` Onboarding and self-service API — CLI login state [Redis]
+  - ← `apiOnboarding` Onboarding and self-service API — CLI login state; the once-a-minute Refresh my access lease [Redis]
   - ← `apiUsage` Usage and sessions admin API — One-shot chat tail tickets [Redis]
+  - ← `apiPushDevices` Push devices and notification queue — Pending-card markers and the registration rate limit [Redis]
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [Redis]
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [Redis]
-  - ← `gwChatManager` ChatManager — Per-user session status pub/sub [Redis]
+  - ← `gwChatManager` ChatManager — Per-user session status pub/sub; push presence for the person's open chat [Redis]
   - ← `gwRouting` Routing lease — Acquires, renews, reads and releases the chat:{id} lease [Redis]
   - ← `gwReplay` Replay and inbound streams — chat-out:{id} and chat-in:{id} streams [Redis]
   - ← `gwNotifications` Notifications WebSocket — Subscribes to notify:{user} [Redis]
@@ -2864,7 +2905,8 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gwSlackBot` Slack bot — Stores and atomically claims Slack binding codes [Redis]
   - ← `gwVoice` Voice call endpoints — Voice tickets and call leases [Redis]
   - ← `wkRuntime` Job runtime — Per-job leases such as artifacts-refresh [Redis]
-  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+  - ← `wkPush` Push delivery — Reads presence and pending-card markers [Redis]
+  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh; holds the per-connection users-refresh lease [Redis]
   - ← `wkSpFreshness` SharePoint freshness — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — artifacts-reconcile lease [Redis]
   - ← `wkCrawler` SharePoint crawler — Folder reindex Graph calls share the resource-unit budget once a permission walk has started [Redis]
@@ -2943,6 +2985,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
+  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
   - ← `apiWalletPayments` Agent wallet payments — Wallets, mandates, purchases and notices; the operating key [SQL]
@@ -2961,6 +3004,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
@@ -2972,8 +3016,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
-  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
-  - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
+  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases, Membership Snapshots and their due-now marks [SQL]
+  - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; directory delta cursors and due-now marks on Membership Snapshots; the webhook secret in the vault [SQL]
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
@@ -3129,7 +3173,7 @@ The Typer entry point that registers every command group, resolves the active pr
 Browser loopback sign-in with a state-bound callback on 127.0.0.1, PAT listing and revocation, and identity commands. The loopback verifies its own state, so a forged callback cannot inject a foreign code.
 
 - Uses:
-  - → `apiOnboarding` Onboarding and self-service API — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]
+  - → `apiOnboarding` Onboarding and self-service API — Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access [HTTPS]
   - → `apiIdentityApi` Users, groups and tokens API — Personal access tokens under /auth/tokens [HTTPS]
   - → `apiAuthProviders` Sign-in providers — Password login and group refresh [HTTPS]
 
@@ -3424,7 +3468,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiCollectionsApi`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`, `wkPersonalAgent`.
@@ -3445,6 +3489,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`, `wkProductJobs`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
+- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `wkDeliveries`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.
@@ -3454,5 +3499,5 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT and chats with the user's agents. Linked to: `analyst`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`.

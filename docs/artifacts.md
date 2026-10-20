@@ -1024,8 +1024,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only
@@ -1957,7 +1959,7 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `agnes` — the bell icon (top right) and the agent's conversation history
     (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
     until Agnes can push to you there they are disabled with the next step —
-    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    *Connect Telegram in your profile* (`/settings/notifications`), *Connect
     Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
     the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
@@ -4677,7 +4679,7 @@ assistant can work out what it is holding and how to get in.
 - **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
-  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `<main origin>/settings/api`; the Agnes MCP `artifact_*` tools; the
   `agnes artifact` CLI), the three roles, [comments](#comments) (how a
   reviewer's assistant posts one document comment, and that only Editors
   publish versions) and live data (signed-in readers only). They link each other. Neither

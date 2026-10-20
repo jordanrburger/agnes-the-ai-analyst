@@ -1038,9 +1038,9 @@ def password_change_page(request: Request, user: dict = Depends(require_session_
     A forced-to-SSO account renders the same single-sign-on state a
     hash-less account gets, even when it still holds a hash — the password
     door is shut for it, so offering the change form would be a lie."""
-    row = users_repo().get_by_id(user["id"]) or {}
-    has_password = bool(row.get("password_hash")) and not sso_forced_for_email(str(row.get("email") or ""))
-    return _render_password_change_form(request, user, has_password=has_password)
+    from app.auth.password_state import has_password
+
+    return _render_password_change_form(request, user, has_password=has_password(str(user["id"])))
 
 
 @router.post("/change")

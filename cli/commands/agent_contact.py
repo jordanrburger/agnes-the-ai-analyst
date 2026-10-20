@@ -9,8 +9,8 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put
 from cli.error_render import render_error
 
-contact_app = typer.Typer(help="Choose the people an agent may ask questions")
-question_app = typer.Typer(help="Answer the questions agents ask you")
+contact_app = typer.Typer(help="Choose the people an agent may ask questions.")
+question_app = typer.Typer(help="Answer the questions agents ask you.")
 
 CONSENT_TEXT = (
     "The agent will be able to ask {email} questions and will share what it already tried with them. "
@@ -96,7 +96,10 @@ def remove_contact(
     agent: str = typer.Argument(..., help="Agent slug or id"),
     email: str = typer.Argument(..., help="Email of the contact"),
 ):
-    """Stop letting an agent you own ask a person questions. Questions already open stay open."""
+    """Stop letting an agent you own ask a person questions.
+
+    Questions already open stay open.
+    """
     from cli.commands.agent import _pause_target
 
     resp = api_delete(f"/api/v1/agents/{_pause_target(agent)}/contacts/{_segment(email, 'email')}")

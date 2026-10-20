@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 ORG_SCOPE = "all"
@@ -48,14 +48,32 @@ def finding_metric_id(payload: Mapping[str, Any]) -> str | None:
 
 
 def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
+    from src.corporate_memory.source_gaps import GAP_FIX, SOURCE_GAP, gap_kind
     from src.semantic.annotation_review import TARGET_KIND
 
-    if not owned or proposal.get("target_kind") != TARGET_KIND:
+    if not owned or proposal.get("target_kind") not in (TARGET_KIND, SOURCE_GAP):
         return False
     payload = proposal.get("payload") or {}
     if finding_scope(payload) != ORG_SCOPE or payload.get("admin_only") is True:
         return False
+    if proposal.get("target_kind") == SOURCE_GAP:
+        return gap_kind(payload) == GAP_FIX and finding_metric_id(payload) in owned
     return metric_id_for_finding(payload) in owned
+
+
+def metric_id_for_entities(entities: Iterable[Any]) -> str | None:
+    from src.corporate_memory.source_gaps import normalise_name
+    from src.repositories import metric_repo
+
+    wanted = {normalise_name(entity) for entity in entities} - {""}
+    if not wanted:
+        return None
+    matches = {
+        str(row["id"])
+        for row in metric_repo().list()
+        if wanted & {normalise_name(row.get(key)) for key in ("id", "name", "display_name")}
+    }
+    return matches.pop() if len(matches) == 1 else None
 
 
 def metric_id_for_finding(payload: Mapping[str, Any], models: dict[str, Any] | None = None) -> str | None:

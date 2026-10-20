@@ -2353,6 +2353,12 @@ def _run_sp_reconcile(payload: dict):
     return run_sp_reconcile(payload)
 
 
+def _run_sp_directory_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_directory_delta
+
+    return run_sp_directory_delta(payload)
+
+
 def _run_sp_freshness_dispatch(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_freshness_dispatch
 
@@ -2361,9 +2367,11 @@ def _run_sp_freshness_dispatch(payload: dict):
 
 def _run_sp_membership_part(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_part
-    from connectors.sharepoint.access.jobs import run_one_at_a_time
+    from connectors.sharepoint.access.jobs import LONG_WORK_SLOT, membership_users_slot, run_one_at_a_time
 
-    return run_one_at_a_time(run_sp_membership_part, payload)
+    users = (payload.get("part") or {}).get("kind") == "users"
+    slot = membership_users_slot(str(payload["connection_id"])) if users else LONG_WORK_SLOT
+    return run_one_at_a_time(run_sp_membership_part, payload, slot=slot)
 
 
 def _run_certified_queries_check(payload: dict) -> dict:
@@ -2376,6 +2384,18 @@ def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
     return run_wallet_reconcile(payload)
+
+
+def _run_push_maintenance(payload: dict) -> dict:
+    from src.push.maintenance import run_push_maintenance
+
+    return run_push_maintenance(payload)
+
+
+def _run_push_deliver(payload: dict):
+    from src.push.delivery import run_push_deliver
+
+    return run_push_deliver(payload)
 
 
 def _run_admin_queue_notifications(payload: dict) -> dict:
@@ -2939,6 +2959,24 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="push-maintenance",
+            handler=_run_push_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="push-deliver",
+            handler=_run_push_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
             lane=LIGHT_LANE,
@@ -3016,6 +3054,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-directory-delta",
+            handler=_run_sp_directory_delta,
+            lane=LIGHT_LANE,
+            lease_seconds=_SP_DELTA_LEASE_S,
+            retry_in_seconds=10,
         )
     )
     register_kind(

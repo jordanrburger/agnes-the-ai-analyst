@@ -1,5 +1,5 @@
 import { AppLink, Timestamp, type Column } from '../../patterns'
-import { WAITING_STATUSES } from './format'
+import { GAP_KIND_LABELS, gapDestination, label, WAITING_STATUSES } from './format'
 import { proposalPath } from './paths'
 import type { Annotation, ProposalSummary } from './types'
 
@@ -28,7 +28,9 @@ export const CONVERSATION_GAP_COLUMNS: Column<ProposalSummary>[] = [
     header: 'Gap',
     cell: (row) => <AppLink href={proposalPath(row.id)}>{row.title}</AppLink>,
   },
-  { id: 'statement', header: 'Rule it implies', cell: (row) => row.statement || '–' },
+  { id: 'statement', header: 'What it says', cell: (row) => row.statement || '–' },
+  { id: 'kind', header: 'Kind', cell: (row) => label(GAP_KIND_LABELS, row.gap_kind) },
+  { id: 'goes', header: 'Went to', cell: (row) => gapDestination(row.routed_to) },
   { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
   { id: 'created', header: 'Found', cell: (row) => <Timestamp value={row.created_at} /> },
 ]

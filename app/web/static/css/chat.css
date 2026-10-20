@@ -6354,6 +6354,8 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle:hover {
   color: var(--ds-text-muted);
 }
 .cloud-chat-memory-hint[hidden] { display: none; }
+.cloud-chat-auto-noted[hidden] { display: none; }
+.cloud-chat-auto-noted .cloud-chat-memory-hint { margin: 0; }
 
 /* ── The agent switcher — the page's IDENTITY ──────────────────────────────
    The agent's name is the heading and the control that changes it. One
@@ -7559,4 +7561,16 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-cha
   color: var(--ds-primary);
   cursor: pointer;
   text-decoration: underline;
+}
+
+html[data-embedded="pane"] body[data-agent-conversation] .cloud-chat-topic-banner {
+  display: none;
+}
+
+body[data-agent-topic] .cld-greet,
+body[data-agent-topic] #chat-lede,
+body[data-agent-topic] #chat-trust,
+body[data-agent-topic] #chat-agent-reach,
+body[data-agent-topic] #chat-agent-skills {
+  display: none;
 }

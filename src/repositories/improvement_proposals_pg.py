@@ -34,6 +34,7 @@ STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
+CHECK_VERDICT_REASONS = ("no_lift", "regression")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
 _OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
@@ -637,12 +638,43 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id, reader)
 
-    def count_open(self, target_kind: str, *, reader: MemoryReader) -> int:
+    def count_open(self, target_kind: str, *, reader: MemoryReader, action: str | None = None) -> int:
         proposals = self._proposals
         stmt = sa.select(sa.func.count()).where(
             proposals.c.target_kind == target_kind,
             proposals.c.status.in_(OPEN_STATUSES),
             reader.proposal_clause(proposals),
+        )
+        if action is not None:
+            stmt = stmt.where(proposals.c.action == action)
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
+    def count_couldnt_check(self, *, reader: MemoryReader) -> int:
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        latest_id = (
+            sa.select(evaluations.c.id)
+            .where(evaluations.c.proposal_id == proposals.c.id)
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .correlate(proposals)
+            .scalar_subquery()
+        )
+        errored = (
+            sa.select(sa.literal(1))
+            .where(
+                evaluations.c.id == latest_id,
+                evaluations.c.status == STATUS_UNVERIFIED,
+                sa.func.coalesce(evaluations.c.reason, "").notin_(CHECK_VERDICT_REASONS),
+            )
+            .exists()
+        )
+        stmt = sa.select(sa.func.count()).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.status.in_((STATUS_UNVERIFIED, STATUS_VERIFIED)),
+            reader.proposal_clause(proposals),
+            errored,
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
@@ -794,6 +826,38 @@ class ImprovementProposalsPgRepository:
                 .returning(proposals.c.id)
             )
             return [row[0] for row in rows]
+
+    def check_queue(self, *, waiting_reason: str, max_evaluations: int, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        own = sa.and_(evaluations.c.proposal_id == proposals.c.id, evaluations.c.trigger != "recheck")
+        latest_reason = (
+            sa.select(evaluations.c.reason)
+            .where(own)
+            .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        evaluated = sa.select(sa.func.count()).select_from(evaluations).where(own).scalar_subquery()
+        stmt = (
+            sa.select(proposals.c.id, proposals.c.status)
+            .where(
+                proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                sa.or_(
+                    proposals.c.status == STATUS_DRAFTED,
+                    sa.and_(
+                        proposals.c.status == STATUS_UNVERIFIED,
+                        latest_reason == waiting_reason,
+                        evaluated < max_evaluations,
+                    ),
+                ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [{"id": row.id, "status": row.status} for row in conn.execute(stmt)]
 
     def requeue_for_evaluation(
         self,

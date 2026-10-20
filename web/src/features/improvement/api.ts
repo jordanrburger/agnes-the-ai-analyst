@@ -135,6 +135,28 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
+    mergeQuestions: (ids: string[]): Promise<OpenQuestion> =>
+      unwrap(api.POST('/api/memory/open-questions/merge', { body: { question_ids: ids } })),
+    splitQuestion: (id: string): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    unsplitQuestion: async (id: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      )
+    },
+    setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/domain', {
+          params: { path: { question_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
   }
 }
 

@@ -816,8 +816,11 @@ them (H8b):
 | Graph unreachable, or consent revoked | — | — | hidden at 24 h |
 | Offline laptop copy (distribution on) | next pull | never, for the file on disk | never |
 
-Entra membership changes never notify (PR #3319 §5.1), so the membership rows are bounded by the 3 h refresh, not by
-webhooks. One revoke in PR #3319's tests produced no security notification; the 3 h reconcile is what bounds that case.
+Entra membership changes never notify a drive (PR #3319 §5.1), so the membership rows are bounded by the 3 h refresh,
+not by drive webhooks. One revoke in PR #3319's tests produced no security notification; the 3 h reconcile is what
+bounds that case. Update (#4639): Membership Change Tracking reads the tenant's `/groups/delta` and `/users/delta`
+every 5 minutes and marks the people affected due, so with `GroupMember.Read.All` an Entra group change or a disabled
+account is applied within about 5.5 minutes; see `docs/sharepoint-document-access.md` → *Freshness and latency*.
 
 ## 6. Consent and authentication
 
@@ -827,8 +830,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
   - `User.Read.All`, for transitive membership, ownership and `accountEnabled`. v7: alone it is enough (experiments
     E-L and E-M, 2026-10-12): `transitiveMemberOf` (M365, dynamic and nested security groups), `ownedObjects` (M365
     and security groups) and `accountEnabled` answer complete ids; only group names are empty, and the snapshot needs
-    ids only. `GroupMember.Read.All` alone answers `403` on all three; it is needed only to list a group's members,
-    which the design does not do.
+    ids only. `GroupMember.Read.All` alone answers `403` on all three.
+  - `GroupMember.Read.All` (#4639), for Membership Change Tracking: `/groups/delta` with `members` and `owners`, and
+    listing the members of a group that changed. Without it tracking is off and snapshots follow their schedule.
 - **SharePoint REST, app-only**, for site-group membership and the site access policy (v6: **required**, not
   optional: 455 of 467 roots on the production-shaped library name a site group, and a Graph-only app gets `401` on
   SharePoint REST; validation §2.3):
@@ -1131,7 +1135,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | O1(b) needs no customer sign-off on the reworded TEAG-314 | §0.1 | Product owner, 2026-10-12. |
 | O4 decided (b): Folder Reindex needs the caller to be able to open the folder in SharePoint | §0.1, §4 | Product owner, 2026-10-12. Same rule as reading; it closes the pasted-link path and keeps the feature for users. Table source refresh is admin-only, but Folder Reindex is a shipped user feature. |
 | O3 decided: this plan ships its own SharePoint tables; they move onto the source-native store once that is implemented | §0.1 | Agreed with Zdeněk Šrotýř, 2026-10-12. |
-| Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. |
+| Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. Superseded in part by #4639: `GroupMember.Read.All` is needed for Membership Change Tracking, not for the snapshots. |
 | O2 decided (c), superseded by v7.2 (b): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint | §0.1, §6 | Product owner, 2026-10-12: the customer will not grant full control. Folder, library and web permission changes take the `410` path; hidden-membership groups grant nobody (N9). |
 | The dependency store keeps a SharePoint name (`sp_content_dependencies`) and maps onto the source-native `provenance` at the O3 move | §4, plan §2a | Product owner, 2026-10-12: a generic name now would compete with the source-native design's own `provenance` (§3.6 there). |
 | Plan review (Gemini, structural, 2026-10-12): no switch guard or process registry; one typed `sp_enforced` field and four named mode checks; the scope emits readable relations; `sp_origin` holds only the origin; one ancestry resolver with `parent_acl_set_id`; `sp-delta` verifies `unverified` bindings; existing subscriptions recreated with `includesecuritywebhooks`; generic dependency store with `legacy` records | §3.3, §7 | The guard protected availability, not security, once `collection` mode became today's rule; Folder Reindex files would otherwise stay hidden; the other changes delete duplicated state and helpers. |

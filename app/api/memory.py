@@ -240,7 +240,24 @@ class PipelineOut(BaseModel):
     cost: list[CostRowOut]
     check_budget_usd: float
     check_spent_today_usd: float
+    check_budget_state: Literal["off", "ok", "near", "spent", "over", "too_small"] = Field(
+        description="off: the budget is 0; near: 80% of it is spent; spent: no further memory check can start "
+        "today; over: today's spend passed the budget; too_small: one check costs more than the whole budget."
+    )
+    check_budget_too_small: bool = Field(
+        description="One check costs more than the whole daily budget, so no reset lets checks run until it is raised."
+    )
+    check_estimate_usd: float = Field(
+        description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
+    )
+    check_budget_resets_at: datetime = Field(description="When the daily memory check budget starts again (UTC midnight).")
+    checks_waiting: int = Field(
+        description="Memory proposals waiting for their checks, including those stopped by a spent budget."
+    )
     signals: SignalVolumeOut
+    proposals_open: int = Field(
+        description="Distinct memory proposals created in the window that are still open, each counted once."
+    )
     judgement: list[JudgementRowOut]
     embeddings: EmbeddingsOut
     kai: KaiOut
@@ -268,6 +285,10 @@ class ImpactOut(BaseModel):
     corpus: Literal["chat"]
     proposals_created: int
     proposals_open: int
+    proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
+    proposals_applied: int = Field(description="Decided proposals that were approved.")
+    proposals_checked: int = Field(description="Proposals made in the window whose memory checks have finished.")
+    proposals_verified: int = Field(description="Checked proposals whose checks showed a clear lift.")
     share_approved: float | None
     share_verified: float | None
     items_delivered: int

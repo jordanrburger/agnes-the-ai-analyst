@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 // MARK: - Vocabularies
@@ -127,31 +128,6 @@ public struct ChatHello: Equatable, Sendable {
     self.capabilities = capabilities
     self.limits = limits
     self.raw = raw
-  }
-}
-
-public struct ChatHistoryMessage: Equatable, Sendable, Identifiable {
-  public let id: String
-  public let role: String
-  public let content: String
-  public let toolCalls: JSONValue?
-  public let createdAt: String?
-  public let contentTruncated: Bool
-
-  public init(
-    id: String,
-    role: String,
-    content: String,
-    toolCalls: JSONValue?,
-    createdAt: String?,
-    contentTruncated: Bool
-  ) {
-    self.id = id
-    self.role = role
-    self.content = content
-    self.toolCalls = toolCalls
-    self.createdAt = createdAt
-    self.contentTruncated = contentTruncated
   }
 }
 
@@ -294,21 +270,6 @@ public struct ChatFatal: Equatable, Sendable {
   }
 }
 
-// MARK: - Events
-
-public enum AGUIEvent: Equatable, Sendable {
-  case runStarted
-  case textDelta(String)
-  case textEnd(String)
-  case toolCallStart(name: String, args: JSONValue?)
-  case toolCallEnd(result: JSONValue?)
-  case runFinished
-  case runError(message: String, code: String?)
-  /// The CLI's oversized-payload placeholder (`event_payload_bytes` exceeded).
-  case truncated(type: String, bytes: Int)
-  case other(type: String, raw: JSONValue)
-}
-
 // MARK: - Records
 
 public enum ChatRecord: Equatable, Sendable {
@@ -375,7 +336,7 @@ public enum ChatRecordDecoder {
       return .event(
         opID: opID,
         sseID: object["sse_id"]?.stringValue,
-        event: decodeEvent(eventValue),
+        event: AGUIEvent.decode(eventValue),
         raw: value
       )
 
@@ -486,29 +447,5 @@ public enum ChatRecordDecoder {
       createdAt: value["created_at"]?.stringValue,
       contentTruncated: value["content_truncated"]?.boolValue ?? false
     )
-  }
-
-  static func decodeEvent(_ value: JSONValue) -> AGUIEvent {
-    guard let object = value.objectValue, let type = object["type"]?.stringValue else {
-      return .other(type: "", raw: value)
-    }
-    if object["truncated"]?.boolValue == true {
-      return .truncated(type: type, bytes: object["bytes"]?.intValue ?? 0)
-    }
-    switch type {
-    case "RUN_STARTED": return .runStarted
-    case "TEXT_MESSAGE_CONTENT": return .textDelta(object["delta"]?.stringValue ?? "")
-    case "TEXT_MESSAGE_END": return .textEnd(object["content"]?.stringValue ?? "")
-    case "TOOL_CALL_START":
-      return .toolCallStart(name: object["name"]?.stringValue ?? "tool", args: object["args"])
-    case "TOOL_CALL_END": return .toolCallEnd(result: object["result"])
-    case "RUN_FINISHED": return .runFinished
-    case "RUN_ERROR":
-      return .runError(
-        message: object["message"]?.stringValue ?? "run error",
-        code: object["code"]?.stringValue
-      )
-    default: return .other(type: type, raw: value)
-    }
   }
 }

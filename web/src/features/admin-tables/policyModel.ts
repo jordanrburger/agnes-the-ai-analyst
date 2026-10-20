@@ -217,10 +217,6 @@ export function revisionSummary(revision: PolicyRevision): string {
   return revision.policy_note?.trim() || 'Saved a policy (no note recorded)'
 }
 
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Request failed.'
-}
-
 export interface PolicyAuditEntry {
   id: string
   who: string

@@ -3010,7 +3010,9 @@ class TestLibraryConnectionsSmoke:
         assert rows[0]["connection"] == {
             "scope": "per_user",
             "state": "sign_in_needed",
-            "connect_path": "/me/connections",
+            "connect_path": "/settings/connections",
+            "catalog_slug": None,
+            "catalog_name": None,
         }
 
         shown = client.get("/api/library/mcp_source/src_smoke_tracker", headers=headers)

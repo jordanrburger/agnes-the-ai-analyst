@@ -189,7 +189,13 @@ comparing and editing are two operations, so a run asking about itself can
 read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
-the badge.
+the badge. It gives the badge only to a release whose tag has a `release.yml`
+run with a passed `smoke-test`: the highest such calendar version
+(`vYYYY.W.P`), or nobody new, so a version whose image failed its smoke test
+never takes it. Releases from before calendar versions are not candidates:
+their tags never had a version tag build. It runs after `build-image`, which waits for the `release.yml`
+run it dispatched on the tag and fails when that run's `smoke-test` did not
+pass.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
@@ -412,7 +418,18 @@ A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
 instead, for a tag whose own `release.yml` has the version tag build (any tag
-cut after it landed); check that its `smoke-test` passed. A version image is never
+cut after it landed); check that its `smoke-test` passed. When the image exists
+and only its smoke test failed, re-run that run's failed jobs
+(`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
+existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
+same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
+`reconcile-latest` then gives the badge to the highest calendar version whose
+tag passed `smoke-test`, which is the repaired one only if no higher version
+passed. When `build-image` itself timed out, the
+`release.yml` run it dispatched (linked in its summary) keeps running: wait for
+it instead of dispatching another, and re-dispatch `tag-release.yml` once its
+`smoke-test` passed, since nothing reconciles the badge when it finishes late.
+A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
@@ -1021,6 +1038,50 @@ red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
 
+### `ci-cost-report.yml` — weekly Actions cost and quality report
+
+Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
+`/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
+(skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
+$0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
+reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+the split by workflow, event and job (matrix legs grouped), runs per merged PR
+and the change against the previous window. Quality comes from the same API
+data: merge-queue pass rate, median and p90 queue wall time, nightly green
+nights and runs that needed a rerun. Test-level numbers from the Keboola
+test-results tables are skipped with a notice while those tables are not
+configured.
+
+The estimate is the default figure. If the token can read the billing usage API
+(`/organizations/<org>/settings/billing/usage`, which `GITHUB_TOKEN` usually
+cannot) that figure is shown as the source of truth beside it. `GITHUB_TOKEN`
+is limited to about 1,000 API requests an hour, and the repository runs
+thousands of workflow runs a week, so the script spends a request budget
+(`--max-requests`): when fetching every run would exceed it, runs are sampled
+per (workflow, event, conclusion), extrapolated by stratum, and the report says
+so. Job results are cached per run id (`actions/cache`), so the previous
+window is free after the first week.
+
+One job (`contents: read`, `actions: read`) writes the step summary, uploads the
+full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+Slack message through the same incoming webhook as the nightly report (secret
+`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+(red when above, green otherwise), change against the previous window, the top
+five cost drivers, the quality figures and whether the numbers were sampled.
+The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
+without job names and still sent. No issue is created or closed any more.
+
+The setting is a repository variable, not an `instance.yaml` key, because it
+configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
+Change it under Settings, Secrets and variables, Actions, Variables; the next
+run reads it. Run it now with
+`gh workflow run ci-cost-report.yml`; run the script locally with
+`python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
+
 ### Module versioning
 
 The customer-instance Terraform module under `infra/modules/customer-instance/`
@@ -1119,3 +1180,24 @@ run is a dry-run (payload printed to the job log only). Manual test:
 `since` input you control the window explicitly. The formatter lives in
 `scripts/release_digest.py` (stdlib-only; unit tests in
 `tests/test_release_digest.py`).
+
+## CI test results in Keboola Storage
+
+Every CI run keeps its shard JUnit reports as `ci-results-*` artifacts for 30 days. When CI completes, `.github/workflows/ci-test-results.yml` (a `workflow_run` workflow, so a cancelled merge-queue run is recorded too) stores them in Keboola Storage through `scripts/ci/test_results_upload.py`, for every event (merge queue, `main` push, nightly, manual): table `test_results` holds only failed, errored and passed-on-rerun rows; table `test_runs` holds one row per run and job (event, `tests_run`, `tests_failed`, `tests_passed_on_rerun`), so a pass is implied by a test that ran in a run that recorded no failure for it; table `changed_files` holds the files each merge-queue run changed. The node ids of the tests each job ran (a shard that stops at its first failure lists only what it ran) are kept as gzipped lists in the `collected-tests-<ci-run-id>-<attempt>` artifact of the `CI test results` workflow run (`collected-tests-<job>-<shard>.txt.gz`, 30 days), never as Keboola rows. The upload is skipped while its secret is not set, and it never affects the gate.
+
+One-time setup, by a person with access to the chosen Keboola project:
+
+1. Create a bucket in the project (for example `in.c-agnes-ci-test-results`). The tables are created by the first upload.
+2. Create a Storage API token that is not the master token, with write access to that bucket only and nothing else.
+3. Run `gh secret set KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN` and paste the token when prompted.
+4. Run `gh variable set KEBOOLA_CI_TEST_RESULTS_API_URL` (the stack URL, `https://connection.<stack>.keboola.com`; only a GCP-hosted stack is supported) and `gh variable set KEBOOLA_CI_TEST_RESULTS_BUCKET` (the bucket id).
+5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the three empty tables now, which also proves the token can create them (no rows are written).
+
+### Selection data: flakiness score, shadow recall
+
+Two scripts sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
+
+- **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
+- **`scripts/ci/shadow_recall.py` and the weekly issue.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, and tests whose file no longer exists are not counted. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and posts the result as a comment on the open issue titled `[ci] selection recall weekly` (created and assigned to the CI owner if there is none). The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
+
+To read the weekly comment: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

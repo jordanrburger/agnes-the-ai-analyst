@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0362_push_notifications",
+    "0363_sp_membership_tracking"
+  ],
+  "stamp": "0364_memory_open_question_groups"
+}

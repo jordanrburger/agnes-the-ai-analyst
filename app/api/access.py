@@ -2100,7 +2100,7 @@ def _via(grant: dict) -> dict:
     """One `via_groups` entry, from a row `grants_reaching_user` tagged.
 
     The field keeps its name and its two original keys — three readers
-    (`/me/profile`, `/admin/users/{id}`, the Access page's person lens) print
+    (`/settings/profile`, `/admin/users/{id}`, the Access page's person lens) print
     `group_name` and link on `group_id` — and gains `kind`, which is what
     lets a reader tell a group from the audience that is not one without
     recognising the sentinel.
@@ -2115,7 +2115,7 @@ def _via(grant: dict) -> dict:
 def _resource_display_index(types_needed: set, scope: ReadScope | None = None) -> dict:
     """`(resource_type, resource_id)` -> `{"name", "href"}` for the types asked for.
 
-    Both effective-access surfaces — `/me/profile` and `/admin/users/{id}` —
+    Both effective-access surfaces — `/settings/profile` and `/admin/users/{id}` —
     rendered raw primary keys: `DATA PACKAGE pkg_03ab1c829864`, `MEMORY DOMAIN
     md_24992ef123b2`, `CHAT chat`. These are the two screens a member opens to
     answer "what do I have" and an admin opens to answer "why can she see
@@ -2693,7 +2693,7 @@ def my_effective_access(
     scope: ReadScope = Depends(get_read_scope),
 ):
     """Same payload as /api/admin/users/{id}/effective-access but scoped to
-    the calling user. Drives the /me/profile page's read-only access summary —
+    the calling user. Drives the /settings/profile page's read-only access summary —
     so non-admin callers can self-audit without elevation. Admins get the
     same explicit grant breakdown as everyone else (no short-circuit) so
     the profile page audits the actual grant graph; runtime authorization

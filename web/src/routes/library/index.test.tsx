@@ -156,7 +156,7 @@ describe('Library page', () => {
   it('invites an empty library to upload', async () => {
     sections = () => []
     mount()
-    expect(await screen.findByRole('button', { name: 'Upload a file' })).toBeInTheDocument()
+    expect(await screen.findAllByRole('button', { name: 'Upload files' })).toHaveLength(2)
     expect(screen.queryByText('Customer interviews')).not.toBeInTheDocument()
   })
 

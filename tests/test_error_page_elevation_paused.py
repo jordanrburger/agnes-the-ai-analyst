@@ -36,46 +36,14 @@ class TestTitleUsesInstanceName:
         assert "config.INSTANCE_NAME" in title.group(1)
 
 
-#: `/me/profile` renders a single template (`app/web/router.py`) since the
-#: frozen pre-redesign `profile_legacy.html` was retired (Wave 0 legacy
-#: retirement, 2026-08). Kept as a tuple + the guard below so a future
-#: chrome variant can't silently reintroduce an unchecked template.
-PROFILE_TEMPLATES = ("profile.html",)
-
-
-def _template(name: str) -> str:
-    return (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / name).read_text(encoding="utf-8")
-
-
 class TestTheLinkTargetExists:
-    @pytest.mark.parametrize("template_name", PROFILE_TEMPLATES)
-    def test_every_profile_chrome_carries_the_anchor(self, template_name):
-        """A link to `#admin-mode` is only useful if something has that id.
-
-        Both panels previously carried `aria-label="Admin mode"` and no id,
-        so the anchor would have scrolled nowhere — the same silent dead end
-        this change set is fixing elsewhere.
-        """
-        error_page = TEMPLATE.read_text(encoding="utf-8")
-        anchors = re.findall(r"/me/profile#([\w-]+)", error_page)
-        assert anchors, "error page links to /me/profile without an anchor"
-
-        profile = _template(template_name)
+    def test_the_anchor_is_on_the_settings_page(self, markup):
+        anchors = re.findall(r"/settings/access#([\w-]+)", markup)
+        assert anchors, "error page links to /settings/access without an anchor"
+        sections = (Path(__file__).resolve().parents[1] / "web" / "src" / "features" / "me-profile").rglob("*.tsx")
+        source = "".join(path.read_text(encoding="utf-8") for path in sections)
         for anchor in anchors:
-            assert f'id="{anchor}"' in profile, (
-                f"#{anchor} has no target in {template_name} — the 403 link is dead "
-                f"on the {'rail' if template_name == 'profile.html' else 'topnav (default)'} chrome"
-            )
-
-    def test_the_guard_covers_every_template_the_route_can_render(self):
-        """Pin the template set against the route, so a third chrome cannot
-        be added with the anchor guard silently still checking only two."""
-        router = (Path(__file__).resolve().parents[1] / "app" / "web" / "router.py").read_text(encoding="utf-8")
-        rendered = set(re.findall(r'"(profile(?:_\w+)?\.html)"', router))
-        assert rendered, "could not find the profile template choice in the router"
-        assert rendered <= set(PROFILE_TEMPLATES), (
-            f"route can render {sorted(rendered - set(PROFILE_TEMPLATES))}, which this guard does not check"
-        )
+            assert f"'{anchor}'" in source, f"#{anchor} has no target on the settings page"
 
 
 class TestRenderedPage:
@@ -91,7 +59,7 @@ class TestRenderedPage:
 
         assert r.status_code == 403
         body = r.text
-        assert "/me/profile" in body, "403 page does not point at the fix"
+        assert "/settings/access" in body, "403 page does not point at the fix"
         assert "Data Analyst Portal" not in body
 
     def test_an_ordinary_403_does_not_offer_it(self, seeded_app):

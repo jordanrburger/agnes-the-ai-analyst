@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -424,6 +425,13 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
     },
     "sharepoint.access.reconcile_interval_hours": {
         "label": "How often SharePoint permissions are fully reconciled",
@@ -3006,6 +3014,55 @@ FIELDS: dict[str, _Field] = {
         "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
         "control": "toggle",
     },
+    "push.apns.enabled": {
+        "label": "Push notifications",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "Sends a push notification to a person's iPhone when an answer is ready or something waits for their approval or answer. Off by default; it needs the Apple team ID, the key IDs and the signing keys too.",
+    },
+    "push.apns.team_id": {
+        "label": "Apple team ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The Apple Developer team that owns the push signing keys.",
+    },
+    "push.apns.topic": {
+        "label": "iPhone app bundle ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The bundle ID of the iPhone app build your people run. Push notifications reach only builds signed with this ID.",
+    },
+    "push.apns.sandbox_key_id": {
+        "label": "Key ID for development builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for development builds. Store the key itself with the push secrets command.",
+    },
+    "push.apns.production_key_id": {
+        "label": "Key ID for App Store builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for App Store and TestFlight builds. Store the key itself with the push secrets command.",
+    },
+    "push.max_devices_per_user": {
+        "label": "iPhones per person",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most iPhones one person can have registered for push notifications at once.",
+    },
+    "push.registrations_per_hour": {
+        "label": "Registrations per person per hour",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most times one person's iPhone app can register for push notifications in an hour.",
+    },
     "voice.enabled": {
         "label": "Voice calls",
         "area": "ai",
@@ -3699,6 +3756,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (
+        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        {"key": "push.apns.enabled", "values": [True]},
+    ),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
@@ -3734,3 +3795,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

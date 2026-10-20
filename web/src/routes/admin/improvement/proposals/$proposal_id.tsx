@@ -82,6 +82,7 @@ function ProposalRoute() {
         'success',
       )
       void refresh()
+      void queryClient.invalidateQueries({ queryKey: ['metrics', 'waiting'] })
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
     onError: failed('Could not save the decision'),
@@ -129,7 +130,13 @@ function ProposalRoute() {
         })
       }
       notes={(p) => proposalNotes(p, domains.data ?? [])}
-      sections={(p) => proposalSections(p, { client, current: current.data ?? null })}
+      sections={(p) =>
+        proposalSections(p, {
+          client,
+          current: current.data ?? null,
+          isAdmin: bootstrap.user.is_admin,
+        })
+      }
       aside={(p) => proposalAside(p, domains.data ?? [])}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}

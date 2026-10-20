@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The Library row-click detail sheet (spec 3.3): `library show <kind> <id>`
