@@ -20,6 +20,7 @@ from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from tests._system_db import migrated_system_db
+from tests._wait import wait_until
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -673,6 +674,7 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
         # ws.receive_json()` above would itself have raised
         # WebSocketDisconnect rather than returning this frame.
         ws.send_json({"type": "user_msg", "text": "hello again"})
+        wait_until(lambda: calls["n"] == 2)
     assert calls["n"] == 2
 
 

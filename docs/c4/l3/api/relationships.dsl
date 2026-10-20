@@ -42,6 +42,7 @@ apiAuthProviders -> appState "Users and Everyone membership, OAuth clients, logi
 apiAuthProviders -> coordination "Auth rate-limit buckets" "Redis"
 apiAuthProviders -> apiPatResolver "Mints the session JWT and signs connect state" "in-process"
 apiAuthProviders -> apiProductEvents "Records product events" "in-process"
+apiAuthProviders -> wkRuntime "An Entra sign-in with a missing or stale Membership Snapshot marks it due now and queues the users part" "job queue"
 
 apiGroupSync -> googleWorkspace "Directory groups.list" "HTTPS"
 apiGroupSync -> entra "transitiveMemberOf with the sign-in token or app-only client credentials" "Microsoft Graph"
@@ -195,10 +196,11 @@ apiKnowledgeApi -> wkMemoryCapture "Proposal review, item retirement, problem re
 apiKnowledgeApi -> appState "memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions" "SQL"
 apiDecisions -> apiRepositories "company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users" "in-process"
 apiDecisions -> apiNotify "Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes" "in-process"
+apiDecisions -> wkMemoryCapture "Deciding a memory-conflict request applies or rejects its proposal in the same transaction" "in-process"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
-apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs" "job queue"
+apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs; a directory change notification records a directory read request and queues sp-directory-delta; an admin membership refresh marks Membership Snapshots due now and queues the users part" "job queue"
 apiCollectionsApi -> wkLlmClient "Ontology drafting" "in-process"
 apiCollectionsApi -> sharepoint "Site and drive listing; change subscriptions" "Microsoft Graph"
 apiCollectionsApi -> analytics "Purges and rebuilds derived tables when the process holds the worker role" "DuckDB"
@@ -412,10 +414,11 @@ apiVaultSecrets -> coordination "Publishes slack-secrets-changed" "Redis"
 
 apiOnboarding -> apiWorkspaceTemplates "Initial workspace template and CLAUDE.md rendering" "in-process"
 apiOnboarding -> apiNotify "Notification inbox" "in-process"
-apiOnboarding -> coordination "CLI login state" "Redis"
+apiOnboarding -> coordination "CLI login state; the once-a-minute Refresh my access lease" "Redis"
 apiOnboarding -> stateDisk "Initial workspace settings in the overlay" "File"
 apiOnboarding -> appState "Onboarding state, prompts, notifications and setup tokens" "SQL"
 apiOnboarding -> apiVoice "Phone-number enrolment call and verification" "in-process"
+apiOnboarding -> wkRuntime "Refresh my access marks the caller's Membership Snapshot due now and queues the users part" "job queue"
 
 apiUsage -> apiSessionTelemetry "OTLP ingest and session search" "in-process"
 apiUsage -> wkLlmClient "Telemetry ask and facet-model resolution" "in-process"

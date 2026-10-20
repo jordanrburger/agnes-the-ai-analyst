@@ -1,2 +1,0 @@
-### Changed
-- The agent panel now sits behind its own `agent_panel` switch, off by default. Off: no panel opener appears in the chat header, the agent card menu or a channel header, the panel is not loaded and `GET /api/v1/agents/{agent_id}/panel` answers `404 agent_panel_disabled`. An administrator turns it on per instance in `/admin/server-config` (`features.agent_panel_enabled`); its user documentation moved to its own page.

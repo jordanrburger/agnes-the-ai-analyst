@@ -69,7 +69,9 @@ class OwnerSchedules:
     lapsed_connections: list[dict[str, Any]] = field(default_factory=list)
 
 
-def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
+def next_run_at(
+    schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime, timezone: str | None = None
+) -> datetime | None:
     """When this schedule fires next, or ``None`` when that has no answer.
 
     ``None`` for a DISABLED schedule by construction rather than by the
@@ -82,7 +84,7 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     if not enabled:
         return None
     anchor = last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at
-    return next_due_at(schedule, anchor, now=now, report_missed=True)
+    return next_due_at(schedule, anchor, now=now, report_missed=True, tz=timezone)
 
 
 def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
@@ -594,14 +596,21 @@ def _row(
     # than stored on the schedule: `status` is a toggle both ways, and a stored
     # copy would be stale the moment someone marks the agent Ready.
     is_draft = (row.get("agent_status") or "") == "draft"
-    upcoming = next_run_at(row.get("schedule"), last_run_at, enabled=enabled and not is_draft, now=now)
+    upcoming = next_run_at(
+        row.get("schedule"),
+        last_run_at,
+        enabled=enabled and not is_draft,
+        now=now,
+        timezone=row.get("timezone"),
+    )
     return {
         "id": row["id"],
         "name": row["name"],
         "schedule": row["schedule"],
         # The cadence as a person says it ("Weekdays at 06:00 UTC"); the raw
         # expression above stays the tooltip and the thing you edit.
-        "schedule_label": describe_schedule(row["schedule"]),
+        "schedule_label": describe_schedule(row["schedule"], row.get("timezone")),
+        "timezone": row.get("timezone"),
         "prompt": row["prompt"],
         "enabled": enabled,
         "agent_id": row["agent_id"],

@@ -19,7 +19,7 @@ By default the chat saves a note about you without asking. The line under the an
 
 A note for everyone is never saved automatically: it still waits for **Suggest for everyone** and a reviewer.
 
-If you would rather decide on each note, choose **Ask before saving** on [What Agnes remembers about you](/me/memories); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
+If you would rather decide on each note, choose **Ask before saving** on [Settings › Memory](/settings/memory); see [When the chat asks first](#when-the-chat-asks-first). To stop the chat remembering anything, choose **Don't remember** there.
 
 If you used memory before automatic saving became the default and never changed the setting, it was switched to **Save automatically** once, and an item in your Inbox tells you so. A setting you had chosen yourself stays as it was.
 
@@ -71,7 +71,7 @@ You see what was saved for you in three places:
 
 - **When you start your next chat**, the new chat lists each note as **Remembered:** followed by the note, with **Undo** to take it out of use and **Edit** to change the wording. The notes stay there until you send a message in a chat; starting a chat without memory hides them.
 - **In your [Inbox](/inbox)**, one item says how many notes {{ brand }} remembered about you in the last week and how many notes are waiting for you, and opens your notes.
-- **On [What Agnes remembers about you](/me/memories)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
+- **On [Settings › Memory](/settings/memory)**, a note that was saved this way is marked **Saved automatically**. A note you saved yourself from **Waiting for you** carries no mark.
 
 ## Start a conversation without memory
 
@@ -79,7 +79,7 @@ Before you send the first message of a new chat, press **Chat without memory**. 
 
 ## See and manage your notes
 
-The page **What Agnes remembers about you** lists every note in one place. Open it from the account menu entry **What Agnes remembers**, from the **See all notes** link under a note you just saved, or at [/me/memories](/me/memories). The notes sit in three groups:
+The **Memory** page in Settings lists every note in one place. Open it from **Settings** in the account menu, from the **See all notes** link under a note you just saved, or at [/settings/memory](/settings/memory). The notes sit in three groups:
 
 - **Waiting for you** holds proposals the chat made that you have not decided on yet. Press **Save** to keep one or **Dismiss** to drop it.
 - **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
@@ -99,7 +99,7 @@ The same notes are used when you work with {{ brand }} from Claude Code or Codex
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/settings/memory](/settings/memory) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Don't remember** chosen, the command is refused and the agent stops asking.
 
 ## What it will not remember
 

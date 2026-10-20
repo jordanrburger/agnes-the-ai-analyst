@@ -1051,12 +1051,26 @@ _AGENT_SCHEDULES_REASON = (
     "docs/superpowers/specs/2026-08-17-agent-schedules-design.md) — "
     "owner-scoped standing-config CRUD, same posture as "
     "_AGENT_WEBHOOKS_REASON above: reachable via `agnes agent schedule "
-    "list/add/remove/enable/disable`. No MCP analogue by design: a schedule "
-    "grants an agent UNATTENDED future runs on the owner's behalf, which "
-    "must stay an interactive, human-witnessed action — an agent tool call "
-    "that could give itself new autonomous cadences is the same "
-    "self-service-authority-widening class _AGENT_TOKENS_REASON and "
-    "_AGENT_SCOPE_REASON already exempt."
+    "list/add/remove/enable/disable`. No MCP tool creates, edits or removes "
+    "one by design: a schedule grants an agent UNATTENDED future runs on "
+    "the owner's behalf, which must stay an interactive, human-witnessed "
+    "action — an agent tool call that could give itself new autonomous "
+    "cadences is the same self-service-authority-widening class "
+    "_AGENT_TOKENS_REASON and _AGENT_SCOPE_REASON already exempt. The one "
+    "agent-facing tool, `agent_schedule_propose`, only records an inert "
+    "proposal (_AGENT_SCHEDULE_PROPOSALS_REASON); the schedule exists once "
+    "the owner presses Create in a browser."
+)
+_AGENT_SCHEDULE_PROPOSALS_REASON = (
+    "schedule proposals (ADR docs/adr/0014-agent-proposed-schedules.md) — "
+    "an agent proposes a recurring run from the owner's live web chat "
+    "(`agent_schedule_propose` mirrors `POST /api/v1/agent-schedule-"
+    "proposals`, which the session credential reaches and only a live "
+    "owner turn is admitted by). Reading, confirming and declining a "
+    "proposal are browser-only on purpose: confirm and decline refuse every "
+    "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
+    "MCP confirm would let the agent grant itself unattended runs. No CLI "
+    "command by design: the owner confirms on the confirmation page."
 )
 _AGENT_RUN_ACK_REASON = (
     "marking an agent run's question or failure as SEEN (agent-operations-"
@@ -1731,6 +1745,22 @@ _EXEMPT: dict[str, str] = {
         "verb and no MCP tool); the scriptable sibling is the owner's own "
         "`agnes agent token` flow over /api/v1/agents"
     ),
+    "/api/admin/grants:batch": (
+        "the /admin/access grant picker and its 'grant/revoke all in this "
+        "block' controls sending one all-or-nothing request instead of a loop "
+        "of single grants. It HAS a CLI (`agnes admin grant batch`); like the "
+        "single-grant writes it is withheld from MCP, because a tool that "
+        "creates and revokes grants in bulk hands an agent a lever on who can "
+        "see what, and that decision stays with an admin"
+    ),
+    "/api/admin/view-as": (
+        "the JSON twin of the browser-only POST /admin/view-as for the React "
+        "admin pages: it starts a read-only view-as session, which needs an "
+        "interactive browser session and the web CSRF token and refuses a PAT "
+        "or service token. No CLI command and no MCP tool by design: a tool "
+        "that changes whose eyes the caller looks through is a "
+        "privilege-escalation seam, the same reason the form route has none"
+    ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
         "scope='everyone' conversion. It HAS a CLI (`agnes admin grant "
@@ -2316,6 +2346,12 @@ _EXEMPT: dict[str, str] = {
         "name filled in; the guide is for people reading a page, so it has no "
         "CLI or MCP surface"
     ),
+    "/api/home": (
+        "web-page-only read backing the /home SPA migration (#3132) — the "
+        "caller's setup state, the agent tiles, example prompts and setup "
+        "script the onboarding page shows; CLI and MCP callers are already "
+        "set up, so it has no other surface"
+    ),
     "/api/setup/install": (
         "web-page-only read backing the /setup SPA migration (#3132) — the "
         "server URL, version, CLI profile name and setup script the CLI install "
@@ -2365,6 +2401,11 @@ _EXEMPT: dict[str, str] = {
         "person's page asks for a single-use code that the CLI then consumes via "
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/sharepoint-access/membership-refresh": (
+        "self-service trigger that marks the caller's own SharePoint membership snapshot due now — "
+        "CLI-reachable (agnes auth sharepoint-refresh) and on /me/profile, not MCP-exposed: a once-a-minute "
+        "operator-style refresh of the caller's own access, not an analyst tool a chat session needs"
     ),
     "/api/me/stats/summary": (
         "self-scoped header of the /me/activity page (activity strip, leaderboard, "
@@ -2854,6 +2895,10 @@ _EXEMPT: dict[str, str] = {
     # CRUD's own reason (starting unattended work is not an agent's to do).
     "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
+    "/api/v1/agent-schedule-proposals": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,
@@ -3350,8 +3395,12 @@ _EXEMPT: dict[str, str] = {
         "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
-        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
-        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+        "admin trigger that marks every linked user of the connection's tenant due now — CLI-reachable (agnes "
+        "admin sharepoint access membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
+    "/api/admin/sharepoint/users/{user_id}/membership-refresh": (
+        "admin trigger that marks one user's membership snapshot due now — CLI-reachable (agnes admin sharepoint "
+        "access membership-refresh --user), not MCP-exposed, same reasoning as the acl-sync trigger"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
@@ -3576,6 +3625,18 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/memory/open-questions/{question_id}/dismissal": (
         "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/merge": (
+        "admin merges open knowledge questions into one group; CLI only (agnes admin memory questions merge), "
+        "never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/split": (
+        "admin splits an open knowledge question out of its group or undoes it; CLI only "
+        "(agnes admin memory questions split), never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/domain": (
+        "admin sets an open knowledge question group's owning domain; CLI only "
+        "(agnes admin memory questions domain), never MCP (spec §7)"
     ),
     "/api/memory/pipeline": (
         "admin reads corporate memory's loop health; CLI only (agnes admin memory pipeline), "

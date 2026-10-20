@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -424,6 +425,13 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
     },
     "sharepoint.access.reconcile_interval_hours": {
         "label": "How often SharePoint permissions are fully reconciled",
@@ -2037,7 +2045,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
+        "help": "The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.",
+        "control": "upload",
     },
     "instance.custom_scripts": {
         "label": "Custom page scripts",
@@ -2931,11 +2940,13 @@ FIELDS: dict[str, _Field] = {
         "hidden": "unused",
     },
     "instance.logo_mark_svg": {
-        "label": "Square logo mark (SVG)",
+        "label": "Square logo mark",
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
+        "help": "A square version of your logo for the collapsed side menu and the chat welcome. "
+        "Upload a PNG or SVG file. It shows only when Logo is set.",
+        "control": "upload",
     },
     "instance.overview": {
         "label": "Home page overview",
@@ -3798,3 +3809,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

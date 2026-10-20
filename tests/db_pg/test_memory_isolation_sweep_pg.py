@@ -265,6 +265,8 @@ def _argument(name, world, conn):
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
+        "waiting_reason": "budget_exhausted",
+        "max_evaluations": 3,
         "prompt_version": 5,
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],

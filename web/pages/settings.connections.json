@@ -1,0 +1,17 @@
+{
+  "path": "/settings/connections",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Connections",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

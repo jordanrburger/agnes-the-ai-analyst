@@ -4,6 +4,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
+from connectors.sharepoint.access import delta_feed
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.graph_client import GRAPH_BASE
 
@@ -38,9 +39,7 @@ async def latest_cursor(http: AccessHttp, drive_id: str, *, acl: bool) -> str | 
     params = {"token": "latest"}
     if acl:
         params["$select"] = DELTA_SELECT
-    page = await http.get_json(delta_url(drive_id), headers=headers, params=params)
-    link = page.get("@odata.deltaLink")
-    return str(link) if link else None
+    return await delta_feed.latest_cursor(http, delta_url(drive_id), params, headers=headers)
 
 
 def first_page_url(drive_id: str) -> str:

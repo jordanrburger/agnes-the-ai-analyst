@@ -2182,6 +2182,13 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             agent_id,
         )
 
+    from src.repositories import agent_schedule_proposals_repo
+
+    try:
+        agent_schedule_proposals_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
     # Unattended tool approvals die with the agent (§B, 2026-09-23 autonomous
     # coding agents). The FK cascade never fires — the agent row is soft-
     # deleted — so this is explicit. Same one-condition tolerance as
@@ -2565,14 +2572,18 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
 
 
 def _refresh_capture_notice(agent: dict[str, Any], note: dict[str, Any]) -> None:
-    if not agent.get("is_default") or not (note.get("captured_signal_id") or note.get("auto_applied_at")):
+    if not (note.get("captured_signal_id") or note.get("auto_applied_at")):
         return
-    from app.services.memory_capture_notify import refresh_memory_capture_notice
+    from app.services.memory_capture_notify import refresh_agent_capture_notice, refresh_memory_capture_notice
 
-    refresh_memory_capture_notice(str(agent["owner_user_id"]))
+    if agent.get("is_default"):
+        refresh_memory_capture_notice(str(agent["owner_user_id"]))
+    else:
+        refresh_agent_capture_notice(agent)
 
 
 def _erase_agent_lessons(agent_id: str) -> None:
+    from app.services.memory_capture_notify import resolve_agent_capture_notice
     from src.corporate_memory.agent_capture import erase_lessons_of_agent
 
     try:
@@ -2581,6 +2592,7 @@ def _erase_agent_lessons(agent_id: str) -> None:
         return
     except Exception:
         logger.exception("agent memory: captured lessons not erased for deleted agent %s", agent_id)
+    resolve_agent_capture_notice(agent_id)
 
 
 def _record_personal_decline(agent_id: str, note: dict) -> None:

@@ -189,7 +189,13 @@ comparing and editing are two operations, so a run asking about itself can
 read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
-the badge.
+the badge. It gives the badge only to a release whose tag has a `release.yml`
+run with a passed `smoke-test`: the highest such calendar version
+(`vYYYY.W.P`), or nobody new, so a version whose image failed its smoke test
+never takes it. Releases from before calendar versions are not candidates:
+their tags never had a version tag build. It runs after `build-image`, which waits for the `release.yml`
+run it dispatched on the tag and fails when that run's `smoke-test` did not
+pass.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
@@ -391,6 +397,27 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
   runs non-interactively.
 
+### The pull-request test selector: `PR_SELECTION`
+
+`ci.yml`'s `decide` job picks what a pull request runs. The repository
+variable `PR_SELECTION` chooses the selector:
+
+| Value | A pull request runs |
+|---|---|
+| unset, empty, `impacted` or anything else | the impacted lane and the stratified sample, as before |
+| `coverage` | `scripts/ci/coverage_select.py` on the diff, against the latest `coverage-map` artifact built on `main` by `coverage-map.yml` |
+
+Set it with `gh variable set PR_SELECTION --body coverage`, unset it with
+`gh variable delete PR_SELECTION`; it takes effect on the next run of any PR,
+no code change. The `full-ci` label, the full-suite triggers in
+`scripts/ci/selection_rules.json`, the docs lane and an unclassifiable diff
+behave the same under both values. With `coverage`, `decide` fetches the newest
+of the last five successful `coverage-map.yml` runs that still holds its
+artifact; none available means the rule layer alone selects, and the step
+summary says so. The summary also names the selector, the selection size
+(files and test ids) and its share of the recorded runtime. Merge queue
+entries and pushes are not affected by this variable.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
@@ -412,7 +439,18 @@ A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
 instead, for a tag whose own `release.yml` has the version tag build (any tag
-cut after it landed); check that its `smoke-test` passed. A version image is never
+cut after it landed); check that its `smoke-test` passed. When the image exists
+and only its smoke test failed, re-run that run's failed jobs
+(`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
+existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
+same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
+`reconcile-latest` then gives the badge to the highest calendar version whose
+tag passed `smoke-test`, which is the repaired one only if no higher version
+passed. When `build-image` itself timed out, the
+`release.yml` run it dispatched (linked in its summary) keeps running: wait for
+it instead of dispatching another, and re-dispatch `tag-release.yml` once its
+`smoke-test` passed, since nothing reconciles the badge when it finishes late.
+A version image is never
 replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
 `vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
@@ -1049,17 +1087,19 @@ per (workflow, event, conclusion), extrapolated by stratum, and the report says
 so. Job results are cached per run id (`actions/cache`), so the previous
 window is free after the first week.
 
-The `report` job (`actions: read`) writes the step summary and uploads the
-report; the `publish` job (`issues: write` only) comments it on the issue
-`[ci] weekly cost and quality` (created if missing, assigned to the owner) and
-keeps the alarm issue `[ci] Actions spend above budget`: opened or updated with
-the top cost drivers while the run-rate exceeds the budget, closed by the first
-later week under it.
+One job (`contents: read`, `actions: read`) writes the step summary, uploads the
+full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+Slack message through the same incoming webhook as the nightly report (secret
+`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+(red when above, green otherwise), change against the previous window, the top
+five cost drivers, the quality figures and whether the numbers were sampled.
+The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
+without job names and still sent. No issue is created or closed any more.
 
-Settings are repository variables, not `instance.yaml` keys, because they
-configure a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000) and
-`CI_OWNER` (default `jhvlk-keb`). Change them under Settings, Secrets and
-variables, Actions, Variables; the next run reads them. Run it now with
+The setting is a repository variable, not an `instance.yaml` key, because it
+configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
+Change it under Settings, Secrets and variables, Actions, Variables; the next
+run reads it. Run it now with
 `gh workflow run ci-cost-report.yml`; run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
@@ -1161,3 +1201,33 @@ run is a dry-run (payload printed to the job log only). Manual test:
 `since` input you control the window explicitly. The formatter lives in
 `scripts/release_digest.py` (stdlib-only; unit tests in
 `tests/test_release_digest.py`).
+
+## CI test results in Keboola Storage
+
+Every CI run keeps its shard JUnit reports as `ci-results-*` artifacts for 30 days. When CI completes, `.github/workflows/ci-test-results.yml` (a `workflow_run` workflow, so a cancelled merge-queue run is recorded too) stores them in Keboola Storage through `scripts/ci/test_results_upload.py`, for every event (merge queue, `main` push, nightly, manual): table `test_results` holds only failed, errored and passed-on-rerun rows; table `test_runs` holds one row per run and job (event, `tests_run`, `tests_failed`, `tests_passed_on_rerun`), so a pass is implied by a test that ran in a run that recorded no failure for it; table `changed_files` holds the files each merge-queue run changed. The node ids of the tests each job ran (a shard that stops at its first failure lists only what it ran) are kept as gzipped lists in the `collected-tests-<ci-run-id>-<attempt>` artifact of the `CI test results` workflow run (`collected-tests-<job>-<shard>.txt.gz`, 30 days), never as Keboola rows. The upload is skipped while its secret is not set, and it never affects the gate.
+
+One-time setup, by a person with access to the chosen Keboola project:
+
+1. Create a bucket in the project (for example `in.c-agnes-ci-test-results`). The tables are created by the first upload.
+2. Create a Storage API token that is not the master token, with write access to that bucket only and nothing else.
+3. Run `gh secret set KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN` and paste the token when prompted.
+4. Run `gh variable set KEBOOLA_CI_TEST_RESULTS_API_URL` (the stack URL, `https://connection.<stack>.keboola.com`; only a GCP-hosted stack is supported) and `gh variable set KEBOOLA_CI_TEST_RESULTS_BUCKET` (the bucket id).
+5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the three empty tables now, which also proves the token can create them (no rows are written).
+
+### Durable backups in Keboola Files
+
+GitHub artifacts expire (the collected-test lists after 30 days, the coverage map after 90), and predictive test selection needs months of history, so two workflows also copy them to Keboola Storage Files through `scripts/ci/keboola_files.py` (`upload --path --tag ... [--permanent] [--once-tag]`, `prune --tag ... --keep N [--unique-tag-prefix P]`), using the same token, API URL and Storage client as the results upload:
+
+- `ci-test-results.yml` uploads one `collected-tests-<run-id>.tar.gz` per run that executed the full suite, tagged `agnes-ci`, `collected-tests`, `run-<id>`, `event-<event>`. Nightly and manual runs and every non-successful queue or `main` run are always kept; a successful queue or `main` run is kept at most once a day (`--once-tag daily-sample-<date>`), because ~2,300 queue runs a month would be ~27,000 files a year. The once-a-day check lists before it uploads, so two runs finishing together can both upload a sample; prune (`--unique-tag-prefix daily-sample-`) then deletes every file but the oldest per `daily-sample-<date>` tag before keeping the newest 1,500. The backup runs in its own `backup` job after `store`, from the `collected-tests-*` artifact, so it can never take time from the results upload.
+- `coverage-map.yml` uploads `coverage-map.json.gz` tagged `agnes-ci`, `coverage-map`, `commit-<sha>`, pruned to the newest 52 (a year of weekly maps).
+
+Files are uploaded with `isPermanent=1`, because Keboola deletes non-permanent files after its retention period. If the token is refused permanence, the upload degrades to a plain file with a warning (it then expires on Keboola's schedule). The token needs "Files: restricted access" only; it lists and deletes only its own files. The list endpoint matches files carrying any of the given `tags[]`, so the script keeps only the files carrying all of them, and treats a response that is not an array of files as an error: a warning, and that command then neither uploads nor deletes anything. Every step is `continue-on-error`, skips with a notice while the secret or variables are absent, and never affects the job that produced the data. Retrieve a file with the Storage UI (Files, filter by tag) or `GET /v2/storage/files?tags[]=coverage-map`.
+
+### Selection data: flakiness score, shadow recall
+
+Two scripts sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
+
+- **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
+- **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, and tests whose file no longer exists are not counted. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when any selector missed a real failure and green otherwise, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
+
+To read the weekly message: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

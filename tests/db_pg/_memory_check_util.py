@@ -94,8 +94,11 @@ class DraftingExtractor:
             self.sessions.append((ctx.workload, ctx.purpose, ctx.session_id))
             if kwargs.get("schema_name") == "memory_check_grade":
                 self.judged += 1
-                answer = kwargs["prompt"].split("ANSWER:\n", 1)[1]
-                return {"states_claim": self.states_claim_when in answer, "reason": "recorded"}
+                head, answer = kwargs["prompt"].split("\nANSWER:\n", 1)
+                claim = head.split("EXPECTED CLAIM:\n", 1)[1]
+                drafted = {DRAFT["must_state"], *(c.get("must_state") for c in self.checks)}
+                states = self.states_claim_when in answer if claim in drafted else claim.casefold() in answer.casefold()
+                return {"states_claim": states, "reason": "recorded"}
             self.calls += 1
         return {"checks": [dict(c) for c in self.checks]}
 

@@ -16,6 +16,7 @@ import type {
   Pipeline,
   Proposal,
   ProposalListParams,
+  ProposalPage,
   PromoteBody,
   ProposalSummary,
   RetargetBody,
@@ -25,6 +26,8 @@ import type {
 
 export function improvementApi(api: ApiClient) {
   return {
+    proposalPage: (params: ProposalListParams = {}): Promise<ProposalPage> =>
+      unwrap(api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } })),
     proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
       (
         await unwrap(
@@ -135,6 +138,28 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
+    mergeQuestions: (ids: string[]): Promise<OpenQuestion> =>
+      unwrap(api.POST('/api/memory/open-questions/merge', { body: { question_ids: ids } })),
+    splitQuestion: (id: string): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+    unsplitQuestion: async (id: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/memory/open-questions/{question_id}/split', {
+          params: { path: { question_id: id } },
+        }),
+      )
+    },
+    setQuestionDomain: (id: string, domainId: string | null): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/domain', {
+          params: { path: { question_id: id } },
+          body: { domain_id: domainId },
+        }),
+      ),
   }
 }
 

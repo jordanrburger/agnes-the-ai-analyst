@@ -49,6 +49,16 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  settings: z
+    .object({
+      memory: z.boolean(),
+      watches: z.boolean(),
+      personal_agent: z.boolean(),
+      personal_agent_href: z.string(),
+      inbox: z.boolean().optional(),
+    })
+    .optional(),
+  memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
 })

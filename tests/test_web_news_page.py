@@ -92,7 +92,7 @@ def test_home_renders_news_section_when_intro_present(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/home")
+    r = c.get("/_legacy/home")
     assert r.status_code == 200
     assert "What&#39;s new" in r.text or "What's new" in r.text
     assert "Bottom-of-home perex" in r.text
@@ -108,7 +108,7 @@ def test_home_omits_news_section_when_no_intro(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/home")
+    r = c.get("/_legacy/home")
     assert r.status_code == 200
     # The CSS selectors are in the <style> block regardless; the rendered
     # `<section class="home-news">` block is the actual visible artifact

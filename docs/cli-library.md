@@ -140,7 +140,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 agnes library upload <path> [--as NAME] [--json]
 ```
 
-The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
+The CLI leg of the web's Library "Add → Upload files" dialog — distinct
 from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
 file into one conversation's workspace instead of your own searchable
 Library. Uploads `path` as a file in your Library, where your agents can

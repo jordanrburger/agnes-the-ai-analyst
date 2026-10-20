@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
 import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
@@ -12,14 +13,26 @@ import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
 
-type DataSourcesSearch = { q?: string; source?: string }
+type DataSourcesSearch = {
+  q?: string
+  source?: string
+  add?: string | number
+  from?: 'package-builder'
+}
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 
 function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const q = text(raw.q)
   const source = text(raw.source)
-  return { ...(q ? { q } : {}), ...(source ? { source } : {}) }
+  const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  const from = raw.from === 'package-builder' ? raw.from : undefined
+  return {
+    ...(from ? { from } : {}),
+    ...(q ? { q } : {}),
+    ...(source ? { source } : {}),
+    ...(add !== undefined ? { add } : {}),
+  }
 }
 
 export const Route = createFileRoute('/admin/data-sources')({
@@ -32,6 +45,7 @@ function AdminDataSourcesRoute() {
   const client = useMemo(() => adminDataSourcesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: ['admin-data-sources'], queryFn: client.overview })
 
   useEffect(() => {
@@ -39,6 +53,7 @@ function AdminDataSourcesRoute() {
   }, [overview.error])
 
   const canAdd = overview.data?.can_store_secrets ?? false
+  const fromPackageBuilder = search.from === 'package-builder'
   const selected = search.source
     ? overview.data?.sources.find((s) => s.id === search.source && !s.derived)
     : undefined
@@ -65,6 +80,14 @@ function AdminDataSourcesRoute() {
             <strong>Vault key not configured.</strong> Set <code>AGNES_VAULT_KEY</code> on the
             server and restart it to add data sources here — storage tokens are stored in the
             encrypted server vault.
+          </Note>
+        ) : fromPackageBuilder ? (
+          <Note
+            tone="neutral"
+            heading="You were building a data package."
+            action={{ label: 'Back to the package', href: '/admin/data-packages/new' }}
+          >
+            Register the tables you need here, then add them to your package in the package builder.
           </Note>
         ) : undefined
       }
@@ -110,6 +133,23 @@ function AdminDataSourcesRoute() {
           <SourceDetail source={selected} loadConnection={client.connection} />
         ) : null,
       }}
-    />
+    >
+      {canAdd && (
+        <AddSourcePanel
+          open={search.add !== undefined}
+          onOpenChange={(open) => {
+            if (open) return
+            setSearch({ add: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          sources={overview.data?.sources ?? []}
+          initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
+          brand={bootstrap.instance.brand || 'Agnes'}
+          uploadsShared={overview.data?.admin_uploads_shared ?? false}
+          fromPackageBuilder={fromPackageBuilder}
+        />
+      )}
+    </IndexPage>
   )
 }

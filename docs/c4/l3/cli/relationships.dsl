@@ -1,7 +1,7 @@
 cliCore -> caddy "Every server call: JSON REST with a bearer PAT" "HTTPS"
 cliCore -> cliSharedContracts "Matches the 401 detail literals" "in-process"
 
-cliAuth -> apiOnboarding "Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me" "HTTPS"
+cliAuth -> apiOnboarding "Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me; refresh my SharePoint access" "HTTPS"
 cliAuth -> apiIdentityApi "Personal access tokens under /auth/tokens" "HTTPS"
 cliAuth -> apiAuthProviders "Password login and group refresh" "HTTPS"
 

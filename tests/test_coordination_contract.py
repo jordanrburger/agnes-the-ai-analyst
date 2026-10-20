@@ -197,6 +197,11 @@ class TestLease:
         backend.lease_release("l4", "holder-a")
         assert backend.lease_acquire("l4", "holder-b", ttl_s=60) is True
 
+    def test_fractional_ttl_lease_is_exclusive_and_renewable(self, backend):
+        assert backend.lease_acquire("l8", "holder-a", ttl_s=780.0) is True
+        assert backend.lease_acquire("l8", "holder-b", ttl_s=780.0) is False
+        assert backend.lease_renew("l8", "holder-a", ttl_s=0.5) is True
+
     def test_renew_fails_after_expiry(self, backend, advance_clock):
         backend.lease_acquire("l6", "holder-a", ttl_s=60)
         advance_clock(61)
