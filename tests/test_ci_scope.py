@@ -709,7 +709,7 @@ def coverage_base(repo: Path, tmp_path: Path) -> tuple[str, Path]:
         ("impacted", "impacted"),
         ("unknown", "impacted"),
         ("coverage", "coverage"),
-        (" Coverage ", "coverage"),
+        ("Coverage", "impacted"),
     ],
 )
 def test_only_the_coverage_value_switches_the_selector(value: str, expected: str) -> None:

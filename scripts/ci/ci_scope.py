@@ -339,7 +339,7 @@ def sample_scope(
 
 
 def selected_selector(value: str) -> str:
-    return COVERAGE if value.strip().lower() == COVERAGE else IMPACTED
+    return COVERAGE if value == COVERAGE else IMPACTED
 
 
 def queue_selected(value: str) -> bool:
