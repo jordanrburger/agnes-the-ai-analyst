@@ -18,7 +18,18 @@ import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
 import { PolicyPanel } from '../../features/admin-tables/PolicyPanel'
 import { policyApi } from '../../features/admin-tables/policyApi'
-import { RegisterPanel, type RegisterForm } from '../../features/admin-tables/RegisterPanel'
+import { CacheWarmup } from '../../features/admin-tables/CacheWarmup'
+import { EditPanel } from '../../features/admin-tables/EditPanel'
+import { editApi } from '../../features/admin-tables/editApi'
+import { GroupByBucketDialog } from '../../features/admin-tables/GroupByBucketDialog'
+import { packageApi } from '../../features/admin-tables/packageApi'
+import { packageSlug } from '../../features/admin-tables/packageModel'
+import {
+  RegisterPanel,
+  type RegisterForm,
+  type RegisterSource,
+} from '../../features/admin-tables/RegisterPanel'
+import { registerClient } from '../../features/admin-tables/registerApi'
 import { errorText, registerMessage, registerPicked } from '../../features/admin-tables/register'
 import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
@@ -50,6 +61,26 @@ interface TablesSearch {
   assign_to?: string
   edit?: string
   policy?: string
+  group_by_bucket?: boolean
+  new_package?: boolean
+  edit_package?: string
+}
+
+const REGISTER_SOURCES: { source: RegisterSource; label: string }[] = [
+  { source: 'keboola', label: 'Keboola' },
+  { source: 'bigquery', label: 'BigQuery' },
+  { source: 'databricks', label: 'Databricks' },
+  { source: 'snowflake', label: 'Snowflake' },
+]
+
+const JIRA_DOCS = {
+  label: 'Jira',
+  hint: 'Webhook-driven: see the admin guide',
+  href: '/documentation/admin-guide',
+}
+
+function flag(value: unknown): boolean {
+  return value === true || value === 1 || value === '1'
 }
 
 function list(value: unknown): string[] | undefined {
@@ -65,9 +96,10 @@ function validateSearch(raw: Record<string, unknown>): TablesSearch {
   const result: TablesSearch = {
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(sort && { sort }),
-    ...((raw.unpackaged === true || raw.unpackaged === 1 || raw.unpackaged === '1') && {
-      unpackaged: true,
-    }),
+    ...(flag(raw.unpackaged) && { unpackaged: true }),
+    ...(flag(raw.group_by_bucket) && { group_by_bucket: true }),
+    ...(flag(raw.new_package) && { new_package: true }),
+    ...(text(raw.edit_package) && { edit_package: text(raw.edit_package) }),
     ...(text(raw.assign_to) && { assign_to: text(raw.assign_to) }),
     ...(text(raw.edit) && { edit: text(raw.edit) }),
     ...(text(raw.policy) && { policy: text(raw.policy) }),
@@ -103,6 +135,9 @@ function AdminTablesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTablesApi(api), [api])
   const policies = useMemo(() => policyApi(api), [api])
+  const edits = useMemo(() => editApi(api), [api])
+  const registers = useMemo(() => registerClient(api), [api])
+  const packageClient = useMemo(() => packageApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
   const search = Route.useSearch()
@@ -110,11 +145,12 @@ function AdminTablesRoute() {
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [assigning, setAssigning] = useState<TableRow[]>([])
+  const [createdPackage, setCreatedPackage] = useState<string | null>(null)
   const [unregistering, setUnregistering] = useState<TableRow[]>([])
   const [widening, setWidening] = useState<{ rows: TableRow[]; count: number } | null>(null)
   const [nudgeDismissed, setNudgeDismissed] = useState(readDismissed)
   const [busy, setBusy] = useState(false)
-  const [registering, setRegistering] = useState(false)
+  const [registering, setRegistering] = useState<RegisterSource | null>(null)
   const [registerBusy, setRegisterBusy] = useState(false)
 
   useEffect(() => {
@@ -131,6 +167,15 @@ function AdminTablesRoute() {
   const registry = useQuery({ queryKey: [...KEY, 'registry'], queryFn: client.registry })
   const overview = useQuery({ queryKey: [...KEY, 'overview'], queryFn: client.overview })
   const policyRow = search.policy ? registry.data?.find((r) => r.id === search.policy) : undefined
+  const editRow = search.edit ? registry.data?.find((r) => r.id === search.edit) : undefined
+
+  useEffect(() => {
+    if (search.new_package) window.location.replace('/admin/data-packages/new')
+    else if (search.edit_package)
+      window.location.replace(
+        `/admin/data-packages/${encodeURIComponent(search.edit_package)}/edit`,
+      )
+  }, [search.new_package, search.edit_package])
   const packages = useQuery({ queryKey: [...KEY, 'packages'], queryFn: client.packages })
 
   const all = useMemo(
@@ -218,12 +263,12 @@ function AdminTablesRoute() {
   const registerTables = async (form: RegisterForm) => {
     if (form.tables.length === 0) return
     setRegisterBusy(true)
-    const outcome = await registerPicked(client, form)
+    const outcome = await registerPicked(registers, form)
     setRegisterBusy(false)
     void refresh()
     const { text, tone } = registerMessage(outcome)
     toast(text, tone)
-    if (outcome.failed.length === 0) setRegistering(false)
+    if (outcome.failed.length === 0) setRegistering(null)
   }
 
   const syncNow = async (targets: TableRow[]) => {
@@ -261,11 +306,45 @@ function AdminTablesRoute() {
       return
     }
     setAssigning([])
+    setCreatedPackage(null)
     setSelected(new Set())
     toast(
       targets.length === 1
         ? `Added “${targets[0]?.name ?? ''}” to ${name}`
         : `Added ${targets.length} tables to ${name}`,
+      'success',
+    )
+  }
+
+  const createAndAssign = async (name: string) => {
+    const targets = assigning
+    setBusy(true)
+    let created: { id: string }
+    try {
+      created = await packageClient.create(name, packageSlug(name))
+    } catch (error) {
+      setBusy(false)
+      toast(`Could not create the package “${name}”: ${errorText(error)}`, 'error')
+      return
+    }
+    setBusy(false)
+    await queryClient.invalidateQueries({ queryKey: [...KEY, 'packages'] })
+    const { failed, errors } = await settle(targets, (t) =>
+      packageClient.addTable(created.id, t.id),
+    )
+    if (failed.length > 0) {
+      reportFailures(targets, failed.length, 'add', errors[0])
+      setCreatedPackage(created.id)
+      setAssigning(failed)
+      return
+    }
+    setCreatedPackage(null)
+    setAssigning([])
+    setSelected(new Set())
+    toast(
+      targets.length === 1
+        ? `Created ${name} and added “${targets[0]?.name ?? ''}”`
+        : `Created ${name} and added ${targets.length} tables`,
       'success',
     )
   }
@@ -318,6 +397,7 @@ function AdminTablesRoute() {
 
   const notice = (
     <>
+      <CacheWarmup api={api} />
       <Note tone="neutral">
         Sharing is managed per data package — a table reaches people through the packages that carry
         it, so grants are set on the package, never on a row here.
@@ -414,7 +494,16 @@ function AdminTablesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
-      primaryAction={{ label: 'Register table', onClick: () => setRegistering(true) }}
+      primaryAction={{
+        label: 'Register table',
+        menu: [
+          ...REGISTER_SOURCES.map(({ source, label }) => ({
+            label,
+            onClick: () => setRegistering(source),
+          })),
+          JIRA_DOCS,
+        ],
+      }}
       query={{
         data: rows,
         isPending: registry.isPending,
@@ -499,14 +588,19 @@ function AdminTablesRoute() {
       ) : null}
       {assigning.length > 0 ? (
         <AssignDialog
+          key={createdPackage ?? 'assign'}
           count={assigning.length}
           packages={packages.data ?? []}
           loading={packages.isPending}
           error={packages.error}
-          initialPackage={assignTarget?.id ?? ''}
+          initialPackage={createdPackage ?? assignTarget?.id ?? ''}
           busy={busy}
           onSubmit={(packageId) => void assign(packageId)}
-          onCancel={() => setAssigning([])}
+          onCreate={(name) => void createAndAssign(name)}
+          onCancel={() => {
+            setAssigning([])
+            setCreatedPackage(null)
+          }}
         />
       ) : null}
       <ConfirmAction
@@ -550,10 +644,32 @@ function AdminTablesRoute() {
           onClose={() => setSearch({ policy: undefined })}
         />
       ) : null}
+      {editRow ? (
+        <EditPanel
+          key={editRow.id}
+          row={editRow}
+          client={edits}
+          onClose={() => setSearch({ edit: undefined })}
+          onAddToPackage={() => {
+            const target = all?.find((t) => t.id === editRow.id)
+            if (target) setAssigning([target])
+          }}
+        />
+      ) : null}
+      <GroupByBucketDialog
+        open={Boolean(search.group_by_bucket) && Boolean(registry.data)}
+        onClose={() => setSearch({ group_by_bucket: undefined })}
+        rows={registry.data ?? []}
+        api={api}
+        onDone={() => void refresh()}
+      />
       <RegisterPanel
-        open={registering}
-        onOpenChange={setRegistering}
-        client={client}
+        open={registering !== null}
+        onOpenChange={(open) => {
+          if (!open) setRegistering(null)
+        }}
+        source={registering ?? 'keboola'}
+        client={registers}
         busy={registerBusy}
         onSubmit={(form) => void registerTables(form)}
       />

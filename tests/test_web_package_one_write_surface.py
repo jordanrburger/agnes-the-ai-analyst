@@ -142,7 +142,7 @@ class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
 
     def test_the_component_and_its_two_entry_points_stay(self, seeded_app) -> None:
         c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "js/components/package_drawer.js" in html
         assert "css/package_drawer.css" in html
         # `?new_package=1` — the legacy catalog CTA lands here with it.
