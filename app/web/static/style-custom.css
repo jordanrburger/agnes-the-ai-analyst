@@ -255,7 +255,7 @@ body {
        Pages that genuinely need narrower line-length (setup wizards,
        single-form flows) opt in via .container--narrow; wide tables
        opt in via .container--wide. */
-    max-width: var(--width-page);
+    max-width: calc(var(--width-page) + 64px);
     margin: 0 auto;
     padding: 16px 32px 48px;
 }
@@ -269,8 +269,9 @@ body {
 
 /* Width modifiers — opt-in alternatives to the default page shell. */
 .container--narrow { max-width: var(--width-narrow); }   /* 800px — long-form reading, setup flows */
-.container--wide   { max-width: var(--width-page); }
+.container--wide   { max-width: calc(var(--width-page) + 64px); }
 .container--full   { --page-gutter: var(--space-8); max-width: none; padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
+.container--full > .site-footer { max-width: var(--width-page); margin-inline: auto; }
 @media (max-width: 640px) { .container--full { --page-gutter: var(--space-4); } }
 
 body:has(.container--app-screen) { overflow: hidden; }
@@ -335,7 +336,7 @@ html body.detail-page { background: var(--ds-surface); }
 }
 .idx-head {
     width: 100%;
-    max-width: var(--width-page);
+    max-width: calc(var(--width-page) + 64px);
     margin: 0 auto;
     padding: 32px 32px 0;
 }
@@ -351,7 +352,7 @@ html body.detail-page { background: var(--ds-surface); }
 }
 .idx-band-inner {
     width: 100%;
-    max-width: var(--width-page);
+    max-width: calc(var(--width-page) + 64px);
     margin: 0 auto;
     padding: 28px 32px 48px;
 }
@@ -1722,7 +1723,7 @@ footer {
 
 /* Container */
 .container-v2 {
-    max-width: var(--width-page);
+    max-width: calc(var(--width-page) + 2 * var(--space-5));
     margin: 0 auto;
     padding: var(--space-6) var(--space-5);
 }
