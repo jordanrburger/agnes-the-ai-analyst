@@ -7576,7 +7576,11 @@ body[data-agent-topic] #chat-agent-skills {
 }
 
 #chat-messages.is-revalidating {
-  opacity: 0.72;
-  pointer-events: none;
-  transition: opacity 120ms ease;
+  opacity: var(--ds-provisional-opacity);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #chat-messages.is-revalidating {
+    transition: opacity 120ms ease;
+  }
 }

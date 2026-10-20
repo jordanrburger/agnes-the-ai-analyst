@@ -3425,6 +3425,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(SecurityHeadersMiddleware)
 
+    from app.middleware.identity_fingerprint import IdentityFingerprintMiddleware
+
+    app.add_middleware(IdentityFingerprintMiddleware)
+
     # Fallback audit safety net (F1 — audit-full-coverage plan, Task 2) —
     # writes a generic `http.request` row for any authenticated mutating
     # request whose handler wrote no audit row of its own. Added BEFORE

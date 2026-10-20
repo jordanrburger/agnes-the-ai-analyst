@@ -5662,6 +5662,7 @@ const _snapshots = (() => {
   const viewer = document.body.dataset.viewerId || "";
   const reader = document.body.dataset.readerId || "";
   const viewAs = document.body.dataset.viewAs === "1";
+  const ident = document.body.dataset.ident || "";
   const entries = new Map();
   const hints = new Map();
   let bytes = 0;
@@ -5670,13 +5671,24 @@ const _snapshots = (() => {
 
   const keyOf = (sessionId) => `${viewer}|${reader}|${viewAs ? 1 : 0}|${sessionId}`;
   const hintKey = (agentId) => `${reader}|${agentId}`;
-  const enabled = () =>
-    !killed &&
-    !!viewer &&
-    !!reader &&
-    !viewAs &&
-    document.documentElement.dataset.embedded === "pane" &&
-    _agentConversationsOn();
+  const cookieIdent = () => {
+    const match = document.cookie.match(/(?:^|;\s*)agnes_ident=([^;]*)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  };
+  const enabled = () => {
+    if (killed) return false;
+    if (!ident || cookieIdent() !== ident) {
+      api.kill();
+      return false;
+    }
+    return (
+      !!viewer &&
+      !!reader &&
+      !viewAs &&
+      document.documentElement.dataset.embedded === "pane" &&
+      _agentConversationsOn()
+    );
+  };
 
   function removeKey(key) {
     const entry = entries.get(key);
@@ -5760,6 +5772,9 @@ const _snapshots = (() => {
       api.clear();
       killed = true;
     },
+    noteResponseIdent(value) {
+      if (value && ident && value !== ident) api.kill();
+    },
   };
   return api;
 })();
@@ -5819,10 +5834,16 @@ function _plainRows(rows) {
   });
 }
 
+function _markRevalidating(host, on) {
+  host.classList.toggle("is-revalidating", on);
+  host.inert = on;
+  if (on) host.setAttribute("aria-busy", "true");
+}
+
 function _resetTranscriptDom() {
   const host = $("chat-messages");
   host.innerHTML = "";
-  host.classList.remove("is-revalidating");
+  _markRevalidating(host, false);
   host.removeAttribute("aria-busy");
   _clearTranscriptItems();
   document.dispatchEvent(new CustomEvent("agnes:decision-records-clear"));
@@ -5852,8 +5873,7 @@ function _paintProvisional(agentRef) {
   const deferred = _renderHistoryTail(host, view);
   host.scrollTop = host.scrollHeight;
   noteSelfScroll(host);
-  host.classList.add("is-revalidating");
-  host.setAttribute("aria-busy", "true");
+  _markRevalidating(host, true);
   _provisional = {
     chatId: sessionId,
     canon: entry.canon,
@@ -5898,6 +5918,7 @@ async function api(path, init = {}) {
     credentials: "same-origin",
     ...init,
   });
+  _snapshots.noteResponseIdent(r.headers.get("X-Agnes-Ident"));
   if (!r.ok) {
     // Carry the server's own error code, not just the status line. Every
     // caller renders `err.message`, and `"429 Too Many Requests"` cannot tell
@@ -10513,10 +10534,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       reuse = !!(provisional && provisional.reusable && stored && stored.canon === provisional.canon);
     }
     if (provisional && !reuse) _resetTranscriptDom();
-    if (reuse) {
-      $("chat-messages").classList.remove("is-revalidating");
-      $("chat-messages").removeAttribute("aria-busy");
-    }
+    if (reuse) _markRevalidating($("chat-messages"), false);
     // This payload is what the rest of the function draws — the identity
     // `reconcileHistory` compares its own fetch against.
     _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
@@ -10676,12 +10694,14 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // transcript through this same function.
   window.__agnesPaintedChat = chatId;
   const afterTranscript = () => {
+    $("chat-messages")?.removeAttribute("aria-busy");
     document.dispatchEvent(new CustomEvent("agnes:history-rendered", { detail: { chatId } }));
     if (typeof _afterHistoryRendered === "function") _afterHistoryRendered(chatId);
   };
   if (deferredCount > 0) {
     const job = { chatId, gen, history, end: deferredCount, onDone: afterTranscript };
     _progressive = job;
+    $("chat-messages").setAttribute("aria-busy", "true");
     _scheduleProgressive(job);
   } else {
     afterTranscript();
