@@ -27,6 +27,7 @@ def _fail(resp, what: str) -> None:
 def _line(item: dict) -> str:
     domains = ", ".join(_plain(d) for d in item.get("domain_names") or []) or "no domain"
     dismissed = " (dismissed)" if item.get("dismissed") else ""
+    dismissed += " (disputed: a newer statement contradicts it, waiting for a decision)" if item.get("disputed") else ""
     count = int(item.get("evidence_count") or 0)
     taught = f"taught in {count} conversation{'' if count == 1 else 's'}"
     return (

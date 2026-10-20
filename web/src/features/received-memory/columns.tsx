@@ -1,4 +1,5 @@
-import { ReadMore, RowActions, type Column, type RowAction } from '../../patterns'
+import { ReadMore, RowActions, StatusLabel, type Column, type RowAction } from '../../patterns'
+import { DISPUTED_LABEL } from '../improvement/format'
 import type { ReceivedItem } from './api'
 
 export type ReceivedView = 'used' | 'dismissed'
@@ -24,7 +25,20 @@ export function taughtIn(count: number): string {
 }
 
 export const RECEIVED_COLUMNS: Column<ReceivedItem>[] = [
-  { id: 'title', header: 'Item', cell: (item) => item.title || 'Untitled' },
+  {
+    id: 'title',
+    header: 'Item',
+    cell: (item) => (
+      <>
+        {item.disputed && (
+          <>
+            <StatusLabel status="warning" label={DISPUTED_LABEL} />{' '}
+          </>
+        )}
+        {item.title || 'Untitled'}
+      </>
+    ),
+  },
   {
     id: 'statement',
     header: 'What Agnes uses',

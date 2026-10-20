@@ -196,6 +196,7 @@ apiKnowledgeApi -> wkMemoryCapture "Proposal review, item retirement, problem re
 apiKnowledgeApi -> appState "memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions" "SQL"
 apiDecisions -> apiRepositories "company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users" "in-process"
 apiDecisions -> apiNotify "Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes" "in-process"
+apiDecisions -> wkMemoryCapture "Deciding a memory-conflict request applies or rejects its proposal in the same transaction" "in-process"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"

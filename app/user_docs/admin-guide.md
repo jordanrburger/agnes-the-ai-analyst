@@ -326,9 +326,13 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
-**Square logo mark (SVG)** takes the code of an SVG file. A web address is
-refused: open the file in a text editor and paste everything in it. Before you
-save, long SVG code shows as its size, for example "SVG, 55 KB".
+**Browser tab icon** and **Square logo mark** take an uploaded file, like
+**Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
+up to 100 KB for the mark. The instance keeps the file in its settings, so
+nothing has to be hosted elsewhere. The tab icon also takes a web address. The
+square mark shows only when a Logo is set, in the collapsed side menu and on the
+chat welcome. Before you save, an uploaded file shows as its kind and size, for
+example "SVG, 55 KB".
 
 The overview's **Chat** line names the model the most recent chat turn ran
 on and warns when that model is not a current one. The model itself is set
