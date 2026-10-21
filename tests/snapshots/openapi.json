@@ -54006,6 +54006,18 @@
       },
       "MemoryItemUsageOut": {
         "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.",
+            "title": "Conversation Url"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -54577,9 +54589,29 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "evidence_summary": {
@@ -54900,9 +54932,29 @@
               }
             ]
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "gap_kind": {
@@ -55154,6 +55206,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name of `created_by`, or null when no user has that id.",
+            "title": "Created By Name"
           },
           "proposal_id": {
             "anyOf": [
@@ -164839,7 +164903,7 @@
     },
     "/api/memory/items/{item_id}/usage": {
       "get": {
-        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the\naudited transcript.",
         "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
         "parameters": [
           {
@@ -175183,7 +175247,7 @@
     },
     "/api/user/setup-tokens/{token_id}": {
       "delete": {
-        "description": "Revoke (delete) a setup token. Only the owner may revoke their own tokens.",
+        "description": "Revoke (delete) a setup token and the access token baked into the same bundle.\n\nOnly the owner may revoke their own tokens.",
         "operationId": "revoke_setup_token_api_user_setup_tokens__token_id__delete",
         "parameters": [
           {
