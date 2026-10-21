@@ -238,15 +238,19 @@ copy the token anywhere.
   `ai.model` differs from what both instances run, stop and fix the profile
   instead. Restart-bound settings (chat concurrency and rate limits, daily
   spend, `max_session_tokens`) take effect only after a restart of the
-  processes the save response's `restart_targets` names: one
-  `POST /api/admin/processes/restart` with `{"target": "<target>"}` per
-  target (chat needs `api` and `gateway`), with the operator's OK and
-  recorded in the report. A request only asks the processes to restart;
-  `GET /api/admin/processes/restarts` lists each request with the answer of
-  every process that took it. Nothing is tested until each request shows an
-  answer `restarting` from a process of its target and `/api/health` answers
-  again after that; `skipped_unsupervised`, or no answer within a few
-  minutes, means the restart did not happen: stop and ask the operator.
+  processes the save response's `restart_targets` names, with the
+  operator's OK and recorded in the report. `GET /api/admin/processes/restarts`
+  says whether the instance is all-in-one (`this_process.all_in_one`); there
+  one `POST /api/admin/processes/restart` with `{"target": "api"}` restarts
+  every role. Otherwise send one request per target, one at a time (chat
+  needs `api` and `gateway`). An acknowledgement only means the process
+  accepted the request, and the API exposes no process start time, so the
+  restart is done when the operator confirms on the VM that each affected
+  container started after the request
+  (`docker inspect -f '{{.State.StartedAt}}' <container>`), `/api/health`
+  answers, and, after a `gateway` restart, a chat turn of the operator's own
+  (deleted afterwards) answers. Until then the restart is unverified and
+  nothing is tested.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
