@@ -6,8 +6,8 @@ import { improvementApi } from '../../../features/improvement/api'
 import {
   countedShare,
   percent,
+  NODE_COLUMNS,
   slice,
-  TOPIC_COLUMNS,
   windowSearch,
   windowTabs,
 } from '../../../features/improvement/loop-columns'
@@ -16,7 +16,7 @@ import {
   IMPACT_PATH,
   improvementTabs,
 } from '../../../features/improvement/paths'
-import type { Impact } from '../../../features/improvement/types'
+import type { Impact, LevelImpact, NodeLevel } from '../../../features/improvement/types'
 
 const DEFAULT_DAYS = 14
 
@@ -24,7 +24,50 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how chat conversations that used an item went beside comparable ones that did not.'
+  'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how conversations that used an item went beside comparable ones that did not.'
+
+const LEVELS: { level: NodeLevel; label: string }[] = [
+  { level: 'theme', label: 'Conversation Themes' },
+  { level: 'category', label: 'Conversation Categories' },
+  { level: 'topic', label: 'Conversation Topics' },
+]
+
+function levelRows(impact: Impact): LevelImpact[] {
+  return [
+    ...impact.themes.map((row) => ({ ...row, level: 'theme' as const })),
+    ...impact.categories.map((row) => ({ ...row, level: 'category' as const })),
+    ...impact.topics.map((row) => ({ ...row, level: 'topic' as const })),
+  ]
+}
+
+function byLevel(rows: LevelImpact[]) {
+  return LEVELS.map(({ level, label }) => ({
+    key: level,
+    label,
+    rows: rows.filter((row) => row.level === level),
+  })).filter((group) => group.rows.length > 0)
+}
+
+function corpusSentence(impact: Impact): string {
+  const pending = impact.corpora.filter((c) => !c.attributable && c.conversations > 0)
+  if (!pending.length) return 'Chat and analyst conversations are both counted.'
+  return pending
+    .map(
+      (c) =>
+        `${c.corpus === 'analyst' ? 'Analyst' : 'Chat'} conversations (${c.conversations}) are not attributable yet: no usage was recorded for them in this window, so they are left out.`,
+    )
+    .join(' ')
+}
+
+function attributedHint(impact: Impact): string {
+  return impact.corpora
+    .map((c) =>
+      c.attributable
+        ? `${c.corpus === 'analyst' ? 'Analyst' : 'Chat'}: ${c.conversations_attributed} of ${c.conversations}.`
+        : `${c.corpus === 'analyst' ? 'Analyst' : 'Chat'}: not attributable yet.`,
+    )
+    .join(' ')
+}
 
 export const Route = createFileRoute('/admin/improvement/impact')({
   validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
@@ -35,12 +78,12 @@ function basisNote(impact: Impact): string {
   const { comparison } = impact
   const lead =
     comparison.basis === 'same_topics'
-      ? 'Compared with chat conversations in the same topics that used no item'
-      : 'No topic grouping is available, so this compares with all chat conversations that used no item'
+      ? 'Compared with conversations in the same Conversation Topics that used no item'
+      : 'No topic grouping is available, so this compares with all conversations that used no item'
   const outcome = comparison.unattributed_conversations
     ? `${comparison.unattributed_conversations} conversations, ${percent(comparison.unattributed_success_rate)} succeeded`
     : 'no conversations'
-  return `${lead}: ${outcome}. Only chat conversations are counted.`
+  return `${lead}: ${outcome}. ${corpusSentence(impact)}`
 }
 
 function ImpactRoute() {
@@ -112,7 +155,7 @@ function ImpactRoute() {
               },
               {
                 label: 'Conversations that used an item',
-                hint: 'Chat conversations only.',
+                hint: attributedHint(data),
                 value: data.conversations_attributed
                   ? `${data.conversations_attributed} (${percent(data.attributed_success_rate)} succeeded)`
                   : 'None yet',
@@ -133,11 +176,11 @@ function ImpactRoute() {
       }
       sections={
         <IndexSection
-          title="Success by topic"
-          query={slice(impact, (d) => d.topics)}
+          title="Success by Conversation Theme, Category and Topic"
+          query={slice(impact, levelRows)}
           search={{
-            label: 'Search topics',
-            placeholder: 'Search topics',
+            label: 'Search themes, categories and topics',
+            placeholder: 'Search themes, categories and topics',
             value: term,
             onChange: (next) =>
               void navigate({
@@ -145,17 +188,18 @@ function ImpactRoute() {
                 search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
                 replace: true,
               }),
-            searchText: (row) => row.name,
+            searchText: (row) => row.name ?? '',
           }}
           body={{
-            columns: TOPIC_COLUMNS,
-            rowKey: (row) => String(row.topic_id),
+            columns: NODE_COLUMNS,
+            rowKey: (row) => `${row.level}:${row.node_id}`,
+            groups: byLevel,
             messages: {
               loading: 'Loading topics',
-              nothingFound: 'No topic matches your search.',
+              nothingFound: 'Nothing matches your search.',
               empty:
                 data?.comparison.basis === 'same_topics'
-                  ? 'No conversation that used an item has a topic yet.'
+                  ? 'No conversation that used an item has a Conversation Topic yet.'
                   : 'Topics appear here once topic clustering is on.',
               failed: impact.error ? 'Failed to load: ' + impact.error.message : undefined,
             },
