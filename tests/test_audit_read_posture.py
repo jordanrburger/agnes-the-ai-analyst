@@ -83,6 +83,28 @@ def test_sensitive_reads_are_not_exempt():
     assert not wrongly_exempt, wrongly_exempt
 
 
+_PER_PERSON_ACCESS_CONFIGURATION_READS = frozenset(
+    {
+        "GET /api/admin/users/{user_id}/effective-access",
+        "GET /api/admin/users/{user_id}/library-preview",
+        "GET /api/admin/users/{user_id}/memberships",
+        "GET /api/admin/users/{user_id}/shares",
+    }
+)
+
+
+def test_per_person_admin_reads_are_not_ui_support():
+    per_person = [k for k in READ_POSTURE if k.startswith("GET /api/admin/") and "/users/{user_id}" in k]
+    assert per_person, "sanity: the fixture list should not be empty"
+    assert _PER_PERSON_ACCESS_CONFIGURATION_READS <= set(per_person), "prune routes that no longer exist"
+    wrongly_exempt = sorted(
+        k
+        for k in per_person
+        if READ_POSTURE[k] == "exempt:ui_support" and k not in _PER_PERSON_ACCESS_CONFIGURATION_READS
+    )
+    assert not wrongly_exempt, wrongly_exempt
+
+
 def test_read_self_auditing_routes_are_all_real_declared_actions():
     """Every READ_SELF_AUDITING entry is a route that (a) is declared in
     READ_POSTURE and (b) names a real action, never an exempt reason — the

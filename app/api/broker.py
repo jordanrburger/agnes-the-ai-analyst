@@ -78,6 +78,7 @@ from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
@@ -695,6 +696,28 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
+class _BrokerReplayApp:
+    def __init__(self, app: Any, session_id: str) -> None:
+        self.app = app
+        self.session_id = session_id
+
+    async def __call__(self, scope, receive, send) -> None:
+        with broker_replay(self.session_id):
+            await self.app(scope, receive, send)
+
+
+def _replay_actor_user_id(session: Any) -> Optional[str]:
+    if session is None:
+        return None
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        actor = channel_turns.running_turn_actor(session.id)
+        return str(actor["id"]) if actor else None
+    user = users_repo().get_by_email(session.user_email)
+    return str(user["id"]) if user else None
+
+
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
     """Replay a ``{method, path, body}`` request in-process under a freshly
     minted session JWT for the ticket's resolved identity.
@@ -779,18 +802,16 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     if is_admin_route:
         # Allowed read — keep the same audit trail the deny path has, so an
         # operator can see exactly which admin surfaces a sandbox session read.
-        try:
-            audit_repo().log(
-                action="broker_admin_read_replayed",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="success",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, session_row),
+            action="broker_admin_read_replayed",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="success",
+            client_kind="broker",
+        )
 
     jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
-    transport = httpx.ASGITransport(app=request.app)
+    transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
         return await client.request(
             method,

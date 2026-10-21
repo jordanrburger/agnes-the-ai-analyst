@@ -634,7 +634,8 @@ It is a *view*, never a "become user". The rules, and where they live:
 | Every non-GET/HEAD request is refused with a typed `view_as_read_only` 403, WebSocket handshakes included — by method, never a route list | `app/middleware/view_as_readonly.py` |
 | The Admin god-mode short-circuit is suppressed for the viewed identity, so authority is that person's **explicit grants** and viewing as another admin confers nothing | `app.auth.access.is_user_admin` + `app.auth.elevation.elevation_paused` |
 | The ticket carries no authority, is signed and expires (30 min), dies with the browser session, and is bound to the admin who minted it | `app/auth/view_as.py` |
-| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target | `src/audit_context.py::apply_view_as_attribution` |
+| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target, including the rows the audit fallback writes after the request | `src/audit_context.py::apply_view_as_attribution`, `app/middleware/audit_fallback.py` |
+| A read of the person's own records (a route whose read posture is `exempt:self`, such as their conversations, uploads or profile) writes `view_as.read` under the viewer with `params.viewed_as`, `params.route` and `params.status`; repeats of one resource collapse to one row per five minutes, so the page's polling does not flood the trail | `app/middleware/audit_fallback.py` |
 
 Deliberately browser-only: there is no CLI command and no MCP tool for it.
 Leaving is `POST /admin/view-as/exit` (the banner's button) — the one
