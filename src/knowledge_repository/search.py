@@ -50,17 +50,25 @@ class _LiveLabels:
         self.policy = privacy.policy_from_bytes(storage.read_blob(user_id, entry[0]) if entry else None)
         self._seen: dict[str, bool] = {}
 
+    def prime(self, paths: list[str]) -> None:
+        unseen = [p for p in dict.fromkeys(paths) if p not in self._seen]
+        present = {p: self.blobs[p][0] for p in unseen if p in self.blobs}
+        heads = storage.read_blob_heads(self.user_id, list(present.values()), privacy.HEAD_BYTES)
+        for path in unseen:
+            sha = present.get(path)
+            if sha is None or sha not in heads:
+                self._seen[path] = False
+                continue
+            label = privacy.classify(path, privacy.decode_head(heads[sha]), self.policy)
+            self._seen[path] = label.visibility == "normal" and not label.local_only
+
     def normal(self, path: str) -> bool:
         if path not in self._seen:
-            entry = self.blobs.get(path)
-            if entry is None:
-                self._seen[path] = False
-            else:
-                label = privacy.classify(
-                    path, privacy.decode_head(storage.read_blob(self.user_id, entry[0])), self.policy
-                )
-                self._seen[path] = label.visibility == "normal" and not label.local_only
+            self.prime([path])
         return self._seen[path]
+
+    def tree_resolver(self) -> _Resolver:
+        return _Resolver([p for p in self.blobs if p.lower().endswith(".md")])
 
 
 def _index_pending(reader: RepositoryReader) -> bool:
@@ -89,6 +97,7 @@ def search(
     )
     if reader.normal_notes_only and candidates:
         live = _LiveLabels(reader.require_content())
+        live.prime([chunk["path"] for chunk in candidates])
         candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
     ranked, confidence = rank_chunks(candidates, query, k=k) if candidates else ([], "low")
     results = [
@@ -262,7 +271,14 @@ def links(reader: RepositoryReader, path: str) -> dict[str, Any]:
         {"path": row["from_path"], "title": row.get("title"), "link_text": row["link_text"]} for row in rows["incoming"]
     ]
     if live is not None:
-        outgoing = [link for link in outgoing if link["path"] is not None and live.normal(link["path"])]
+        whole_tree = live.tree_resolver()
+        targets = {link["target"]: whole_tree.resolve(link["target"]) for link in outgoing}
+        live.prime([path for path in targets.values() if path] + [link["path"] for link in incoming])
+        outgoing = [
+            {**link, "path": targets[link["target"]]}
+            for link in outgoing
+            if targets[link["target"]] is not None and live.normal(targets[link["target"]])
+        ]
         incoming = [link for link in incoming if live.normal(link["path"])]
     return {
         "path": clean,

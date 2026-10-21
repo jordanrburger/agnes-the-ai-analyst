@@ -180,3 +180,25 @@ def read_blob(user_id: str, sha: str) -> bytes:
     if result.returncode != 0:
         raise RuntimeError("could not read a repository object")
     return result.stdout
+
+
+def read_blob_heads(user_id: str, shas: list[str], limit: int) -> dict[str, bytes]:
+    wanted = list(dict.fromkeys(shas))
+    if not wanted:
+        return {}
+    result = git(repo_path(user_id), "cat-file", "--batch", input="".join(f"{sha}\n" for sha in wanted).encode())
+    if result.returncode != 0:
+        raise RuntimeError("could not read repository objects")
+    out: dict[str, bytes] = {}
+    data = result.stdout
+    pos = 0
+    while pos < len(data):
+        end = data.index(b"\n", pos)
+        fields = data[pos:end].split()
+        pos = end + 1
+        if len(fields) < 3 or fields[1] != b"blob":
+            continue
+        size = int(fields[2])
+        out[fields[0].decode()] = data[pos : pos + min(size, limit)]
+        pos += size + 1
+    return out

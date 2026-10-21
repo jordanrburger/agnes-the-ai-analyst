@@ -189,7 +189,7 @@ def test_a_slack_direct_message_reads_normal_notes_only(vault, origin):
     assert private_hit.json()["private_notes_excluded"] is True
     assert [hit["path"] for hit in normal_hit.json()["results"]] == ["knowledge-base/projects/widget/widget.md"]
     assert [r.status_code for r in reads] == [404, 404]
-    assert links.status_code == 200 and all(link["path"] is None for link in links.json()["outgoing"])
+    assert links.status_code == 200 and links.json()["outgoing"] == []
     for response in (private_hit, normal_hit, *reads, links):
         assert CANARY not in response.text and "sam.md" not in response.text and "vet" not in response.text
     assert (
