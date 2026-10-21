@@ -274,7 +274,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             key = started_dt.astimezone(UTC).date().isoformat()
             bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
             bucket["prompts"] += int(row.get("user_messages") or 0)
-        for day_row in usage_stats.daily_token_series(user_id, period_days):
+        for day_row in usage_repo().summary_sessions_by_day(user_id, since):
             by_day.setdefault(day_row["day"], {"sessions": 0, "prompts": 0})["sessions"] = day_row["sessions"]
         daily_available = True
     except Exception:

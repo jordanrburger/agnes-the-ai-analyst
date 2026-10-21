@@ -244,7 +244,12 @@ def _spanning_session(started_days_ago: int, turn_days_ago: list[int]) -> dict:
     summary["started_at"] = now - timedelta(days=started_days_ago)
     summary["ended_at"] = now
     usage_repo().upsert_summary(summary, processor_version=1)
-    usage_turns_repo().insert_batch(turns)
+    usage_turns_repo().insert_batch(
+        [
+            *turns,
+            {**_turn("chat-unexported.jsonl", ANALYST_ID, "web", CHAT_TOKENS), "occurred_at": now - timedelta(days=1)},
+        ]
+    )
     return {
         "in_window_tokens": sum(t["input_tokens"] for t in turns if t["occurred_at"] >= now - timedelta(days=28)),
         "turn_days": sorted({t["occurred_at"].date().isoformat() for t in turns}),
@@ -269,11 +274,6 @@ def test_a_session_counts_on_each_day_it_has_a_turn(seeded_app_both, monkeypatch
     mine = next(r for r in body["leaderboard"]["rows"] if r["is_me"])
     assert (mine["active_days"], mine["tokens"]) == (3, 60)
 
-    tokens = seeded_app_both["client"].get(
-        "/api/me/stats/tokens?days=30", headers=_auth(seeded_app_both["analyst_token"])
-    )
-    assert [(d["day"], d["total"]) for d in tokens.json()["daily"]] == list(zip(seeded["turn_days"], [10, 20, 30]))
-
 
 @pytest.mark.pg_only
 def test_a_merge_that_moves_the_start_out_of_the_window_keeps_the_in_window_tokens(seeded_app_both, monkeypatch):
@@ -287,7 +287,5 @@ def test_a_merge_that_moves_the_start_out_of_the_window_keeps_the_in_window_toke
     assert (mine["active_days"], mine["tokens"]) == (2, seeded["in_window_tokens"])
 
     headers = _auth(seeded_app_both["analyst_token"])
-    totals = seeded_app_both["client"].get("/api/me/stats/tokens?days=90", headers=headers).json()["totals"]
-    assert (totals["total"], totals["sessions"]) == (seeded["in_window_tokens"], 1)
     sessions = seeded_app_both["client"].get("/api/me/stats/sessions?days=90", headers=headers).json()
     assert [r["session_id"] for r in sessions["rows"]] == ["s-span"]

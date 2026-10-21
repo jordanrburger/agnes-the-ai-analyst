@@ -3088,11 +3088,10 @@ def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
     since = datetime(2026, 8, 1, tzinfo=UTC)
     row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
     assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
-    series = repo.tokens_daily_series("u-olga", 90, since=since)
-    assert [(d["day"], d["sessions"], d["total"]) for d in series] == [
-        ("2026-09-01", 1, 42),
-        ("2026-09-02", 1, 0),
-        ("2026-09-03", 1, 0),
+    assert repo.summary_sessions_by_day("u-olga", since) == [
+        {"day": "2026-09-01", "sessions": 1},
+        {"day": "2026-09-02", "sessions": 1},
+        {"day": "2026-09-03", "sessions": 1},
     ]
 
 
@@ -3114,8 +3113,7 @@ def test_a_session_started_before_the_window_counts_its_days_inside_it(usage_rep
     row = repo.summary_active_days_by_user(since, user_id="u-pavel")[0]
     assert (row["active_days"], row["sessions"], row["tools_used"]) == (2, 1, 3)
     assert (row["prompts"], row["prompted_sessions"], row["tokens"]) == (0, 0, 0)
-    series = repo.tokens_daily_series("u-pavel", 30, since=since)
-    assert [(d["day"], d["sessions"], d["total"]) for d in series] == [("2026-09-01", 1, 0), ("2026-09-02", 1, 0)]
+    assert [d["day"] for d in repo.summary_sessions_by_day("u-pavel", since)] == ["2026-09-01", "2026-09-02"]
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):

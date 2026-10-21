@@ -269,13 +269,13 @@ def _session_totals(user_id: str, since_days: Optional[int]) -> Dict[str, Any]:
         totals_out: Dict[str, Any] = dict(totals)
         totals_out["sessions"] = int(raw.get("sessions") or 0)
         return totals_out
-    since = period_start(since_days)
     totals = _zero()
-    for day in repo.tokens_daily_series(user_id, since_days, since=since):
+    sessions = 0
+    for day in repo.tokens_daily_series(user_id, since_days, since=period_start(since_days)):
         _add(totals, _tokens(day))
-    activity = repo.summary_active_days_by_user(since, user_id=user_id)
+        sessions += int(day.get("sessions") or 0)
     out: Dict[str, Any] = dict(totals)
-    out["sessions"] = int(activity[0]["sessions"]) if activity else 0
+    out["sessions"] = sessions
     return out
 
 

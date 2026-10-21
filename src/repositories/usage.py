@@ -131,29 +131,21 @@ class UsageRepository:
                 regexp_replace(session_file, '^.*/', '') AS session,
                 started_at,
                 CAST(started_at AS DATE) AS start_day,
-                CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE) AS end_day,
+                LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE)) AS end_day,
                 user_messages,
                 distinct_tools,
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_creation_tokens
+                CASE
+                    WHEN started_at >= $since
+                    THEN input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens
+                    ELSE 0
+                END AS window_tokens
             FROM usage_session_summary
             WHERE user_id IS NOT NULL
               AND GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
               {user_filter}
         ),
         active AS (
-            SELECT
-                s.user_id,
-                s.session,
-                d.day,
-                CASE WHEN d.day = s.start_day AND s.started_at >= $since THEN s.input_tokens ELSE 0 END AS input_tokens,
-                CASE WHEN d.day = s.start_day AND s.started_at >= $since THEN s.output_tokens ELSE 0 END AS output_tokens,
-                CASE WHEN d.day = s.start_day AND s.started_at >= $since THEN s.cache_read_tokens ELSE 0 END
-                    AS cache_read_tokens,
-                CASE WHEN d.day = s.start_day AND s.started_at >= $since THEN s.cache_creation_tokens ELSE 0 END
-                    AS cache_creation_tokens
+            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day THEN s.window_tokens ELSE 0 END AS tokens
             FROM summaries s, LATERAL (
                 SELECT CAST(unnest(generate_series(
                     CAST(GREATEST(s.start_day, CAST($since_day AS DATE)) AS TIMESTAMP),
@@ -161,6 +153,9 @@ class UsageRepository:
                     INTERVAL 1 DAY
                 )) AS DATE) AS day
             ) d
+        ),
+        active_sessions AS (
+            SELECT DISTINCT user_id, session FROM active
         )
     """
 
@@ -172,22 +167,22 @@ class UsageRepository:
         DuckDB has no ``usage_turns``, so a session counts on every day from
         its ``started_at`` to its ``ended_at`` that falls in the window:
         ``active_days`` and ``sessions`` cover every session active in the
-        window, even one that started before it. ``prompts``,
+        window, even one that started before it, and ``tools_used`` sums
+        ``distinct_tools`` over those same sessions. ``prompts``,
         ``prompted_sessions`` and ``tokens`` stay keyed on session start,
         because a summary cannot say when inside the session they happened.
-        The Postgres sibling places tokens and days by turn time instead.
+        The Postgres sibling places days and tokens by turn time instead.
 
         Powers two surfaces on ``/me/activity``: the caller's own "Your
         activity" strip (``user_id`` narrows to a single row) and, behind the
         ``activity_leaderboard`` switch, the cross-user community leaderboard
         (``user_id=None`` returns every active user).
 
-        ``tools_used`` sums each session's own ``distinct_tools`` count across
-        every session active in the window — an approximation of "how many
-        different tools you reached for", not a true period-wide distinct
-        count: a tool used in many sessions is counted every time.
+        ``tools_used`` is an approximation of "how many different tools you
+        reached for", not a true period-wide distinct count: a tool used in
+        many sessions is counted every time.
         """
-        params: dict = {"since": since, "since_day": _window_day(since)}
+        params: dict = {"since": since, "since_day": _window_day(since), "today": datetime.now(UTC).date()}
         user_filter = ""
         if user_id is not None:
             user_filter = "AND user_id = $user_id"
@@ -200,29 +195,40 @@ class UsageRepository:
                     user_id,
                     COUNT(DISTINCT day) AS active_days,
                     COUNT(DISTINCT session) AS sessions,
-                    COALESCE(SUM({self._TOKEN_SUM}), 0) AS tokens
+                    COALESCE(SUM(tokens), 0) AS tokens
                 FROM active
                 GROUP BY user_id
+            ),
+            tools AS (
+                SELECT x.user_id, COALESCE(SUM(x.distinct_tools), 0) AS tools_used
+                FROM (
+                    SELECT a.user_id, a.session, MAX(s.distinct_tools) AS distinct_tools
+                    FROM active_sessions a
+                    JOIN summaries s ON s.user_id = a.user_id AND s.session = a.session
+                    GROUP BY a.user_id, a.session
+                ) x
+                GROUP BY x.user_id
             ),
             started AS (
                 SELECT
                     user_id,
-                    COALESCE(SUM(CASE WHEN started_at >= $since THEN user_messages ELSE 0 END), 0) AS prompts,
-                    SUM(CASE WHEN started_at >= $since AND user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                    COALESCE(SUM(distinct_tools), 0) AS tools_used
+                    COALESCE(SUM(user_messages), 0) AS prompts,
+                    SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions
                 FROM summaries
+                WHERE started_at >= $since
                 GROUP BY user_id
             )
             SELECT
-                d.user_id,
-                d.active_days,
-                d.sessions,
-                COALESCE(s.prompts, 0) AS prompts,
-                COALESCE(s.prompted_sessions, 0) AS prompted_sessions,
-                COALESCE(s.tools_used, 0) AS tools_used,
-                d.tokens
+                COALESCE(d.user_id, p.user_id) AS user_id,
+                COALESCE(d.active_days, 0) AS active_days,
+                COALESCE(d.sessions, 0) AS sessions,
+                COALESCE(p.prompts, 0) AS prompts,
+                COALESCE(p.prompted_sessions, 0) AS prompted_sessions,
+                COALESCE(t.tools_used, 0) AS tools_used,
+                COALESCE(d.tokens, 0) AS tokens
             FROM days d
-            LEFT JOIN started s ON s.user_id = d.user_id
+            FULL OUTER JOIN started p ON p.user_id = d.user_id
+            LEFT JOIN tools t ON t.user_id = COALESCE(d.user_id, p.user_id)
             ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
             """,
             params,
@@ -239,6 +245,19 @@ class UsageRepository:
             }
             for r in rows
         ]
+
+    def summary_sessions_by_day(self, user_id: str, since: datetime) -> list[dict]:
+        """Sessions active on each day of ``[since, now)`` for one user, by
+        the same rule as :meth:`summary_active_days_by_user`. Days with no
+        session are absent."""
+        rows = self.conn.execute(
+            f"""
+            WITH {self._ACTIVE_SESSION_DAYS.format(user_filter="AND user_id = $user_id")}
+            SELECT day, COUNT(DISTINCT session) FROM active GROUP BY day ORDER BY day
+            """,
+            {"since": since, "since_day": _window_day(since), "today": datetime.now(UTC).date(), "user_id": user_id},
+        ).fetchall()
+        return [{"day": d.isoformat(), "sessions": int(n)} for d, n in rows]
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
@@ -1269,28 +1288,29 @@ class UsageRepository:
     # ------------------------------------------------------------------
 
     def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
-        """Per-day token sums and active sessions. ``since`` is the window's
-        opening instant (the Activity center's calendar-day ``period_start``);
-        without it the window is the rolling last ``days`` days. Days and
-        tokens follow :meth:`summary_active_days_by_user`: a session counts on
-        every day it was active, its tokens on the day it started."""
-        if since is None:
-            since = datetime.now(UTC) - timedelta(days=days)
+        """Per-day token sums. ``since`` is the window's opening instant
+        (the Activity center's calendar-day ``period_start``); without it the
+        window is the rolling last ``days`` days, as before."""
+        if since is not None:
+            window, params = "started_at >= ?", [user_id, since]
+        else:
+            window, params = "started_at >= current_timestamp - INTERVAL (?) DAY", [user_id, days]
         rows = self.conn.execute(
             f"""
-            WITH {self._ACTIVE_SESSION_DAYS.format(user_filter="AND user_id = $user_id")}
             SELECT
-                day,
-                COALESCE(SUM(input_tokens), 0),
-                COALESCE(SUM(output_tokens), 0),
-                COALESCE(SUM(cache_read_tokens), 0),
-                COALESCE(SUM(cache_creation_tokens), 0),
-                COUNT(DISTINCT session)
-            FROM active
-            GROUP BY day
-            ORDER BY day
+                CAST(started_at AS DATE) AS day,
+                COALESCE(SUM(input_tokens), 0)          AS input_tokens,
+                COALESCE(SUM(output_tokens), 0)         AS output_tokens,
+                COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
+                COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
+                COUNT(*) AS sessions
+            FROM usage_session_summary
+            WHERE user_id = ?
+              AND {window}
+            GROUP BY 1
+            ORDER BY 1
             """,
-            {"since": since, "since_day": _window_day(since), "user_id": user_id},
+            params,
         ).fetchall()
         return [
             {
