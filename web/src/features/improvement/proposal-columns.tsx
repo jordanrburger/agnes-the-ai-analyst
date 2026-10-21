@@ -7,11 +7,11 @@ import {
   checkState,
   domainLabel,
   label,
-  NextStepCell,
   proposalChange,
   TARGET_LABELS,
   whyText,
 } from './format'
+import { NextStepCell } from './NextStepCell'
 import { proposalPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
