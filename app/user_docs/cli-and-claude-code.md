@@ -63,6 +63,11 @@ somewhere else. The sign-in waits 180 seconds by default; if a first login on a
 new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
+`agnes auth login --password` signs in with your email and password in the
+terminal instead. If an administrator set your password, it is refused until
+you choose your own: sign in once with that password in the browser, set a new
+one on the page it takes you to, then run the command again.
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits
