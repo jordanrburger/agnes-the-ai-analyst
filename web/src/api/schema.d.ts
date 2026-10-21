@@ -52427,6 +52427,11 @@ export interface components {
             target_id: string | null;
             /** Target Kind */
             target_kind: string;
+            /**
+             * Target Scope
+             * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
+             */
+            target_scope?: string | null;
             /** Title */
             title: string;
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
@@ -52533,6 +52538,11 @@ export interface components {
             target_id: string | null;
             /** Target Kind */
             target_kind: string;
+            /**
+             * Target Scope
+             * @description The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.
+             */
+            target_scope?: string | null;
             /** Title */
             title: string;
         };

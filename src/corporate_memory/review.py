@@ -18,6 +18,7 @@ from src.corporate_memory.checks import request_item_rechecks, request_memory_ch
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
+from src.corporate_memory.policy import widened_scope
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -172,12 +173,24 @@ def _within(conn: Connection | None) -> Iterator[Connection]:
         yield own
 
 
+def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> str | None:
+    target = proposal.get("target_id")
+    if not target:
+        return None
+    item = memory_items_repo().get(str(target), conn=conn, reader=MemoryReader.organisation())
+    return str(item["scope"]) if item else None
+
+
 def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None) -> bool:
     owner = conflict_owner(proposal, conn=conn)
     if is_conflict(proposal) and (owner is None or actor_id != owner):
         return False
     verdict = decide_policy(
-        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+        proposal,
+        get_memory_config(),
+        manifest_unknown=manifest_blocks_auto(proposal),
+        conflict_owner=owner,
+        target_scope=_target_scope(proposal, conn),
     )
     return verdict == "auto"
 
@@ -200,7 +213,9 @@ def decide(
         raise ReviewError("invalid_policy_decision", 422)
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
+    admin = curated is None
     item = None
+    widened_from: str | None = None
     semantic = None
     recheck: str | None = None
     closed_request: dict[str, Any] | None = None
@@ -255,6 +270,9 @@ def decide(
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
+                widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
+                if widened_from is not None and not admin:
+                    raise ReviewError("widening_needs_admin", 403)
                 item = _apply(conn, proposal, payload, actor_id, curated)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
@@ -287,6 +305,7 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
         "decided_as": "policy" if policy_decision == "auto" else _decided_as(actor_id, as_owner),
+        "widened_from": widened_from,
     }
 
 
@@ -476,7 +495,11 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
         return None
     owner = conflict_owner(proposal)
     verdict = decide_policy(
-        proposal, get_memory_config(), manifest_unknown=manifest_blocks_auto(proposal), conflict_owner=owner
+        proposal,
+        get_memory_config(),
+        manifest_unknown=manifest_blocks_auto(proposal),
+        conflict_owner=owner,
+        target_scope=_target_scope(proposal),
     )
     if verdict != "auto":
         logger.info("memory auto-apply declined for %s: policy_review", proposal_id)
