@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, BeforeValidator, Field
 
-from app.api.activity import _should_audit
+from app.api.activity import audit_filtered_read
 from app.api.admin_sessions_models import (
     SessionAnnotation,
     SessionFacetsResponse,
@@ -1113,14 +1113,24 @@ def kpis(
         for t in repo.sessions_failing_tools(filters, limit=5)
     ]
 
-    actor_id = user.get("id") or "anonymous"
-    if username and _should_audit(
-        actor_id, {"endpoint": "admin.sessions_kpis", "username": username, "window": since_minutes}
-    ):
-        log_safe(
-            user_id=actor_id,
-            action="admin.sessions_kpis",
-            params={"username": username, "window_minutes": since_minutes},
+    if username:
+        audit_filtered_read(
+            user,
+            "admin.sessions_kpis",
+            {
+                "username": username,
+                "window_minutes": since_minutes,
+                "model": model,
+                "only_errors": only_errors,
+                "source": source,
+                "outcome": outcome,
+                "category": category,
+                "tag": tag,
+                "review": review,
+                "rating": rating,
+                "anchor": anchor,
+            },
+            text_filter=q,
         )
     return {
         "sessions_total": k["sessions_total"],

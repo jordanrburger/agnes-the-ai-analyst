@@ -217,7 +217,9 @@ def apply_broker_replay_attribution(client_kind: str | None, params: dict | None
         return client_kind, params
     enriched = dict(params or {})
     enriched.setdefault("broker_session_id", session_id)
-    return ("broker" if client_kind in (None, "web") else client_kind), enriched
+    if client_kind not in (None, "web", "broker"):
+        enriched.setdefault("replayed_client_kind", client_kind)
+    return "broker", enriched
 
 
 def begin_request_write_tracking() -> None:

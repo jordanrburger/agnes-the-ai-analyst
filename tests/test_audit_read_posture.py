@@ -177,16 +177,20 @@ def test_per_person_telemetry_reads_name_the_person(tmp_path, monkeypatch, seede
     assert client.get("/api/admin/telemetry/kpis", params=kpis_subject, headers=headers).status_code == 200
     query_subject = {**window, "username": "query-subject@test.com"}
     assert client.get("/api/admin/telemetry/query", params=query_subject, headers=headers).status_code == 200
+    narrowed = {**query_subject, "tool_name": "Bash"}
+    assert client.get("/api/admin/telemetry/query", params=narrowed, headers=headers).status_code == 200
 
     from src.repositories import audit_repo
 
     kpis, _ = audit_repo().query(action="usage.kpis", limit=50)
-    kpis_rows = [p for p in (json.loads(r["params"]) for r in kpis) if p.get("window_minutes") == 61]
-    assert kpis_rows == [{"username": "kpis-subject@test.com", "window_minutes": 61}]
+    kpis_users = [p.get("username") for p in (json.loads(r["params"]) for r in kpis) if p.get("window_minutes") == 61]
+    assert kpis_users == ["kpis-subject@test.com"]
     queries, _ = audit_repo().query(action="usage.events_query", limit=50)
     query_params = [json.loads(r["params"]) for r in queries]
-    query_users = [p.get("username") for p in query_params if p.get("window_minutes") == 61]
-    assert query_users == ["query-subject@test.com"]
+    query_reads = sorted(
+        (p.get("username"), p.get("tool_name") or "") for p in query_params if p.get("window_minutes") == 61
+    )
+    assert query_reads == [("query-subject@test.com", ""), ("query-subject@test.com", "Bash")]
 
 
 def test_read_path_adds_no_correlation_id_query(tmp_path, monkeypatch, seeded_app):

@@ -57,7 +57,8 @@ needs its own action.
 A request the chat broker replays from a sandbox writes its rows with
 `client_kind` `broker` and `params.broker_session_id`, filled in by the
 repositories (`apply_broker_replay_attribution`), so a handler never threads
-that through.
+that through. A kind the handler passed itself is kept in
+`params.replayed_client_kind`, never in the column.
 
 ## Naming
 
