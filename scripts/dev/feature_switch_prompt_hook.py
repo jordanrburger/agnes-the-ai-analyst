@@ -13,11 +13,11 @@ TRIGGER = re.compile(
 )
 
 CONTEXT = (
-    "Before planning this work, decide whether it is a feature as CLAUDE.md defines it "
+    "Before planning this work, decide whether it is a feature as CONTRIBUTING.md defines it "
     "(a user, admin or agent can newly see or use it, or it changes how an existing capability behaves; "
     "not a bug or security fix, copy change, refactor, tooling, test or docs change; when in doubt it is a feature). "
     "If it is, name the rollout switch that gates it, an existing one or a new one "
-    "(CLAUDE.md > New features ship behind a rollout switch; docs/feature-flags.md > Lifecycle of a feature switch). "
+    "(CONTRIBUTING.md > New features ship behind a rollout switch; docs/feature-flags.md > Lifecycle of a feature switch). "
     "If it is unclear whether it is a feature or which switch gates it, ask the person before planning."
 )
 

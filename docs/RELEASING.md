@@ -565,11 +565,14 @@ cd agnes-<topic> && git checkout -b zs/<branch-name>
 
 # 4. Commit the change(s).
 
-# 5. Run the full pytest suite locally:
-#    `pytest tests/ -p no:xdist -q` (or `-n auto` if xdist works).
-#    Pre-existing fails (e.g. test_readers_in_pre_init_dir under
-#    subprocess timeout) are OK to ignore; verify by reverting your
-#    diff and reproducing on bare main.
+# 5. Run the smoke lane, not a broad suite (CI runs the smoke set and the
+#    impacted lane on the PR and the full suite in the merge queue; see
+#    CONTRIBUTING.md → "Test lanes — what to run locally, and what CI
+#    runs"), with the venv activated:
+#    `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
+#    plus `--lane impacted` or the test files you changed, by path.
+#    A failure unrelated to your diff: confirm it reproduces on a detached
+#    worktree at origin/main and note it in the PR body.
 
 # 6. Push branch + open PR + queue it (the merge queue lands it once the
 #    required checks pass on main + this PR; the queue's own merge method
@@ -580,6 +583,8 @@ cd agnes-<topic> && git checkout -b zs/<branch-name>
 #    gh pr merge <N> --repo keboola/agnes-the-ai-analyst \
 #      --merge --auto
 ```
+
+Step 5's lanes are described in [`CONTRIBUTING.md` → *Test lanes*](../CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
 
 That's it for a feature PR — no version bump, no tag, no Release. The cut
 (and everything after it) is a separate PR; see § Release-cut is a dedicated

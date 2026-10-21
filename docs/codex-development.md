@@ -41,11 +41,14 @@ one-time setup and what differs.
 | the UI review gate (`ui_review_gate.py`): a first UI edit refused until the catalogue and UI playbook are read, a turn that changed UI files held until `agnes-reviewer-ui` reviews them | the same script, through `scripts/codex_hook.py` on edits, shell commands, `Stop` and `SubagentStop` |
 | the `UserPromptSubmit` feature-switch reminder (`scripts/dev/feature_switch_prompt_hook.py`: a prompt that mentions an issue or a feature gets a line telling the agent to decide the rollout switch first) | the same script, from `.codex/hooks.json` |
 | path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
+| `Task`, `TeamCreate`, a named agent | the Codex subagent of the same name |
+| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
+| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
 
 ## Check that it loaded
 
 ```bash
-codex debug prompt-input | grep -c 'merge queue, not a review badge'
+codex debug prompt-input | grep -c 'names its tracker ID'
 ```
 
 `1` means Codex has all of `CLAUDE.md`; that sentence sits near its end. `0`
