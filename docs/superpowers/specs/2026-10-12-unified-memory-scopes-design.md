@@ -180,7 +180,7 @@ does.
 | Table | Change |
 |---|---|
 | `memory_item_revisions` | `audience` is renamed `scope` and widened to the five encodings of §3; existing `group:<name>` values are rewritten to `group:<id>` (M10). Gains `observed_at` (the date the fact was stated or observed, §10) and `origin` (`stated` / `observed`, carried from notes). |
-| `memory_items` | Gains `replaces_item_id`, `activated_at` and `shared_at` for notes (U15), and `status` gains `pending` and `suggested` for notebook scopes. Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_group_id`, `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
+| `memory_items` | Gains `source_kind`, `source_ref` and `private_source_at` (M13): where a note came from (`personal_repo` with its path, commit and visibility at capture) and when its source became private, set once and never cleared. Gains `replaces_item_id`, `activated_at` and `shared_at` for notes (U15), and `status` gains `pending` and `suggested` for notebook scopes. Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_group_id`, `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
 | `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Proposals are the organisation's review object; a scope change within one agent (`rescope`, §9) is a revision on the note, not a proposal: a personal or agent note is not a proposal but an item with its own lifecycle (U15). |
 | `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. Gains `agent_id` (M9a), copied from the signal, so a reviewer sees which agent a promoted lesson was learned in (§5.5). |
 | `memory_item_links` | New (M13): `(id, personal_item_id, signal_id, status, target_kind, target_action, target_ref, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
@@ -670,6 +670,10 @@ Two rules follow from the table:
 - **An erase is complete.** A personal hard delete removes every row that holds
   the statement. It does not delete the conversation it came from, which has
   its own retention.
+- **Nothing widens without a person.** The `auto` policy never applies a
+  proposal that would make an item reach more people than it does (a group's
+  item to everyone, or to another group), and only an admin may approve one
+  (U24). Nothing moves out of a personal or agent scope by itself (§9).
 
 ## 7. Isolation
 
@@ -810,8 +814,8 @@ search UX standard".
   working context. This is the header rule shipped today; one renderer applies
   it to every file.
 - **A personal proposal that contradicts an organisation item the person
-  receives is not blocked.** The router finds the nearest organisation items
-  through `MemoryReader.for_principal`, which is the person's own view; the
+  receives is not blocked.** The owner's list finds the nearest organisation
+  items when it is read (M13), from the person's own delivery selection; the
   Waiting-for-you card shows the organisation statement beside the note and
   labels the note "how you present it". The organisation definition still wins
   at delivery.
@@ -856,8 +860,9 @@ of reviewers. So:
     edit): `applied`, with `target_kind` and `target_ref` (the item id or the
     semantic address); the note gains a "shared with your organisation" mark,
     or "led to a correction" for a `retire` or a semantic edit;
-  - the proposal is rejected, or the signal is consumed with no proposal
-    (`no_change`, a dropped entity): `not_applied`;
+  - the proposal is rejected, the signal is consumed with no proposal
+    (`no_change`, a dropped entity), or the improvement agent gave up on it
+    after its last attempt: `not_applied`;
   - the signal is withdrawn or deleted by any path (rebuild §5.9, an account
     erase): `withdrawn`. Deleting a signal sets this in the same transaction,
     so a link is never left `submitted` with nothing behind it;
@@ -879,6 +884,28 @@ revision in `agent:<id>` to the same item. The text does not change and the
 caller still receives it (§8.1), so nothing is lost. The earlier revisions keep
 their own scope, so other callers see the item only from the share on.
 `unshare` is the reverse.
+
+**One way out** (M13). One entry point, `scope_moves.move`, is the only code
+that changes a note's scope or sends it out of its scope: share, unshare,
+promote, withdraw, and the pending note's **Suggest for everyone**. It refuses,
+and `write_memory` refuses the same way for a new note:
+
+- `422 private_source_note`: the note's source was private when it was captured
+  or is private now (a Personal Knowledge Repository note marked private). It
+  never leaves its owner, by any path.
+- `422 repository_derived_note`: a note from the person's Personal Knowledge
+  Repository, or written in a conversation that read it, is never moved into
+  `agent:<id>`. It may still be promoted, as a generalised statement through
+  review, unless it is private-sourced.
+- `409 memory_not_shareable`: any other move outside one agent's two scopes.
+
+The repository methods that move a note take a permit only that entry point
+issues, so a caller cannot skip the checks. A pending note's **Suggest for
+everyone** passes the same checks and opens the same generalising dialog; the
+note still leaves the notebook, as U19 says. Outcomes are settled after every
+review decision and at the end of every improvement run, never on a read. A
+proposal holding a live promotion never applies by itself: under the `auto`
+policy and on the decision owner's path (#5043) alike, it waits for a reviewer.
 
 **Organisation to personal** is not needed: dismissal covers "not for me", and
 a personal note covers "how I present it".
@@ -1085,7 +1112,13 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U16 | Which conversations are an agent's for the loop? | A chat session whose `agent_id` is a named agent: web chat, the agent API, schedules, and a delegated child (the delegate's). The default agent's and analyst conversations stay in the organisation loop (§5.5; ruling of 2026-10-14, Jordan Burger). Confirmed 2026-10-15. |
 | U17 | Where does a lesson from an agent's conversation go? | To the agent's notebook as a pending `agent:<id>` note; an organisation-relevant one (audience everyone, no personal data) also goes to organisation review, tagged with the agent, and the owner gets an Inbox item (ruling A1(b), 2026-10-15); signals carry `agent_id` under the `agent_capture` origin, which the organisation reads exclude. Personal facts stay personal; open questions stay the organisation's (§5.5). |
 | U18 | What does the agent's owner see of a caller's conversation? | The note's statement and date only, never the caller or the quote unless the owner is the caller (§5.5). Confirmed 2026-10-15. |
-| U19 | How does an agent's lesson reach the organisation? | Only through review: the organisation copy of an organisation-relevant lesson (U17, A1(b)), and the owner's **Suggest for everyone** on the pending note submits it as a confirmed signal with `agent_id` as provenance, and the note becomes `suggested`, as today; M13's linked promotion replaces that later (§5.5, §9). |
+| U19 | How does an agent's lesson reach the organisation? | Only through review: the organisation copy of an organisation-relevant lesson (U17, A1(b)), and the owner's **Suggest for everyone** on the pending note submits it as a confirmed signal with `agent_id` as provenance, and the note becomes `suggested`, as today, through the same checks and generalising dialog as a promotion (§9, U22); an active note is promoted (§9) and stays, linked (§5.5). |
+
+| U20 | Who adds the marker for a note from the Personal Knowledge Repository? | M13 adds the columns and the refusals; Scout slice A7 only fills them, through `write_memory` and `pin_private` (ruled 2026-10-21). |
+| U21 | Does a note written in a conversation that read the repository count as repository-derived? | Yes. A note written in a session marked as having touched the repository is stored as repository-derived: it cannot be shared to an agent's callers, and the assistant's `remember` for the organisation is refused in that session; the person can still promote it through the dialog (ruled 2026-10-21). |
+| U22 | Does **Suggest for everyone** on a pending note go through the same door as a promotion? | Yes: the same refusals and the same generalising dialog; the note still leaves the notebook (ruled 2026-10-21). |
+| U23 | Can a promotion apply without a reviewer? | Never. A proposal holding a live promotion waits for a reviewer under `auto`, and a promotion names no author for the decision owner's path; this narrows #5043 for promotions only (ruled 2026-10-21). |
+| U24 | Who may approve widening a group's item to everyone? | Only an admin; a curator may approve the same proposal kept in the group. The `auto` policy never widens. "Admin" is the existing admin gate, unchanged: an admin who paused admin mode reviews in that browser as a curator, while their CLI and token calls stay elevated (Jordan Burger, 2026-10-21). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.

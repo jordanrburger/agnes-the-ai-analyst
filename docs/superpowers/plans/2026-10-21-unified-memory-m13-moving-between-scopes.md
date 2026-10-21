@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** plan, 2026-10-21. **No build until rulings Q1–Q5 below are answered.** Every PR body carries `Refs TEAG-293`, `Refs #3258` and `Refs #3113`.
+**Status:** plan, 2026-10-21. Rulings Q1–Q5 decided the same day (below). PR 1 is built on `fix/memory-auto-never-widens`. Migrations go one at a time: PR 2 and PR 3 name their revision to the coordinator before they queue. Every PR body carries `Refs TEAG-293`, `Refs #3258` and `Refs #3113`.
 
 **Goal:** Knowledge leaves a person's or an agent's scope only through one guarded door. A person, or an agent's owner, can turn an active Memory Note into a generalised statement for the organisation, which then goes through review, while keeping their note. Sharing a note with every caller of an agent, and taking it back, become guarded scope changes within that agent. Nothing narrower than the whole organisation is widened to it without a person's review.
 
@@ -73,10 +73,10 @@ Two kinds of note can never leave their owner:
 
 | PR | What | Migration | Gated | Waits on |
 |---|---|---|---|---|
-| 0 | Spec amendments (docs only) | — | — | Q1–Q5 |
-| 1 | Nothing widens a group's item without review | none | no (security fix) | Q5 |
-| 2 | One way out: provenance columns, `scope_moves`, refusals in `write_memory` | `<rev>_memory_item_source` | no (security fix) | Q1, Q2 |
-| 3 | Promotion: links, signal, settle, draft, withdraw, routes, CLI | `<rev>_memory_item_links` | `memory_promotion` | PR 2, Q3, Q4 |
+| 0 | This plan and the spec amendments (docs only) | — | — | — |
+| 1 | Nothing widens a group's item without review | none | no (security fix) | — |
+| 2 | One way out: provenance columns, `scope_moves`, refusals in `write_memory` | `<rev>_memory_item_source` | no (security fix) | PR 1; the migration queue |
+| 3 | Promotion: links, signal, settle, draft, withdraw, routes, CLI | `<rev>_memory_item_links` | `memory_promotion` | PR 2; the migration queue |
 | 4 | Web: the dialog, the marks, the conflict card, the reviewer's label | none | `memory_promotion` | PR 3 |
 
 PR 1 is independent and can land first. PR 2 does not need #5101; its session check (Q2) reads `knowledge_repository_touched_at` once #5101 merges, and is the last task of PR 2 or a follow-up if #5101 is later.
@@ -101,8 +101,8 @@ PR 1 is independent and can land first. PR 2 does not need #5101; its session ch
 - [ ] **Step 1: Replay the gap (exception 1).** `test_an_auto_update_never_widens_a_group_item`: seed an active item at `group:<g>`, set `approval_policy=auto` and `min_distinct_users=2`, add a verified `update` proposal from the improvement agent with two distinct users and one domain, then call `auto_apply_if_allowed`. Assert the result is `None` and the item's current scope is still `group:<g>`. Run it on main first and record that it fails there (the item becomes `all`).
 - [ ] **Step 2:** Add `widens` and `target_scope`. `auto_apply_if_allowed` and `_policy_allows` read the target with `memory_items_repo().get(target_id, reader=MemoryReader.organisation())["scope"]`.
 - [ ] **Step 3:** In `ImprovementAgent._write`, use the target item's current scope for `update` and `resolve_conflict`; `create` keeps `"all"`. A widening is then only ever a reviewer's edit of `payload.scope`.
-- [ ] **Step 4:** In `review.decide`, when the approved scope widens the target's, apply Q5's rule. As recommended: the actor is an admin, or curates every domain of the item and is a member of the group; otherwise `403 widening_not_allowed`. Add `widened_from: <old scope>` to the `memory.proposal_decide` audit params.
-- [ ] **Step 5:** Extend `test_an_owner_contradicting_a_group_scoped_item_waits_for_memory_review` with a curator who is not in the group and is refused (exception 2).
+- [ ] **Step 4:** In `review.decide`, when the approved scope widens the target's, only an admin may approve (Q5): `admin = curated is None`, read before the metric-owner override; anyone else gets `403 widening_needs_admin`. `decide` returns `widened_from`, and the route adds it to the `memory.proposal_decide` audit params. Proposal summaries carry `target_scope` (`MemoryItemsPgRepository.current_scopes(item_ids, *, reader)`), and the approve dialog shows "Widens: <group> → Everyone" with "Keep it in <group>".
+- [ ] **Step 5:** `test_only_an_admin_widens_a_group_item_and_a_curator_may_keep_it_in_the_group` (exception 2): a curator is refused, the same curator approves it kept in the group, and an admin widens it.
 - [ ] **Step 6:** Run `.venv/bin/pytest tests/corporate_memory/test_policy.py tests/db_pg/test_decision_requests_api.py -q`, then the smoke lane. Expected: pass.
 - [ ] **Step 7:** Add `docs/corporate-memory-v2.md` (auto policy: never widens) and the `changelog.d/memory-no-silent-widening.md` fragment, then commit.
 
@@ -312,9 +312,9 @@ Docs only. It lands before PR 2.
 
 ---
 
-## Rulings for Jordan
+## Rulings (decided 2026-10-21)
 
-Five decisions change what gets built. Everything else is settled below as a conservative default.
+Q1–Q4 were settled as recommended. Q5 was ruled by Jordan: **only an admin may approve a widening**, not the curator-in-group option recommended below. The spec records them as U20–U24. The questions are kept as they were asked.
 
 **Q1. Who adds the "came from my repository" marker: M13 or Scout slice A7?**
 *Concept.* The refusals need to know which notes came from the Personal Knowledge Repository and which were private. Main has no such marker yet. Scout's A7 slice is what will write these notes, and it could add the columns itself.
@@ -344,6 +344,7 @@ A promotion is a confirmed `explicit_capture` signal, so both paths would treat 
 *Concept.* Groups have no owner in Agnes. Only admins manage membership, and a domain's curators may not be members of the group whose item they review.
 *Example.* "Discounts above 10% need the CFO" is kept for Sales. A Finance curator who is not in Sales approves an edit that makes it `all`, and the whole company now receives a Sales-only rule.
 *Recommendation:* **An admin, or a curator of every one of the item's domains who is also a member of that group.** The review screen shows "Widens: Sales → everyone". The `auto` policy never widens (PR 1). The alternative, any curator of the item's domains, is today's rule and simpler, but it lets an outsider widen.
+*Ruled:* **only an admin.** A curator may approve the same proposal kept in the group. "Admin" is the existing admin gate: an admin who paused admin mode reviews in that browser as a curator, while their CLI and token calls stay elevated.
 
 ## Defaults settled (say if any is wrong)
 
