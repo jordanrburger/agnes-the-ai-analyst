@@ -1954,7 +1954,7 @@ function _syncSubjectLine(subject) {
   if (!line || !link || !version) return;
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
-  _syncActionNote();
+  if (typeof _syncActionNote === "function") _syncActionNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
@@ -2596,7 +2596,7 @@ let _actionNote = null;
 function _setActionNote(chatId, preview) {
   const agent = preview.agent && (preview.agent.name || preview.agent.id);
   _actionNote = { chatId, label: preview.action_label || preview.action_id, agent: agent || "" };
-  _syncActionNote();
+  if (typeof _syncActionNote === "function") _syncActionNote();
 }
 
 function _syncActionNote() {
@@ -17910,7 +17910,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
-    _syncActionNote();
+    if (typeof _syncActionNote === "function") _syncActionNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -18803,7 +18803,7 @@ $("chat-input").addEventListener("input", (e) => {
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
-  _syncActionNote();
+  if (typeof _syncActionNote === "function") _syncActionNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
