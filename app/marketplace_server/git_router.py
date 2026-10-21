@@ -317,7 +317,7 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
 
 
 def _delivery_params(conn, user: dict, plugins: list[dict]) -> Optional[dict]:
-    served = {(p["marketplace_id"], p["original_name"]) for p in plugins if p.get("source") == "marketplace"}
+    served = {(p["marketplace_id"], p["original_name"]) for p in plugins}
     try:
         dropped = marketplace_filter.undelivered_subscriptions(conn, user["id"], served)
     except Exception:
@@ -342,6 +342,8 @@ async def _marketplace_git(path: str, request: Request):
     except Exception:
         logger.exception("get_system_db() failed")
         return _server_error()
+
+    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
 
     def _resolve_and_build_repo():
         """Sync — auth (DB read) + repo build (DB read + disk hashing, and
@@ -374,7 +376,8 @@ async def _marketplace_git(path: str, request: Request):
             label = user.get("email") or user.get("id") if isinstance(user, dict) else type(user).__name__
             logger.exception("Failed to build repo for user %r", label)
             return user, None, None
-        return user, repo_path, _delivery_params(conn, user, plugins)
+        delivery = _delivery_params(conn, user, plugins) if action == "marketplace.git_fetch" else None
+        return user, repo_path, delivery
 
     try:
         user, repo_path, delivery = await run_in_threadpool(_resolve_and_build_repo)
@@ -398,7 +401,6 @@ async def _marketplace_git(path: str, request: Request):
     # never before. Classified fetch vs push by the git smart-HTTP endpoint
     # name, not by HTTP method: both info/refs and git-upload-pack
     # negotiation (fetch) can arrive as GET or POST.
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
     log_safe(
         user_id=user.get("id") if isinstance(user, dict) else None,
         action=action,

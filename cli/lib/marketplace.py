@@ -89,7 +89,7 @@ def configured_marketplace_origin() -> Optional[str]:
 
 UNDELIVERED_REASONS = {
     "no_grant": "no grant for any of your groups reaches it; an admin has to grant it to one of your groups",
-    "unavailable": "disabled or not synced on this server",
+    "unavailable": "disabled, removed or not synced on this server",
 }
 
 

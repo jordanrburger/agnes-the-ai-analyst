@@ -463,7 +463,7 @@ class TestCuratedDetail:
 
     def test_admin_without_a_grant_is_refused_and_told_what_is_undelivered(self, web_client):
         from src.db import get_system_db
-        from src.repositories.user_curated_subscriptions import UserCuratedSubscriptionsRepository
+        from src.repositories import user_curated_subscriptions_repo
         from tests.helpers.auth import grant_admin
 
         user_id, cookies = _create_user(web_client, "admin@x.com")
@@ -481,11 +481,7 @@ class TestCuratedDetail:
         d = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
         assert (d["installed"], d["installable"]) == (False, False)
 
-        conn = get_system_db()
-        try:
-            UserCuratedSubscriptionsRepository(conn).subscribe(user_id, "mkt-x", "alpha")
-        finally:
-            conn.close()
+        user_curated_subscriptions_repo().subscribe(user_id, "mkt-x", "alpha")
         assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installed"] is False
         stack = web_client.get("/api/my-stack", cookies=cookies).json()
         assert stack["undelivered"] == [{"marketplace_id": "mkt-x", "plugin_name": "alpha", "reason": "no_grant"}]

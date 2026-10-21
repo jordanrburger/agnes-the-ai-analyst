@@ -202,8 +202,8 @@ async def get_my_stack(
             )
         )
 
-    served = {(p["marketplace_id"], p["original_name"]) for p in granted} & (subs | required)
-    undelivered = [UndeliveredPlugin(**row) for row in undelivered_subscriptions(conn, user["id"], served)]
+    served = {(p["marketplace_id"], p["original_name"]) for p in granted}
+    undelivered = [UndeliveredPlugin(**row) for row in undelivered_subscriptions(conn, user["id"], served, subs)]
     return MyStackResponse(curated=curated, store=store_items, undelivered=undelivered)
 
 

@@ -1390,6 +1390,12 @@
     installBtn.style.cursor = 'not-allowed';
   }
 
+  if (d.source === 'curated' && d.installable === false && !d.installed) {
+    installBtn.disabled = true;
+    installBtn.title = 'No grant for any of your groups reaches this plugin: grant it to one of your groups first.';
+    installBtn.style.cursor = 'not-allowed';
+  }
+
   // A required-tier plugin is mandatory — already in the caller's stack and
   // not removable. Render only the locked amber status pill; the install +
   // remove controls stay hidden. The API also refuses uninstall with 409 so

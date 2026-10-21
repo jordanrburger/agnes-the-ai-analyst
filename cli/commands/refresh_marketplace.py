@@ -1006,7 +1006,7 @@ def _claude_marketplace_update() -> None:
 
 def _undelivered_subscriptions() -> list[dict]:
     try:
-        return api_get_json("/api/my-stack", timeout=10).get("undelivered") or []
+        return api_get_json("/api/my-stack", timeout=5).get("undelivered") or []
     except Exception:
         return []
 

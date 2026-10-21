@@ -154,7 +154,7 @@ and `agnes library add` answer 409 "grant it to one of your groups first", and
 the detail's `installed` / `installable` follow the grant. A subscription left
 without a grant (made before the check, or whose grant was revoked) is listed in
 `GET /api/my-stack` as `undelivered` with a reason (`no_grant`, or `unavailable`
-when the plugin is granted but disabled or not synced), which `agnes my-stack
+when the plugin is disabled, removed or not synced), which `agnes my-stack
 show` and `agnes refresh-marketplace` print. The `marketplace.git_fetch` audit
 row records the `included` plugins and the `dropped` subscriptions.
 

@@ -398,17 +398,23 @@ def undelivered_subscriptions(
     conn: duckdb.DuckDBPyConnection | None,
     user_id: str,
     served_keys: set[tuple[str, str]],
+    subscribed: set[tuple[str, str]] | None = None,
 ) -> List[dict]:
-    dropped = user_curated_subscriptions_repo().subscribed_set(user_id) - served_keys
+    if subscribed is None:
+        subscribed = user_curated_subscriptions_repo().subscribed_set(user_id)
+    dropped = subscribed - served_keys
     if not dropped:
         return []
     granted = granted_plugin_keys(conn, user_id)
+
+    def reason(marketplace_id: str, plugin_name: str) -> str:
+        if (marketplace_id, plugin_name) in granted:
+            return "unavailable"
+        row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
+        return "no_grant" if row and not row.get("admin_disabled") else "unavailable"
+
     return [
-        {
-            "marketplace_id": marketplace_id,
-            "plugin_name": plugin_name,
-            "reason": "unavailable" if (marketplace_id, plugin_name) in granted else "no_grant",
-        }
+        {"marketplace_id": marketplace_id, "plugin_name": plugin_name, "reason": reason(marketplace_id, plugin_name)}
         for marketplace_id, plugin_name in sorted(dropped)
     ]
 
