@@ -81,7 +81,7 @@ def _external_identity_for(account_id: str) -> dict | None:
 
 
 @router.get("")
-async def get_me(
+def get_me(
     request: Request,
     user: dict = Depends(get_current_user),
 ):
@@ -91,6 +91,13 @@ async def get_me(
     already evaluates, and the journey — so a client never has to scrape the
     rail to learn whether Agents or News exist for this account.
     """
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _me_payload(request, user)
+
+
+def _me_payload(request: Request, user: dict) -> dict:
     from app.auth_context import build_auth_context
     from app.instance_config import (
         get_instance_brand,

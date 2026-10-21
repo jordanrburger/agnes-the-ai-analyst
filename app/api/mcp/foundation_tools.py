@@ -66,6 +66,7 @@ _TAXONOMY_NODE_FIELDS = (
     "name_pinned",
     "conversations",
     "health",
+    "impact",
 )
 _TAXONOMY_EVENT_FIELDS = ("id", "created_at", "kind", "node_id", "related_node_id", "run_id", "actor_user_id")
 _TAXONOMY_EVENT_PAYLOAD_KEYS = frozenset(
@@ -107,6 +108,8 @@ def _taxonomy_node_aggregate(node: dict, *, compact: bool = False) -> dict:
         del out["description"]
         if isinstance(health, dict):
             out["health"] = {k: _rounded(health.get(k)) for k in _TAXONOMY_TREE_HEALTH_FIELDS}
+        if isinstance(out["impact"], dict):
+            out["impact"] = {k: _rounded(v) for k, v in out["impact"].items()}
     elif isinstance(health, dict):
         out["health"] = {k: v for k, v in health.items() if k not in _TAXONOMY_HEALTH_DROP}
     return out
@@ -4152,6 +4155,8 @@ def register_foundation_tools(
         Errors: 422 ``invalid_document`` (schema errors — fix and retry),
         409 ``source_owned`` (the slug belongs to an imported model — it is
         edited at its source, not here), 409 ``stale_document``, 409
+        ``apply_in_progress`` and 503 ``apply_unavailable`` (another apply of
+        the same model is running or the database is busy — retry), 409
         ``duplicate_pending`` (an earlier proposal for this slug awaits
         review), 403 ``studio_disabled`` (non-admin queue closed on this
         instance).
@@ -5910,7 +5915,10 @@ def register_foundation_tools(
         attributed share; the tree leaves out descriptions. ``level`` (theme,
         category, topic) narrows the tree. A node read carries the description
         and the full health row, with the failure-type mix and memory signals
-        per conversation. ``placement`` counts placed, unplaced (no Conversation Category) and
+        per conversation. ``impact`` (null while corporate memory is off)
+        counts the node's conversations that used a corporate-memory item
+        and those in the same Topics that used none, with each group's
+        success rate. ``placement`` counts placed, unplaced (no Conversation Category) and
         probe conversations in the active run.
 
         With ``node_id`` returns that node with its ``path``, live

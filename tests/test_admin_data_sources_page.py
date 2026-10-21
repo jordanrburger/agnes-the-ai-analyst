@@ -2781,12 +2781,32 @@ class TestDataSourcesOverviewEndpoint:
                 "certificate": {"status": "expired", "thumbprint": "ab"},
                 "last_crawl": {"status": "stalled", "files_done": 3},
                 "identity": {"collections_no_group": 2, "group_names": []},
+                "schedule": {
+                    "text": "built-in crawler",
+                    "in_agnes": {
+                        "extraction_ready": False,
+                        "extraction_unready_reason": "extraction_disabled",
+                        "facts_extraction_ready": False,
+                        "facts_extraction_unready_switch": "graph.enabled",
+                        "next_run_at": "2026-10-22T03:00:00+00:00",
+                        "schedule": "0 3 * * *",
+                    },
+                },
             }
         )
         assert cell.model_dump() == {
             "certificate_status": "expired",
             "crawl_status": "stalled",
             "collections_no_group": 2,
+            "collections_total": 0,
+            "groups_matched": 0,
+            "group_names": [],
+            "document_permissions": False,
+            "extraction_ready": False,
+            "extraction_unready_reason": "extraction_disabled",
+            "facts_extraction_ready": False,
+            "facts_extraction_unready_switch": "graph.enabled",
+            "next_run_at": "2026-10-22T03:00:00+00:00",
         }
 
     def test_non_admin_is_refused(self, seeded_app):
