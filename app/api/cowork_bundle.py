@@ -4,7 +4,7 @@ One-click Claude Code setup flow (no terminal needed):
 
   POST /api/user/cowork-bundle          — generate + return a ZIP bundle
   GET  /api/user/setup-tokens           — list active setup tokens (for UI revoke)
-  DELETE /api/user/setup-tokens/{id}    — revoke a setup token and its bundle PAT
+  DELETE /api/user/setup-tokens/{id}    — revoke a setup token
   POST /api/auth/exchange-setup-token   — exchange setup token → PAT (no auth required)
 
 Bundle structure (unzipping creates a ready-to-open Claude Code workspace)::
