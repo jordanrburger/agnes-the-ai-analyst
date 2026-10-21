@@ -70,36 +70,41 @@ def _account_emails() -> set[str]:
 
 
 def _normalized_rows(rows: list[DirectoryRowIn]) -> list[dict]:
-    by_email: dict[str, dict] = {}
-    inconsistent: list[str] = []
+    last_by_email: dict[str, DirectoryRowIn] = {}
     for row in rows:
         email = normalize_email(row.email)
-        if not email:
-            continue
+        if email:
+            last_by_email[email] = row
+    normalized: list[dict] = []
+    inconsistent: list[str] = []
+    for email, row in last_by_email.items():
         path = [p for p in (row.unit_path or []) if p]
         unit = _clean(row.unit) or (path[-1] if path else None)
         if path and unit != path[-1]:
             inconsistent.append(email)
             continue
-        by_email[email] = {
-            "email": email,
-            "unit": unit,
-            "unit_path": path or None,
-            "manager_email": _clean(normalize_email(row.manager_email)),
-            "title": _clean(row.title),
-        }
+        normalized.append(
+            {
+                "email": email,
+                "unit": unit,
+                "unit_path": path or None,
+                "manager_email": _clean(normalize_email(row.manager_email)),
+                "title": _clean(row.title),
+            }
+        )
     if inconsistent:
         raise HTTPException(
             status_code=422,
-            detail={"error": "directory_rows_inconsistent", "emails": sorted(set(inconsistent))[:50]},
+            detail={"error": "directory_rows_inconsistent", "emails": sorted(inconsistent)[:50]},
         )
-    return list(by_email.values())
+    return normalized
 
 
-def _current_counts(sources: list[dict]) -> list[dict]:
+def _sources_with_current_counts() -> list[dict]:
     accounts = _account_emails()
+    sources, attributes = directory_repo().sources_with_attributes()
     by_source: dict[str, list[str]] = {}
-    for email, attrs in directory_repo().attributes_by_email().items():
+    for email, attrs in attributes.items():
         by_source.setdefault(attrs["source"], []).append(email)
     current = []
     for row in sources:
@@ -152,6 +157,6 @@ def list_directory_sources(
     _pg: None = Depends(_directory_pg_gate),
 ) -> DirectorySources:
     """The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible)."""
-    sources = [DirectorySource(**row) for row in _current_counts(directory_repo().list_sources())]
+    sources = [DirectorySource(**row) for row in _sources_with_current_counts()]
     log_safe(user_id=user.get("id"), action="directory.sources_read", resource=RESOURCE)
     return DirectorySources(sources=sources)

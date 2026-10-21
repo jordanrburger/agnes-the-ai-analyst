@@ -143329,17 +143329,17 @@
     },
     "/api/directory/unit": {
       "get": {
-        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name no imported row carries answers 404. It describes the organization; it grants nothing.",
+        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing.",
         "operationId": "get_directory_unit_api_directory_unit_get",
         "parameters": [
           {
-            "description": "The unit's name as the directory spells it.",
+            "description": "The unit's name as the directory spells it, or its path with ` / ` between the levels.",
             "in": "query",
             "name": "name",
             "required": true,
             "schema": {
-              "description": "The unit's name as the directory spells it.",
-              "maxLength": 200,
+              "description": "The unit's name as the directory spells it, or its path with ` / ` between the levels.",
+              "maxLength": 4000,
               "minLength": 1,
               "title": "Name",
               "type": "string"

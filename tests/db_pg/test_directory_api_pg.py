@@ -103,3 +103,16 @@ class TestDirectoryImport:
         r = client.get("/api/directory/unit", params={"name": "Sales / Operations"}, headers=_auth(analyst_token))
         assert r.status_code == 200
         assert [m["email"] for m in r.json()["members"]] == ["analyst@test.com"]
+
+        r = _import(
+            client,
+            admin_token,
+            [
+                {"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]},
+                {"email": "analyst@test.com", "unit": "Research / Development"},
+            ],
+        )
+        assert r.status_code == 200, r.text
+        r = client.get("/api/directory/unit", params={"name": "Research / Development"}, headers=_auth(analyst_token))
+        assert r.status_code == 200
+        assert r.json()["unit_path"] == ["Research / Development"]

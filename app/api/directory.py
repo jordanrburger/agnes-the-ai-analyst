@@ -74,11 +74,15 @@ def get_directory_person(
 
 @router.get("/unit", response_model=DirectoryUnit)
 def get_directory_unit(
-    name: str = Query(min_length=1, max_length=200, description="The unit's name as the directory spells it."),
+    name: str = Query(
+        min_length=1,
+        max_length=4000,
+        description="The unit's name as the directory spells it, or its path with ` / ` between the levels.",
+    ),
     user: Any = Depends(get_current_user),
     _pg: None = Depends(_directory_pg_gate),
 ) -> dict:
-    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name no imported row carries answers 404. It describes the organization; it grants nothing."""
+    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing."""
     found = resolve.unit(name)
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "directory_unit_not_found"})

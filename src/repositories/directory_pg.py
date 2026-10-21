@@ -97,6 +97,18 @@ class DirectoryPgRepository:
             rows = conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY source")).mappings().all()
         return [dict(r) for r in rows]
 
+    def sources_with_attributes(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                sources = (
+                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY source")).mappings().all()
+                )
+                attributes = (
+                    conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS} FROM user_org_attributes")).mappings().all()
+                )
+        return [dict(r) for r in sources], {r["email"]: _row(r) for r in attributes}
+
     def has_any_source(self) -> bool:
         with self._engine.connect() as conn:
             return conn.execute(sa.text("SELECT 1 FROM org_sources LIMIT 1")).first() is not None
