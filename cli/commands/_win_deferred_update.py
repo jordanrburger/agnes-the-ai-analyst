@@ -50,9 +50,9 @@ import sys
 import time
 
 _WAIT_TIMEOUT_S = 120.0      # how long to wait for the agnes process to exit
-_INSTALL_BUDGET_S = 300.0    # keep retrying while the venv is locked, up to ~5 min
+_MOVE_BUDGET_S = 300.0
 _INSTALL_BACKOFF_S = 2.0
-_SWAP_BUDGET_S = 60.0
+_INSTALL_BUDGET_S = 60.0
 _DEFERRED_RC = 3
 
 # Windows: run every child console program WITHOUT popping a console window.
@@ -119,9 +119,7 @@ def _venv_dir() -> str | None:
     return os.path.join(out.stdout.strip(), _TOOL_PKG)
 
 
-def _venv_base_python(venv: str | None) -> str | None:
-    if not venv:
-        return None
+def _venv_base_python(venv: str) -> str | None:
     cfg = os.path.join(venv, "pyvenv.cfg")
     try:
         with open(cfg, encoding="utf-8") as fh:
@@ -141,8 +139,8 @@ def _venv_base_python(venv: str | None) -> str | None:
     return None
 
 
-def _move_aside(venv: str, aside: str, *, budget_s: float, backoff_s: float) -> bool:
-    deadline = time.monotonic() + max(0.0, budget_s)
+def _move_aside(venv: str, aside: str) -> bool:
+    deadline = time.monotonic() + max(0.0, _MOVE_BUDGET_S)
     while True:
         try:
             os.rename(venv, aside)
@@ -150,13 +148,12 @@ def _move_aside(venv: str, aside: str, *, budget_s: float, backoff_s: float) -> 
         except OSError:
             if time.monotonic() >= deadline:
                 return False
-        time.sleep(backoff_s + (time.monotonic() % 0.7))
+        time.sleep(_INSTALL_BACKOFF_S + (time.monotonic() % 0.7))
 
 
 def _restore(venv: str, aside: str) -> bool:
     try:
-        if os.path.lexists(venv):
-            shutil.rmtree(venv)
+        shutil.rmtree(venv, ignore_errors=True)
         os.rename(aside, venv)
     except OSError:
         return False
@@ -219,7 +216,7 @@ def _app_control_reason(binary: str | None = None) -> str:
 
 def _uv_install(wheel: str, *, python: str | None = None,
                 config_dir: str | None = None,
-                budget_s: float = _SWAP_BUDGET_S,
+                budget_s: float = _INSTALL_BUDGET_S,
                 backoff_s: float = _INSTALL_BACKOFF_S) -> tuple[int, str]:
     """``uv tool install --force <wheel>`` (headless). Returns ``(0, "")`` on
     success, else ``(last rc, one-line reason)`` — the reason travels back to
@@ -331,6 +328,10 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _status_path(config_dir: str) -> str:
+    return os.path.join(config_dir, "upgrade_status.json")
+
+
 def _read_status(p: str) -> dict:
     try:
         if os.path.exists(p):
@@ -365,7 +366,7 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     there before spawning this helper. An earlier version of this function
     overwrote the whole file with only its own 3-4 keys, silently dropping
     that hint the moment the deferred install finished."""
-    p = os.path.join(config_dir, "upgrade_status.json")
+    p = _status_path(config_dir)
     prior = _read_status(p)
     prior_failures = prior.get("consecutive_failures", 0)
     if not isinstance(prior_failures, int) or prior_failures < 0:
@@ -391,7 +392,7 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
 
 
 def _write_deferred(config_dir: str) -> None:
-    p = os.path.join(config_dir, "upgrade_status.json")
+    p = _status_path(config_dir)
     entry = _read_status(p)
     entry["last_attempt_ts"] = time.time()
     entry["last_outcome"] = "deferred"
@@ -463,8 +464,8 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
     python = _venv_base_python(venv)
     moved = False
     if os.path.isdir(venv):
-        if not _move_aside(venv, aside, budget_s=_INSTALL_BUDGET_S, backoff_s=_INSTALL_BACKOFF_S):
-            _log(config_dir, f"deferred: venv in use after ~{int(_INSTALL_BUDGET_S)}s; "
+        if not _move_aside(venv, aside):
+            _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s; "
                              "left it untouched, staged wheel kept for the next session")
             _write_deferred(config_dir)
             return _DEFERRED_RC
@@ -474,11 +475,10 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
     if rc == 0:
         ok, detail = _installed_version_ok(expected_version)
         if ok:
-            if moved:
-                shutil.rmtree(aside, ignore_errors=True)
             _record_last_known_good(state_dir, staged_wheel, expected_version)
             _write_status(config_dir, success=True)
             _log(config_dir, f"SUCCESS: installed {expected_version}")
+            shutil.rmtree(aside, ignore_errors=True)
             return 0
         _log(config_dir, f"verify failed after install: {detail}")
         detail = detail or f"windows deferred: smoke failed for {expected_version}"
@@ -491,8 +491,7 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
     elif (rollback_wheel and os.path.exists(rollback_wheel)
           and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
         _log(config_dir, f"rolled back to {rollback_wheel}")
-        if moved:
-            shutil.rmtree(aside, ignore_errors=True)
+        shutil.rmtree(aside, ignore_errors=True)
     else:
         _log(config_dir, "could not restore the previous install")
         if not _looks_like_app_control(detail):

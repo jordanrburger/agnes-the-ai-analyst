@@ -46,7 +46,7 @@ def _tree(root):
 def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatch, tmp_path):
     monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "tools"))
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tmp_path / "bin"))
-    monkeypatch.setattr(h, "_INSTALL_BUDGET_S", 5.0)
+    monkeypatch.setattr(h, "_MOVE_BUDGET_S", 5.0)
     monkeypatch.setattr(h, "_INSTALL_BACKOFF_S", 0.5)
     cfg = tmp_path / "cfg"
     cfg.mkdir()

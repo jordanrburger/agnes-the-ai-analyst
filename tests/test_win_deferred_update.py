@@ -336,7 +336,7 @@ def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
 def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
     def run(cmd, **k):
         if cmd[:3] == ["uv", "tool", "dir"]:
-            return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
+            return _FakeProc(0, stdout=str(tool_dir / "bin"))
         if cmd[:3] == ["uv", "tool", "install"]:
             installs.append(cmd)
             if partial:
@@ -364,7 +364,7 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
     monkeypatch.setattr(h.time, "sleep", lambda s: None)
-    monkeypatch.setattr(h, "_INSTALL_BUDGET_S", 0.0)
+    monkeypatch.setattr(h, "_MOVE_BUDGET_S", 0.0)
 
     def in_use(src, dst):
         raise PermissionError(13, "Access is denied", src)
