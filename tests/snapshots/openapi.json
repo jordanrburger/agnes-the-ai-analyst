@@ -21864,6 +21864,445 @@
         "title": "CheckResult",
         "type": "object"
       },
+      "Citation": {
+        "description": "What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/CitationBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CitationCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/CitationColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "defined_in": {
+            "items": {
+              "$ref": "#/components/schemas/CitationModel"
+            },
+            "title": "Defined In",
+            "type": "array"
+          },
+          "defined_in_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defined In Label"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "eyebrow": {
+            "title": "Eyebrow",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/CitationFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "href_label": {
+            "title": "Href Label",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "table",
+              "metric",
+              "glossary",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lists": {
+            "items": {
+              "$ref": "#/components/schemas/CitationList"
+            },
+            "title": "Lists",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitationPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "missing",
+              "ambiguous"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/CitationTerm"
+            },
+            "title": "Terms",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "status",
+          "eyebrow",
+          "title",
+          "defined_in",
+          "facts",
+          "blocks",
+          "lists",
+          "columns",
+          "terms",
+          "candidates",
+          "href_label"
+        ],
+        "title": "Citation",
+        "type": "object"
+      },
+      "CitationBlock": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "code"
+        ],
+        "title": "CitationBlock",
+        "type": "object"
+      },
+      "CitationCandidate": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "CitationCandidate",
+        "type": "object"
+      },
+      "CitationColumn": {
+        "properties": {
+          "masked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masked"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nullable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nullable"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "CitationColumn",
+        "type": "object"
+      },
+      "CitationFact": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "CitationFact",
+        "type": "object"
+      },
+      "CitationList": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "items",
+          "code"
+        ],
+        "title": "CitationList",
+        "type": "object"
+      },
+      "CitationModel": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "href"
+        ],
+        "title": "CitationModel",
+        "type": "object"
+      },
+      "CitationPreview": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "CitationPreview",
+        "type": "object"
+      },
+      "CitationTerm": {
+        "description": "A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere.",
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "table",
+                  "metric",
+                  "glossary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "CitationTerm",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -22020,6 +22459,195 @@
           "reason"
         ],
         "title": "ClusteringAvailability",
+        "type": "object"
+      },
+      "CoSessionForked": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "CoSessionForked",
+        "type": "object"
+      },
+      "CoSessionInvited": {
+        "properties": {
+          "is_co_session": {
+            "const": true,
+            "title": "Is Co Session",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "is_co_session"
+        ],
+        "title": "CoSessionInvited",
+        "type": "object"
+      },
+      "CoSessionJoinTicket": {
+        "description": "A one-shot ticket for the participant join WebSocket at ``ws``.",
+        "properties": {
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws": {
+            "title": "Ws",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "ws"
+        ],
+        "title": "CoSessionJoinTicket",
+        "type": "object"
+      },
+      "CoSessionLeft": {
+        "properties": {
+          "ok": {
+            "const": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "CoSessionLeft",
+        "type": "object"
+      },
+      "CoSessionMessage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CoSessionToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "title": "CoSessionMessage",
+        "type": "object"
+      },
+      "CoSessionToolCall": {
+        "additionalProperties": true,
+        "description": "A stored ``{tool, args}`` entry, or the marker an interrupted turn stores in place of one.",
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "interrupted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "title": "CoSessionToolCall",
         "type": "object"
       },
       "CodeReviewAuthor": {
@@ -44335,6 +44963,7 @@
         "title": "JourneyUpdateBody",
         "type": "object"
       },
+      "JsonValue": {},
       "JudgementRowOut": {
         "properties": {
           "approved_as_is": {
@@ -139411,7 +140040,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Citation"
+                }
               }
             },
             "description": "Successful Response"
@@ -142010,7 +142641,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionForked"
+                }
               }
             },
             "description": "Successful Response"
@@ -142083,7 +142716,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionInvited"
+                }
               }
             },
             "description": "Successful Response"
@@ -142146,7 +142781,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionJoinTicket"
+                }
               }
             },
             "description": "Successful Response"
@@ -142209,7 +142846,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionLeft"
+                }
               }
             },
             "description": "Successful Response"
@@ -142272,7 +142911,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CoSessionMessage"
+                  },
+                  "title": "Response Co Session Messages Api Chat  Session Id  Messages Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
