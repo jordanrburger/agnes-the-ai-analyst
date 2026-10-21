@@ -356,11 +356,9 @@ def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) 
 
 
 def retract_pending_private(workspace: Path) -> dict | None:
-    if not any(_pending_private_removal(workspace)):
-        return _private_results()
     with acquire_or_skip(workspace) as lock:
         if lock is None:
-            return None
+            return None if any(_pending_private_removal(workspace)) else _private_results()
         results = _private_results()
         _retract_private_hits(workspace, results)
         return results

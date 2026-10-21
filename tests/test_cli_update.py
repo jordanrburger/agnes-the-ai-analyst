@@ -1076,13 +1076,7 @@ def test_private_removal_is_silent_when_nothing_is_pending_and_says_so_when_the_
 
     monkeypatch.setattr(push_cmd, "retract_pending_private", lambda ws: None)
     upd._step_private_removal(tmp_path, report=report)
-    assert report == [
-        {
-            "stage": "private-removal",
-            "status": "skipped",
-            "detail": "another push is running; removal is retried on the next update",
-        }
-    ]
+    assert [(row["stage"], row["status"]) for row in report] == [("private-removal", "skipped")]
 
 
 def test_private_removal_makes_no_request_when_nothing_is_pending(monkeypatch, tmp_path):

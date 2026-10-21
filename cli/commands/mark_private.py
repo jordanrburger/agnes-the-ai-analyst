@@ -121,9 +121,14 @@ def _unfinished(failures: list, *, do: str, doing: str, what: str) -> str:
     from cli.lib.removal_outcome import TIMEOUT
 
     causes = ", ".join(dict.fromkeys(outcome.cause for outcome in failures if outcome.kind != TIMEOUT))
-    if causes:
-        return f"Could not {do} {what} ({causes}); `agnes push` will retry."
-    return f"The server did not answer in time while {doing} {what}; it may still finish. `agnes push` checks again."
+    timed_out = any(outcome.kind == TIMEOUT for outcome in failures)
+    if not causes:
+        return (
+            f"The server did not answer in time while {doing} {what}; it may still finish. `agnes push` checks again."
+        )
+    if timed_out:
+        causes += "; another request timed out and may still finish"
+    return f"Could not {do} {what} ({causes}); `agnes push` will retry."
 
 
 def _forget_unuploaded_session(session_id: str) -> None:

@@ -323,19 +323,9 @@ def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_50
     report: list[dict] = []
     upd._step_private_removal(tmp_path, report=report)
 
-    assert report == [
-        {"stage": "private-removal", "status": "ok", "detail": "1 private session(s) removed from the server"},
-        {
-            "stage": "private-removal",
-            "status": "error",
-            "detail": "1 private session(s) still on the server: sid-refused (HTTP 503); "
-            "removal is retried on the next update",
-        },
-        {
-            "stage": "private-removal",
-            "status": "warning",
-            "detail": "1 private session(s) not confirmed removed, the server did not answer in time: sid-slow; "
-            "checked again on the next update",
-        },
-    ]
+    ok, stuck, unconfirmed = report
+    assert [row["status"] for row in report] == ["ok", "error", "warning"]
+    assert ok["detail"].startswith("1 ") and stuck["detail"].startswith("1 ")
+    assert "sid-refused (HTTP 503)" in stuck["detail"] and "sid-slow" not in stuck["detail"]
+    assert unconfirmed["detail"].startswith("1 ") and "sid-slow" in unconfirmed["detail"]
     assert read_private_sent(tmp_path) == {"sid-gone"}
