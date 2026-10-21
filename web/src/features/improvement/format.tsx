@@ -1,7 +1,8 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { AppLink, InfoTip } from '../../patterns'
 import { useCanOpenAccess } from './access'
+import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
 import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -14,10 +15,10 @@ export const WAITING_STATUSES: readonly string[] = [
 ]
 
 export const STATUS_LABELS: Record<string, string> = {
-  drafted: 'Checks queued',
-  evaluating: 'Checking',
+  drafted: 'Waiting',
+  evaluating: 'Waiting',
   unverified: 'Waiting',
-  verified: 'Waiting, verified',
+  verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
 }
@@ -77,7 +78,6 @@ const REVIEWER_KIND = 'reviewer'
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
   if (status === 'rejected') return 'gray-inverse'
-  if (status === 'verified') return 'blue-inverse'
   return 'orange-inverse'
 }
 
@@ -162,148 +162,10 @@ export function accessPath(domainId: string): string {
   return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
 }
 
-export interface CheckState {
-  label: string
-  reason?: string
-  color: BadgeColor
-  detail?: string
-  failed: boolean
-  retriable: boolean
-  passed: boolean
-}
-
 export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
   verified: 'Verified',
   unverified: 'Not verified',
   failing: 'Failing',
-}
-
-const COULD_NOT_CHECK: Record<string, string> = {
-  no_checks: 'no checks could be drafted',
-  error: 'a run errored',
-  budget_exhausted: 'the daily check budget was spent',
-  incomplete: 'the run never finished',
-  stale: 'the run never finished',
-  audience_not_checkable: 'checks cannot run as a group',
-  directive_flagged: 'it reads as an instruction',
-}
-
-const RETRIABLE_REASONS = new Set(['no_checks', 'error', 'stale', 'budget_exhausted'])
-
-function ratesText(evaluation: {
-  baseline_rate?: number | null
-  candidate_rate?: number | null
-}): string | undefined {
-  if (evaluation.candidate_rate === null || evaluation.candidate_rate === undefined)
-    return undefined
-  return `Right ${percent(evaluation.candidate_rate)} of the time with it, ${percent(evaluation.baseline_rate)} without`
-}
-
-type CheckWait = NonNullable<ProposalSummary['check_wait']>
-
-export function checkWaitText(wait: CheckWait): string {
-  const place = `this proposal is number ${wait.position} in the queue`
-  if (wait.budget_too_small)
-    return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
-  if (wait.runs_at)
-    return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
-  return `The checks run again on the next check run; ${place}.`
-}
-
-export function checkState(
-  proposal: Pick<ProposalSummary, 'status'> & {
-    evaluation?: {
-      status: string
-      reason?: string | null
-      baseline_rate?: number | null
-      candidate_rate?: number | null
-    } | null
-    check_wait?: CheckWait | null
-  },
-): CheckState {
-  const evaluation = proposal.evaluation
-  const idle = { failed: false, retriable: false, passed: false }
-  if (proposal.status === 'evaluating' || evaluation?.status === 'running')
-    return { label: 'Checking', color: 'blue-inverse', ...idle }
-  if (!evaluation || proposal.status === 'drafted')
-    return {
-      label: 'Not checked yet',
-      color: 'gray-inverse',
-      detail: proposal.check_wait
-        ? checkWaitText(proposal.check_wait)
-        : proposal.status === 'drafted'
-          ? 'Queued for the next check run'
-          : undefined,
-      ...idle,
-    }
-  if (evaluation.status === 'verified')
-    return {
-      label: 'Passed',
-      color: 'green-inverse',
-      detail: ratesText(evaluation),
-      ...idle,
-      passed: true,
-    }
-  if (evaluation.status === 'abandoned')
-    return {
-      label: 'Stopped',
-      color: 'gray-inverse',
-      detail: 'Decided while the checks were running',
-      ...idle,
-    }
-  const reason = evaluation.reason ?? ''
-  if (reason === 'no_lift')
-    return {
-      label: 'Failed',
-      reason: 'no better with it',
-      color: 'red',
-      detail: ratesText(evaluation),
-      failed: true,
-      retriable: false,
-      passed: false,
-    }
-  if (reason === 'regression')
-    return {
-      label: 'Failed',
-      reason: 'made a neighbouring item worse',
-      color: 'red',
-      detail: ratesText(evaluation),
-      failed: true,
-      retriable: false,
-      passed: false,
-    }
-  return {
-    label: "Couldn't check",
-    reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
-    color: 'orange-inverse',
-    detail: proposal.check_wait ? checkWaitText(proposal.check_wait) : undefined,
-    failed: false,
-    retriable: RETRIABLE_REASONS.has(reason),
-    passed: false,
-  }
-}
-
-export function checkText(state: CheckState): string {
-  return state.reason ? `${state.label}: ${state.reason}` : state.label
-}
-
-export function CheckBadge({
-  proposal,
-}: {
-  proposal: Pick<ProposalSummary, 'status' | 'evaluation' | 'check_wait'>
-}) {
-  const state = checkState(proposal)
-  return (
-    <span className="tw:flex tw:flex-col tw:gap-1">
-      <span className="tw:inline-flex tw:items-center tw:gap-1">
-        <Badge variant="pill" color={state.color}>
-          {state.label}
-        </Badge>
-        {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
-      </span>
-      {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}
-    </span>
-  )
 }
 
 export type NextStepAction =
@@ -381,7 +243,7 @@ export function nextStep(
       action: { kind: 'reject', label: 'Reject' },
       secondaryAction: EDIT_STATEMENT,
     }
-  if (check.label === "Couldn't check") {
+  if (check.kind === 'could_not_check') {
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
         label: 'Wait for the checks, or decide now',
@@ -405,7 +267,7 @@ export function nextStep(
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
       action: { kind: 'approve', label: 'Approve' },
     }
-  if (check.label === 'Checking' || check.label === 'Not checked yet')
+  if (isPending(check))
     return {
       label: 'Wait for the checks',
       detail: proposal.check_wait
@@ -447,7 +309,7 @@ export function decisionWarnings(
   return warnings
 }
 
-function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarning[] {
+function checkWarnings(proposal: CheckSubject): DecisionWarning[] {
   const check = checkState(proposal)
   if (check.failed)
     return [
@@ -456,10 +318,18 @@ function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarn
         text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
       },
     ]
-  if (check.label === "Couldn't check")
+  if (check.kind === 'could_not_check')
     return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
-  if (check.label === 'Checking' || check.label === 'Not checked yet')
-    return [{ code: 'check_pending', text: 'The checks have not finished yet.' }]
+  if (isPending(check))
+    return [
+      {
+        code: 'check_pending',
+        text:
+          check.kind === 'queued'
+            ? 'The checks are queued and have not run.'
+            : 'The checks are still running.',
+      },
+    ]
   return []
 }
 
@@ -503,6 +373,7 @@ export const COST_PURPOSE_LABELS: Record<string, string> = {
   memory_check_grade: 'Grading memory check answers',
   personal_signal_pass: 'Finding personal notes',
   personal_capture_gate: 'Deciding which personal notes to keep',
+  personal_capture_covered: 'Checking notes a conversation already saved',
 }
 
 export const OTHER_MEMORY_WORK = 'Other memory work'

@@ -55980,6 +55980,30 @@
       },
       "MemoryVerificationOut": {
         "properties": {
+          "baseline_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Baseline Attempts"
+          },
+          "baseline_passes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Baseline Passes"
+          },
           "baseline_rate": {
             "anyOf": [
               {
@@ -55990,6 +56014,30 @@
               }
             ],
             "title": "Baseline Rate"
+          },
+          "candidate_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Candidate Attempts"
+          },
+          "candidate_passes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Candidate Passes"
           },
           "candidate_rate": {
             "anyOf": [
@@ -56054,6 +56102,14 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "worse_checks": {
+            "description": "Checks that got more answers wrong with the proposal than without it.",
+            "items": {
+              "$ref": "#/components/schemas/MemoryWorseCheckOut"
+            },
+            "title": "Worse Checks",
+            "type": "array"
           }
         },
         "required": [
@@ -56066,9 +56122,89 @@
           "margin",
           "cost_usd",
           "started_at",
-          "finished_at"
+          "finished_at",
+          "candidate_passes",
+          "candidate_attempts",
+          "baseline_passes",
+          "baseline_attempts",
+          "worse_checks"
         ],
         "title": "MemoryVerificationOut",
+        "type": "object"
+      },
+      "MemoryWorseCheckOut": {
+        "properties": {
+          "baseline_attempts": {
+            "title": "Baseline Attempts",
+            "type": "integer"
+          },
+          "baseline_passes": {
+            "title": "Baseline Passes",
+            "type": "integer"
+          },
+          "candidate_attempts": {
+            "title": "Candidate Attempts",
+            "type": "integer"
+          },
+          "candidate_passes": {
+            "title": "Candidate Passes",
+            "type": "integer"
+          },
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The neighbouring item the check belongs to, when the reviewer can see it.",
+            "title": "Item Id"
+          },
+          "item_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Title"
+          },
+          "role": {
+            "description": "`proposal` for one of the proposal's own checks, `regression` for a neighbouring item's.",
+            "title": "Role",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "check_id",
+          "title",
+          "role",
+          "candidate_passes",
+          "candidate_attempts",
+          "baseline_passes",
+          "baseline_attempts"
+        ],
+        "title": "MemoryWorseCheckOut",
         "type": "object"
       },
       "MerchantControlResult": {
