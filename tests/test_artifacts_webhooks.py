@@ -213,7 +213,13 @@ def test_public_webhook_strips_the_signing_key():
 
     row = {"id": "awh_1", "url": "https://example.com/hook", "signing_key": "k", "secret_hash": "h", "events": ["read"]}
 
-    assert public_webhook(row) == {"id": "awh_1", "url": "https://example.com/hook", "events": ["read"]}
+    assert public_webhook(row) == {
+        "id": "awh_1",
+        "url": "https://example.com/hook",
+        "events": ["read"],
+        "auth_header_name": None,
+        "auth_header_set": False,
+    }
     assert row["signing_key"] == "k"  # the caller's dict is not mutated
 
 
