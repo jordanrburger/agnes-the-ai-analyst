@@ -3459,7 +3459,7 @@ class ChatManager:
         """
         open_ids = {
             chat_id
-            for chat_id, s in self._live.items()
+            for chat_id, s in list(self._live.items())
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
         }
