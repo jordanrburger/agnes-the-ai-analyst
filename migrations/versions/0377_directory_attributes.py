@@ -1,7 +1,7 @@
 """``org_sources`` and ``user_org_attributes`` replace ``org_snapshots`` and ``org_snapshot_members``.
 
-Revision ID: 0376_directory_attributes
-Revises: 0375_org_snapshot
+Revision ID: 0377_directory_attributes
+Revises: 0376_org_snapshot
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0376_directory_attributes"
-down_revision: str | Sequence[str] | None = "0375_org_snapshot"
+revision: str = "0377_directory_attributes"
+down_revision: str | Sequence[str] | None = "0376_org_snapshot"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

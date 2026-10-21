@@ -95,7 +95,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "PUT /api/admin/directory/sources/{source}": (
         "a directory import writes `org_sources` and `user_org_attributes`, PG-only tables "
-        "(0376_directory_attributes, A3 ratchet); the gate resolves before body validation"
+        "(0377_directory_attributes, A3 ratchet); the gate resolves before body validation"
     ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "

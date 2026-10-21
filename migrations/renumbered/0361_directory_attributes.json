@@ -14,7 +14,8 @@
     "0371_llm_calls_personal_opaque",
     "0372_certified_query_refresh",
     "0373_users_slack_user_id_unique",
-    "0374_knowledge_repository_leases"
+    "0374_knowledge_repository_leases",
+    "0375_artifact_auth_headers"
   ],
-  "stamp": "0376_directory_attributes"
+  "stamp": "0377_directory_attributes"
 }

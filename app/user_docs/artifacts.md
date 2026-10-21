@@ -730,6 +730,13 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
+A channel that posts to a URL of yours can send one extra request header with
+every delivery, for a receiver that wants an API key (`Authorization` or an
+`X-…` header). The watches page shows the header's name, never its value. You
+set or remove it with the command line (`agnes artifact channel add` and
+`agnes artifact channel update`, with `--header-stdin` so the value stays out
+of your shell history) or by asking your agent.
+
 ### An artifact's details page
 
 Select **Open settings** (or **Open details**, if you cannot edit the

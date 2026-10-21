@@ -104,7 +104,8 @@
     var target = c.target_kind === "agent"
       ? agentLabel(c) + " → " + (SURFACE_LABELS[c.deliver_to] || c.deliver_to)
       : "a signed POST to " + (c.url || "your URL");
-    return target + ", " + digestLabel(c.digest_minutes);
+    var header = c.auth_header_set && c.auth_header_name ? ", auth header " + c.auth_header_name : "";
+    return target + header + ", " + digestLabel(c.digest_minutes);
   }
   function eventList(events) {
     return (events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ");
@@ -469,6 +470,7 @@
       var target = el("span");
       target.appendChild(el("span", "aw-kind", "URL"));
       target.appendChild(el("span", "aw-mono", w.url));
+      if (w.auth_header_set && w.auth_header_name) target.appendChild(el("span", "aw-sub", "Auth header: " + w.auth_header_name));
       var result = el("span", "aw-result", "");
       target.appendChild(result);
       tr.appendChild(td(target));

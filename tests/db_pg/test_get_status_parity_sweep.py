@@ -118,15 +118,15 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "answers 422 for the sweep's parameter-less call"
     ),
     "GET /api/admin/directory/sources": (
-        "directory_repo() is PG-only (0376_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
     "GET /api/directory/person": (
-        "directory_repo() is PG-only (0376_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
     ),
     "GET /api/directory/unit": (
-        "directory_repo() is PG-only (0376_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the required `name` query parameter is validated (422 on Postgres), "
         "see app/api/directory.py"
     ),
