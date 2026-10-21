@@ -5,6 +5,7 @@ import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, LogoOrMonogram, Note, SectionTabs } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { AddSourcePanel, initialChoice } from '../../features/admin-data-sources/AddSourcePanel'
+import { SharePointPanel } from '../../features/admin-data-sources/SharePointPanel'
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
 import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
@@ -18,6 +19,8 @@ type DataSourcesSearch = {
   source?: string
   add?: string | number
   from?: 'package-builder'
+  sharepoint?: string
+  sp?: 'scope' | 'share'
 }
 
 const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
@@ -25,9 +28,14 @@ const text = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined)
 function validateSearch(raw: Record<string, unknown>): DataSourcesSearch {
   const q = text(raw.q)
   const source = text(raw.source)
-  const add = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  const rawAdd = typeof raw.add === 'number' ? raw.add : text(raw.add)
+  const sharepoint = rawAdd === 'sharepoint' ? 'new' : text(raw.sharepoint)
+  const add = rawAdd === 'sharepoint' ? undefined : rawAdd
+  const sp = raw.sp === 'scope' || raw.sp === 'share' ? raw.sp : undefined
   const from = raw.from === 'package-builder' ? raw.from : undefined
   return {
+    ...(sharepoint ? { sharepoint } : {}),
+    ...(sharepoint && sp ? { sp } : {}),
     ...(from ? { from } : {}),
     ...(q ? { q } : {}),
     ...(source ? { source } : {}),
@@ -148,6 +156,23 @@ function AdminDataSourcesRoute() {
           brand={bootstrap.instance.brand || 'Agnes'}
           uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
+          onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
+        />
+      )}
+      {canAdd && (
+        <SharePointPanel
+          open={search.sharepoint !== undefined}
+          onOpenChange={(open) => {
+            if (open) return
+            setSearch({ sharepoint: undefined, sp: undefined })
+            void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+          }}
+          client={client}
+          entry={
+            search.sharepoint && search.sharepoint !== 'new'
+              ? { kind: search.sp === 'share' ? 'share' : 'scope', connectionId: search.sharepoint }
+              : { kind: 'new' }
+          }
         />
       )}
     </IndexPage>
