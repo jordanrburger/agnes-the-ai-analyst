@@ -273,7 +273,7 @@ def proposals_merge(
     ),
     title: str | None = typer.Option(None, "--title"),
 ):
-    """Merge two waiting memory proposals of one domain into one and run its checks again."""
+    """Merge a waiting memory proposal into another of the same domain."""
     shown = {}
     for proposal_id in (keep_id, other_id):
         resp = api_get(f"/api/memory/proposals/{proposal_id}")
