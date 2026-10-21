@@ -1340,11 +1340,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/adoption/kpis": "adoption.kpis",
     "GET /api/admin/adoption/series": "exempt:ui_support",
     "GET /api/admin/adoption/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/top-users": "exempt:ui_support",
+    "GET /api/admin/adoption/top-users": "adoption.top_users",
     "GET /api/admin/adoption/users/{user_id}/kpis": "adoption.user_kpis",
-    "GET /api/admin/adoption/users/{user_id}/series": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-tools": "exempt:ui_support",
+    "GET /api/admin/adoption/users/{user_id}/series": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-skills": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-tools": "adoption.user_detail",
     # -- app.api.admin_chat --
     "GET /admin/chat": "chat.session.admin_list",
     "GET /admin/chat/readiness": "exempt:health",
@@ -1390,7 +1390,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics": "exempt:ui_support",
-    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "session_analysis.topic_view",
     "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
@@ -1589,7 +1589,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
-    "GET /api/admin/telemetry/query": "exempt:ui_support",
+    "GET /api/admin/telemetry/query": "usage.events_query",
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",

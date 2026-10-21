@@ -166,7 +166,9 @@ CATALOG: dict[str, AuditEvent] = {
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
     ),
     "broker_admin_read_replayed": AuditEvent(
-        "broker_admin_read_replayed", "system", "The secret broker replayed a cached admin read."
+        "broker_admin_read_replayed",
+        "system",
+        "The secret broker replayed a read-only admin request from an admin's chat sandbox (user_id is that admin).",
     ),
     "broker_admin_route_rejected": AuditEvent(
         "broker_admin_route_rejected", "system", "The secret broker rejected an admin route request."
@@ -3806,6 +3808,32 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.builder.proposal_decided",
         "mutation",
         "A person approved an agent-builder proposal, applying its changes to the agent profile.",
+    ),
+    "view_as.read": AuditEvent(
+        "view_as.read",
+        "read",
+        "An admin viewing Agnes as another person read that person's own records "
+        "(params.viewed_as names them); one row per resource per five minutes.",
+    ),
+    "usage.events_query": AuditEvent(
+        "usage.events_query",
+        "read",
+        "An admin queried telemetry events, which name the person, session and tool behind each event.",
+    ),
+    "session_analysis.topic_view": AuditEvent(
+        "session_analysis.topic_view",
+        "read",
+        "An admin opened one conversation topic: other people's conversations with their task summaries and verdicts.",
+    ),
+    "adoption.top_users": AuditEvent(
+        "adoption.top_users",
+        "read",
+        "An admin read the adoption ranking of people, with each person's activity and spend.",
+    ),
+    "adoption.user_detail": AuditEvent(
+        "adoption.user_detail",
+        "read",
+        "An admin read one person's adoption detail (daily trend, skills or tools they used).",
     ),
 }
 

@@ -170,7 +170,9 @@ telemetry of it.
   They use them to find where {{ brand }} struggles and to close knowledge
   gaps. Admins can also see everyone's usage numbers, and can open
   {{ brand }} read-only as a particular person to check what that person has
-  access to. Entering and leaving that view is recorded in the audit log.
+  access to. Entering and leaving that view is recorded in the audit log,
+  and so is each of your own records they open while in it, such as your
+  conversations, uploads or profile.
 - **Automatic analysis, if your instance turns it on.** {{ brand }} can
   summarize conversations into short labels, such as the kind of task and
   whether it succeeded, so admins can spot patterns across many
