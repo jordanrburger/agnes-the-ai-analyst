@@ -93,6 +93,7 @@ _CREDENTIAL_HELPER = '!f() { printf "username=x-access-token\\npassword=%s\\n" "
 # so these are generous.
 _GIT_NETWORK_TIMEOUT_S = 120
 _GIT_LS_REMOTE_TIMEOUT_S = 30
+_CLAUDE_PLUGIN_LIST_TIMEOUT_S = 120
 
 
 def _git_env(token: Optional[str] = None) -> dict[str, str]:
@@ -1235,8 +1236,9 @@ def _list_installed_agnes_plugins(target: str = "project") -> Optional[dict[str,
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=_CLAUDE_PLUGIN_LIST_TIMEOUT_S,
         )
-    except FileNotFoundError:
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return None
     if result.returncode != 0 or not result.stdout.strip():
         return None

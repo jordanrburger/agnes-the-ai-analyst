@@ -739,7 +739,11 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
         {
             "stage": "global",
             "status": "error" if bad else "ok",
-            "detail": "; ".join(f"{r['stage']}={r['status']}" for r in sub_report),
+            "detail": "; ".join(
+                f"{r['stage']}={r['status']}"
+                + (f" ({r['detail']})" if r["status"] == "error" and r.get("detail") else "")
+                for r in sub_report
+            ),
         }
     )
 
