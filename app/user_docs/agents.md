@@ -228,7 +228,10 @@ Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
 - **Run again** for a problem that is usually temporary (the model was busy,
-  a restart). The card says what went wrong.
+  a restart). The card says what went wrong. A run that a server restart cut
+  short says "Interrupted by a server restart before it finished. Run it
+  again." Agnes cannot tell how far such a run got, so if it was buying
+  something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
 - A run that asked a contact, not you, is not counted: it finished with a
@@ -858,10 +861,10 @@ a warning; the entry is still kept.
 
 ## Limiting an agent to specific tools (action policy)
 
-An agent that will run an action on someone's behalf, such as creating one
-task or posting one message, can be limited to exactly the tools it needs and
-to fixed values for arguments like a destination channel. Only the agent's owner
-or an admin sets this:
+An agent can be limited to exactly the tools it needs and to fixed values for
+arguments like a destination channel. Report actions do not need a policy: they
+open an ordinary chat with the agent. Only the agent's owner or an admin sets
+this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy

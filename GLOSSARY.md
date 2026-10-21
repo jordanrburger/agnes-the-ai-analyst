@@ -304,8 +304,8 @@ A self-contained HTML or Markdown document published at a stable link, with vers
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Report action**:
-A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into the task and shows it) and confirms it from a browser session; each confirmation is one **Action run** with a status and an external link. Not a button the page renders itself, and never started by a token or an agent.
-_Avoid_: Macro, automation, webhook (a Report action starts an agent, it does not call a fixed URL)
+A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into a private preview of the task) and opens it in a chat: an ordinary conversation with that agent whose message box is pre-filled with the task, for the reader to read, edit and send. Nothing is sent or run until the reader sends it. Not a button the page renders itself, and never prepared by a token or an agent.
+_Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not call a fixed URL), Action run (retired: a Report action no longer runs on its own)
 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
@@ -398,6 +398,10 @@ _Avoid_: Beta, experiment, feature switch (a UI preview is one page, and the rat
 **Mention**:
 A named person in an artifact comment or reply, or in a Channel Thread message, stored as data so they can be notified; only someone who can read that thread can be mentioned. Naming a Chat Channel's agent is not a Mention: it asks the agent and notifies nobody.
 _Avoid_: Tag, ping
+
+**Auth header**:
+One optional request header (Authorization or an X- name) an owner attaches to an artifact change webhook or a URL watch channel, so a receiver that wants a static key accepts the delivery. Its value is write-only: stored encrypted, sent on every delivery and test, and shown back only as its name and that it is set. It sits beside the signing secret, which still signs every delivery.
+_Avoid_: Custom header, API key (Agnes does not issue it), signing secret (a different thing)
 
 **Follow**:
 A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
@@ -498,7 +502,7 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
-A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained, but by less than the required improvement), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
 **Memory Re-check**:
@@ -536,6 +540,26 @@ _Avoid_: Chat history (the list of conversations), session search (the admin sea
 **Standing Instruction**:
 A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
 _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), rule (the earlier Personal agent word), preference, system prompt, memory (that is Memory Note)
+
+## Personal Knowledge
+
+A person's own notes, kept by their Scout engine and hosted by Agnes for that person alone. Interface text says Scout where it means the Scout product (its engine, its runs, its plugin); the thing Agnes stores is the Personal Knowledge Repository.
+
+**Personal Knowledge Repository**:
+A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session; admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Scout calls the same thing the vault.
+_Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
+
+**Local-Only Path**:
+A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
+_Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
+
+**Repository Writer Lease**:
+The right to write a Personal Knowledge Repository, held by one place at a time, the person's own computer or Agnes, for a bounded time, so two Scout Runs never write it at once. Reading needs no lease, and a holder that lost the lease cannot write afterwards.
+_Avoid_: Lock, sync lock, Lease (alone; a durable turn's lease is a different thing)
+
+**Scout Run** _(not built yet)_:
+One unattended run of the Scout engine in one mode (briefing, consolidation, dreaming or research) over a Personal Knowledge Repository, on the person's computer or in Agnes as a run of the person's own agent. In Agnes it holds the Repository Writer Lease for its whole length and is paid from Agnes's budgets.
+_Avoid_: Scout session (a session is one chat's runtime), Scout job (a job is one unit of background work)
 
 ## Decisions
 
@@ -584,6 +608,10 @@ _Avoid_: User token, personal token (that is a personal access token), source lo
 **Session Origin**:
 The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
 _Avoid_: Session source, channel
+
+**Private Session**:
+A chat session that only its starter can read, drive or receive results from, made so by the first read in it that only that person may see, such as a Passthrough read, and never made shared again. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis.
+_Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 ## Agent Wallet
 
@@ -768,12 +796,16 @@ A recurring kind of request on one instance, found by grouping similar conversat
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
 
 **Conversation Category**:
-A group of related Conversation Topics on one instance, named for the work they share.
-_Avoid_: Category (alone), task category, subtheme
+A group of related Conversation Topics on one instance, named for the work they share. On the Session analysis page, where nothing else competes for the words, Theme, Category and Topic are used alone; everywhere else they take their full names.
+_Avoid_: Category (alone, outside the Session analysis page), task category, subtheme
 
 **Conversation Theme**:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
-_Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
+_Avoid_: Theme (alone, outside the Session analysis page; that is the Agnes UI's colour scheme), domain, area
+
+**Unplaced**:
+An analysed conversation that has no Conversation Category: it fell in no Topic of the latest grouping, has not been grouped yet, or its Topic has not been placed in a Category yet. Unplaced conversations are counted as one line, never folded into a Theme. Probe and test conversations are counted on their own and are never Unplaced.
+_Avoid_: Uncategorised, unclassified, other, not placed
 
 **Conversation Taxonomy**:
 The tree of Conversation Themes, Categories and Topics on one instance, and the history of how it changed. It lasts across regroupings. An admin can rename, move, merge or retire any part of it, and every change is recorded with who or what made it.
@@ -842,6 +874,10 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 **Grant**:
 Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
 _Avoid_: Permission, entitlement, allow-list entry
+
+**Undelivered Subscription**:
+A curated plugin in a person's stack that the served marketplace does not deliver to them, because no Grant for any of their groups reaches it, or the plugin is disabled, removed or not synced. Shown as *Subscribed, not delivered* with the reason. Adding a plugin no Grant reaches is refused, so one is left from before that check or from a Grant that went away.
+_Avoid_: Orphan subscription, phantom install
 
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
@@ -956,11 +992,11 @@ What the most recent real call to an MCP Source observed: whether it got through
 _Avoid_: health, uptime, connected status
 
 **Action Policy**:
-The list of MCP tools one agent may call when it runs an action, with fixed or allowed values for named arguments such as a destination channel. It only narrows what the agent and the person running it already have.
+The list of MCP tools one agent may call in Action Mode, with fixed or allowed values for named arguments such as a destination channel. It only narrows what the agent and the person running it already have. Report actions no longer use it.
 _Avoid_: tool allowlist, action permissions
 
 **Action Mode**:
-A conversation the server limits to one agent's Action Policy: no shell, files, web, memories or other tools, and every call signs in with the account of the person who started it.
+A conversation the server limits to one agent's Action Policy: no shell, files, web, memories or other tools, and every call signs in with the account of the person who started it. Nothing starts one any more; sessions created earlier stay restricted and cannot make changes.
 _Avoid_: restricted chat, sandbox mode
 
 **Effective Toolset**:

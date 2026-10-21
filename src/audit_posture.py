@@ -668,6 +668,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/knowledge-repository": "knowledge_repository.deleted",
     "PUT /api/me/knowledge-repository/local-only-paths": "knowledge_repository.local_only_paths_set",
     "DELETE /api/admin/users/{user_id}/knowledge-repository": "knowledge_repository.erased",
+    "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
+    "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -1829,6 +1832,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
+    "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2498,6 +2502,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
+    "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2681,6 +2686,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
+        "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
@@ -3407,6 +3413,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
+    "knowledge_repository_lease": "knowledge_repository.lease_acquired",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

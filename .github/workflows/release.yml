@@ -397,6 +397,7 @@ jobs:
           workload_identity_provider: ${{ vars.AR_WIF_PROVIDER }}
           service_account: ${{ vars.AR_WRITER_SA }}
           token_format: access_token
+          create_credentials_file: false
 
       - name: Log in to Artifact Registry
         if: steps.gcp_auth.outcome == 'success'
@@ -478,6 +479,15 @@ jobs:
               *:|*:'') echo "::error::empty image tag computed: '$required'"; exit 1 ;;
             esac
           done
+
+      - name: Refuse to build with cloud credential files in the context
+        run: |
+          set -euo pipefail
+          found=$(find . -path ./.git -prune -o -type f -name 'gha-creds-*.json' -print)
+          if [ -n "$found" ]; then
+            echo "::error::credential files in the build context would ship in the image: $found"
+            exit 1
+          fi
 
       # ── Build, then push — twice if the registry drops the first one ─────
       #    `unknown blob` from GHCR has failed this job on a fully SUCCESSFUL

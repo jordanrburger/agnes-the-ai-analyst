@@ -298,6 +298,18 @@ turn is in flight (e.g. an admin kill or idle-TTL expiry during streaming),
 the partial token output accumulated so far is persisted as an interrupted
 assistant message so the conversation history is never silently truncated.
 
+**Crash respawn.** When a native runner exits mid-turn, the manager respawns it
+up to twice (a third crash ends the session). The work the crashed sandbox had
+done in that turn is saved first, as an assistant message marked interrupted
+with reason `subprocess_crashed`, carrying its tool calls. A run's transcript
+therefore keeps every sandbox lifetime's tool calls. The unanswered request is
+then redelivered to the fresh runner with a note saying that the sandbox was
+restarted and listing the tool calls already made, so the agent continues the
+work instead of starting it again. The run record counts the restarts in
+`end_detail.sandbox_restarts`. The server log has a warning for each crash,
+with the runner's exit code and the container state the apps-runner reported:
+`absent` means something outside this gateway removed the container.
+
 **Kill-on-disconnect.** Set `chat.on_detach: kill` to hard-kill the
 sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
@@ -1245,13 +1257,18 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   at gateway start and on the reaper tick. The sweep removes only containers
   this instance spawned: every sandbox carries an `agnes.instance` label with
   the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
-  persisted in `${STATE_DIR}/.instance_id`), so two instances on one Docker
-  daemon, even on the same `docker_network`, never sweep each other's
-  sandboxes. A container without the label, from a release before it
-  existed, is never swept; remove such leftovers with `docker rm`. The id is
-  read once per process, so a changed `instance.id` takes effect at the next
-  restart, and the sandboxes spawned under the old id are then unsweepable in
-  the same way.
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 

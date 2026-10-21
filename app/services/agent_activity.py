@@ -43,6 +43,7 @@ from src.repositories import (
     agent_schedules_repo,
     agents_repo,
 )
+from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
 
 logger = logging.getLogger(__name__)
@@ -126,7 +127,9 @@ def owner_schedules(
 ) -> OwnerSchedules:
     """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
-    rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    rows = memoized(
+        ("agent_schedules_for_owner", owner_user_id), lambda: agent_schedules_repo().list_for_owner(owner_user_id)
+    )
     # One agent's rows only (the builder's schedule list): the per-row reads
     # below then cost that agent's schedules, not the owner's whole stack.
     # The owner-level counts are single grouped queries either way.

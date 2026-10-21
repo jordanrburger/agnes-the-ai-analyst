@@ -15,7 +15,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { FacetRow, SessionAnalysisApi } from './api'
-import { humanize } from './format'
+import { placementLabel } from './format'
 
 type Value = string | number | boolean | null | undefined | string[] | Record<string, number>
 
@@ -148,7 +148,7 @@ export function ConversationPanel({
       open={row !== null}
       onOpenChange={(open) => !open && onClose()}
       title={row ? row.task_label || row.thread_id : ''}
-      subtitle={row ? `${row.source} · ${humanize(row.task_category)}` : undefined}
+      subtitle={row ? `${row.source} · ${placementLabel(row)}` : undefined}
     >
       {row && (
         <div className="tw:flex tw:flex-col tw:gap-6 tw:py-4">
@@ -171,7 +171,9 @@ export function ConversationPanel({
           <FactSection
             title="Task"
             pairs={[
-              ['Category', row.task_category],
+              ['Topic', row.topic_name],
+              ['Category', placementLabel(row)],
+              ['Theme', row.theme_name],
               ['Outcome', row.outcome_type],
               ['Language', row.conversation_language],
               ['Contains code', row.contains_code],

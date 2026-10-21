@@ -362,7 +362,16 @@ def record_turn_end_frame(session_id: str, run_id: str | None, frame: dict[str, 
     final = frame.get("type") == "run_end"
     raw_facts = frame.get("facts")
     facts: dict[str, Any] = raw_facts if final and isinstance(raw_facts, dict) else {}
-    detail = coerce_end_detail({**facts, "engine": frame.get("engine"), "turn_id": turn_id, "seq": seq, "final": final})
+    detail = coerce_end_detail(
+        {
+            **facts,
+            "engine": frame.get("engine"),
+            "turn_id": turn_id,
+            "seq": seq,
+            "final": final,
+            "sandbox_restarts": frame.get("sandbox_restarts"),
+        }
+    )
     count = frame.get("compactions")
     compactions = max(0, min(100_000, count)) if isinstance(count, int) and not isinstance(count, bool) else None
     try:

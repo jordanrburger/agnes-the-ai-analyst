@@ -646,6 +646,10 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
+            from app.auth.mcp_oauth import issued_access_token
+
+            if issued_access_token(token) is None:
+                return None, "invalid_token"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
             # request authenticated by an MCP-OAuth connector token (Claude
