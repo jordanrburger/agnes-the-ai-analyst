@@ -187,8 +187,10 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
-   When upstream's `rc-nightly.yml` and `rc-baseline.yml` ran for this
-   candidate's commit after both instances reached the converged
+   When upstream's `rc-nightly.yml` and `rc-baseline.yml` both tested this
+   candidate's commit (each run's `test-commit.txt` artifact names it;
+   `rc-baseline.yml` tests the commit it was dispatched on, so a baseline run
+   from a later `main` does not count) after both instances reached the converged
    configuration of step 1 (convergence enables features, such as agent
    profiles, whose tests skip without them), use their results instead of a
    serial run of your own (several hours on a stack-scoped PAT), and run on
@@ -239,9 +241,11 @@ copy the token anywhere.
   leaf left in an overlay is drift too: the script overwrites it only where
   the profile declares that exact path, and otherwise reports it and leaves
   it in place. Show the operator the printed plan before `--apply`;
-  convergence never changes a model setting: when the plan would change
-  `ai.model` (or `chat.llm.model`) on either instance, stop and fix the
-  profile to the value the instances already have; when the two instances
+  convergence never changes a model: when the plan would change the
+  effective value of `ai.model` (or `chat.llm.model`) on either instance to
+  another model, stop and fix the profile to the value the instances already
+  have (writing the model an instance already runs as an overlay is no
+  change); when the two instances
   disagree, stop and ask the operator. A setting the save marks
   restart-bound takes effect only after a restart of the processes the save
   response's `restart_targets` names, with the operator's OK and recorded in
