@@ -12,7 +12,6 @@ import {
   TARGET_LABELS,
   whyText,
 } from './format'
-import { proposalPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 
@@ -75,6 +74,7 @@ const TOPIC_COLUMN: Column<ProposalSummary> = {
 export function proposalColumns(
   showTarget: boolean,
   domains: Domain[],
+  linkFor: (row: ProposalSummary) => string,
   showTopic = false,
 ): Column<ProposalSummary>[] {
   const columns: Column<ProposalSummary>[] = [
@@ -83,7 +83,7 @@ export function proposalColumns(
       header: 'Proposal',
       cell: (row) => (
         <TitleCell
-          href={proposalPath(row.id)}
+          href={linkFor(row)}
           title={proposalTitle(row)}
           badge={
             <Badge variant="pill" color="blue">

@@ -28,7 +28,7 @@ import {
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { FINDINGS_PATH, IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
+import { FINDINGS_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 
@@ -66,10 +66,22 @@ function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
   )
 }
 
+export const proposalBack = (
+  proposal: Proposal,
+  isAdmin: boolean,
+  reviewHref: string,
+): { href: string; label: string } => {
+  const gap = proposal.target_kind === 'source_gap'
+  if (gap && isAdmin) return { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+  if (gap || proposal.evidence_withheld) return { href: '/metric-catalog', label: 'Metrics' }
+  return { href: reviewHref, label: 'Review' }
+}
+
 export function proposalHeader(
   proposal: Proposal,
   handlers: ProposalHandlers,
   domains: Domain[],
+  reviewHref: string,
 ): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
@@ -90,12 +102,7 @@ export function proposalHeader(
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
-    back:
-      gap && handlers.isAdmin
-        ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-        : gap || proposal.evidence_withheld
-          ? { href: '/metric-catalog', label: 'Metrics' }
-          : { href: IMPROVEMENT_PATH, label: 'Review' },
+    back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },

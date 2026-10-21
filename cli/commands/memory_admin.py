@@ -335,13 +335,19 @@ def items_list(
     resp = api_get("/api/memory/items", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory items")
-    rows = resp.json()["items"]
+    body = resp.json()
+    rows = body["items"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
         disputed = "  (disputed)" if row.get("disputed") else ""
         typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
+    total = body.get("total", len(rows))
+    if total > len(rows):
+        typer.echo(
+            f"Showing the {len(rows)} most recently updated of {total} items; raise --limit to see more.", err=True
+        )
 
 
 @items_app.command("show")

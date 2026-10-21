@@ -25,7 +25,6 @@ import {
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
-  proposalPath,
 } from '../../../features/improvement/paths'
 import {
   proposalTitle,
@@ -40,6 +39,11 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../features/improvement/listState'
+import {
+  queuedProposalHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
@@ -62,17 +66,11 @@ const SEMANTIC_BULK_REASON =
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } & ListSearch {
-  return { ...listSearch(raw), ...viewSearch(raw) }
-}
-
-function viewSearch(raw: Record<string, unknown>): { view?: ProposalView } {
-  const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
-  return view && view !== 'waiting' ? { view } : {}
-}
-
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch,
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ReviewRoute,
 })
 
@@ -112,7 +110,8 @@ function ReviewRoute() {
     [proposals.data],
   )
   const counts = proposals.data?.pages[0]?.counts
-  const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
+  const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
+  const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const waiting = view === 'waiting'
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
@@ -187,7 +186,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? [], topicFindingsOn(bootstrap)),
+        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor, topicFindingsOn(bootstrap)),
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting

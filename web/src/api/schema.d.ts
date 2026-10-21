@@ -23175,7 +23175,12 @@ export interface paths {
         };
         /**
          * List Memory Items
-         * @description Memory items in the store. Admins see all; a domain curator sees items in their domains.
+         * @description Memory items in the store, last updated first. Admins see all; a domain curator sees items in their domains.
+         *
+         *     `domain_id` and `verification` may repeat and keep the items matching any of the given values. `q` keeps the
+         *     items whose title or statement contains every word of it. `cursor` (the `next_cursor` of the previous page)
+         *     pages through the list. `total` counts every matching item, and `status_counts`, `domain_counts` and
+         *     `verification_counts` count the items each value of that filter would show with the other filters kept.
          */
         get: operations["list_memory_items_api_memory_items_get"];
         put?: never;
@@ -52206,8 +52211,40 @@ export interface components {
         };
         /** MemoryItemListResponse */
         MemoryItemListResponse: {
+            /**
+             * Domain Counts
+             * @description How many items carry each domain id for the same `q`, status and verification; an item in two domains counts in both.
+             */
+            domain_counts?: {
+                [key: string]: number;
+            };
             /** Items */
             items: components["schemas"]["MemoryItemOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` to get the next page; null on the last page.
+             */
+            next_cursor?: string | null;
+            /**
+             * Status Counts
+             * @description How many items the reviewer can list in each status for the same `q`, domain and verification.
+             */
+            status_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Total
+             * @description How many items match every filter and `q`; unaffected by `limit` and `cursor`.
+             * @default 0
+             */
+            total: number;
+            /**
+             * Verification Counts
+             * @description How many items have each verification for the same `q`, status and domain.
+             */
+            verification_counts?: {
+                [key: string]: number;
+            };
         };
         /** MemoryItemOut */
         MemoryItemOut: {
@@ -112676,7 +112713,10 @@ export interface operations {
         parameters: {
             query?: {
                 status?: ("active" | "retired") | null;
-                domain_id?: string | null;
+                domain_id?: string[] | null;
+                verification?: ("verified" | "unverified" | "failing")[] | null;
+                q?: string | null;
+                cursor?: string | null;
                 limit?: number;
             };
             header?: {
