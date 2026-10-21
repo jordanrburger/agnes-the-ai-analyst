@@ -22749,13 +22749,6 @@ if (_recoveredDraftAttachments.length) {
   // (a per-artifact agent is the phase-2 pin). Skipped when a session deep-link
   // already claimed the page, since that names a specific existing
   // conversation.
-  const _agentSlug = _takeAgentSlugFromUrl();
-  const _artifactId = _takeArtifactIdFromUrl();
-  // `&comment=<thread id>` — "Incorporate into a new version" on an open
-  // comment: the same session, a different pre-filled (never sent) request.
-  const _foldCommentId = _takeFoldCommentIdFromUrl();
-  const _artifactAsk = _takeArtifactAskFromUrl();
-  const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
   if (_actionBoot && _actionBoot.conflict) {
     if (window.appToast) {
       window.appToast({ kind: "warn", msg: "This link mixes a report action with another conversation, so nothing was opened. Open the action from the report again." });
@@ -22763,6 +22756,13 @@ if (_recoveredDraftAttachments.length) {
   } else if (_actionBoot && !_hadInitialSession && !currentChatId) {
     _openActionPreviewChat(_actionBoot);
   }
+  const _agentSlug = _takeAgentSlugFromUrl();
+  const _artifactId = _takeArtifactIdFromUrl();
+  // `&comment=<thread id>` — "Incorporate into a new version" on an open
+  // comment: the same session, a different pre-filled (never sent) request.
+  const _foldCommentId = _takeFoldCommentIdFromUrl();
+  const _artifactAsk = _takeArtifactAskFromUrl();
+  const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
   if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
