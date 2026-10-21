@@ -22148,7 +22148,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/me/knowledge-repository/files/{path}": {
+    "/api/me/knowledge-repository/lease": {
         parameters: {
             query?: never;
             header?: never;
@@ -22156,41 +22156,40 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read Own Repository File
-         * @description Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.
-         *
-         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
-         *     alone, which this read makes private. The path is relative to the repository root, as search
-         *     returns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its
-         *     privacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.
+         * Get Lease
+         * @description Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token.
          */
-        get: operations["read_own_repository_file_api_me_knowledge_repository_files__path__get"];
+        get: operations["get_lease_api_me_knowledge_repository_lease_get"];
         put?: never;
-        post?: never;
-        delete?: never;
+        /**
+         * Acquire Lease
+         * @description Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it, which ends the old token, so a second process of one holder reuses the first one's token; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.
+         */
+        post: operations["acquire_lease_api_me_knowledge_repository_lease_post"];
+        /**
+         * Release Lease
+         * @description Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.
+         */
+        delete: operations["release_lease_api_me_knowledge_repository_lease_delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/me/knowledge-repository/links": {
+    "/api/me/knowledge-repository/lease/renew": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Own Repository Links
-         * @description The [[wikilinks]] one note of your own repository makes, and the notes that link to it (its backlinks).
-         *
-         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
-         *     alone, which this read makes private. A bare link such as [[sam]] counts when exactly one note in
-         *     the repository is named sam.md; an outgoing link nobody resolves has `path: null`.
-         */
-        get: operations["own_repository_links_api_me_knowledge_repository_links_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Renew Lease
+         * @description Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing.
+         */
+        post: operations["renew_lease_api_me_knowledge_repository_lease_renew_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22210,36 +22209,6 @@ export interface paths {
          * @description Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.
          */
         put: operations["set_local_only_paths_api_me_knowledge_repository_local_only_paths_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/me/knowledge-repository/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Search Own Repository
-         * @description Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.
-         *
-         *     Only you can search it: with your own token or browser session, or inside a conversation that is
-         *     yours alone, with no agent or with an agent you own. The first search in a conversation makes that
-         *     conversation private to you, like a passthrough data read: nobody else can then read, join or
-         *     drive it, and admins see that it exists but not its messages. Anywhere else the answer is
-         *     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
-         *     Slack direct message, whose answer is posted in Slack: there they are left out of every read
-         *     (`private_notes_excluded: true`).
-         *     Every hit carries `origin: knowledge_repository` ("your repository"), the path, title, section,
-         *     a snippet and the commit it was indexed at. A repository you have not created answers `404`.
-         */
-        get: operations["search_own_repository_api_me_knowledge_repository_search_get"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -23110,7 +23079,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -24518,6 +24487,10 @@ export interface paths {
          *     Shared guards, both roles: schema-invalid documents 422; a slug owned by
          *     an imported source 409 ``source_owned``; a supplied
          *     ``expected_content_hash`` that no longer matches 409 ``stale_document``.
+         *     The admin branch runs concurrent applies of one slug one after another
+         *     and answers 409 ``apply_in_progress`` after waiting longer than the
+         *     database pool timeout, or 503 ``apply_unavailable`` without a database
+         *     connection for the wait.
          *     The non-admin branch additionally 409s ``duplicate_pending`` while an
          *     earlier proposal for the same slug awaits review, and 403s
          *     ``studio_disabled`` when the instance-level Studio toggle is off (the
@@ -42718,6 +42691,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CorpusImpactOut */
+        CorpusImpactOut: {
+            /**
+             * Attributable
+             * @description Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed.
+             */
+            attributable: boolean;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Conversations Attributed */
+            conversations_attributed: number;
+            /**
+             * Corpus
+             * @enum {string}
+             */
+            corpus: "chat" | "analyst";
+        };
         /** CostRowOut */
         CostRowOut: {
             /** Calls */
@@ -44377,6 +44369,7 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            keboola_import?: components["schemas"]["KeboolaImport"] | null;
             /** Name */
             name: string;
             semantic?: components["schemas"]["SourceSemanticCell"] | null;
@@ -48313,14 +48306,16 @@ export interface components {
         ImpactOut: {
             /** Attributed Success Rate */
             attributed_success_rate: number | null;
+            /**
+             * Categories
+             * @description The same comparison rolled up to Conversation Categories.
+             */
+            categories: components["schemas"]["NodeImpactOut"][];
             comparison: components["schemas"]["ImpactComparisonOut"];
             /** Conversations Attributed */
             conversations_attributed: number;
-            /**
-             * Corpus
-             * @constant
-             */
-            corpus: "chat";
+            /** Corpora */
+            corpora: components["schemas"]["CorpusImpactOut"][];
             /** Days */
             days: number;
             /** Items Delivered */
@@ -48353,8 +48348,16 @@ export interface components {
             share_approved: number | null;
             /** Share Verified */
             share_verified: number | null;
-            /** Topics */
-            topics: components["schemas"]["TopicImpactOut"][];
+            /**
+             * Themes
+             * @description The same comparison rolled up to Conversation Themes.
+             */
+            themes: components["schemas"]["NodeImpactOut"][];
+            /**
+             * Topics
+             * @description Conversation Topics with an attributed conversation, most first.
+             */
+            topics: components["schemas"]["NodeImpactOut"][];
         };
         /** ImportBody */
         ImportBody: {
@@ -49313,6 +49316,13 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** KeboolaImport */
+        KeboolaImport: {
+            /** Stack Url */
+            stack_url: string;
+            /** Token Env */
+            token_env?: string | null;
+        };
         /** KeboolaTestConnectionResponse */
         KeboolaTestConnectionResponse: {
             /** Bucket Count */
@@ -49486,6 +49496,104 @@ export interface components {
             name: string;
             /** Participation Pct */
             participation_pct: number;
+        };
+        /**
+         * LeaseGrant
+         * @description The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`.
+         */
+        LeaseGrant: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /**
+             * Enforced
+             * @default false
+             */
+            enforced: boolean;
+            /** Enforced At */
+            enforced_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Generation
+             * @default 0
+             */
+            generation: number;
+            /** Held */
+            held: boolean;
+            /** Holder Kind */
+            holder_kind?: ("laptop" | "agnes") | null;
+            /** Holder Label */
+            holder_label?: string | null;
+            /** Holder Ref */
+            holder_ref?: string | null;
+            /**
+             * Renewed
+             * @default false
+             */
+            renewed: boolean;
+            /** Token */
+            token: string;
+            /**
+             * Took Over
+             * @default false
+             */
+            took_over: boolean;
+        };
+        /** LeaseRequest */
+        LeaseRequest: {
+            /**
+             * Holder Kind
+             * @default laptop
+             * @enum {string}
+             */
+            holder_kind: "laptop" | "agnes";
+            /**
+             * Holder Label
+             * @default
+             */
+            holder_label: string;
+            /** Holder Ref */
+            holder_ref: string;
+        };
+        /**
+         * LeaseState
+         * @description The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token.
+         */
+        LeaseState: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /**
+             * Enforced
+             * @default false
+             */
+            enforced: boolean;
+            /** Enforced At */
+            enforced_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Generation
+             * @default 0
+             */
+            generation: number;
+            /** Held */
+            held: boolean;
+            /** Holder Kind */
+            holder_kind?: ("laptop" | "agnes") | null;
+            /** Holder Label */
+            holder_label?: string | null;
+            /** Holder Ref */
+            holder_ref?: string | null;
         };
         /** LedgerEntryView */
         LedgerEntryView: {
@@ -53243,6 +53351,11 @@ export interface components {
             curated: components["schemas"]["CuratedPlugin"][];
             /** Store */
             store: components["schemas"]["StoreInstallEntry"][];
+            /**
+             * Undelivered
+             * @default []
+             */
+            undelivered: components["schemas"]["UndeliveredPlugin"][];
         };
         /** MyWatchesResponse */
         MyWatchesResponse: {
@@ -53362,6 +53475,30 @@ export interface components {
         NextActionRecorded: {
             /** Recorded */
             recorded: boolean;
+        };
+        /** NodeImpactOut */
+        NodeImpactOut: {
+            /** Attributed */
+            attributed: number;
+            /** Attributed Succeeded */
+            attributed_succeeded: number;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Name */
+            name: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Unattributed
+             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             */
+            unattributed: number;
+            /** Unattributed Succeeded */
+            unattributed_succeeded: number;
+            /** Unattributed Success Rate */
+            unattributed_success_rate: number | null;
         };
         /** NoteCreateRequest */
         NoteCreateRequest: {
@@ -57035,78 +57172,6 @@ export interface components {
              */
             mentions?: string[] | null;
         };
-        /** RepositoryBacklinkOut */
-        RepositoryBacklinkOut: {
-            /** Link Text */
-            link_text: string;
-            /** Path */
-            path: string;
-            /** Title */
-            title?: string | null;
-        };
-        /**
-         * RepositoryFileResponse
-         * @description One file of your own repository at its latest commit: up to 20,000 characters from `offset`, its frontmatter and its privacy label.
-         */
-        RepositoryFileResponse: {
-            /** Blob Sha */
-            blob_sha: string;
-            /** Commit */
-            commit: string;
-            /** Frontmatter */
-            frontmatter: {
-                [key: string]: unknown;
-            };
-            /** Label */
-            label: {
-                [key: string]: unknown;
-            };
-            /** Next Offset */
-            next_offset?: number | null;
-            /** Offset */
-            offset: number;
-            /** Origin */
-            origin: string;
-            /** Origin Label */
-            origin_label: string;
-            /** Path */
-            path: string;
-            /** Size Bytes */
-            size_bytes: number;
-            /** Text */
-            text: string;
-            /** Title */
-            title?: string | null;
-            /** Total Chars */
-            total_chars: number;
-            /** Visibility */
-            visibility?: string | null;
-        };
-        /** RepositoryLinkOut */
-        RepositoryLinkOut: {
-            /** Link Text */
-            link_text: string;
-            /** Path */
-            path?: string | null;
-            /** Target */
-            target: string;
-        };
-        /**
-         * RepositoryLinksResponse
-         * @description The [[wikilinks]] a note makes and the notes that link to it, in your own repository.
-         */
-        RepositoryLinksResponse: {
-            /** Incoming */
-            incoming: components["schemas"]["RepositoryBacklinkOut"][];
-            /** Origin */
-            origin: string;
-            /** Origin Label */
-            origin_label: string;
-            /** Outgoing */
-            outgoing: components["schemas"]["RepositoryLinkOut"][];
-            /** Path */
-            path: string;
-        };
         /** RepositoryMetadata */
         RepositoryMetadata: {
             /** Created At */
@@ -57134,54 +57199,6 @@ export interface components {
             repositories: components["schemas"]["RepositoryMetadata"][];
             /** Total Size Bytes */
             total_size_bytes: number;
-        };
-        /** RepositorySearchHit */
-        RepositorySearchHit: {
-            /** Commit */
-            commit?: string | null;
-            /** Kind */
-            kind?: string | null;
-            /** Origin */
-            origin: string;
-            /** Origin Label */
-            origin_label: string;
-            /** Path */
-            path: string;
-            /** Score */
-            score: number;
-            /** Section */
-            section?: string | null;
-            /** Snippet */
-            snippet: string;
-            /** Title */
-            title?: string | null;
-            /** Type */
-            type?: string | null;
-            /** Visibility */
-            visibility?: string | null;
-        };
-        /**
-         * RepositorySearchResponse
-         * @description Notes from your own Personal Knowledge Repository that match the query, best first, each labelled your repository.
-         */
-        RepositorySearchResponse: {
-            /** Confidence */
-            confidence: string;
-            /**
-             * Private Notes Excluded
-             * @default false
-             */
-            private_notes_excluded: boolean;
-            /** Query */
-            query: string;
-            /** Results */
-            results: components["schemas"]["RepositorySearchHit"][];
-            /** Retrieval Mode */
-            retrieval_mode: string;
-            /** Scope */
-            scope: string;
-            /** Source */
-            source: string;
         };
         /**
          * RepositoryStatus
@@ -58249,6 +58266,39 @@ export interface components {
             rule: string;
             /** Severity */
             severity: string;
+        };
+        /** SemanticCoverage */
+        SemanticCoverage: {
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SemanticCoverageSource"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageSource */
+        SemanticCoverageSource: {
+            /** Connection Id */
+            connection_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["SemanticCoverageWarning"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageWarning */
+        SemanticCoverageWarning: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
         };
         /** SemanticDatasetDetail */
         SemanticDatasetDetail: {
@@ -61086,8 +61136,44 @@ export interface components {
             certificate_status: string | null;
             /** Collections No Group */
             collections_no_group: number;
+            /**
+             * Collections Total
+             * @default 0
+             */
+            collections_total: number;
             /** Crawl Status */
             crawl_status: string | null;
+            /**
+             * Document Permissions
+             * @default false
+             */
+            document_permissions: boolean;
+            /**
+             * Extraction Ready
+             * @default false
+             */
+            extraction_ready: boolean;
+            /** Extraction Unready Reason */
+            extraction_unready_reason?: string | null;
+            /**
+             * Facts Extraction Ready
+             * @default false
+             */
+            facts_extraction_ready: boolean;
+            /** Facts Extraction Unready Switch */
+            facts_extraction_unready_switch?: string | null;
+            /**
+             * Group Names
+             * @default []
+             */
+            group_names: string[];
+            /**
+             * Groups Matched
+             * @default 0
+             */
+            groups_matched: number;
+            /** Next Run At */
+            next_run_at?: string | null;
         };
         /** SourceGapRouteOut */
         SourceGapRouteOut: {
@@ -62742,6 +62828,8 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
+            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;
             /**
@@ -62826,6 +62914,21 @@ export interface components {
             success_rate: number | null;
             /** Users */
             users: number;
+        };
+        /** TaxonomyNodeImpact */
+        TaxonomyNodeImpact: {
+            /** Attributed */
+            attributed: number;
+            /** Attributed Succeeded */
+            attributed_succeeded: number;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Unattributed */
+            unattributed: number;
+            /** Unattributed Succeeded */
+            unattributed_succeeded: number;
+            /** Unattributed Success Rate */
+            unattributed_success_rate: number | null;
         };
         /** TaxonomyPlacement */
         TaxonomyPlacement: {
@@ -63457,21 +63560,6 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** TopicImpactOut */
-        TopicImpactOut: {
-            /** Attributed */
-            attributed: number;
-            /** Attributed Succeeded */
-            attributed_succeeded: number;
-            /** Name */
-            name: string;
-            /** Topic Id */
-            topic_id: number;
-            /** Unattributed */
-            unattributed: number;
-            /** Unattributed Succeeded */
-            unattributed_succeeded: number;
-        };
         /** TopicRun */
         TopicRun: {
             /** Algorithm */
@@ -64012,6 +64100,18 @@ export interface components {
             status: string;
             /** Subject */
             subject: string;
+        };
+        /** UndeliveredPlugin */
+        UndeliveredPlugin: {
+            /** Marketplace Id */
+            marketplace_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_grant" | "unavailable";
         };
         /** UndoOut */
         UndoOut: {
@@ -81730,7 +81830,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticCoverage"];
                 };
             };
             /** @description Not authenticated */
@@ -109670,18 +109770,13 @@ export interface operations {
             };
         };
     };
-    read_own_repository_file_api_me_knowledge_repository_files__path__get: {
+    get_lease_api_me_knowledge_repository_lease_get: {
         parameters: {
-            query?: {
-                /** @description Character offset of the page to read; use next_offset to continue */
-                offset?: number;
-            };
+            query?: never;
             header?: {
                 authorization?: string | null;
             };
-            path: {
-                path: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -109692,7 +109787,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RepositoryFileResponse"];
+                    "application/json": components["schemas"]["LeaseState"];
                 };
             };
             /** @description Not authenticated */
@@ -109720,13 +109815,116 @@ export interface operations {
             };
         };
     };
-    own_repository_links_api_me_knowledge_repository_links_get: {
+    acquire_lease_api_me_knowledge_repository_lease_post: {
         parameters: {
-            query: {
-                /** @description The note, as a path or a [[wikilink]] target */
-                path: string;
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The same holder renewed the lease it already held */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseGrant"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseGrant"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_lease_api_me_knowledge_repository_lease_delete: {
+        parameters: {
+            query?: {
+                /** @description Free the lease whoever holds it; the old holder can no longer push */
+                force?: boolean;
             };
             header?: {
+                "X-Agnes-Lease-Token"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_lease_api_me_knowledge_repository_lease_renew_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Lease-Token"?: string | null;
                 authorization?: string | null;
             };
             path?: never;
@@ -109740,7 +109938,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RepositoryLinksResponse"];
+                    "application/json": components["schemas"]["LeaseState"];
                 };
             };
             /** @description Not authenticated */
@@ -109790,60 +109988,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalOnlyPathsResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    search_own_repository_api_me_knowledge_repository_search_get: {
-        parameters: {
-            query: {
-                /** @description Words to look for */
-                q: string;
-                /** @description Only notes under this folder, such as knowledge-base/people/ */
-                path_prefix?: string | null;
-                /** @description Only notes whose frontmatter `type` is this, such as person or project */
-                type?: string | null;
-                /** @description How many hits to return, best first */
-                k?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RepositorySearchResponse"];
                 };
             };
             /** @description Not authenticated */

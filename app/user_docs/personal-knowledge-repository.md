@@ -78,6 +78,27 @@ In a Slack direct message with your own agent, it can read your repository too, 
 
 Anywhere else, for example in a conversation on someone else's agent, in a shared conversation or in a channel, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
 
+## One writer at a time
+
+Scout may run on your laptop, and later in {{ brand }} too. Only one of them may write your repository at a time. Whichever writes takes the **writer lease** first, holds it while it works, and gives it back when it is done. Scout does this for you once it supports the lease; you can also do it by hand:
+
+```bash
+agnes knowledge-repo lease status
+agnes knowledge-repo lease acquire
+agnes knowledge-repo lease release --token <token>
+```
+
+`acquire` prints a token and a generation number. Send both with every push:
+
+```bash
+git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Agnes-Lease-Generation: <generation>" push agnes main
+```
+
+- **The first lease turns the rule on.** Until anyone takes a lease on your repository, pushes work without one, so an older Scout keeps syncing. From the first lease on, a push without the lease is refused with `repository_lease_not_held`, and this never switches off.
+- **When someone else holds it,** taking it answers `repository_lease_held` and names the holder, for example your laptop, and until when.
+- **A lease runs out** after 20 minutes unless its holder renews it (`agnes knowledge-repo lease renew --token <token>`; your organization may set another length). Once it has run out, another place may take it over. A push with a lease that ran out, was given back or was taken over is refused with `repository_lease_lost`: take the lease again and fetch before you write.
+- **A stuck lease,** for example after a laptop died mid-run, is freed with `agnes knowledge-repo lease release --force`. The old holder can then never push again. Admins cannot free or take your lease.
+
 ## What else to know
 
 - If you turned on session telemetry with `agnes telemetry enable`, it records what Claude Code does in every folder, including your vault, and admins can read that. See [Session telemetry](/documentation/session-telemetry).

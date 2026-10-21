@@ -4478,6 +4478,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones, sync. Each person can add paths afterwards. Read when a repository is created."
             ),
         },
+        "lease_ttl_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "How long a Repository Writer Lease lasts without a renewal, in minutes; at most 1440. A lease "
+                "past it can be taken by another place. Read on every acquire and renew."
+            ),
+        },
     },
     "personal_agent": {
         "model": {
@@ -19039,6 +19047,15 @@ class SourceFileCell(BaseModel):
     certificate_status: str | None
     crawl_status: str | None
     collections_no_group: int
+    collections_total: int = 0
+    groups_matched: int = 0
+    group_names: list[str] = []
+    document_permissions: bool = False
+    extraction_ready: bool = False
+    extraction_unready_reason: str | None = None
+    facts_extraction_ready: bool = False
+    facts_extraction_unready_switch: str | None = None
+    next_run_at: str | None = None
 
 
 class SourceNextStep(BaseModel):
@@ -19061,6 +19078,11 @@ class SourceFeedsCell(BaseModel):
     next: SourceNextStep | None = None
 
 
+class KeboolaImport(BaseModel):
+    stack_url: str
+    token_env: str | None = None
+
+
 class DataSourceCard(BaseModel):
     """One card on /admin/data-sources: a connection row or a derived source."""
 
@@ -19078,6 +19100,7 @@ class DataSourceCard(BaseModel):
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
     feeds: SourceFeedsCell | None = None
+    keboola_import: KeboolaImport | None = None
 
 
 class DataSourcesOverview(BaseModel):
@@ -19089,11 +19112,35 @@ class DataSourcesOverview(BaseModel):
 
 
 def _file_source_cell(cell: dict) -> SourceFileCell:
+    in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
+    identity = cell.get("identity") or {}
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
-        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+        collections_no_group=identity.get("collections_no_group") or 0,
+        collections_total=identity.get("collections_total") or 0,
+        groups_matched=identity.get("groups_matched") or 0,
+        group_names=[str(name) for name in identity.get("group_names") or []],
+        document_permissions=bool(cell.get("document_permissions")),
+        extraction_ready=bool(in_agnes.get("extraction_ready")),
+        extraction_unready_reason=in_agnes.get("extraction_unready_reason"),
+        facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
+        facts_extraction_unready_switch=in_agnes.get("facts_extraction_unready_switch"),
+        next_run_at=in_agnes.get("next_run_at"),
     )
+
+
+def _keboola_import(row: dict) -> KeboolaImport | None:
+    importable = (
+        row.get("derived")
+        and row.get("source_type") == "keboola"
+        and row.get("stack_url")
+        and row.get("credentialed")
+        and row.get("token_env_allowlisted")
+    )
+    if not importable:
+        return None
+    return KeboolaImport(stack_url=row["stack_url"], token_env=row.get("token_env") or None)
 
 
 def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
@@ -19113,6 +19160,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
         feeds=cells.get("feeds"),
+        keboola_import=_keboola_import(row),
     )
 
 

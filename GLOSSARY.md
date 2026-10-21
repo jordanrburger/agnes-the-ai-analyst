@@ -549,7 +549,7 @@ _Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, no
 A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
 _Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
 
-**Repository Writer Lease** _(not built yet)_:
+**Repository Writer Lease**:
 The right to write a Personal Knowledge Repository, held by one place at a time, the person's own computer or Agnes, for a bounded time, so two Scout Runs never write it at once. Reading needs no lease, and a holder that lost the lease cannot write afterwards.
 _Avoid_: Lock, sync lock, Lease (alone; a durable turn's lease is a different thing)
 
@@ -870,6 +870,10 @@ Who may reach what in Agnes, and where the groups that decide it come from.
 **Grant**:
 Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
 _Avoid_: Permission, entitlement, allow-list entry
+
+**Undelivered Subscription**:
+A curated plugin in a person's stack that the served marketplace does not deliver to them, because no Grant for any of their groups reaches it, or the plugin is disabled, removed or not synced. Shown as *Subscribed, not delivered* with the reason. Adding a plugin no Grant reaches is refused, so one is left from before that check or from a Grant that went away.
+_Avoid_: Orphan subscription, phantom install
 
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.

@@ -10,6 +10,7 @@ import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
 import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
 import { SourceDetail } from '../../features/admin-data-sources/SourceDetail'
+import { useSourceActions } from '../../features/admin-data-sources/SourceActions'
 import type { DataSource } from '../../features/admin-data-sources/types'
 
 const ADD_HREF = '/admin/data-sources?add=1'
@@ -63,9 +64,10 @@ function AdminDataSourcesRoute() {
   const canAdd = overview.data?.can_store_secrets ?? false
   const fromPackageBuilder = search.from === 'package-builder'
   const selected = search.source
-    ? overview.data?.sources.find((s) => s.id === search.source && !s.derived)
+    ? overview.data?.sources.find((s) => s.id === search.source)
     : undefined
   const status = selected ? sourceStatus(selected) : null
+  const actions = useSourceActions(selected, client)
   const setSearch = (patch: DataSourcesSearch) =>
     void navigate({
       search: (prev) => validateSearch({ ...prev, ...patch }),
@@ -137,11 +139,13 @@ function AdminDataSourcesRoute() {
           <LogoOrMonogram name={selected.name} seed={selected.source_type} size={32} />
         ) : undefined,
         focusKey: selected?.id,
+        bar: selected ? { menu: actions.menu } : undefined,
         content: selected ? (
-          <SourceDetail source={selected} loadConnection={client.connection} />
+          <SourceDetail source={selected} actions={actions} client={client} api={api} />
         ) : null,
       }}
     >
+      {actions.dialogs}
       {canAdd && (
         <AddSourcePanel
           open={search.add !== undefined}

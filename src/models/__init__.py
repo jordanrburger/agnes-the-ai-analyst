@@ -92,6 +92,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryFile,
     KnowledgeRepositoryLink,
 )
+from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -366,6 +367,7 @@ __all__ = [
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
+    "KnowledgeRepositoryLease",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",

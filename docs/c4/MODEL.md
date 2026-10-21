@@ -951,27 +951,28 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI, git*
 
-git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits.
+git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits. Once the repository has had a writer lease, it updates main only for the current lease token and generation, checked under a Postgres advisory lock keyed on the repository. The push holds that lock from the lease check until its metadata is recorded, and the first lease, the erase and Local-Only Path edits take the same lock on every replica.
 
 - Uses:
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
   - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+  - → `appState` App state — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
 *Component · FastAPI*
 
-/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); /api/admin/knowledge-repositories counts and sizes and the admin erase. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list; a Slack DM reads non-private notes only), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
 
 - Uses:
-  - → `appState` App state — knowledge_repositories rows [SQL]
+  - → `appState` App state — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Queues knowledge-repository-index after every change of HEAD [job queue]
 - Used by:
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
   - ← `apiMcp` MCP server — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths, search, read and links [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
 #### Agents and MCP
@@ -3045,7 +3046,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiVoice` Voice calls — voice_calls, phone numbers and vault secrets [SQL]
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
-  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories rows [SQL]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3310,7 +3312,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
-  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths, search, read and links [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]

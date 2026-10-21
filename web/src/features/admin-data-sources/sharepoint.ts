@@ -291,3 +291,92 @@ export function crawlFilterText(scope: SpScope): string {
     return `Inherits the connection default: since ${formatAbsolute(m.value, { dateOnly: true })}.`
   return 'No filter — every file in this scope is crawled.'
 }
+
+export interface SpTestClient {
+  spCertificate: (id: string) => Promise<{ ok: boolean; reason: string | null }>
+  spTree: (id: string, query: { site_id?: string }) => Promise<{ items: unknown[] }>
+  spScopes: (
+    id: string,
+  ) => Promise<{ items: { source_scope_id?: string | null; display_path?: string | null }[] }>
+}
+
+export interface SpTestResult {
+  tone: 'ok' | 'warn' | 'fail'
+  text: string
+}
+
+function testDetail(error: unknown): { error?: string; message?: string } | null {
+  return error instanceof ApiError && error.detail && typeof error.detail === 'object'
+    ? (error.detail as { error?: string; message?: string })
+    : null
+}
+
+const detailText = (error: unknown) => {
+  const d = testDetail(error)
+  return d?.message || d?.error || (error instanceof Error ? error.message : 'connection failed')
+}
+
+export async function testSharePoint(
+  client: SpTestClient,
+  id: string,
+  manualSites: readonly { id?: unknown; name?: unknown; web_url?: unknown }[],
+): Promise<SpTestResult> {
+  const cert = await client.spCertificate(id)
+  if (!cert.ok) return { tone: 'fail', text: cert.reason || 'certificate not configured' }
+  try {
+    const root = await client.spTree(id, {})
+    const n = root.items.length
+    return { tone: 'ok', text: `Connected — ${n} site${n === 1 ? '' : 's'} reachable` }
+  } catch (error) {
+    if (testDetail(error)?.error !== 'sharepoint_discovery_forbidden')
+      return { tone: 'fail', text: detailText(error) }
+  }
+  const sites = new Map<string, string>()
+  for (const s of manualSites)
+    if (typeof s.id === 'string' && s.id) sites.set(s.id, String(s.name || s.web_url || s.id))
+  let scopes
+  try {
+    scopes = await client.spScopes(id)
+  } catch (error) {
+    return { tone: 'fail', text: `Could not read saved scopes: ${detailText(error)}` }
+  }
+  let unchecked = 0
+  for (const s of scopes.items) {
+    const sid = String(s.source_scope_id ?? '')
+    if (!sid.includes(',')) {
+      unchecked++
+      continue
+    }
+    if (!sites.has(sid)) sites.set(sid, s.display_path || sid)
+  }
+  const note = unchecked
+    ? ` ${unchecked} folder/library scope${unchecked === 1 ? '' : 's'} not checked.`
+    : ''
+  if (sites.size === 0)
+    return {
+      tone: 'ok',
+      text: `Connected — token authenticated. Site discovery is restricted (Sites.Selected); add a granted site by its URL in Add folders.${note}`,
+    }
+  const denied: string[] = []
+  for (const [sid, name] of sites) {
+    try {
+      await client.spTree(id, { site_id: sid })
+    } catch (error) {
+      if (testDetail(error)?.error === 'sharepoint_site_not_granted') {
+        denied.push(name)
+        continue
+      }
+      return { tone: 'fail', text: `Checking ${name} failed: ${detailText(error)}` }
+    }
+  }
+  const summary = `${sites.size - denied.length} of ${sites.size} saved site${sites.size === 1 ? '' : 's'} reachable`
+  if (denied.length === 0)
+    return {
+      tone: 'ok',
+      text: `Connected — ${summary} (Sites.Selected: site discovery restricted).${note}`,
+    }
+  return {
+    tone: 'warn',
+    text: `Token authenticated, but ${summary}. No grant on: ${denied.join(', ')}.${note}`,
+  }
+}

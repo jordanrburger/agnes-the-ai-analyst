@@ -431,6 +431,11 @@ a paused admin and view-as reach only their own repository or `404`
 (`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
 withhold the messages of a session that read a repository.
 
+The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
+same rule: only the owner takes, renews, releases or force-releases it, through
+the owner reader. There is no admin route to it, so an admin can neither free
+nor take a person's lease; their own calls reach only their own repository.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
