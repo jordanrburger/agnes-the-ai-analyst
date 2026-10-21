@@ -9,6 +9,7 @@ import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
+import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
@@ -132,6 +133,9 @@ function ReviewRoute() {
     <IndexPage
       header={{ title: 'Improvement', subtitle: SUBTITLE }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      notice={
+        waiting && rows ? <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} /> : undefined
+      }
       views={
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
