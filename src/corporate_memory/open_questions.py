@@ -389,9 +389,24 @@ def _all_groups(*, suggestions: bool = False) -> list[OpenQuestion]:
     )
     for group in groups:
         group.has_topic = any(key in dominant for key in group.member_keys)
+    flagged = _flagged_topics()
+    for group in groups:
+        group.topics = [{**topic, "finding_id": flagged.get(topic["topic_id"])} for topic in group.topics]
+    groups.sort(key=lambda g: not any(topic["finding_id"] for topic in g.topics))
     if suggestions:
         _attach_suggestions(groups)
     return groups
+
+
+def _flagged_topics() -> dict[str, str]:
+    from app.switches import switch_value
+
+    if not switch_value("session_analysis_topic_findings"):
+        return {}
+    from src.repositories import session_topic_findings_repo
+    from src.session_analysis.topic_findings import RECURRING_MISSING_KNOWLEDGE
+
+    return session_topic_findings_repo().flagged_topics(RECURRING_MISSING_KNOWLEDGE)
 
 
 def _attach_suggestions(groups: list[OpenQuestion]) -> None:

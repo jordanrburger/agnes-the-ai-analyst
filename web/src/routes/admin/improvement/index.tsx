@@ -20,6 +20,7 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  topicFindingsOn,
   reviewRoles,
   proposalPath,
 } from '../../../features/improvement/paths'
@@ -173,7 +174,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? []),
+        columns: proposalColumns(isAdmin, domains.data ?? [], topicFindingsOn(bootstrap)),
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting

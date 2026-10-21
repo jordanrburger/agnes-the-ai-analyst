@@ -8,11 +8,15 @@ import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { questionAside } from '../../../features/improvement/QuestionPanel'
-import { improvementTabs, QUESTIONS_PATH } from '../../../features/improvement/paths'
+import {
+  improvementTabs,
+  QUESTIONS_PATH,
+  topicFindingsOn,
+} from '../../../features/improvement/paths'
 import {
   AnswerDialog,
   questionSearchText,
-  QUESTION_COLUMNS,
+  questionColumns,
   QUESTION_VIEWS,
   questionActions,
   type QuestionView,
@@ -199,7 +203,7 @@ function QuestionsRoute() {
         error: questions.error,
       }}
       body={{
-        columns: QUESTION_COLUMNS,
+        columns: questionColumns(topicFindingsOn(bootstrap)),
         rowKey: (row) => row.question_id,
         selectedKey: opened?.question_id,
         onRowActivate: (row) => openQuestion(row.question_id),

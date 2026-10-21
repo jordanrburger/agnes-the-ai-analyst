@@ -33,6 +33,9 @@ export type CostRow = Schemas['CostRowOut']
 export type JudgementRow = Schemas['JudgementRowOut']
 export type Impact = Schemas['ImpactOut']
 export type TopicImpact = Schemas['TopicImpactOut']
+export type TopicFinding = Schemas['TopicFinding']
+export type TopicFindings = Schemas['TopicFindings']
+export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>

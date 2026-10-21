@@ -64,8 +64,20 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
-export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<ProposalSummary>[] {
-  return [
+const TOPIC_COLUMN: Column<ProposalSummary> = {
+  id: 'topic',
+  header: 'Conversation Topic',
+  headTitle: 'The Conversation Topic most of the evidence conversations sit in',
+  compact: 'hide',
+  cell: (row) => row.topic?.topic_name ?? '–',
+}
+
+export function proposalColumns(
+  showTarget: boolean,
+  domains: Domain[],
+  showTopic = false,
+): Column<ProposalSummary>[] {
+  const columns: Column<ProposalSummary>[] = [
     {
       id: 'title',
       header: 'Proposal',
@@ -108,4 +120,6 @@ export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<
     },
     { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
   ]
+  if (showTopic) columns.splice(2, 0, TOPIC_COLUMN)
+  return columns
 }

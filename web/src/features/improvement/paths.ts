@@ -10,8 +10,15 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const FINDINGS_PATH = `${IMPROVEMENT_PATH}/findings`
 
-const ADMIN_ONLY_TABS = new Set([SOURCE_GAPS_PATH, QUESTIONS_PATH, HEALTH_PATH, IMPACT_PATH])
+const ADMIN_ONLY_TABS = new Set([
+  SOURCE_GAPS_PATH,
+  QUESTIONS_PATH,
+  HEALTH_PATH,
+  IMPACT_PATH,
+  FINDINGS_PATH,
+])
 
 export function proposalPath(id: string): string {
   return `${IMPROVEMENT_PATH}/proposals/${encodeURIComponent(id)}`
@@ -46,9 +53,14 @@ export function improvementTabs(bootstrap: Bootstrap, path: string): SectionTab[
   const roles = reviewRoles(bootstrap)
   return tabs.filter(
     (tab) =>
-      tab.href === IMPROVEMENT_PATH ||
-      (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href))),
+      (tab.href !== FINDINGS_PATH || topicFindingsOn(bootstrap)) &&
+      (tab.href === IMPROVEMENT_PATH ||
+        (roles.curator && (roles.isAdmin || !ADMIN_ONLY_TABS.has(tab.href)))),
   )
+}
+
+export function topicFindingsOn(bootstrap: Bootstrap): boolean {
+  return bootstrap.memory_review?.topic_findings === true
 }
 
 export function questionLink(origin: string, questionId: string): string {
