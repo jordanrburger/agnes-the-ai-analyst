@@ -242,7 +242,7 @@ function ItemsRoute() {
               hasMore={items.hasNextPage}
               busy={items.isFetchingNextPage}
               onLoad={() => void items.fetchNextPage()}
-              shown={{ count: rows.length, noun: `of ${firstPage.total} items` }}
+              shown={{ count: rows.length, noun: `of ${plural(firstPage.total, 'item')}` }}
             />
           ) : undefined,
       }}
