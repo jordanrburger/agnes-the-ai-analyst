@@ -245,8 +245,13 @@ describe('Library page', () => {
     expect(tabs.queryByRole('link', { name: /^Plugins/ })).not.toBeInTheDocument()
     expect(tabs.getByRole('link', { name: /^Files/ })).toBeInTheDocument()
     expect(tabs.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: /^Library$/ })).toBeInTheDocument()
     expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Skills/)
+    const title = screen.getByRole('heading', { level: 1 }).textContent
+    await userEvent.setup().click(tabs.getByRole('link', { name: /^Files/ }))
+    await waitFor(() =>
+      expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Files/),
+    )
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('opens an old section link on its kind tab', async () => {

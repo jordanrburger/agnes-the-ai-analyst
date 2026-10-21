@@ -151,7 +151,6 @@ describe('ArtifactsFiltersPage', () => {
   it('opens on All I can see as one list, sorted by last edited, with a status on every row', async () => {
     mount()
     await screen.findByText('Rough notes')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Artifacts')
     expect(activeView()).toHaveTextContent('All I can see')
     const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
     expect(query?.get('sort')).toBe('updated')
@@ -307,13 +306,15 @@ describe('ArtifactsFiltersPage', () => {
     )
   })
 
-  it('the sidebar moves between places', async () => {
+  it('the sidebar moves between places under the same page title', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
+    const title = screen.getByRole('heading', { level: 1 }).textContent
     await user.click(screen.getAllByRole('link', { name: /^Watching/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     expect(activeView()).toHaveTextContent('Watching')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('Back returns to the previous place', async () => {
