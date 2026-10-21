@@ -337,7 +337,9 @@ def test_an_auth_header_is_refused_on_an_agent_channel_and_without_a_vault_key(
 
     monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
     nokey = c.post(
-        path, json={"name": "hook", "target_kind": "url", "url": "https://example.com/hook", "auth_header": header}, headers=tok
+        path,
+        json={"name": "hook", "target_kind": "url", "url": "https://example.com/hook", "auth_header": header},
+        headers=tok,
     )
     assert nokey.status_code == 409 and nokey.json()["detail"]["error"] == "vault_key_not_configured"
     assert _CREDENTIAL not in nokey.text
@@ -355,7 +357,10 @@ def test_a_webhook_auth_header_is_listed_by_name_only(state_backend, seeded_app_
 
     made = c.post(
         path,
-        json={"url": "https://receiver.example.com/hook", "auth_header": {"name": "Authorization", "value": _CREDENTIAL}},
+        json={
+            "url": "https://receiver.example.com/hook",
+            "auth_header": {"name": "Authorization", "value": _CREDENTIAL},
+        },
         headers=owner,
     )
     assert made.status_code == 201, made.text

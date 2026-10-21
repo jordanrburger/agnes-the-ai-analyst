@@ -509,7 +509,12 @@ def test_auth_header_envelope_binds_the_row_and_the_destination(monkeypatch):
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     sealed = auth_header.seal(
-        "artifact_webhook", row_id="awh_1", owner_id="art_1", url="https://example.com/h", name="Authorization", value=_SYNTHETIC
+        "artifact_webhook",
+        row_id="awh_1",
+        owner_id="art_1",
+        url="https://example.com/h",
+        name="Authorization",
+        value=_SYNTHETIC,
     )
     row = {
         "id": "awh_1",
@@ -519,12 +524,20 @@ def test_auth_header_envelope_binds_the_row_and_the_destination(monkeypatch):
         "auth_header_value_enc": sealed,
     }
     assert auth_header.headers_for_send("artifact_webhook", row) == {"authorization": _SYNTHETIC}
-    for change in ({"id": "awh_2"}, {"artifact_id": "art_2"}, {"url": "https://example.com/other"}, {"auth_header_name": "x-other"}):
+    for change in (
+        {"id": "awh_2"},
+        {"artifact_id": "art_2"},
+        {"url": "https://example.com/other"},
+        {"auth_header_name": "x-other"},
+    ):
         with pytest.raises(auth_header.AuthHeaderUnreadable):
             auth_header.headers_for_send("artifact_webhook", {**row, **change})
     with pytest.raises(auth_header.AuthHeaderUnreadable):
         auth_header.headers_for_send("artifact_watch_channel", {**row, "user_id": "art_1"})
-    assert auth_header.headers_for_send("artifact_webhook", {"auth_header_name": None, "auth_header_value_enc": None}) is None
+    assert (
+        auth_header.headers_for_send("artifact_webhook", {"auth_header_name": None, "auth_header_value_enc": None})
+        is None
+    )
 
 
 def test_auth_header_seal_needs_a_configured_vault_key(monkeypatch):
@@ -533,11 +546,25 @@ def test_auth_header_seal_needs_a_configured_vault_key(monkeypatch):
 
     monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
     with pytest.raises(ArtifactError) as exc:
-        auth_header.seal("artifact_webhook", row_id="awh_1", owner_id="a", url="https://e.com", name="Authorization", value=_SYNTHETIC)
+        auth_header.seal(
+            "artifact_webhook",
+            row_id="awh_1",
+            owner_id="a",
+            url="https://e.com",
+            name="Authorization",
+            value=_SYNTHETIC,
+        )
     assert (exc.value.status, exc.value.code) == (409, "vault_key_not_configured")
     monkeypatch.setenv("AGNES_VAULT_KEY", "not-a-fernet-key")
     with pytest.raises(ArtifactError) as exc:
-        auth_header.seal("artifact_webhook", row_id="awh_1", owner_id="a", url="https://e.com", name="Authorization", value=_SYNTHETIC)
+        auth_header.seal(
+            "artifact_webhook",
+            row_id="awh_1",
+            owner_id="a",
+            url="https://e.com",
+            name="Authorization",
+            value=_SYNTHETIC,
+        )
     assert (exc.value.status, exc.value.code) == (409, "vault_key_invalid")
 
 

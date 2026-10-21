@@ -161,7 +161,7 @@ def channel_update(
     """
     if instruction_file is not None:
         instruction = instruction_file.read_text(encoding="utf-8")
-    body = {
+    body: dict = {
         k: v
         for k, v in {
             "name": name,

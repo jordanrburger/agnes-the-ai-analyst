@@ -197,7 +197,9 @@ def test_testing_a_url_channel_posts_one_signed_test(env, monkeypatch):
     import src.artifacts.watches as w
 
     sent = []
-    monkeypatch.setattr(w, "post_signed", lambda url, key, body, extra_headers=None: sent.append((url, key, body)) or 204)
+    monkeypatch.setattr(
+        w, "post_signed", lambda url, key, body, extra_headers=None: sent.append((url, key, body)) or 204
+    )
     made = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     result = w.test_channel(READER, "hook")
     assert result["ok"] is True and result["status_code"] == 204
@@ -320,7 +322,9 @@ def _capture_posts(monkeypatch, ok=True):
 
     posts = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or ok)
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or ok
+    )
     return posts
 
 
@@ -379,17 +383,20 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
 
 
 def test_a_url_digest_carries_the_auth_header_and_is_held_back_when_it_cannot_be_opened(env, monkeypatch, caplog):
+    from cryptography.fernet import Fernet
+
     import app.chat.webhook_delivery as wd
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest
-    from cryptography.fernet import Fernet
     from src.repositories import artifact_watches_repo
 
     credential = "Bearer synthetic-test-credential-4722"
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     seen = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or True)
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or True
+    )
     pub = _artifact(env)
     ch = w.create_channel(
         READER,
@@ -530,7 +537,9 @@ def test_a_retried_digest_resends_the_same_event_id(env, monkeypatch):
     answers = iter([False, True, True])
     posts: list[dict] = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers))
+    monkeypatch.setattr(
+        wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers)
+    )
     a, b = _artifact(env), _artifact(env, title="Expenses")
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     for pub in (a, b):

@@ -446,7 +446,7 @@ def test_post_reads_at_most_the_response_byte_cap(db, monkeypatch):
 
 
 def test_extra_headers_are_sent_once_and_cannot_override_reserved_ones(monkeypatch):
-    import app.chat.webhook_delivery as webhook_delivery
+    from app.chat import webhook_delivery
 
     _patch_httpx_client(monkeypatch)
     credential = "Bearer synthetic-test-credential-4722"
