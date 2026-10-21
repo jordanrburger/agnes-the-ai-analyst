@@ -732,7 +732,7 @@ def _proposal(
     )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
-    target_scope = _target_scopes([row]).get(row.get("target_id") or "")
+    target_scope = _target_scopes([row], reviewer).get(row.get("target_id") or "")
     if withhold_evidence:
         summary = _summary(
             row,
@@ -891,9 +891,15 @@ def _revision(row: dict[str, Any], hidden: Collection[str], names: Mapping[str, 
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
-def _target_scopes(rows: Sequence[dict[str, Any]]) -> dict[str, str]:
+def _target_scopes(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
     targets = [str(r["target_id"]) for r in rows if r.get("target_id") and r.get("action") in SCOPE_KEEPING_ACTIONS]
-    return memory_items_repo().current_scopes(targets, reader=MemoryReader.organisation())
+    items = memory_items_repo()
+    scopes = items.current_scopes(targets, reader=MemoryReader.organisation())
+    if reviewer.curated is None or not scopes:
+        return scopes
+    with items.transaction() as conn:
+        domains = items.domain_ids_for(list(scopes), conn=conn, reader=MemoryReader.organisation())
+    return {i: scope for i, scope in scopes.items() if reviewer.sees(domains.get(i, []))}
 
 
 def _review_error(exc: ReviewError) -> HTTPException:
@@ -1029,7 +1035,7 @@ def list_memory_proposals(
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
-    target_scopes = _target_scopes(rows)
+    target_scopes = _target_scopes(rows, reviewer)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         next_cursor=next_cursor,

@@ -270,6 +270,8 @@ def decide(
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
+                if proposal.get("target_id"):
+                    items.lock_items([str(proposal["target_id"])], conn=conn)
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)

@@ -123,7 +123,7 @@ export function DecisionDialog({
               id: 'widens',
               tone: 'warn',
               title: `Widens: ${scopeLabel(audiences, proposal.target_scope)} → ${scopeLabel(audiences, draft.scope)}`,
-              detail: 'Only an admin can widen an item beyond its group.',
+              detail: 'Approving it as proposed needs an admin.',
               action: {
                 label: `Keep it in ${scopeLabel(audiences, proposal.target_scope)}`,
                 onClick: () => set({ scope: proposal.target_scope ?? draft.scope }),
