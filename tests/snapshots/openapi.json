@@ -15305,6 +15305,30 @@
             ],
             "title": "Artifact Id"
           },
+          "auth_header_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The configured request header's name, if any.",
+            "title": "Auth Header Name"
+          },
+          "auth_header_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether an auth header is configured.",
+            "title": "Auth Header Set"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -16013,6 +16037,26 @@
           "events"
         ],
         "title": "AuditEventsUploadRequest",
+        "type": "object"
+      },
+      "AuthHeaderIn": {
+        "properties": {
+          "name": {
+            "description": "Authorization, or an X-<Name> header; reserved Agnes and proxy names are refused.",
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "description": "The header value, e.g. 'Bearer <key>'. Stored encrypted, never returned.",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "AuthHeaderIn",
         "type": "object"
       },
       "AuthoringSuggestion": {
@@ -95216,6 +95260,30 @@
             ],
             "title": "Agent Slug"
           },
+          "auth_header_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The configured request header's name, if any.",
+            "title": "Auth Header Name"
+          },
+          "auth_header_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether an auth header is configured.",
+            "title": "Auth Header Set"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -95436,6 +95504,17 @@
             "description": "agent channels: your agent's slug, or the id of an agent shared with you.",
             "title": "Agent"
           },
+          "auth_header": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthHeaderIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "url channels: one request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned."
+          },
           "deliver_to": {
             "default": "agnes",
             "description": "agent channels: where the agent's answer reaches you.",
@@ -95603,6 +95682,17 @@
               }
             ],
             "title": "Active"
+          },
+          "auth_header": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthHeaderIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "url channels: omit to keep the header, an object to replace it, null to remove it."
           },
           "deliver_to": {
             "anyOf": [
@@ -95870,6 +95960,17 @@
       },
       "WebhookCreate": {
         "properties": {
+          "auth_header": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthHeaderIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned."
+          },
           "events": {
             "anyOf": [
               {
@@ -95915,6 +96016,17 @@
       },
       "WebhookTestUrl": {
         "properties": {
+          "auth_header": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthHeaderIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One request header added to the test send. Nothing is stored."
+          },
           "url": {
             "description": "The receiver to try \u2014 it need not be a saved webhook yet.",
             "maxLength": 2048,
