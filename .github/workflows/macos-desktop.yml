@@ -6,6 +6,7 @@ on:
     paths:
       - "clients/macos/**"
       - "clients/shared/**"
+      - "tests/fixtures/desktop_cli/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/ci/stamp_build_version.py"
@@ -39,6 +40,7 @@ on:
     paths:
       - "clients/macos/**"
       - "clients/shared/**"
+      - "tests/fixtures/desktop_cli/**"
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/ci/stamp_build_version.py"

@@ -1,0 +1,729 @@
+{
+  "entries": [
+    {
+      "name": "whoami",
+      "phase": "empty",
+      "file": "whoami.json",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "call": "whoami",
+      "parser": "parseWhoami",
+      "min_items": 1
+    },
+    {
+      "name": "auth_status",
+      "phase": "empty",
+      "file": "auth_status.json",
+      "argv": [
+        "auth",
+        "status",
+        "--json"
+      ],
+      "call": "authStatus",
+      "parser": "parseAuthStatus",
+      "min_items": 1
+    },
+    {
+      "name": "status",
+      "phase": "empty",
+      "file": "status.json",
+      "argv": [
+        "status",
+        "--json"
+      ],
+      "call": "status",
+      "parser": "parseStatus",
+      "min_items": 1
+    },
+    {
+      "name": "chat_suggestions",
+      "phase": "empty",
+      "file": "chat_suggestions.json",
+      "argv": [
+        "chat",
+        "suggestions",
+        "--json"
+      ],
+      "call": "chatSuggestions",
+      "parser": "parseChatSuggestions",
+      "min_items": 1
+    },
+    {
+      "name": "notifications_count_empty",
+      "phase": "empty",
+      "file": "notifications_count_empty.json",
+      "argv": [
+        "notifications",
+        "count",
+        "--json"
+      ],
+      "call": "notificationCounts",
+      "parser": "NotificationCounts.decode",
+      "min_items": 0
+    },
+    {
+      "name": "artifact_default_watch_channel",
+      "phase": "empty",
+      "file": "artifact_default_watch_channel.json",
+      "argv": [
+        "artifact",
+        "channel",
+        "list",
+        "--json"
+      ],
+      "call": "artifactDefaultWatchChannel",
+      "parser": "parseValue",
+      "min_items": 0
+    },
+    {
+      "name": "agent_list_empty",
+      "phase": "empty",
+      "file": "agent_list_empty.json",
+      "argv": [
+        "agent",
+        "list",
+        "--json"
+      ],
+      "call": "listAgents",
+      "parser": "parseAgents",
+      "min_items": 0
+    },
+    {
+      "name": "agent_cards_empty",
+      "phase": "empty",
+      "file": "agent_list_empty.json",
+      "argv": [
+        "agent",
+        "list",
+        "--json"
+      ],
+      "call": "agentCards",
+      "parser": "parseAgentCards",
+      "min_items": 0
+    },
+    {
+      "name": "library_list_empty",
+      "phase": "empty",
+      "file": "library_list_empty.json",
+      "argv": [
+        "library",
+        "list",
+        "--json"
+      ],
+      "call": "libraryList",
+      "parser": "parseLibraryList",
+      "min_items": 0
+    },
+    {
+      "name": "search_empty",
+      "phase": "empty",
+      "file": "search_empty.json",
+      "argv": [
+        "search",
+        "--limit",
+        "20",
+        "--json",
+        "--",
+        "pricing"
+      ],
+      "call": "search",
+      "parser": "parseSearch",
+      "min_items": 0
+    },
+    {
+      "name": "chat_sessions_empty",
+      "phase": "empty",
+      "file": "chat_sessions_empty.json",
+      "argv": [
+        "chat",
+        "sessions",
+        "--json"
+      ],
+      "call": "listChatSessions",
+      "parser": "parseChatSessions",
+      "min_items": 0
+    },
+    {
+      "name": "chat_sessions_page_empty",
+      "phase": "empty",
+      "file": "chat_sessions_empty.json",
+      "argv": [
+        "chat",
+        "sessions",
+        "--json"
+      ],
+      "call": "listChatSessionsPage",
+      "parser": "parseChatSessionsPage",
+      "min_items": 0
+    },
+    {
+      "name": "chat_conversations_empty",
+      "phase": "empty",
+      "file": "chat_conversations_empty.json",
+      "argv": [
+        "chat",
+        "conversations",
+        "--json"
+      ],
+      "call": "agentConversations",
+      "parser": "parseAgentConversations",
+      "min_items": 0
+    },
+    {
+      "name": "notifications_list_empty",
+      "phase": "empty",
+      "file": "notifications_list_empty.json",
+      "argv": [
+        "notifications",
+        "list",
+        "--updates",
+        "--limit",
+        "50",
+        "--json"
+      ],
+      "call": "notifications",
+      "parser": "parseNotifications",
+      "min_items": 0
+    },
+    {
+      "name": "artifact_list_empty",
+      "phase": "empty",
+      "file": "artifact_list_empty.json",
+      "argv": [
+        "artifact",
+        "list",
+        "--view",
+        "all",
+        "--sort",
+        "updated",
+        "--limit",
+        "24",
+        "--offset",
+        "0",
+        "--exclude-trashed",
+        "--envelope",
+        "--json"
+      ],
+      "call": "artifactList",
+      "parser": "ArtifactPage.decode",
+      "min_items": 0
+    },
+    {
+      "name": "channel_rail_empty",
+      "phase": "empty",
+      "file": "channel_rail_empty.json",
+      "argv": [
+        "channel",
+        "rail",
+        "--json"
+      ],
+      "call": "channelRail",
+      "parser": "ChannelRailRow.decodeRail",
+      "min_items": 0
+    },
+    {
+      "name": "agent_list",
+      "phase": "seeded",
+      "file": "agent_list.json",
+      "argv": [
+        "agent",
+        "list",
+        "--json"
+      ],
+      "call": "listAgents",
+      "parser": "parseAgents",
+      "min_items": 1
+    },
+    {
+      "name": "agent_cards",
+      "phase": "seeded",
+      "file": "agent_list.json",
+      "argv": [
+        "agent",
+        "list",
+        "--json"
+      ],
+      "call": "agentCards",
+      "parser": "parseAgentCards",
+      "min_items": 1
+    },
+    {
+      "name": "agent_usage",
+      "phase": "seeded",
+      "file": "agent_usage.json",
+      "argv": [
+        "agent",
+        "usage",
+        "support-bot",
+        "--json"
+      ],
+      "call": "agentUsage",
+      "parser": "parseAgentUsage",
+      "min_items": 1
+    },
+    {
+      "name": "library_upload",
+      "phase": "seeded",
+      "file": "library_upload.json",
+      "argv": [
+        "library",
+        "upload",
+        "{upload_path}",
+        "--json"
+      ],
+      "call": "libraryUpload",
+      "parser": "parseLibraryRow",
+      "min_items": 1,
+      "capture": {
+        "file_id": [
+          "row",
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "library_list",
+      "phase": "seeded",
+      "file": "library_list.json",
+      "argv": [
+        "library",
+        "list",
+        "--json"
+      ],
+      "call": "libraryList",
+      "parser": "parseLibraryList",
+      "min_items": 1
+    },
+    {
+      "name": "library_show",
+      "phase": "seeded",
+      "file": "library_show.json",
+      "argv": [
+        "library",
+        "show",
+        "files",
+        "{file_id}",
+        "--json"
+      ],
+      "call": "libraryShow",
+      "parser": "parseLibraryDetail",
+      "min_items": 1
+    },
+    {
+      "name": "search",
+      "phase": "seeded",
+      "file": "search.json",
+      "argv": [
+        "search",
+        "--limit",
+        "20",
+        "--json",
+        "--",
+        "pricing"
+      ],
+      "call": "search",
+      "parser": "parseSearch",
+      "min_items": 1
+    },
+    {
+      "name": "chat_sessions",
+      "phase": "seeded",
+      "file": "chat_sessions.json",
+      "argv": [
+        "chat",
+        "sessions",
+        "--json"
+      ],
+      "call": "listChatSessions",
+      "parser": "parseChatSessions",
+      "min_items": 1
+    },
+    {
+      "name": "chat_sessions_page",
+      "phase": "seeded",
+      "file": "chat_sessions.json",
+      "argv": [
+        "chat",
+        "sessions",
+        "--json"
+      ],
+      "call": "listChatSessionsPage",
+      "parser": "parseChatSessionsPage",
+      "min_items": 1
+    },
+    {
+      "name": "chat_transcript",
+      "phase": "seeded",
+      "file": "chat_transcript.json",
+      "argv": [
+        "chat",
+        "transcript",
+        "{session_id}",
+        "--json"
+      ],
+      "call": "chatTranscriptMessages",
+      "parser": "parseTranscriptMessages",
+      "min_items": 0
+    },
+    {
+      "name": "chat_conversations",
+      "phase": "seeded",
+      "file": "chat_conversations.json",
+      "argv": [
+        "chat",
+        "conversations",
+        "--json"
+      ],
+      "call": "agentConversations",
+      "parser": "parseAgentConversations",
+      "min_items": 0
+    },
+    {
+      "name": "chat_topic_new",
+      "phase": "seeded",
+      "file": "chat_topic_new.json",
+      "argv": [
+        "chat",
+        "topic",
+        "new",
+        "--json",
+        "--",
+        "support-bot",
+        "Pricing review"
+      ],
+      "call": "createTopic",
+      "parser": "parseAgentThread",
+      "min_items": 1,
+      "capture": {
+        "topic_id": [
+          "session_id"
+        ]
+      }
+    },
+    {
+      "name": "chat_topics",
+      "phase": "seeded",
+      "file": "chat_topics.json",
+      "argv": [
+        "chat",
+        "topics",
+        "--json",
+        "--",
+        "support-bot"
+      ],
+      "call": "agentThreads",
+      "parser": "parseAgentThreads",
+      "min_items": 1
+    },
+    {
+      "name": "notifications_list",
+      "phase": "seeded",
+      "file": "notifications_list.json",
+      "argv": [
+        "notifications",
+        "list",
+        "--updates",
+        "--limit",
+        "50",
+        "--json"
+      ],
+      "call": "notifications",
+      "parser": "parseNotifications",
+      "min_items": 1
+    },
+    {
+      "name": "notifications_count",
+      "phase": "seeded",
+      "file": "notifications_count.json",
+      "argv": [
+        "notifications",
+        "count",
+        "--json"
+      ],
+      "call": "notificationCounts",
+      "parser": "NotificationCounts.decode",
+      "min_items": 1
+    },
+    {
+      "name": "agent_instructions_add",
+      "phase": "seeded",
+      "file": "agent_instructions_add.json",
+      "argv": [
+        "agent",
+        "instructions",
+        "add",
+        "--json",
+        "--",
+        "support-bot",
+        "Answer in English."
+      ],
+      "call": "addStandingInstruction",
+      "parser": "parseInstructionChange",
+      "min_items": 1
+    },
+    {
+      "name": "agent_instructions_list",
+      "phase": "seeded",
+      "file": "agent_instructions_list.json",
+      "argv": [
+        "agent",
+        "instructions",
+        "list",
+        "--json",
+        "--",
+        "support-bot"
+      ],
+      "call": "standingInstructions",
+      "parser": "StandingInstructionList.decode",
+      "min_items": 1
+    },
+    {
+      "name": "artifact_list",
+      "phase": "seeded",
+      "file": "artifact_list.json",
+      "argv": [
+        "artifact",
+        "list",
+        "--view",
+        "all",
+        "--sort",
+        "updated",
+        "--limit",
+        "24",
+        "--offset",
+        "0",
+        "--exclude-trashed",
+        "--envelope",
+        "--json"
+      ],
+      "call": "artifactList",
+      "parser": "ArtifactPage.decode",
+      "min_items": 1
+    },
+    {
+      "name": "artifact_show",
+      "phase": "seeded",
+      "file": "artifact_show.json",
+      "argv": [
+        "artifact",
+        "show",
+        "--json",
+        "--",
+        "{artifact_id}"
+      ],
+      "call": "artifactShow",
+      "parser": "ArtifactDetail.decode",
+      "min_items": 1
+    },
+    {
+      "name": "artifact_versions",
+      "phase": "seeded",
+      "file": "artifact_versions.json",
+      "argv": [
+        "artifact",
+        "versions",
+        "--json",
+        "--",
+        "{artifact_id}"
+      ],
+      "call": "artifactVersions",
+      "parser": "ArtifactVersionRow.decodeList",
+      "min_items": 1
+    },
+    {
+      "name": "artifact_comments",
+      "phase": "seeded",
+      "file": "artifact_comments.json",
+      "argv": [
+        "artifact",
+        "comments",
+        "--json",
+        "--",
+        "{artifact_id}"
+      ],
+      "call": "artifactComments",
+      "parser": "ArtifactComments.decode",
+      "min_items": 0
+    },
+    {
+      "name": "artifact_read",
+      "phase": "seeded",
+      "file": "artifact_read.json",
+      "argv": [
+        "artifact",
+        "read",
+        "--limit",
+        "200000",
+        "--json",
+        "--",
+        "{artifact_id}"
+      ],
+      "call": "artifactText",
+      "parser": "ArtifactText.decode",
+      "min_items": 1
+    },
+    {
+      "name": "artifact_watch_list",
+      "phase": "seeded",
+      "file": "artifact_watch_list.json",
+      "argv": [
+        "artifact",
+        "watch",
+        "list",
+        "--json",
+        "--",
+        "{artifact_id}"
+      ],
+      "call": "artifactWatchIDs",
+      "parser": "parseValue",
+      "min_items": 0
+    },
+    {
+      "name": "channel_rail",
+      "phase": "seeded",
+      "file": "channel_rail.json",
+      "argv": [
+        "channel",
+        "rail",
+        "--json"
+      ],
+      "call": "channelRail",
+      "parser": "ChannelRailRow.decodeRail",
+      "min_items": 1
+    },
+    {
+      "name": "channel_show",
+      "phase": "seeded",
+      "file": "channel_show.json",
+      "argv": [
+        "channel",
+        "show",
+        "--json",
+        "--",
+        "{channel_id}"
+      ],
+      "call": "channelShow",
+      "parser": "ChannelDetail.decode",
+      "min_items": 1
+    },
+    {
+      "name": "channel_members",
+      "phase": "seeded",
+      "file": "channel_members.json",
+      "argv": [
+        "channel",
+        "member",
+        "list",
+        "--json",
+        "--",
+        "{channel_id}"
+      ],
+      "call": "channelMembers",
+      "parser": "ChannelMember.decodeList",
+      "min_items": 1
+    },
+    {
+      "name": "channel_thread_create",
+      "phase": "seeded",
+      "file": "channel_thread_create.json",
+      "argv": [
+        "channel",
+        "thread",
+        "create",
+        "--json",
+        "--",
+        "{channel_id}",
+        "Q4 numbers"
+      ],
+      "call": "createChannelThread",
+      "parser": "ChannelThread.decode",
+      "min_items": 1,
+      "capture": {
+        "thread_id": [
+          "id"
+        ]
+      }
+    },
+    {
+      "name": "channel_threads",
+      "phase": "seeded",
+      "file": "channel_threads.json",
+      "argv": [
+        "channel",
+        "thread",
+        "list",
+        "--json",
+        "--",
+        "{channel_id}"
+      ],
+      "call": "channelThreads",
+      "parser": "ChannelThread.decodeList",
+      "min_items": 1
+    },
+    {
+      "name": "channel_post",
+      "phase": "seeded",
+      "file": "channel_post.json",
+      "argv": [
+        "channel",
+        "post",
+        "--json",
+        "--",
+        "{thread_id}",
+        "Hello team"
+      ],
+      "call": "postChannelMessage",
+      "parser": "ChannelPostResult.decode",
+      "min_items": 1
+    },
+    {
+      "name": "channel_messages",
+      "phase": "seeded",
+      "file": "channel_messages.json",
+      "argv": [
+        "channel",
+        "messages",
+        "{thread_id}",
+        "--after-seq",
+        "0",
+        "--limit",
+        "50",
+        "--json"
+      ],
+      "call": "channelMessages",
+      "parser": "ChannelMessagePage.decode",
+      "min_items": 1
+    },
+    {
+      "name": "channel_read",
+      "phase": "seeded",
+      "file": "channel_read.json",
+      "argv": [
+        "channel",
+        "read",
+        "{thread_id}",
+        "--seq",
+        "1",
+        "--json"
+      ],
+      "call": "markChannelThreadRead",
+      "parser": "ChannelReadResult.decode",
+      "min_items": 1
+    },
+    {
+      "name": "auth_logout",
+      "phase": "seeded",
+      "file": "auth_logout.json",
+      "argv": [
+        "auth",
+        "logout",
+        "--json"
+      ],
+      "call": "authLogout",
+      "parser": "parseAuthLogout",
+      "min_items": 1
+    }
+  ]
+}

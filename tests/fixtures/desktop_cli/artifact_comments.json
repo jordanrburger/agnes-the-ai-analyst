@@ -1,0 +1,11 @@
+{
+  "data": [],
+  "scope": "all",
+  "counts": {
+    "open": 0,
+    "addressed": 0,
+    "dismissed": 0
+  },
+  "may_comment": true,
+  "may_moderate": true
+}
