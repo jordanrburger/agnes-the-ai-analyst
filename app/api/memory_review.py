@@ -18,18 +18,20 @@ from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from app.instance_config import get_memory_config
 from src.corporate_memory.checks import check_waits
-from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK
+from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
 from src.corporate_memory.check_summary import (
     ANSWERS_EARLIER,
     ANSWERS_NONE,
     ANSWERS_PARTIAL,
     ArmSummary,
+    CheckComparison,
     arm_label,
     expectation_text,
     latest_arms,
     outcome_text,
     partial_outcome_text,
     summarise_run,
+    tally_evaluation,
     unfinished_verdict,
     verdict_text,
 )
@@ -200,6 +202,18 @@ class MemoryProposalSummaryOut(BaseModel):
     )
 
 
+class MemoryWorseCheckOut(BaseModel):
+    check_id: str
+    title: str = Field(description="The check's title, or its question when it has none.")
+    role: str = Field(description="`proposal` for one of the proposal's own checks, `regression` for a neighbouring item's.")
+    item_id: str | None = Field(None, description="The neighbouring item the check belongs to, when the reviewer can see it.")
+    item_title: str | None = None
+    candidate_passes: int
+    candidate_attempts: int
+    baseline_passes: int
+    baseline_attempts: int
+
+
 class MemoryVerificationOut(BaseModel):
     evaluation_id: str
     status: str
@@ -211,6 +225,13 @@ class MemoryVerificationOut(BaseModel):
     cost_usd: float
     started_at: str | None
     finished_at: str | None
+    candidate_passes: int = Field(0, description="Right answers with the proposal, over its own checks' finished runs.")
+    candidate_attempts: int = Field(0, description="Answers with the proposal, over its own checks' finished runs.")
+    baseline_passes: int = Field(0, description="Right answers without the proposal, over its own checks' finished runs.")
+    baseline_attempts: int = Field(0, description="Answers without the proposal, over its own checks' finished runs.")
+    worse_checks: list[MemoryWorseCheckOut] = Field(
+        default_factory=list, description="Checks that got more answers wrong with the proposal than without it."
+    )
 
 
 class MemoryEvidenceSummaryOut(BaseModel):
@@ -594,10 +615,38 @@ def _fields(model: type[BaseModel], row: dict[str, Any], timestamp: str) -> dict
     return {**{k: row.get(k) for k in model.model_fields}, timestamp: _iso(row.get(timestamp))}
 
 
-def _verification(row: dict[str, Any] | None) -> MemoryVerificationOut | None:
+def _worse_check(comparison: CheckComparison, reviewer: _Reviewer) -> MemoryWorseCheckOut:
+    reader = MemoryReader.organisation()
+    check = memory_checks_repo().get_check(comparison.check_id, reader=reader) or {}
+    item_id = check.get("item_id") if comparison.role == ROLE_REGRESSION else None
+    item = memory_items_repo().get(item_id, reader=reader) if item_id else None
+    shown = item if item is not None and reviewer.sees(item.get("domain_ids") or []) else None
+    return MemoryWorseCheckOut(
+        check_id=comparison.check_id,
+        title=str(check.get("title") or check.get("question") or ""),
+        role=comparison.role,
+        item_id=shown["id"] if shown else None,
+        item_title=(shown.get("title") or None) if shown else None,
+        candidate_passes=comparison.with_item.passes,
+        candidate_attempts=comparison.with_item.attempts,
+        baseline_passes=comparison.without_item.passes,
+        baseline_attempts=comparison.without_item.attempts,
+    )
+
+
+def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVerificationOut | None:
     if row is None:
         return None
-    fields = {**_fields(MemoryVerificationOut, row, "started_at"), "finished_at": _iso(row.get("finished_at"))}
+    tally = tally_evaluation(memory_checks_repo().runs_for_evaluation(row["id"], reader=MemoryReader.organisation()))
+    fields = {
+        **_fields(MemoryVerificationOut, row, "started_at"),
+        "finished_at": _iso(row.get("finished_at")),
+        "candidate_passes": tally.with_item.passes,
+        "candidate_attempts": tally.with_item.attempts,
+        "baseline_passes": tally.without_item.passes,
+        "baseline_attempts": tally.without_item.attempts,
+        "worse_checks": [_worse_check(c, reviewer) for c in tally.worse],
+    }
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
 
 
@@ -701,7 +750,7 @@ def _proposal(
                 "evidence": [],
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, summary["signal_kinds"]),
-                "verification": _verification(latest),
+                "verification": _verification(latest, reviewer),
             }
         )
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
@@ -710,7 +759,7 @@ def _proposal(
             **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait, can_decide=can_decide),
             **_original_statement(row, reviewer),
             "evidence": _evidence_list(rows, names, reviewer),
-            "verification": _verification(latest),
+            "verification": _verification(latest, reviewer),
         }
     )
 
