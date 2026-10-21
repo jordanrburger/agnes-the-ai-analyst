@@ -13,7 +13,10 @@ def accessible_tables(user: dict, conn):
     from src.rbac import get_accessible_tables
     from src.request_memo import memoized
 
-    return memoized(("chat_accessible_tables", id(user)), lambda: get_accessible_tables(user, conn))
+    if not isinstance(user, dict):
+        return get_accessible_tables(user, conn)
+    key = ("chat_accessible_tables", user.get("id"), user.get("credential_surface"))
+    return memoized(key, lambda: get_accessible_tables(user, conn))
 
 
 def queryable_tables(*, user: dict, conn) -> set[str] | None:
