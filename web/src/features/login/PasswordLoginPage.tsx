@@ -45,6 +45,7 @@ export function PasswordLoginPage({
             label="Sign in or sign up"
             source={{ param: 'tab' }}
             defaultTab="signin"
+            resetParams={['error']}
             tabs={[
               {
                 id: 'signin',
