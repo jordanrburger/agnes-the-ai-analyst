@@ -596,9 +596,10 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
         except Exception:
             read_failed = True
             logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    withheld = _withheld_chat_files(out)
     for d in out:
         key = _facet_key(d)
-        d["outcome"] = verdicts.get(key) if key else None
+        d["outcome"] = verdicts.get(key) if key and str(d.get("session_file") or "") not in withheld else None
     return read_failed
 
 

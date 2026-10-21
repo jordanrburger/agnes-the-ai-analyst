@@ -473,16 +473,22 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         f.seek(0, 2)  # tail: start from end
         try:
             while True:
-                line = f.readline()
-                if line:
-                    if _repository_touched_now(repo, chat_id):
-                        await ws.close(code=4403, reason="transcript_withheld")
-                        return
-                    await ws.send_json({"type": "line", "text": line.rstrip()})
-                else:
+                batch = []
+                while len(batch) < _TAIL_BATCH_LINES and (line := f.readline()):
+                    batch.append(line)
+                if not batch:
                     await asyncio.sleep(0.5)
+                    continue
+                if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
+                for line in batch:
+                    await ws.send_json({"type": "line", "text": line.rstrip()})
         except WebSocketDisconnect:
             return
+
+
+_TAIL_BATCH_LINES = 200
 
 
 def _repository_touched_now(repo, chat_id: str) -> bool:

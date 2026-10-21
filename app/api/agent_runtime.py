@@ -1641,6 +1641,20 @@ def _owner_name(owner_id: str) -> str | None:
     return info.get("name") or info.get("email")
 
 
+def _run_content_readable(
+    run: dict[str, Any],
+    principal: AgentRuntimePrincipal,
+    cache: dict[str, str | None],
+    *,
+    sees_all: bool,
+    touched: bool,
+    by_agent_pat: bool,
+) -> bool:
+    if touched:
+        return not by_agent_pat and started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+    return sees_all or started_and_ran_as(run, principal.agent, principal.user["id"], cache)
+
+
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
     return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
 
@@ -1852,14 +1866,21 @@ async def list_agent_runs(
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
+    by_agent_pat = agent_id_from_request(request) is not None
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
-            if (sees_all and r.get("session_id") not in touched)
-            or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            if _run_content_readable(
+                r,
+                principal,
+                cache,
+                sees_all=sees_all,
+                touched=r.get("session_id") in touched,
+                by_agent_pat=by_agent_pat,
+            )
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
@@ -1890,10 +1911,14 @@ async def get_agent_run(
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
-    sees_all = _caller_sees_all_runs(principal, conn) and not session_audience.repository_touched(
-        row.get("session_id")
-    )
-    if not sees_all and not started_and_ran_as(row, principal.agent, principal.user["id"], {}):
+    if not _run_content_readable(
+        row,
+        principal,
+        {},
+        sees_all=_caller_sees_all_runs(principal, conn),
+        touched=session_audience.repository_touched(row.get("session_id")),
+        by_agent_pat=agent_id_from_request(request) is not None,
+    ):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
@@ -2017,6 +2042,7 @@ def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[st
 async def get_agent_run_transcript(
     slug: str,
     run_id: str,
+    request: Request,
     cursor: str | None = None,
     limit: int | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
@@ -2044,7 +2070,11 @@ async def get_agent_run_transcript(
     provenance = run_provenance(run, principal.agent)
     basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
-    if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
+    touched_by_pat = (
+        agent_id_from_request(request) is not None
+        and getattr(provenance.session, "knowledge_repository_touched_at", None) is not None
+    )
+    if basis is None or touched_by_pat or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(
             user_id=user["id"],
             action="agent_run.transcript_denied",

@@ -256,6 +256,9 @@ def index_once(user_id: str) -> dict[str, Any]:
             data = storage.read_blob(user_id, wanted[path][0])
             relabels[path] = _label_json(privacy.classify(path, privacy.decode_head(data), policy))
         index.relabel(user_id, relabels, head)
+    if repositories.index_state(reader=reader) is None or not storage.exists(user_id):
+        index.clear(user_id)
+        return {"status": "no_repository"}
     repositories.set_indexed_sha(user_id, head)
     return {
         "status": "indexed",

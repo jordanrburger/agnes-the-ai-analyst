@@ -161,11 +161,12 @@ class ChatSessionPgRepository:
                     "(id, user_email, surface, slack_channel_id, slack_thread_ts, "
                     "title, started_at, last_message_at, message_count, archived, agent_id, "
                     "profile, profile_subject_id, delegation_depth, profile_context, origin, memory_off, "
-                    "delegated_from, private_since) "
+                    "delegated_from, private_since, knowledge_repository_touched_at) "
                     "VALUES (:id, :user_email, :surface, :slack_channel_id, "
                     ":slack_thread_ts, :title, :started_at, NULL, 0, FALSE, :agent_id, "
                     ":profile, :profile_subject_id, :delegation_depth, CAST(:profile_context AS jsonb), :origin, :memory_off, "
-                    ":delegated_from, :private_since)"
+                    ":delegated_from, :private_since, "
+                    "(SELECT par.knowledge_repository_touched_at FROM chat_sessions par WHERE par.id = :parent_id))"
                 ),
                 {
                     "id": chat_id,
@@ -183,6 +184,7 @@ class ChatSessionPgRepository:
                     "origin": origin,
                     "memory_off": bool(memory_off),
                     "delegated_from": delegated_from,
+                    "parent_id": delegated_from,
                     "private_since": now if private else None,
                 },
             )
@@ -689,12 +691,24 @@ class ChatSessionPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE chat_sessions SET knowledge_repository_touched_at = now() "
-                        "WHERE knowledge_repository_touched_at IS NULL AND (id = :id OR id = "
+                        "WHERE knowledge_repository_touched_at IS NULL AND (id = :id OR delegated_from = :id OR id = "
                         "(SELECT ch.delegated_from FROM chat_sessions ch WHERE ch.id = :id))"
                     ),
                     {"id": chat_id},
                 )
             return newly
+
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if not chat_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET knowledge_repository_touched_at = now() "
+                    "WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NULL"
+                ),
+                {"ids": list(chat_ids)},
+            )
 
     def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
         if not chat_ids:

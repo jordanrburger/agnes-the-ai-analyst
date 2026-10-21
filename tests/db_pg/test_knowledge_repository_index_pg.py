@@ -142,6 +142,34 @@ def test_the_owners_conversation_with_their_own_agent_becomes_private_on_the_fir
     assert withheld.status_code == 403 and withheld.json()["detail"]["code"] == "transcript_withheld"
 
 
+def test_what_a_marked_conversation_hands_on_is_withheld_too(vault):
+    from src.repositories import chat_message_repo, chat_session_repo, resource_grants_repo, user_groups_repo
+
+    resource_grants_repo().create(user_groups_repo().get_by_name("Scouts")["id"], "chat", "chat", assigned_by="test")
+
+    parent = _session("analyst@test.com", agent_id="helper")
+    assert _search(vault, _bearer(_session_token("analyst@test.com", parent.id))).status_code == 200
+    child = chat_session_repo().create_session(
+        user_email="analyst@test.com",
+        surface=Surface.WEB,
+        origin="session",
+        agent_id="helper",
+        delegated_from=parent.id,
+        delegation_depth=1,
+        private=True,
+    )
+    chat_message_repo().append_message(
+        session_id=parent.id, role="assistant", content=f"Sam agreed the {CANARY} discount", sender_email=None
+    )
+    assert chat_session_repo().get_session(child.id).knowledge_repository_touched_at is not None
+    withheld = vault.client.get(
+        f"/api/admin/sessions/analyst1/chat-{child.id}.jsonl/transcript", headers=_bearer(vault.tokens.admin_session)
+    )
+    assert withheld.status_code == 403
+    by_agent_pat = vault.client.get(f"/api/v1/sessions/{parent.id}", headers=_bearer(vault.tokens.agent))
+    assert by_agent_pat.status_code == 404 and CANARY not in by_agent_pat.text
+
+
 def test_knowledge_search_is_unchanged_and_never_claims_the_session(vault):
     from src.repositories import chat_session_repo
 
@@ -169,6 +197,7 @@ def _refusing_callers(world) -> dict[str, dict]:
     on_their_agent = _session("analyst@test.com", agent_id=_other_agent())
     cos_thread = _session("analyst@test.com", origin="cos_thread", agent_id="helper")
     cos_helper = _session("analyst@test.com", origin="cos_helper")
+    slack_dm = _session("analyst@test.com", origin="slack_dm", surface=Surface.SLACK_DM)
     channel = _session("analyst@test.com", origin="channel", surface=Surface.CHANNEL)
     slack_thread = _session("analyst@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
     shared = _session("analyst@test.com")
@@ -177,6 +206,7 @@ def _refusing_callers(world) -> dict[str, dict]:
         "someone else's agent, agent token": _bearer(mint_agent_session_jwt(on_their_agent.id)),
         "cos_thread origin": _bearer(_session_token("analyst@test.com", cos_thread.id)),
         "cos_helper origin": _bearer(_session_token("analyst@test.com", cos_helper.id)),
+        "slack direct message": _bearer(_session_token("analyst@test.com", slack_dm.id)),
         "channel principal": _bearer(mint_channel_session_jwt(channel.id, "turn-1", 1)),
         "slack channel thread": _bearer(_session_token("analyst@test.com", slack_thread.id)),
         "co-session": _bearer(mint_co_session_jwt(shared.id)),

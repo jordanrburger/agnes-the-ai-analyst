@@ -111,14 +111,19 @@ def _blob_at_head(user_id: str, path: str) -> tuple[str, str, int] | None:
 def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, Any]:
     user_id = reader.require_content()
     clean = normalize_path(path)
-    if kr_paths.is_local_only(clean, ()):
-        raise RepositoryReadError("file_not_found", 404, "No such file in your repository")
+    not_found = RepositoryReadError(
+        "file_not_found", 404, "No such file in your repository. Search it with knowledge_repository_search"
+    )
+    if kr_paths.is_local_only(clean, _local_only_paths(reader)):
+        raise not_found
     found = _blob_at_head(user_id, clean)
     if found is None:
-        raise RepositoryReadError(
-            "file_not_found", 404, "No such file in your repository. Search it with knowledge_repository_search"
-        )
+        raise not_found
     head, blob_sha, size = found
+    policy_blob = storage.tree_blobs(user_id, head).get(privacy.POLICY_PATH)
+    policy = privacy.policy_from_bytes(storage.read_blob(user_id, policy_blob[0]) if policy_blob else None)
+    if privacy.classify(clean, None, policy).local_only:
+        raise not_found
     data = storage.read_blob(user_id, blob_sha)
     if b"\x00" in data[:8000]:
         raise RepositoryReadError("binary_file", 415, "That file is not text, so it is not read here")
@@ -128,8 +133,6 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
         label = indexed["label"]
         title = indexed.get("title")
     else:
-        policy_blob = storage.tree_blobs(user_id, head).get(privacy.POLICY_PATH)
-        policy = privacy.policy_from_bytes(storage.read_blob(user_id, policy_blob[0]) if policy_blob else None)
         label = privacy.classify(clean, privacy.decode_head(data), policy).to_json()
         title = None
     try:
@@ -155,6 +158,13 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
         "origin": ORIGIN,
         "origin_label": ORIGIN_LABEL,
     }
+
+
+def _local_only_paths(reader: RepositoryReader) -> list[str]:
+    from src.repositories import knowledge_repositories_repo
+
+    row = knowledge_repositories_repo().get(reader=RepositoryReader.owner(reader.require_content()))
+    return list(row["local_only_paths"]) if row else []
 
 
 def _plain(value: Any) -> Any:

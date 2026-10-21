@@ -619,6 +619,11 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
         target.unlink(missing_ok=True)
         _watermark_path(target).unlink(missing_ok=True)
         return None
+    from src.source_access.session_audience import repository_touched
+
+    if repository_touched(chat_id):
+        _drop_withheld_export(target_dir, chat_id)
+        return None
 
     log_safe(
         user_id=owner["id"],

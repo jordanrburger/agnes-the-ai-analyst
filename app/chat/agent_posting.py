@@ -178,11 +178,14 @@ def post_to_agent_thread(
     if not can_access(caller_user_id, ResourceType.CHAT.value, "chat", conn):
         raise _error(403, "chat_access_denied")
 
+    touched = getattr(session, "knowledge_repository_touched_at", None) is not None
     producer_id = execution_identity(session_id)
     task_result = _task_post(
         producer_id, caller_user_id=caller_user_id, final=final, target=target, text=content, sources=sources
     )
     if task_result is not None:
+        if touched:
+            _carry_repository_mark(task_result.session_id)
         return task_result
     repo = agent_conversation_repo()
     notify_run = unattended_run_id(producer_id) if notify_enabled() else None
@@ -205,7 +208,7 @@ def post_to_agent_thread(
                 max_posts_per_run=max_posts_per_run(),
             )
             if notify_run is not None and not result.replayed:
-                _enqueue_slack_link(tx, caller_user_id, notify_run, result)
+                _enqueue_slack_link(tx, caller_user_id, notify_run, result, fixed_title=touched)
     except OperationKeyConflict as exc:
         raise _error(409, "operation_key_conflict") from exc
     except TopicNotFound as exc:
@@ -222,11 +225,19 @@ def post_to_agent_thread(
         if str(exc) != "chat.enabled is false":
             raise
         raise _error(503, "chat_disabled") from exc
+    if touched:
+        _carry_repository_mark(result.session_id)
     if not result.replayed:
         announce_post(caller_user_id, result)
         if notify_run is not None:
             kick_notify_sweep()
     return result
+
+
+def _carry_repository_mark(thread_session_id: str) -> None:
+    from src.source_access.session_audience import mark_repository_touched
+
+    mark_repository_touched([thread_session_id])
 
 
 def _task_post(
@@ -270,11 +281,15 @@ def _task_post(
     return result
 
 
-def _enqueue_slack_link(tx, user_id: str, run_id: str, result: ThreadPostResult) -> None:
+def _enqueue_slack_link(tx, user_id: str, run_id: str, result: ThreadPostResult, *, fixed_title: bool = False) -> None:
     from app.chat.agent_notify import link_for
     from src.repositories import agent_notify_outbox_repo
 
-    title = " ".join((result.title or "").split())[:NOTIFY_TITLE_MAX_CHARS] or NOTIFY_FALLBACK_TITLE
+    title = (
+        NOTIFY_FALLBACK_TITLE
+        if fixed_title
+        else " ".join((result.title or "").split())[:NOTIFY_TITLE_MAX_CHARS] or NOTIFY_FALLBACK_TITLE
+    )
     agent_notify_outbox_repo().enqueue_on(
         tx,
         key=f"post:{run_id}:{result.session_id}",

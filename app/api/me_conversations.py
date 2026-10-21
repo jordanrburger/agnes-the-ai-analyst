@@ -92,10 +92,10 @@ def _asking_person(request: Request, user: object) -> tuple[str, str]:
     return human.user_id, human.email
 
 
-def _calling_conversation(request: Request, user: object, user_id: str, email: str) -> tuple[str | None, bool]:
+def _calling_conversation(request: Request, user: object, user_id: str, email: str) -> tuple[str | None, bool, bool]:
     current = request_chat_session_id(request, user)
     if not current:
-        return None, False
+        return None, False, False
     session = chat_session_repo().get_session(current)
     if (
         session is None
@@ -110,7 +110,11 @@ def _calling_conversation(request: Request, user: object, user_id: str, email: s
         raise _not_a_person()
     if getattr(session, "memory_off", False):
         raise HTTPException(status_code=403, detail={"code": "memory_off_for_session", "message": _MEMORY_OFF})
-    return current, getattr(session, "private_since", None) is not None
+    return (
+        current,
+        getattr(session, "private_since", None) is not None,
+        getattr(session, "knowledge_repository_touched_at", None) is not None,
+    )
 
 
 @router.get("/search", response_model=PastConversationSearchOut)
@@ -147,9 +151,15 @@ def search_past_conversations(
         raise HTTPException(status_code=403, detail={"code": "chat_not_granted", "message": _NO_CHAT})
     if user_memory.personal_mode(user_id) == "off":
         raise HTTPException(status_code=403, detail={"code": "memory_off_for_user", "message": _DONT_REMEMBER})
-    current, from_private = _calling_conversation(request, user, user_id, email)
+    current, from_private, from_repository = _calling_conversation(request, user, user_id, email)
     found = past_conversations_repo().search(
-        email, user_id, q, k=k, exclude_conversation_id=current, include_private=from_private
+        email,
+        user_id,
+        q,
+        k=k,
+        exclude_conversation_id=current,
+        include_private=from_private,
+        include_repository=from_repository,
     )
     results = [
         PastTurnOut(

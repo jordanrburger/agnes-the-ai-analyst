@@ -8331,7 +8331,7 @@ The owner reads the repository through an index Agnes keeps of it, refreshed
 after every change of `main` (a push, or a server commit that removes newly
 Local-Only files). The three reads below work with the person's own token or
 browser session, or inside a chat session that is theirs alone: no agent or an
-agent they own, origin `session`, `user_pat`, `schedule` or `slack_dm`, never an
+agent they own, origin `session`, `user_pat` or `schedule` (not a Slack DM: the answer would leave in Slack), never an
 agent-to-agent origin (`cos_thread`, `cos_helper`), not a co-session, not a
 channel or Slack channel thread, and not delegated from a session private to
 someone else. The first read in such a session makes it private to them (as a

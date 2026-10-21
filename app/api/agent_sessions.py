@@ -499,7 +499,9 @@ def require_session_principal(
 
     principal = SessionRuntimePrincipal(user=user, agent=agent, session=session)
     if getattr(session, "private_since", None) is not None and (
-        _drives_someone_elses_session(principal) or session_audience.hidden_under_view_as(session, user)
+        _drives_someone_elses_session(principal)
+        or session_audience.hidden_under_view_as(session, user)
+        or (pat_agent_id is not None and getattr(session, "knowledge_repository_touched_at", None) is not None)
     ):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     return principal

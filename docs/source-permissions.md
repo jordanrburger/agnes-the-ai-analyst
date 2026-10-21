@@ -928,10 +928,12 @@ statement and the same six conditions, with two differences that keep the
 repository's boundary from moving when the passthrough rules move:
 
 - Condition 2 uses the repository's own fixed origin list,
-  `REPOSITORY_ORIGINS = {session, user_pat, schedule, slack_dm}` in
+  `REPOSITORY_ORIGINS = {session, user_pat, schedule}` in
   `src/source_access/session_audience.py`, not the passthrough list above. An
   origin added to the passthrough list later does not reach the repository
-  unless this list changes too.
+  unless this list changes too. A Slack direct message is not on it, legacy
+  rows included: its answer is posted in Slack, which private notes never
+  reach.
 - Condition 7: an agent-to-agent origin (`AGENT_TO_AGENT_ORIGINS`, today
   `cos_thread` and `cos_helper`, and any later origin whose output another
   person reads) never reads the repository, and neither does a session

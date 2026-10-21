@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 SHARED_ORIGIN = "shared"
 
-REPOSITORY_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule", "slack_dm"})
+REPOSITORY_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper"})
 REPOSITORY_HINT = (
     "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "
@@ -78,7 +78,7 @@ def claim_private_for_repository(session_id: str, user_id: str) -> None:
         user_id,
         allowed_origins=repository_origins(),
         legacy_surfaces=_repository_legacy_surfaces(),
-        legacy_slack=_LEGACY_SLACK,
+        legacy_slack="",
         refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
         mark_repository=True,
     )
@@ -102,7 +102,7 @@ def may_read_repository(session_id: str, user_id: str) -> bool:
             user_id,
             allowed_origins=repository_origins(),
             legacy_surfaces=_repository_legacy_surfaces(),
-            legacy_slack=_LEGACY_SLACK,
+            legacy_slack="",
             refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
         )
     )
@@ -207,3 +207,13 @@ def repository_touched_ids(session_ids: list[str]) -> set[str]:
     except Exception:  # noqa: BLE001
         logger.warning("session audience: could not read which sessions read a Personal Knowledge Repository")
         return set(wanted)
+
+
+def mark_repository_touched(session_ids: list[str]) -> None:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return
+    from src.repositories import chat_session_repo, use_pg
+
+    if use_pg():
+        chat_session_repo().mark_repository_touched(wanted)

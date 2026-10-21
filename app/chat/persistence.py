@@ -574,6 +574,10 @@ class ChatRepository:
             mark_repository=mark_repository,
         )
 
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.mark_repository_touched(chat_ids)
+
     def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
         if self._sessions_pg is None:
             return set()

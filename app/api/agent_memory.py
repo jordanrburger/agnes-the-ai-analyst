@@ -309,6 +309,13 @@ def write_memory(
         raise refuse(400, "invalid_scope")
     if mode == "off" and scope != ORGANIZATION_SCOPE:
         raise refuse(403, "memory_writes_disabled")
+    if scope == ORGANIZATION_SCOPE and getattr(session, "knowledge_repository_touched_at", None) is not None:
+        raise refuse(
+            403,
+            "repository_derived_note",
+            hint="this conversation read the person's Personal Knowledge Repository; nothing from it is suggested "
+            "for everyone",
+        )
     if scope == ORGANIZATION_SCOPE:
         if not organization_capture_available():
             raise refuse(
