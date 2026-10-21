@@ -6,13 +6,13 @@ import {
   FormGroup,
   Label,
   TextInput,
+  Tooltip,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
-  AppLink,
   CollapsibleList,
   ConfirmAction,
   DialogShell,
@@ -20,9 +20,11 @@ import {
   Note,
   SidePanelSection,
   StateView,
+  StatusMark,
   Timestamp,
   type Fact,
 } from '../../patterns'
+import { momentText } from '../../patterns/moment'
 import { toast } from '../../patterns/toast'
 import { CompletenessPanel } from '../admin-extraction/CompletenessPanel'
 import type { AdminDataSourcesClient } from './api'
@@ -39,6 +41,7 @@ import {
   retryDelay,
   runNowBody,
   runSummary,
+  runTone,
   spentUsd,
   type NotIndexedAction,
   type RunNowForm,
@@ -51,7 +54,7 @@ function message(error: unknown, fallback: string): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
     const detail = error.detail as { message?: unknown; error?: unknown; job_id?: unknown }
     if (detail.error === 'facts_extraction_already_running')
-      return `A facts pass is already running for this connection${typeof detail.job_id === 'string' ? ` (job ${detail.job_id})` : ''}.`
+      return `A claim extraction pass is already running for this connection${typeof detail.job_id === 'string' ? ` (job ${detail.job_id})` : ''}.`
     if (typeof detail.message === 'string') return detail.message
     if (typeof detail.error === 'string') return detail.error
   }
@@ -64,17 +67,18 @@ const RUN_OPTIONS: { key: keyof RunNowForm; label: (s: SpStatus | undefined) => 
   { key: 'resync', label: () => 'List every folder again' },
   {
     key: 'retry_failed',
-    label: (s) => `Retry files that failed (${s?.failed_items_count ?? 0})`,
+    label: (s) => `Retry documents that failed (${s?.failed_items_count ?? 0})`,
   },
   {
     key: 'retry_empty',
-    label: (s) => `Retry files that came back empty — scans (${s?.empty_items_count ?? 0})`,
+    label: (s) => `Retry documents that came back empty — scans (${s?.empty_items_count ?? 0})`,
   },
   {
     key: 'force_reprocess',
-    label: () => 'Re-process every file — downloads, converts and re-extracts all indexed files.',
+    label: () =>
+      'Re-process every document — downloads, converts and re-extracts all indexed documents.',
   },
-  { key: 'force_replan', label: () => 'Re-balance the parallel parts (no re-download)' },
+  { key: 'force_replan', label: () => 'Re-balance the shards (no re-download)' },
 ]
 
 type Confirm = 'stop' | 'cancel' | null
@@ -150,13 +154,13 @@ export function SharePointOps({ source, client, api }: Props) {
     client
       .spExtract(id, plan.body)
       .then(async (job) => {
-        toast.success('Extraction queued.', job ? { description: `Job ${job}` } : {})
+        toast.success('Crawl queued.', job ? { description: `Job ${job}` } : {})
         setRunNowOpen(false)
         setForm(EMPTY_RUN_NOW)
         setFormError(null)
         await refresh()
       })
-      .catch((e: unknown) => setFormError(message(e, 'Could not start the extraction.')))
+      .catch((e: unknown) => setFormError(message(e, 'Could not start the crawl.')))
       .finally(() => setBusy(false))
   }
 
@@ -199,7 +203,7 @@ export function SharePointOps({ source, client, api }: Props) {
     client
       .spCancel(runId)
       .then(async () => {
-        toast.success('Run cancelled.')
+        toast.success('Crawl cancelled.')
         setConfirm(null)
         setConfirmError(null)
         await refresh()
@@ -214,12 +218,12 @@ export function SharePointOps({ source, client, api }: Props) {
       .spFactsExtract(id)
       .then(async (job) => {
         toast.success(
-          'Facts pass queued.',
-          job ? { description: `Job ${job} — runs over documents indexed so far.` } : {},
+          'Claim extraction queued.',
+          job ? { description: `Job ${job} — it covers the documents indexed so far.` } : {},
         )
         await refresh()
       })
-      .catch((e: unknown) => toast.error(message(e, 'Could not start the facts pass.')))
+      .catch((e: unknown) => toast.error(message(e, 'Could not start claim extraction.')))
       .finally(() => setBusy(false))
   }
 
@@ -228,7 +232,7 @@ export function SharePointOps({ source, client, api }: Props) {
       {data?.can_stop !== false && (
         <Button
           type="button"
-          variant="danger"
+          variant="secondary"
           size="small"
           disabled={stopping || busy}
           onClick={() => setConfirm('stop')}
@@ -239,7 +243,7 @@ export function SharePointOps({ source, client, api }: Props) {
       {running.outcome === 'stalled' && (
         <Button
           type="button"
-          variant="danger"
+          variant="secondary"
           size="small"
           disabled={busy}
           onClick={() => setConfirm('cancel')}
@@ -249,20 +253,24 @@ export function SharePointOps({ source, client, api }: Props) {
       )}
     </>
   ) : (
-    <Button
-      type="button"
-      variant="secondary"
-      size="small"
-      disabled={!extractionReady || busy}
-      title={
+    <Tooltip
+      tooltip={
         extractionReady
-          ? 'Index what changed since the last run'
+          ? 'Index what changed since the last crawl'
           : extractionUnreadyText(fs?.extraction_unready_reason)
       }
-      onClick={() => setRunNowOpen(true)}
+      triggerAsChild
     >
-      Run now
-    </Button>
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        disabled={!extractionReady || busy}
+        onClick={() => setRunNowOpen(true)}
+      >
+        Run now
+      </Button>
+    </Tooltip>
   )
 
   if (status.isError && !data)
@@ -273,7 +281,7 @@ export function SharePointOps({ source, client, api }: Props) {
           message={
             isPgOnly(status.error)
               ? 'Run history needs a Postgres backend.'
-              : `Couldn't read the extraction run state: ${message(status.error, 'unknown error')}`
+              : `Couldn't read the crawl state: ${message(status.error, 'unknown error')}`
           }
         />
       </SidePanelSection>
@@ -297,7 +305,9 @@ export function SharePointOps({ source, client, api }: Props) {
     {
       label: 'Indexed',
       value:
-        data.indexed_documents === null ? '—' : data.indexed_documents.toLocaleString() + ' files',
+        data.indexed_documents === null
+          ? '—'
+          : data.indexed_documents.toLocaleString() + ' documents',
     },
     {
       label: 'Not indexed',
@@ -306,19 +316,17 @@ export function SharePointOps({ source, client, api }: Props) {
     },
     {
       label: 'Last run',
-      value: shownLast ? (
+      value: (
         <>
-          {shownLast.outcome ?? 'unknown'} ·{' '}
-          <Timestamp value={String(shownLast.started_at ?? '')} />
+          <StatusMark {...runTone(shownLast)} />
+          {shownLast && (
+            <>
+              {' · '}
+              <Timestamp value={String(shownLast.started_at ?? '')} />
+            </>
+          )}
         </>
-      ) : (
-        'Never run'
       ),
-      tone:
-        shownLast?.outcome === 'failed' ||
-        (shownLast?.outcome === 'done' && (shownLast.files_done ?? 0) === 0)
-          ? 'danger'
-          : undefined,
     },
     ...(spent !== null ? [{ label: 'Spent', value: `$${spent.toFixed(2)}` }] : []),
     {
@@ -372,35 +380,52 @@ export function SharePointOps({ source, client, api }: Props) {
       </SidePanelSection>
 
       <SidePanelSection
-        title="Facts"
+        title="Claim extraction"
         description={factsLine(data)}
         end={
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={!factsReady || factsBusy || busy}
-            title={factsReady ? undefined : factsUnreadyText(fs?.facts_extraction_unready_switch)}
-            onClick={runFacts}
+          <Tooltip
+            tooltip={
+              factsReady
+                ? 'Extract claims from the documents indexed so far'
+                : factsUnreadyText(fs?.facts_extraction_unready_switch)
+            }
+            triggerAsChild
           >
-            Run a facts pass
-          </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={!factsReady || factsBusy || busy}
+              onClick={runFacts}
+            >
+              Run claim extraction
+            </Button>
+          </Tooltip>
         }
       >
-        {facts.data && (facts.data.facts !== null || facts.data.edges !== null) && (
+        {facts.data ? (
           <FactList
             layout="properties"
-            label="Fact graph"
+            label="Knowledge graph"
             facts={[
-              { label: 'Facts', value: facts.data.facts?.toLocaleString() ?? '—' },
-              { label: 'Links', value: facts.data.edges?.toLocaleString() ?? '—' },
+              { label: 'Nodes', value: facts.data.facts?.toLocaleString() ?? '—' },
+              { label: 'Edges', value: facts.data.edges?.toLocaleString() ?? '—' },
             ]}
+          />
+        ) : (
+          <StateView
+            state={facts.isError ? 'failed' : 'loading'}
+            message={
+              facts.isError
+                ? `Couldn't load the knowledge graph counts: ${message(facts.error, 'unknown error')}`
+                : 'Loading the knowledge graph counts…'
+            }
           />
         )}
       </SidePanelSection>
 
       <SidePanelSection
-        title={`History (${data.runs_total})`}
+        title={`Crawls (${data.runs_total})`}
         end={
           <>
             <Button
@@ -415,7 +440,6 @@ export function SharePointOps({ source, client, api }: Props) {
         }
       >
         <RunHistory client={client} connectionId={id} />
-        <AppLink href="/admin/extraction">Open fleet view</AppLink>
       </SidePanelSection>
 
       <DialogShell
@@ -444,7 +468,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <p>Index what changed since the last run. Files already indexed are not touched.</p>
+        <p>Index what changed since the last crawl. Documents already indexed are not touched.</p>
         {RUN_OPTIONS.map((option) => (
           <FormGroup key={option.key}>
             <Checkbox
@@ -462,7 +486,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </Collapsible.Trigger>
           <Collapsible.Content>
             <FormGroup>
-              <Label htmlFor="sp-run-concurrency">Files in parallel</Label>
+              <Label htmlFor="sp-run-concurrency">Documents in parallel</Label>
               <TextInput
                 id="sp-run-concurrency"
                 inputMode="numeric"
@@ -487,7 +511,7 @@ export function SharePointOps({ source, client, api }: Props) {
 
       <ConfirmAction
         open={confirm === 'stop'}
-        title="Stop this extraction run?"
+        title="Stop this crawl?"
         body="What it has already ingested is kept — the next run can resume."
         confirmLabel="Stop"
         busyLabel="Stopping…"
@@ -501,8 +525,8 @@ export function SharePointOps({ source, client, api }: Props) {
       />
       <ConfirmAction
         open={confirm === 'cancel'}
-        title="Cancel this extraction run?"
-        body="This force-closes it even if the worker never reacts — what it already ingested is kept, but the run itself will not finish on its own. Use this only after Stop hasn’t worked."
+        title="Cancel this crawl?"
+        body="This force-closes it even if the worker never reacts — what it already ingested is kept, but the crawl itself will not finish on its own. Use this only after Stop hasn’t worked."
         confirmLabel="Cancel run"
         busyLabel="Cancelling…"
         busy={busy}
@@ -528,7 +552,9 @@ function factsLine(status: SpStatus): string {
   const parts: string[] = []
   const job = status.facts_job
   if (job)
-    parts.push(`Facts pass ${job.status ?? 'running'}${job.job_id ? ` · job ${job.job_id}` : ''}`)
+    parts.push(
+      `Claim extraction pass ${job.status ?? 'running'}${job.job_id ? ` · job ${job.job_id}` : ''}`,
+    )
   const pending = status.facts_pending_documents
   if (pending !== null && pending > 0) {
     const pass =
@@ -538,7 +564,7 @@ function factsLine(status: SpStatus): string {
     const rate = status.facts_docs_per_hour
       ? ` · ${Math.round(status.facts_docs_per_hour)} docs/h`
       : ''
-    parts.push(`${pending.toLocaleString()} documents waiting for facts${pass}${rate}`)
+    parts.push(`${pending.toLocaleString()} documents waiting for claim extraction${pass}${rate}`)
   } else if (!job) {
     parts.push('0 documents waiting.')
   }
@@ -547,7 +573,7 @@ function factsLine(status: SpStatus): string {
       `Paused: provider limit${status.provider_limit.message ? ` (${status.provider_limit.message})` : ''}`,
     )
   if (status.running && isFactsPhase(status.running))
-    parts.push('Extracting facts in the current run')
+    parts.push('Extracting claims in the current crawl')
   return parts.join(' · ')
 }
 
@@ -571,13 +597,13 @@ function RunHistory({
           runs.isError
             ? isPgOnly(runs.error)
               ? 'Run history needs a Postgres backend.'
-              : `Failed to load the runs: ${message(runs.error, 'unknown error')}`
+              : `Failed to load the crawls: ${message(runs.error, 'unknown error')}`
             : 'Loading runs…'
         }
       />
     )
   if (runs.data.runs.length === 0)
-    return <StateView state="empty" message="No runs yet — Run now starts the first one." />
+    return <StateView state="empty" message="No crawls yet — Run now starts the first one." />
   const older = runs.data.total - runs.data.runs.length
   return (
     <>
@@ -593,7 +619,7 @@ function RunHistory({
             ) : undefined,
         }))}
       />
-      {older > 0 && <p>{older} older runs not shown.</p>}
+      {older > 0 && <p>{older} older crawls not shown.</p>}
     </>
   )
 }
@@ -602,8 +628,10 @@ function RunHead({ run }: { run: SpRun }) {
   const summary = runSummary(run)
   return (
     <>
-      <strong>{run.outcome ?? 'unknown'}</strong> ·{' '}
-      <Timestamp value={String(run.started_at ?? '')} />
+      <StatusMark {...runTone(run)} quiet />
+      {run.started_at
+        ? ` · ${momentText(String(run.started_at), new Date(), { withDay: true })}`
+        : ''}
       {summary ? ` · ${summary}` : ''}
     </>
   )

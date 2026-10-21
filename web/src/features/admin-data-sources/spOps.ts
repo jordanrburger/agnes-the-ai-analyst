@@ -1,3 +1,4 @@
+import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
@@ -104,9 +105,9 @@ export function stopReasonText(reason: string | null | undefined): string {
 
 const TRIGGER: Record<string, string> = {
   crawl: 'crawl',
-  retry_failed: 'retry of failed files',
-  retry_empty: 'retry of empty files',
-  retry: 'retry of failed and empty files',
+  retry_failed: 'retry of failed documents',
+  retry_empty: 'retry of empty documents',
+  retry: 'retry of failed and empty documents',
   force_reprocess: 'forced reprocess',
   resync: 'full re-crawl',
 }
@@ -132,18 +133,18 @@ export function liveLine(status: SpStatus): string | null {
   const run = status.running as (SpRun & Record<string, unknown>) | null
   if (!run) return null
   if (run.outcome === 'stalled')
-    return `Stalled — ${str(run.liveness_note) ?? 'no recent checkpoint'}. The run has not reported progress for longer than the stall threshold. Stop asks it to finish cleanly; Cancel closes it if it does not react.`
+    return `Running too long — ${str(run.liveness_note) ?? 'no recent checkpoint'}. The run has not reported progress for longer than the stall threshold. Stop asks it to finish cleanly; Cancel closes it if it does not react.`
   const facts = obj<{ docs_done?: number; docs_total?: number }>(run.facts_progress)
   if (isFactsPhase(run) && facts)
-    return `Extracting facts · ${count(facts.docs_done)} of ${count(facts.docs_total)}`
+    return `Extracting claims · ${count(facts.docs_done)} of ${count(facts.docs_total)}`
   const done = num(run.files_done) ?? 0
   const expected = num(run.expected_documents)
   const rate = status.files_per_min
   const parts = [
-    `Running · ${count(done)}${expected !== null ? ` of ≈ ${count(expected)}` : ''} files`,
+    `Running · ${count(done)}${expected !== null ? ` of ≈ ${count(expected)}` : ''} documents`,
   ]
   if (rate !== null && rate > 0) {
-    parts.push(`${rate.toFixed(rate < 10 ? 1 : 0)} files/min`)
+    parts.push(`${rate.toFixed(rate < 10 ? 1 : 0)} documents/min`)
     if (expected !== null && expected > done) {
       const eta = etaText(((expected - done) / rate) * 60)
       if (eta) parts.push(`about ${eta} left`)
@@ -242,7 +243,7 @@ export function runNowBody(
     if (form[key]) out[key] = true
   const concurrency = form.concurrency.trim()
   const timeout = form.timeout_s.trim()
-  const bad = 'Run options out of range — files in parallel 1–16, time limit 0–86400 s.'
+  const bad = 'Run options out of range — documents in parallel 1–16, time limit 0–86400 s.'
   if (concurrency) {
     const n = Number(concurrency)
     if (!Number.isInteger(n) || n < 1 || n > 16) return { body: null, problem: bad }
@@ -262,7 +263,7 @@ export function runSummary(run: SpRun): string {
   const trigger = triggerText(r.trigger)
   if (trigger) parts.push(trigger)
   const done = num(r.files_done)
-  if (done !== null) parts.push(`${count(done)} files`)
+  if (done !== null) parts.push(`${count(done)} documents`)
   const changes = [
     ['new', r.new],
     ['changed', r.changed],
@@ -279,4 +280,24 @@ export function runSummary(run: SpRun): string {
   if (reason) parts.push(`stopped early — ${stopReasonText(reason)}`)
   if (r.resumable === true) parts.push('the next run resumes')
   return parts.join(' · ')
+}
+
+export function runTone(run: SpRun | null): { tone: StatusTone; label?: string } {
+  if (!run) return { tone: 'scheduled' }
+  switch (run.outcome) {
+    case 'running':
+      return { tone: 'running' }
+    case 'stalled':
+      return { tone: 'stuck' }
+    case 'failed':
+      return { tone: 'failed' }
+    case 'interrupted':
+    case 'stopped':
+    case 'cancelled':
+      return { tone: 'stopped' }
+    default:
+      return (run.files_done ?? 0) === 0
+        ? { tone: 'nothing-new' }
+        : { tone: 'ready', label: FINISHED_WORD }
+  }
 }
