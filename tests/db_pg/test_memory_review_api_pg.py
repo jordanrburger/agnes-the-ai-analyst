@@ -1424,6 +1424,42 @@ def test_the_second_of_two_edits_from_the_same_statement_is_a_conflict(api, requ
     assert requested_checks == [[proposal["id"]]]
 
 
+def test_an_approval_from_a_stale_dialog_does_not_overwrite_a_saved_edit(api, requested_checks):
+    proposal = api["propose"]()
+    c = api["client"]
+    url = f"/api/memory/proposals/{proposal['id']}"
+    assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    seen = "Bench means the is_bench flag."
+    stale = {"decision": "approve", "statement": seen, "expected_statement": seen, "note": "checked"}
+    refused = c.patch(url, json=stale, headers=api["curator"])
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "statement_changed"
+    assert _proposal_row(proposal["id"])["status"] == "drafted"
+    latest = {**stale, "statement": NEW_STATEMENT, "expected_statement": NEW_STATEMENT}
+    approved = c.patch(url, json=latest, headers=api["curator"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["statement"] == NEW_STATEMENT
+
+
+def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
+    c = api["client"]
+    item_id = api["approve"](("md_finance",))
+    retire = api["propose"](action="retire", target_id=item_id)
+    conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=(item_id,))
+    listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
+    assert {(p["id"], p["role"]) for p in listed} == {(retire["id"], "target"), (conflict["id"], "target")}
+    assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
+    assert _proposal_row(retire["id"])["status"] == "applied"
+    assert _proposal_row(conflict["id"])["status"] == "drafted"
+    refused = c.patch(f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert refused.json()["detail"]["error"] == "target_not_active"
+    added = c.patch(
+        f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve", "as_new_item": True}, headers=api["admin"]
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["item"]["id"] != item_id
+
+
 def test_whitespace_differences_are_not_a_conflict(api, requested_checks):
     proposal = api["propose"]()
     body = _edit_body(expected_statement="  Bench means   the is_bench flag.\n")

@@ -34,6 +34,7 @@ const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  approveLabel?: string
   approve: () => void
   reject: () => void
   requeue: () => void
@@ -57,7 +58,9 @@ function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
 
 function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
   if (proposal.target_kind !== 'source_gap')
-    return proposal.can_decide ? <Button onClick={handlers.approve}>Approve</Button> : undefined
+    return proposal.can_decide ? (
+      <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
+    ) : undefined
   return proposal.gap_kind === 'fix' ? undefined : (
     <Button onClick={handlers.promote}>Promote</Button>
   )
@@ -193,7 +196,10 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
       <FactList
         layout="columns"
         facts={[
-          { label: 'Now', value: <StatementBody statement={current.statement} /> },
+          {
+            label: current.status === 'active' ? 'Now' : 'Retired item',
+            value: <StatementBody statement={current.statement} />,
+          },
           { label: 'Proposed', value: <StatementBody statement={proposal.statement} /> },
           ...originalFact(proposal),
         ]}
@@ -210,7 +216,9 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
       <StatementBody statement={proposal.statement} />
     ),
     footer: current ? (
-      <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
+      <AppLink href={itemPath(current.id)}>
+        {current.status === 'active' ? 'Open the current item' : 'Open the retired item'}
+      </AppLink>
     ) : undefined,
   }
 }

@@ -409,6 +409,11 @@ class MemoryProposalDecisionIn(BaseModel):
         max_length=200,
         description="The title the approver was looking at; a different current one is `409 statement_changed`.",
     )
+    as_new_item: bool = Field(
+        False,
+        description="Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement "
+        "as a new item; without it such an approval answers `409 target_not_active`.",
+    )
 
     @model_validator(mode="after")
     def _scope_from_audience(self) -> MemoryProposalDecisionIn:
@@ -1048,10 +1053,11 @@ def decide_memory_proposal(
 
     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
-    nothing is applied. An update or conflict resolution whose current item was retired meanwhile adds the
-    statement as a new item; a retire proposal whose item is already retired closes without changing it.
+    nothing is applied. An update or conflict resolution whose current item was retired answers
+    `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
+    proposal whose item is already retired closes as applied without changing it.
     """
-    guard = {"expected_statement", "expected_title"}
+    guard = {"expected_statement", "expected_title", "as_new_item"}
     edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
     try:
         result = decide(
@@ -1064,6 +1070,7 @@ def decide_memory_proposal(
             owned_metric_ids=reviewer.owned,
             expected_statement=body.expected_statement,
             expected_title=body.expected_title,
+            as_new_item=body.as_new_item,
         )
     except ReviewError as exc:
         if exc.code == "volatile_count":

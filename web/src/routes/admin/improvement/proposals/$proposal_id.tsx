@@ -14,6 +14,7 @@ import {
   PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
   STATEMENT_CHANGED,
+  TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
 import { itemPath, proposalPath } from '../../../../features/improvement/paths'
@@ -26,6 +27,11 @@ import {
 } from '../../../../features/improvement/proposal-sections'
 import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
+import { RetiredTargetNote } from '../../../../features/improvement/RetiredTargetNote'
+import {
+  approvalAddsNewItem,
+  retiredTargetApproveLabel,
+} from '../../../../features/improvement/retired-target'
 import type {
   DecisionBody,
   PromoteBody,
@@ -81,6 +87,12 @@ function ProposalRoute() {
       void refresh()
       return
     }
+    if (errorCode(error) === TARGET_NOT_ACTIVE) {
+      toast('The item it changes no longer exists. Showing the latest.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
     if (errorCode(error) === PROPOSAL_EVALUATING) {
       toast('The checks are running. Edit the statement when they finish.', 'error')
       setDialog(null)
@@ -105,7 +117,13 @@ function ProposalRoute() {
       void refreshAfterDecision(queryClient)
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
-    onError: failed('Could not save the decision'),
+    onError: (error: Error) => {
+      if (errorCode(error) === STATEMENT_CHANGED) {
+        void refresh()
+        return
+      }
+      failed('Could not save the decision')(error)
+    },
   })
   const requeue = useMutation({
     mutationFn: () => client.requeueChecks(proposal_id),
@@ -147,6 +165,9 @@ function ProposalRoute() {
 
   const handlers: ProposalHandlers = {
     isAdmin: bootstrap.user.is_admin,
+    approveLabel: proposal.data
+      ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
+      : undefined,
     approve: () => setDialog('approve'),
     reject: () => setDialog('reject'),
     requeue: () => {
@@ -161,7 +182,12 @@ function ProposalRoute() {
     <DetailPage
       query={proposal}
       header={(p) => proposalHeader(p, handlers, domains.data ?? [])}
-      notes={(p) => proposalNotes(p, domains.data ?? [], handlers)}
+      notes={(p) => (
+        <>
+          <RetiredTargetNote proposal={p} current={current.data ?? null} />
+          {proposalNotes(p, domains.data ?? [], handlers)}
+        </>
+      )}
       sections={(p) =>
         proposalSections(p, {
           client,
@@ -176,15 +202,18 @@ function ProposalRoute() {
     >
       {proposal.data && (
         <>
-          <DecisionDialog
-            open={dialog === 'approve'}
-            proposal={proposal.data}
-            domains={domains.data ?? []}
-            audiences={audiences.data ?? []}
-            busy={decide.isPending}
-            onCancel={() => setDialog(null)}
-            onApprove={(body) => decide.mutate(body)}
-          />
+          {dialog === 'approve' && (
+            <DecisionDialog
+              open
+              proposal={proposal.data}
+              domains={domains.data ?? []}
+              audiences={audiences.data ?? []}
+              busy={decide.isPending}
+              asNewItem={approvalAddsNewItem(proposal.data, current.data ?? null)}
+              onCancel={() => setDialog(null)}
+              onApprove={(body) => decide.mutate(body)}
+            />
+          )}
           {dialog === 'edit' && (
             <EditStatementDialog
               proposal={proposal.data}

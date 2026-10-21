@@ -210,6 +210,7 @@ def decide(
     within: Connection | None = None,
     expected_statement: str | None = None,
     expected_title: str | None = None,
+    as_new_item: bool = False,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -274,7 +275,7 @@ def decide(
                 raise ReviewError("policy_declined", 409)
             if decision == "approve":
                 _validate(proposal["action"], payload)
-                item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=policy_decision != "auto")
+                item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
                     verification = _verification_after_approval(proposal_id, payload)

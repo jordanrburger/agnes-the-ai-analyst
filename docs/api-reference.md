@@ -8709,13 +8709,14 @@ Memory Scope: `all` or `group:<group id>` (a group by its id). `audience` is its
 name: it is returned with the same value and still accepted on input for one more release.
 A scope that does not parse, names an unknown group, or names a person or an agent is
 refused with `422 invalid_scope`. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
-"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?, "expected_statement"?, "expected_title"?}` (or the
+"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?, "expected_statement"?, "expected_title"?, "as_new_item"?}` (or the
 deprecated `audience`) and returns `{proposal, item}`; an approval applies the proposal in one transaction, and a
 decided proposal answers `409 proposal_not_open`. `expected_statement` and `expected_title` are the wording the
 approver was looking at: when someone edited the statement meanwhile, the approval answers `409 statement_changed`
-and applies nothing. An `update` or `resolve_conflict` whose current item was retired meanwhile adds its statement
-as a new item (a `resolve_conflict` still retires the other items it names), and a `retire` whose item is already
-retired closes as applied without changing the item. An unknown body field is a
+and applies nothing. An `update` or `resolve_conflict` whose current item was retired answers `409 target_not_active`
+unless the approval sends `"as_new_item": true`, which adds its statement as a new item instead (a
+`resolve_conflict` still retires the other items it names); a `retire` whose item is already retired closes as
+applied without changing the item. An unknown body field is a
 `422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
 `{"detail": {"error": <code>}}`; a caller with no curation gets
 `403 not_a_curator`, and an admin who paused their admin elevation and holds no

@@ -23427,8 +23427,9 @@ export interface paths {
          *
          *     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
          *     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
-         *     nothing is applied. An update or conflict resolution whose current item was retired meanwhile adds the
-         *     statement as a new item; a retire proposal whose item is already retired closes without changing it.
+         *     nothing is applied. An update or conflict resolution whose current item was retired answers
+         *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
+         *     proposal whose item is already retired closes as applied without changing it.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -52114,6 +52115,12 @@ export interface components {
         };
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
+            /**
+             * As New Item
+             * @description Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement as a new item; without it such an approval answers `409 target_not_active`.
+             * @default false
+             */
+            as_new_item: boolean;
             /**
              * Audience
              * @description Deprecated: use scope; removed in the next release.
