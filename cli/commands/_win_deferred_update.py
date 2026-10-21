@@ -142,7 +142,6 @@ def _venv_base_python(venv: str | None) -> str | None:
 
 
 def _move_aside(venv: str, aside: str, *, budget_s: float, backoff_s: float) -> bool:
-    shutil.rmtree(aside, ignore_errors=True)
     deadline = time.monotonic() + max(0.0, budget_s)
     while True:
         try:
@@ -460,7 +459,7 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         _log(config_dir, "deferred: cannot locate the agnes tool venv; staged wheel kept")
         _write_deferred(config_dir)
         return _DEFERRED_RC
-    aside = venv + ".old"
+    aside = f"{venv}.old-{os.getpid()}"
     python = _venv_base_python(venv)
     moved = False
     if os.path.isdir(venv):
@@ -492,9 +491,12 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
     elif (rollback_wheel and os.path.exists(rollback_wheel)
           and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
         _log(config_dir, f"rolled back to {rollback_wheel}")
+        if moved:
+            shutil.rmtree(aside, ignore_errors=True)
     else:
         _log(config_dir, "could not restore the previous install")
-        detail = _reinstall_reason(staged_wheel)
+        if not _looks_like_app_control(detail):
+            detail = _reinstall_reason(staged_wheel)
     _write_status(config_dir, success=False, reason=detail)
     return 2 if rc != 0 else 1
 

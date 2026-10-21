@@ -233,6 +233,8 @@ def _cli_phrase(step: dict) -> Optional[str]:
     shown_from, shown_to = _short_version(from_version), _short_version(to_version)
     if shown_from == shown_to:
         shown_from, shown_to = from_version, to_version  # a build-only bump: keep the difference visible
+    if status == "staged" and read_status().get("last_outcome") == "deferred":
+        status = "deferred"
     if status == "deferred":
         # The update was intentionally not applied this run (e.g. no safe
         # rollback artifact yet) — "active next session" would overpromise.

@@ -68,7 +68,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
         assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == h._DEFERRED_RC
 
         assert _tree(venv) == before
-        assert not (venv.parent / (h._TOOL_PKG + ".old")).exists()
+        assert [p.name for p in venv.parent.glob(h._TOOL_PKG + "*")] == [h._TOOL_PKG]
         assert new_wheel.exists()
         assert json.loads((cfg / "upgrade_status.json").read_text())["last_outcome"] == "deferred"
         assert h._installed_version_ok("1.0.0")[0]
@@ -78,5 +78,5 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
 
     assert h.run(_EXITED_PID, str(new_wheel), "2.0.0", str(cfg)) == 0
     assert h._installed_version_ok("2.0.0")[0]
-    assert not (venv.parent / (h._TOOL_PKG + ".old")).exists()
+    assert [p.name for p in venv.parent.glob(h._TOOL_PKG + "*")] == [h._TOOL_PKG]
     assert json.loads((cfg / "upgrade_status.json").read_text())["last_outcome"] == "success"

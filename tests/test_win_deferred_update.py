@@ -6,7 +6,14 @@ verify / rollback / status) with subprocess mocked, so they run on any OS."""
 
 import json
 
+import pytest
+
 from cli.commands import _win_deferred_update as h
+
+
+@pytest.fixture(autouse=True)
+def _tool_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(h, "_venv_dir", lambda: str(tmp_path / "tools" / h._TOOL_PKG))
 
 
 def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
@@ -384,7 +391,7 @@ def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_pat
     assert len(installs) == 1
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
     assert not (tools / h._TOOL_PKG / "Lib").exists()
-    assert not (tools / (h._TOOL_PKG + ".old")).exists()
+    assert sorted(p.name for p in tools.iterdir()) == [h._TOOL_PKG]
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status["last_outcome"] == "failure"
     assert status["consecutive_failures"] == 2
