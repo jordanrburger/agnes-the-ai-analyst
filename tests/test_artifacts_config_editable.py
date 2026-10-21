@@ -105,10 +105,38 @@ def _artifacts_config_paths(func: ast.FunctionDef) -> set[tuple[str, ...]]:
     return {p for p in paths if p not in parents}
 
 
+def _wrapped_get_value_paths(tree: ast.Module) -> set[tuple[str, ...]]:
+    wrappers: dict[str, tuple[tuple[str, ...], int]] = {}
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.FunctionDef):
+            continue
+        params = [a.arg for a in func.args.args]
+        for node in ast.walk(func):
+            if not (isinstance(node, ast.Call) and _is_name(node.func, "get_value")):
+                continue
+            strs = _str_args(node)
+            if not strs or strs[0] != "artifacts" or len(node.args) <= len(strs):
+                continue
+            tail = node.args[len(strs)]
+            if isinstance(tail, ast.Name) and tail.id in params:
+                wrappers[func.name] = (strs[1:], params.index(tail.id))
+    paths: set[tuple[str, ...]] = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in wrappers):
+            continue
+        prefix, index = wrappers[node.func.id]
+        if index < len(node.args):
+            arg = node.args[index]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                paths.add((*prefix, arg.value))
+    return paths
+
+
 def _read_paths() -> set[tuple[str, ...]]:
     paths: set[tuple[str, ...]] = set()
     for file in READER_FILES:
         tree = ast.parse(file.read_text(encoding="utf-8"))
+        paths |= _wrapped_get_value_paths(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "artifacts_config" and file == INSTANCE_CONFIG:
                 paths |= _artifacts_config_paths(node)
@@ -127,7 +155,7 @@ def _read_paths() -> set[tuple[str, ...]]:
                     paths.add(strs)
             if isinstance(func, ast.Name) and func.id == "get_value":
                 strs = _str_args(node)
-                if len(strs) >= 2 and strs[0] == "artifacts":
+                if len(strs) >= 2 and strs[0] == "artifacts" and len(node.args) == len(strs):
                     paths.add(strs[1:])
     for key in instance_config._ARTIFACTS_LIMIT_DEFAULTS:
         paths.add(("limits", key))
@@ -193,6 +221,8 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
         "chat": admin._ARTIFACTS_EDITABLE_CHAT_KEYS,
         "object_store": admin._ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS,
         "limits": admin._ARTIFACTS_EDITABLE_LIMITS_KEYS,
+        "reports": admin._ARTIFACTS_EDITABLE_REPORTS_KEYS,
+        "follows": admin._ARTIFACTS_EDITABLE_FOLLOWS_KEYS,
     }
     missing = []
     for path in _declared_paths():
@@ -222,5 +252,6 @@ def test_resolver_scan_finds_the_known_paths() -> None:
         ("download_mode",),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("follows", "max_per_user"),
     ]:
         assert expected in read, f"scanner no longer sees artifacts.{'.'.join(expected)}"
