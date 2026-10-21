@@ -228,7 +228,6 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
 
 
 _NO_RAW_HEX_TEMPLATES = (
-    "profile.html",
     "setup.html",
     "me_activity.html",
     # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
@@ -254,35 +253,6 @@ def test_swept_templates_use_no_raw_hex() -> None:
     assert not offenders, "raw hex literals found in swept templates:\n" + "\n".join(
         f"  {n}: {hs}" for n, hs in offenders.items()
     )
-
-
-# (template, css selector) pairs whose BACKGROUND must resolve through a
-# `--ds-*` token. Narrower than the sweep above on purpose: these are the
-# surfaces where a fixed light background sits under theme-aware text, so a
-# literal there is not a cosmetic drift — it makes the row unreadable in the
-# other theme. #1193 was exactly this: `.token-card.is-revoked` carried a
-# hardcoded near-white while `.token-name` followed `--text-secondary`.
-_THEME_AWARE_SURFACES = (
-    ("_profile_tokens.html", ".token-card.is-revoked"),
-    ("_profile_tokens.html", ".token-card.is-expired"),
-)
-
-
-@pytest.mark.parametrize(("template", "selector"), _THEME_AWARE_SURFACES)
-def test_theme_aware_surface_background_is_tokenized(template: str, selector: str) -> None:
-    text = (TEMPLATES / template).read_text(encoding="utf-8")
-    assert selector in text, f"{template}: selector {selector} disappeared — update _THEME_AWARE_SURFACES"
-    # Grab the rule block this selector opens (selectors may be grouped, so
-    # scan from the selector to the first closing brace after it).
-    start = text.index(selector)
-    block = text[start : text.index("}", start)]
-    backgrounds = re.findall(r"background(?:-color)?\s*:\s*([^;}]+)", block)
-    assert backgrounds, f"{template}: {selector} no longer sets a background — update _THEME_AWARE_SURFACES"
-    for value in backgrounds:
-        assert "var(--ds-" in value, (
-            f"{template}: {selector} background is `{value.strip()}` — must reference a "
-            "--ds-* token so it has a dark-theme value (see #1193)"
-        )
 
 
 # ── Contrast, computed rather than eyeballed ────────────────────────────────
@@ -376,20 +346,6 @@ def test_token_status_pills_are_readable_in_dark_theme(
         f".status-pill.{pill} on {card_token} measures {ratio:.2f}:1 in dark theme "
         f"({ink_token} on {tint_token}) — below the 4.5:1 floor (see #1193)"
     )
-
-
-def test_status_pills_reference_tokens_not_literals() -> None:
-    """The structural half: a literal pair is what fails silently on a theme
-    flip, so none may appear on these rules in the first place."""
-    text = (TEMPLATES / "_profile_tokens.html").read_text(encoding="utf-8")
-    for pill, _tint, _ink in _PILL_PAIRS:
-        rules = re.findall(rf"\.status-pill\.{pill}\b[^{{]*\{{([^}}]*)\}}", text)
-        assert rules, f".status-pill.{pill} rule disappeared — update _PILL_PAIRS"
-        for body in rules:
-            assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgba?\(", body), (
-                f".status-pill.{pill} carries a literal colour (`{body.strip()}`) — "
-                "tint/ink pairs must be --ds-* tokens so they survive a theme flip (#1193)"
-            )
 
 
 def test_no_unprefixed_primary_token_in_templates() -> None:
@@ -1985,12 +1941,10 @@ def test_stylesheet_rules_are_never_swallowed(label: str, css: str) -> None:
             f"learn the difference first — none does today.)"
         )
     assert not scan["underflowed"], (
-        f"{label} closes a brace it never opened; the rules around it are not "
-        f"nested the way they read."
+        f"{label} closes a brace it never opened; the rules around it are not nested the way they read."
     )
     assert scan["depth"] == 0, (
-        f"{label} ends at brace depth {scan['depth']}, not 0 — a rule is left "
-        f"open at the end of the file."
+        f"{label} ends at brace depth {scan['depth']}, not 0 — a rule is left open at the end of the file."
     )
 
 
@@ -2039,4 +1993,3 @@ def test_template_style_extraction_survives_jinja_and_script() -> None:
     assert [(line, sel) for line, sel, _ in swallowed] == [(6, ".b")], (
         "line 6 is `.b` in the TEMPLATE, counting the `<style>` line itself"
     )
-

@@ -40,6 +40,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins only |
+| What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
 
 ### Claude Code sessions and `agnes push`
 
@@ -57,7 +58,11 @@ for a workspace created before the policy existed. Set
 `"session_content_export"` to `false` in that file and `agnes push` uploads no
 session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
 private are never uploaded either way, and `agnes update` still removes a
-server copy of a session you marked private after it was uploaded.
+server copy of a session you marked private after it was uploaded. When it
+cannot, its report names each such session and why (the HTTP status, a failed
+request, or a server that cannot remove an uploaded copy yet); a request the
+server did not answer in time is reported as not confirmed, because the server
+may have finished it. Either way the next update tries again.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,
@@ -110,9 +115,19 @@ messages, the agent's replies, and what each tool was given and returned,
 shell commands included) and the summaries derived from it, and from then on
 keeps what the session sends without that content. The rest stays: the session
 is listed with its token counts, cost, models, timing, and which tools, skills
-and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, the next `agnes push`
-does both. Marking it at the start is still the safest: what was sent in the
-seconds before you marked it stayed on the server until then.
+and subagents it used, so usage reports still add up. The raw copies of what
+the session sent are deleted in the background, not at once: how soon depends
+on how busy the server is. If the server cannot be reached at that moment, the
+next `agnes push` does it. Marking it at the start is still the safest: what was
+sent in the seconds before you marked it stayed on the server until then. The
+server keeps the raw telemetry it received for about a week; marking a session
+private erases the raw copies of that session too. Some copies stay until that
+week is up, for example copies received before the server could tell sessions
+apart in them (a transition that ends about a week after an update) that were
+sent under someone else's account or a shared one, records your client sent in
+a form the server does not recognise, copies of a session an administrator moved
+to another person before the erasure ran, and copies whose background erasure
+failed. If you need a failed erasure finished sooner, ask your administrator.
 
 Marking a session private does not stop live telemetry from sending it: the
 session keeps arriving and is stored without its content, so it is still

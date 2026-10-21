@@ -28,7 +28,7 @@ import typer
 from cli.client import api_get, api_put
 from cli.error_render import render_error
 
-profile_app = typer.Typer(help="Show or set an agent's execution profile (sandbox template, egress, limits)")
+profile_app = typer.Typer(help="Show or set an agent's execution profile: sandbox, egress and limits.")
 
 _FIELDS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd")
 _CEILING = {
@@ -133,7 +133,9 @@ def profile_set(
     clear: bool = typer.Option(False, "--clear", help="Start from an empty profile (alone: remove the profile)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (merge) an agent's execution profile. Values above the instance's
+    """Set (merge) an agent's execution profile.
+
+    Set (merge) an agent's execution profile. Values above the instance's
     ceilings are refused by the server with a named error.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.

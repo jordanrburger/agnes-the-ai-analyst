@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Named bounds for the bounded shutdown escalation `ChatShutdownGate` runs.

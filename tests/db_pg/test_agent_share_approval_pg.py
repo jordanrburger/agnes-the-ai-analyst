@@ -1534,3 +1534,35 @@ def test_admin_saving_a_legacy_draft_leaves_its_waiting_request_pending(tmp_path
     assert r.status_code == 200, r.text
     assert r.json()["group_ids"] == []
     assert r.json()["pending_group_ids"] == [env["group_id"]]
+
+
+def test_approving_everyone_for_an_agent_closes_its_group_requests(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"], "everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    rows = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]
+    everyone = next(row for row in rows if row["is_everyone"])
+
+    assert _approve(client, admin_token, everyone["id"]).status_code == 200
+
+    assert client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"] == []
+    state = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"])).json()
+    assert state["pending_group_ids"] == [] and state["group_ids"] == ["everyone"]
+
+    from app.services.admin_agents_inventory import build_share_history
+    from app.services.admin_queue_notify import _OUTCOMES, outcome_text
+    from src.repositories import admin_queue_items_repo
+
+    [closed] = [e for e in build_share_history(agent_id)["events"] if e["kind"] == "withdrawn"]
+    assert closed["via"] == "covered_by_everyone"
+    assert not closed.get("actor")
+    group_request = next(row for row in rows if not row["is_everyone"])
+    state = admin_queue_items_repo().states("agent_share_requests", [group_request["id"]])[group_request["id"]]
+    assert state["state"] == "covered"
+    assert outcome_text("agent_share_requests", state) == _OUTCOMES["agent_share_requests"]["covered"](None)

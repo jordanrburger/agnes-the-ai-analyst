@@ -66,7 +66,7 @@ def _make_manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=5),
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
     return mgr, repo
 

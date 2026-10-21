@@ -128,6 +128,7 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
@@ -252,6 +253,7 @@ _POSTING_TOOLS = frozenset(
         "agent_task_list",
         "ask_contact",
         "remember_standing_instruction",
+        "agent_schedule_propose",
     )
 )
 
@@ -456,6 +458,7 @@ class _TurnState:
         self.local_cause: str | None = None
         self.compactions = 0
         self.compaction_open = False
+        self.compaction_prompt_tokens: list[int | None] = []
         self.engine_ended = False
         self.paused_for_spend = False
 
@@ -547,6 +550,9 @@ class KaiEngineHandle:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
         self._chat_id = chat_id
+        from app.chat.runtime_handoff import engine_chat_key
+
+        self._engine_key = engine_chat_key(chat_id)
         self._user_email = user_email
         self._base_url = base_url.rstrip("/")
         self._mint = mint
@@ -1063,7 +1069,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json=body,
             )
@@ -1119,7 +1125,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={
                     "toolUseId": request_id,
@@ -1151,7 +1157,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={
                     "toolUseId": request_id,
@@ -1244,7 +1250,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/stop",
+                f"{self._base_url}/api/chat/{self._engine_key}/stop",
                 headers={"Authorization": f"Bearer {token}"},
             )
             # `raise_for_status` as the approval post does: without it a 4xx/5xx
@@ -1364,7 +1370,7 @@ class KaiEngineHandle:
         try:
             token = await self._bearer()
             resp = await self._client.post(
-                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                f"{self._base_url}/api/chat/{self._engine_key}/approval",
                 headers={"Authorization": f"Bearer {token}"},
                 json={"toolUseId": request_id, "approved": approved},
             )
@@ -1633,7 +1639,7 @@ class KaiEngineHandle:
             while True:
                 token = await self._bearer()
                 body = {
-                    "id": self._chat_id,
+                    "id": self._engine_key,
                     "message": {
                         "id": str(uuid.uuid4()),
                         "role": "user",
@@ -1772,6 +1778,10 @@ class KaiEngineHandle:
             seed = await asyncio.to_thread(seed_for, self._chat_id)
         except Exception:
             logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
+            from app.chat.runtime_handoff import engine_seed_pending
+
+            if engine_seed_pending(self._chat_id):
+                raise
             return text
         if not seed:
             return text
@@ -1946,6 +1956,7 @@ class KaiEngineHandle:
                     "seq": 1,
                     "final": True,
                     "compactions": state.compactions,
+                    "compaction_prompt_tokens": state.compaction_prompt_tokens,
                     "facts": state.end_facts(stop_requested=self._stop_requested),
                 }
             )
@@ -1993,6 +2004,14 @@ class KaiEngineHandle:
             if delta.strip() == _COMPACTION_STARTED:
                 state.compactions += 1
                 state.compaction_open = True
+                prompt_tokens = last_call_prompt_tokens(self._chat_id)
+                state.compaction_prompt_tokens.append(prompt_tokens)
+                logger.warning(
+                    "kai engine: chat %s compacting (compaction %d of this turn); last completion prompt tokens: %s",
+                    self._chat_id,
+                    state.compactions,
+                    prompt_tokens,
+                )
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
                 state.compaction_open = False
@@ -2243,22 +2262,6 @@ class KaiEngineProvider:
         except ValueError:
             question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: str | None = None
-        try:
-            uuid.UUID(chat_id)
-        except (ValueError, TypeError):
-            # A pre-provider-switch session (`chat_<hex>` id) cannot key an
-            # engine chat — the engine's uuid column rejects it. A DEAD handle
-            # (error frame per message) is the legible surface: raising here
-            # tears the WebSocket down with no user-facing explanation.
-            # Do not assert WHY: the handle sees only the id shape. Before the
-            # forks learned to honour a caller-owned id this also caught
-            # brand-new co-drive sessions, and telling a user their
-            # seconds-old conversation "predates" the provider sent them to
-            # create another dead one.
-            fail_reason = (
-                "This conversation cannot run on the embedded engine — its id "
-                "is not in the engine's format. Start a new conversation."
-            )
         return KaiEngineHandle(
             chat_id=chat_id,
             user_email=user_email,
@@ -2395,14 +2398,8 @@ class KaiEngineProvider:
         """
         if self._prepare_unsupported:
             return False
-        try:
-            uuid.UUID(chat_id)
-        except (ValueError, TypeError):
-            # The engine keys chats by uuid, so a pre-provider-switch
-            # `chat_<hex>` id cannot name one. `_handle` turns that into the
-            # dead handle a user sees; here there is no user waiting on an
-            # answer, so it is simply not a pre-warmable chat.
-            return False
+        from app.chat.runtime_handoff import engine_chat_key
+
         try:
             token = await self._prepare_bearer(chat_id, user_email)
         except Exception:
@@ -2417,7 +2414,7 @@ class KaiEngineProvider:
                 ),
             ) as client:
                 resp = await client.post(
-                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    f"{self._base_url.rstrip('/')}/api/chat/{engine_chat_key(chat_id)}/prepare",
                     headers={"Authorization": f"Bearer {token}"},
                     json={},
                 )
@@ -2492,10 +2489,6 @@ class KaiEngineProvider:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             return
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
-        try:
-            uuid.UUID(chat_id)
-        except ValueError:
-            return
         close = asyncio.ensure_future(self._close_if_api_session(chat_id, token, any_surface))
         self._closing[chat_id] = close
         try:
@@ -2519,8 +2512,10 @@ class KaiEngineProvider:
                 transport=self._transport,
                 timeout=httpx.Timeout(_CLOSE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
             ) as client:
+                from app.chat.runtime_handoff import engine_chat_key
+
                 resp = await client.delete(
-                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/sandbox",
+                    f"{self._base_url.rstrip('/')}/api/chat/{engine_chat_key(chat_id)}/sandbox",
                     headers={"Authorization": f"Bearer {bearer}"},
                 )
         except Exception as exc:

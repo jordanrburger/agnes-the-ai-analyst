@@ -62,6 +62,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from app.chat.types import ChatMessage, validate_chat_session_id
@@ -468,6 +469,14 @@ def messages_to_turns(chat_id: str, messages: list[ChatMessage]) -> list[dict]:
                 }
             )
     return turns
+
+
+def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
+    if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
+        return False
+    if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
+        return False
+    return not transcript_expired(session.last_message_at, get_session_transcripts_retention_days())
 
 
 def export_chat_session_jsonl(chat_id: str) -> Path | None:

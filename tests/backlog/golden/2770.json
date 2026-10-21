@@ -1,6 +1,5 @@
 {
   "issue": 2770,
-  "rules_version": "v3",
   "title": "E2E: signed trigger → agent run with its own credential → approved write tool → outcome",
   "body": "Spec §I: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`\n\n## Scope\n- A new e2e compose variant with Postgres: `tests/e2e/docker-compose.e2e.pg.yml`. The current e2e stack is DuckDB-only, and every new table is PG-only.\n- A mock MCP server `tests/e2e/mock_github_mcp.py`, using FastMCP over streamable HTTP. It records every call and the bearer token it received.\n- The fake agent loop gets a scripted trigger `__mcp_call__:<tool>:<json>`.\n- `tests/e2e/test_autonomous_agent_flow.py` runs the full flow: register source → agent credential → approval → trigger → signed fire → run → the mock saw **the agent's** token → a denied run without the approval → replayed and unsigned deliveries refused → outcome recorded.\n- A Playwright smoke test of the builder sections.\n\n## Acceptance\n- Green locally with `AGNES_E2E=1 AGNES_E2E_FAKE_AGENT=1`.\n- Documented in the `agnes-e2e-tester` checklist.",
   "kind": "sub-issue",

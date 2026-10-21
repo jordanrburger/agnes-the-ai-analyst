@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+
+from app.auth.access import require_admin
+from app.switches import switch_value
+from src.repositories import session_taxonomy_repo
+
+router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
+
+TaxonomyLevel = Literal["topic", "category", "theme"]
+
+
+def hierarchy_enabled() -> bool:
+    return bool(switch_value("session_analysis_hierarchy"))
+
+
+def refuse_unless_hierarchy(**params: object) -> None:
+    used = sorted(name for name, value in params.items() if value not in (None, False, ""))
+    if used and not hierarchy_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_hierarchy_disabled",
+                "message": f"{', '.join(used)} needs the session_analysis_hierarchy switch on",
+            },
+        )
+
+
+class TaxonomyNodeHealth(BaseModel):
+    node_id: str
+    name: str | None
+    parent_id: str | None
+    status: str
+    conversations: int
+    users: int
+    succeeded: int
+    success_rate: float | None
+    failures: int
+    behavioral_failures: int
+    behavioral_share: float | None
+    failure_types: dict[str, int]
+    signals: dict[str, int]
+    signals_per_conversation: dict[str, float | None]
+    knowledge_missing: int
+    attributed_conversations: int
+    attributed_share: float | None
+
+
+class TaxonomyHealth(BaseModel):
+    level: TaxonomyLevel
+    days: int
+    since: datetime
+    until: datetime
+    nodes: list[TaxonomyNodeHealth]
+
+
+@router.get("/health", response_model=TaxonomyHealth)
+def get_taxonomy_health(
+    level: TaxonomyLevel = Query(default="topic"),
+    days: int = Query(default=30, ge=1, le=365),
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Per-node health of the conversation taxonomy over a trailing window.
+
+    One row per live Conversation Theme, Category or Topic at `level`: conversations and
+    distinct users, success rate, the behavioural share of failures and the failure-type mix,
+    memory signals per conversation by kind, and the share of conversations an attributed
+    memory item reached. A conversation counts toward the node its current path places it
+    in; probes and unplaced conversations count toward none.
+    """
+    until = datetime.now(UTC)
+    since = until - timedelta(days=days)
+    nodes = session_taxonomy_repo().node_health(level=level, since=since, until=until)
+    return {"level": level, "days": days, "since": since, "until": until, "nodes": nodes}

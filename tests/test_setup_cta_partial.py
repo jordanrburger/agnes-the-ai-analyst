@@ -57,7 +57,7 @@ def test_home_renders_preview_under_manual_fallback(fresh_db):
         close_system_db()
 
     c = _client()
-    resp = c.get("/home", cookies={"access_token": sess})
+    resp = c.get("/_legacy/home", cookies={"access_token": sess})
     assert resp.status_code == 200
     body = resp.text
     assert "manual-fallback" in body
@@ -82,7 +82,7 @@ def test_home_not_onboarded_body_has_no_leaked_token(fresh_db):
         close_system_db()
 
     c = _client()
-    resp = c.get("/home", cookies={"access_token": sess})
+    resp = c.get("/_legacy/home", cookies={"access_token": sess})
     assert resp.status_code == 200
     body = resp.text
     assert "eyJ" not in body

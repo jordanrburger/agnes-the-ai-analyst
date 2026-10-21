@@ -308,7 +308,7 @@ Jira tables reach analysts the same way every other source does: the
 orchestrator ATTACHes `/data/extracts/jira/extract.duckdb`, the tables are
 registered in `table_registry` and granted through a data package, and
 `agnes pull` downloads the parquets whose MD5 changed (see `docs/DATA_SOURCES.md`
-→ Jira and `CLAUDE.md` → *Local sync & Claude Code hooks*):
+→ Jira and [`docs/initial-workspace-override.md`](../../docs/initial-workspace-override.md)):
 
 ```bash
 agnes pull            # fetch changed months only

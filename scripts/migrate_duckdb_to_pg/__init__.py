@@ -72,8 +72,12 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "product_events": ["event_id"],
+    "mcp_client_names": ["credential_key"],
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
+    "knowledge_repositories": ["user_id"],
+    "knowledge_repository_leases": ["user_id"],
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
@@ -257,8 +261,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
     "company_decision_usage": ["source", "thread_id", "decision_id", "kind", "user_id"],
     "decision_request_votes": ["request_id", "user_id"],
+    "rolling_notification_counts": ["user_id", "event_key"],
     "memory_check_attempts": ["session_id"],
     "memory_open_questions": ["question_key"],
+    "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
@@ -279,6 +285,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_site_policy_principals": ["connection_id", "site_id", "list", "principal_kind", "principal_ref"],
     "sp_membership_snapshots": ["user_id"],
     "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
+    "sp_directory_sync": ["connection_id", "resource"],
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],

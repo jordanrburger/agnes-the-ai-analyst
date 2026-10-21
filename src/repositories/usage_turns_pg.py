@@ -73,7 +73,10 @@ _INSERT_DEFAULTS: dict[str, Any] = {
     "agent": None,
 }
 
-_CHUNK_ROWS = 500
+_INSERT_SQL = sa.text(
+    f"INSERT INTO usage_turns ({', '.join(_INSERT_COLUMNS)}) "
+    f"VALUES ({', '.join(f':{c}' for c in _INSERT_COLUMNS)}) ON CONFLICT (session_file, turn_uuid) DO NOTHING"
+)
 
 _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
@@ -224,30 +227,17 @@ class UsageTurnsPgRepository:
         }
 
     def _insert(self, conn: sa.Connection, materialized: list[dict[str, Any]]) -> int:
-        inserted = 0
-        columns = ", ".join(_INSERT_COLUMNS)
-        for start in range(0, len(materialized), _CHUNK_ROWS):
-            chunk = materialized[start : start + _CHUNK_ROWS]
-            params: dict[str, Any] = {}
-            tuples: list[str] = []
-            for i, row in enumerate(chunk):
-                if not row.get("session_file") or not row.get("turn_uuid"):
-                    raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
-                values = {**_INSERT_DEFAULTS, **row}
-                values["id"] = row.get("id") or str(uuid4())
-                values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
-                tuples.append("(" + ", ".join(f":{c}_{i}" for c in _INSERT_COLUMNS) + ")")
-                for column in _INSERT_COLUMNS:
-                    params[f"{column}_{i}"] = values[column]
-            result = conn.execute(
-                sa.text(
-                    f"INSERT INTO usage_turns ({columns}) VALUES {', '.join(tuples)} "
-                    "ON CONFLICT (session_file, turn_uuid) DO NOTHING RETURNING id"
-                ),
-                params,
-            )
-            inserted += len(result.fetchall())
-        return inserted
+        params: list[dict[str, Any]] = []
+        for row in materialized:
+            if not row.get("session_file") or not row.get("turn_uuid"):
+                raise ValueError("usage_turns rows require both 'session_file' and 'turn_uuid'")
+            values = {**_INSERT_DEFAULTS, **row}
+            values["id"] = row.get("id") or str(uuid4())
+            values["occurred_at"] = _coerce_dt(values.get("occurred_at"))
+            params.append({column: values[column] for column in _INSERT_COLUMNS})
+        if not params:
+            return 0
+        return conn.execute(_INSERT_SQL, params).rowcount
 
     def delete_for_session_files(self, session_files: Sequence[str]) -> int:
         wanted = [f for f in dict.fromkeys(session_files) if f]

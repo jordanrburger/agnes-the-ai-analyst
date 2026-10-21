@@ -17,7 +17,7 @@ import {
   type RowAction,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { runStatus, STATUS_WORDS } from '../../patterns/statusWords'
+import { runStatus, STATUS_WORDS, type ReportKind } from '../../patterns/statusWords'
 import { STUCK_AFTER_MS } from '../agent-schedules/attention'
 import { applyFacets, type Facet, type FacetSelection } from '../../patterns/facets'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -27,7 +27,8 @@ import { agentDisplayName, answerHref, type AgentIndexRow } from './model'
 import { Transcript } from './Transcript'
 import { elapsed } from './when'
 
-export const runLabel = (status: string) => runStatus(status).label
+export const runLabel = (status: string, reportKind?: ReportKind | null) =>
+  runStatus(status, reportKind).label
 export const isFailed = (status: string) => status === 'failed' || status === 'error'
 
 export function runStuck(r: Pick<AgentRun, 'status' | 'started_at'>, now = Date.now()): boolean {
@@ -61,8 +62,8 @@ export function runRow(
   const stuck = runStuck(r)
   return {
     id: r.id,
-    tone: stuck ? 'stuck' : runStatus(r.status).tone,
-    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status)),
+    tone: stuck ? 'stuck' : runStatus(r.status, r.report_kind).tone,
+    title: title ?? (stuck ? STATUS_WORDS.stuck : runLabel(r.status, r.report_kind)),
     context: source,
     detail: r.content_withheld
       ? 'Details are private to whoever ran it'
@@ -129,7 +130,7 @@ export function RunDrawer({
       ? asked
       : runStuck(r)
         ? STATUS_WORDS.stuck
-        : runLabel(r.status)
+        : runLabel(r.status, r.report_kind)
   const sourceOf = (r: AgentRun) =>
     scheduleOf(r)?.name ??
     (r.trigger_kind === 'chat'

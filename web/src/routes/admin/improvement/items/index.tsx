@@ -28,7 +28,7 @@ import type { Domain, Item, ProposalSummary } from '../../../../features/improve
 const PROPOSAL_PAGE = 200
 
 const SUBTITLE =
-  'The approved statements agents receive in every conversation, with who each one is shared with, its revisions, evidence, checks and use.'
+  'The approved statements agents receive in every conversation, with who each one reaches, its revisions, evidence, checks and use.'
 
 type ItemsSearch = {
   view?: ItemView

@@ -385,7 +385,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
    laptop widths. */
 .admin-main {
     width: 100%;
-    max-width: var(--width-wide, 1400px);
+    max-width: var(--width-page, 1400px);
     margin-inline: auto;
 }
 

@@ -1162,12 +1162,11 @@ def _collaborating_data_app_ids(user_id: str) -> set[str]:
         RequiresPostgresBackend,
         data_app_collaborators_repo,
         data_apps_repo,
-        user_group_members_repo,
     )
 
     try:
         roots = data_app_collaborators_repo().app_ids_for_user(
-            user_id, user_group_members_repo().list_groups_for_user(user_id)
+            user_id, sorted(_user_group_ids(user_id))
         )
     except RequiresPostgresBackend:
         return set()

@@ -9,7 +9,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a short list of skills your team uses that your agents don't have yet, and one card per kind summarising what you can use. The other tabs list one kind each:
+Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, what Agnes can use, counted by kind (hover a count such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
 
 - **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
@@ -51,6 +51,8 @@ Open a package to see:
 - its tables, with a short description of each and, where the admin has added them, example questions and gotchas
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
+
+From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
 
 ### Required and optional packages
 
@@ -97,7 +99,7 @@ With live (`remote`) tables, the question you ask is what counts:
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name. While some warehouse tables read as each person, paths are refused altogether; the refusal then names the catalog name to use for the paths (up to ten) that point at a table you can read.
 
-A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. Treat such a result as your slice, not the whole table.
+A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
 ## Bringing a SharePoint folder up to date
 
@@ -146,7 +148,7 @@ Some collections from a connected source keep their facts at several access leve
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it from **+ Add**, **Upload a file** in the [Library](/library). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 ## When a table is missing
 
@@ -155,7 +157,7 @@ If you can't find the data you expected, work through these steps:
 1. **Search by what the data is about, not the table name.** Search the [Library](/library), or ask in [chat](/chat): *"Which tables do we have about customer churn?"*
 2. **Check the packages you have.** Open [Data packages](/data-packages) and look inside each package. The table may sit in a package with a different name.
 3. **Check what you haven't added yet.** On instances where you add granted packages yourself, the table may be in a package you can already reach but haven't added. Open [Data packages](/data-packages) and click **Add to my agents** on the package that carries it. When you ask the agent about such a table, it names the package and can add it for you, so there is nothing to request.
-4. **Check your groups.** Your [profile](/me/profile) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
+4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.

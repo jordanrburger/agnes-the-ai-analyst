@@ -308,3 +308,22 @@ def test_reindexed_file_stays_hidden_until_a_verifier_newer_than_its_write(repo,
     assert repo.verify_unverified(CONN, DRIVE, epoch, {"i1": "root"}, read_version=later_verifier) == 1
     assert visible() == ["f_root"]
     assert repo.insert_reindexed_bindings(CONN, "drive-never-walked", [UnverifiedBinding("f_root", "i1")]) == 0
+
+
+def test_walk_seeing_more_files_than_the_bind_parameter_limit_commits(repo, pg_env):  # noqa: F811
+    root = AclSetRead("root", None, frozenset({ALICE}))
+    repo.commit_walk(
+        CONN,
+        DRIVE,
+        repo.acquire_walk_lease(CONN, DRIVE),
+        _result(root, bindings=(FileBinding("f_root", "i0", "root"),)),
+    )
+    unread = tuple(FileBinding(f"f_{n}", f"i{n}", "unread") for n in range(65_536))
+    report = repo.commit_walk(
+        CONN,
+        DRIVE,
+        repo.acquire_walk_lease(CONN, DRIVE),
+        _result(root, bindings=(FileBinding("f_unique", "i1", "root"), *unread)),
+    )
+    assert (report.bound, report.unverified) == (1, 1)
+    assert repo.binding_counts(CONN) == {DRIVE: {"verified": 1, "unverified": 1}}

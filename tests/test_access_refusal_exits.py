@@ -37,7 +37,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "app" / "web" / "static" / "js" / "components" / "table_policy.js"
 ACCESS_JS = REPO_ROOT / "app" / "web" / "static" / "js" / "admin_access.js"
 USER_DETAIL = REPO_ROOT / "app" / "web" / "templates" / "admin_user_detail.html"
-PROFILE = REPO_ROOT / "app" / "web" / "templates" / "profile.html"
 
 
 def _auth(token: str) -> dict:
@@ -541,42 +540,6 @@ class TestTheThreeSurfacesDrawIt:
         html = self._user_detail_html({"is_admin": False, "items": [], "tables": [self._SECRETS_TABLE]})
         assert "No resource access yet" in html
         assert "tbl_secrets" in html, f"the empty branch dropped the read-out: {html}"
-
-    _ORDERS_TABLE: ClassVar[dict] = {
-        "table_id": "tbl_orders",
-        "readable": True,
-        "policy": {"applies": True, "rows_visible": 3, "reason": "ok"},
-    }
-
-    def _profile_html(self, payload: dict) -> str:
-        """The self-service surface. `data.items` was all it read."""
-        tpl = PROFILE.read_text(encoding="utf-8")
-        block = tpl[tpl.index("// ── Effective access ─") : tpl.index("// ── Notification channels ─")]
-        script = (
-            "global.window = {};"
-            f"require({str(COMPONENT)!r});"
-            "const nodes = {};"
-            "const mk = () => ({ innerHTML: '', textContent: '' });"
-            "global.document = {"
-            " getElementById: (id) => (nodes[id] = nodes[id] || mk()),"
-            " createElement: () => ({ set textContent(v) { this._v = String(v == null ? '' : v); },"
-            " get innerHTML() { return this._v || ''; } }) };"
-            f"global.fetch = async () => ({{ ok: true, json: async () => ({json.dumps(payload)}) }});"
-            f"{block}\n"
-            "setTimeout(() => console.log(JSON.stringify("
-            "{ html: nodes['effective-access-host'].innerHTML })), 20);"
-        )
-        return _node(script)["html"]
-
-    def test_the_profile_page_writes_the_band(self):
-        html = self._profile_html({"is_admin": False, "items": [self._ONE_GRANT], "tables": [self._ORDERS_TABLE]})
-        assert "tbl_orders" in html, f"/me/profile dropped the per-table read-out: {html}"
-        assert "3 rows" in html
-
-    def test_the_profile_page_draws_it_with_nothing_granted_too(self):
-        html = self._profile_html({"is_admin": False, "items": [], "tables": [self._ORDERS_TABLE]})
-        assert "No resource access yet" in html
-        assert "tbl_orders" in html, f"the empty branch dropped the read-out: {html}"
 
 
 # ===========================================================================

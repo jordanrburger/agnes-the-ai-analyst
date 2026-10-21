@@ -403,18 +403,23 @@ def test_post_message_idle_timeout_emits_run_error_and_releases_lock(env, monkey
     assert r2.status_code == 200
 
 
-def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch):
+@pytest.mark.parametrize("failure_kind", ["generic", "plugins"])
+def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(env, monkeypatch, failure_kind):
     """M1: if `attach()` seats the sink but `send_user_message` then raises,
     the sink must still be detached — otherwise it lingers in `live.sinks`
     forever (undrained queue, skewed linger/pause lifecycle) — and the turn
     lock must still be released so a follow-up call isn't wedged too."""
     from fastapi.testclient import TestClient
 
+    from app.chat.manager import SessionPluginsChanged
     from app.chat.streaming_sink import StreamingSink
 
     session_id = _create_session(env, monkeypatch)
     manager = FakeManager()
-    manager.send_raises = RuntimeError("boom")
+    manager.send_raises = {
+        "generic": RuntimeError("boom"),
+        "plugins": SessionPluginsChanged(session_id),
+    }[failure_kind]
     _patch_manager(monkeypatch, manager)
 
     # The default TestClient re-raises unhandled server exceptions in-test
@@ -427,7 +432,9 @@ def test_post_message_send_failure_after_attach_detaches_sink_and_releases_lock(
         json={"input": "hi"},
         headers=_auth(env["owner_token"]),
     )
-    assert r.status_code == 500
+    assert r.status_code == (500 if failure_kind == "generic" else 409)
+    if failure_kind != "generic":
+        assert r.json()["detail"] == {"code": manager.send_raises.code, "message": str(manager.send_raises)}
 
     assert manager.attached == [session_id]
     assert manager.detached == [session_id]

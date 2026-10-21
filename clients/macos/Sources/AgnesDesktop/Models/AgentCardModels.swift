@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Kept as a `String`-backed enum decoded through `rawValue`, never

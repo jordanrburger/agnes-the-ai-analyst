@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 final class AgentConversationsTestCLI: AgnesCLIProviding, @unchecked Sendable {
@@ -105,7 +106,7 @@ final class AgentsInboxTests: XCTestCase {
   }
 
   private func card(_ requestID: String) -> InteractiveCard? {
-    model.currentState.items.first { $0.id == ChatModel.cardItemID(requestID) }?.card
+    model.currentState.items.first { $0.id == TranscriptItem.cardItemID(requestID) }?.card
   }
 
   private func lastCommand() -> ChatCommand? { runner.sentCommands().last }

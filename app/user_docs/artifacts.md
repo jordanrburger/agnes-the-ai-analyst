@@ -141,7 +141,9 @@ Then choose **who can open the link**:
 - **Everyone signed in** to {{ brand }}
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
-  **password**. Your admins may have turned public links off for the whole
+  **password**: tick **Require a password to open the link** under this
+  choice, type the password and save. Untick it to remove the password.
+  Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
   with until public links are turned back on. Pick another option to change
@@ -460,8 +462,11 @@ Numbers stored before this state existed need one refresh before they can
 show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
-a report** on the metric's page); only numbers from approved metrics that are
-due are refreshed, and never numbers from your own SQL.
+a report** on the metric's page). The owner or an admin of a certified query
+can do the same on the certified query's page. Only numbers from approved
+metrics and from certified queries that are due are refreshed, a certified query
+only while its certification is current and its daily check is healthy, and
+never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -529,7 +534,11 @@ queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
 `task` and `inputs` (which maps each alias to a query name of the same
 version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
-brace.
+brace. Each placeholder is replaced by the numbers as plain text: a single value
+as itself, one row as `column: value` pairs, and several rows as a header line of
+column names followed by one line per row with the values separated by ` | `. A
+note says how many rows are shown when the result was cut, and `no rows` appears
+when the query returned none.
 
 A reader opens an action from the report: the author puts
 `<agnes-action action="file-issue" label="File an issue"></agnes-action>` in

@@ -69,6 +69,12 @@ def _grant_chat(user_id: str) -> None:
     resource_grants_repo().create(everyone_gid, "chat", "chat", assigned_by="test")
 
 
+def _notes_members(session) -> dict[str, bytes]:
+    from app.chat.session_memory import session_memory_members
+
+    return session_memory_members(session, None)
+
+
 @pytest.fixture
 def memory_world(migrated, monkeypatch, tmp_path):
     from types import SimpleNamespace
@@ -119,15 +125,15 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     proposed = um.remember_from_chat(bearer(first), content="Report volumes in hectolitres.")
     assert proposed["ok"] is True and proposed["status"] == "pending"
 
-    members = kai_mod._user_memory_members(conversation(), agent)
+    members = _notes_members(conversation())
     assert b"hectolitres" not in members[".claude/rules/agnes_memory.md"], "a pending note is not loaded"
 
     wait_until(lambda: datetime.now(UTC) > first.started_at, timeout=1)
     memory_notes_repo().approve(proposed["id"], reader=reader_of(agent))
-    assert b"hectolitres" not in kai_mod._user_memory_members(first, agent)[".claude/rules/agnes_memory.md"], (
+    assert b"hectolitres" not in _notes_members(first)[".claude/rules/agnes_memory.md"], (
         "a note activated after the conversation started is not loaded into it"
     )
-    members = kai_mod._user_memory_members(conversation(), agent)
+    members = _notes_members(conversation())
     assert _dated_line(
         proposed["id"], "Report volumes in hectolitres.", members[".claude/rules/agnes_memory.md"].decode()
     )
@@ -158,14 +164,16 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
     )
 
     memory_notes_repo().approve(replacing["id"], reader=reader_of(agent))
-    text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
+    text = _notes_members(conversation())[".claude/rules/agnes_memory.md"].decode()
     assert _dated_line(replacing["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
     quiet = conversation(memory_off=True)
     assert um.remember_from_chat(bearer(quiet), content="x") == {"ok": False, "code": "memory_off_for_session"}
-    assert kai_mod._user_memory_members(quiet, agent) == {}
+    assert ".claude/rules/agnes_memory.md" not in _notes_members(quiet)
 
-    assert kai_mod._user_memory_agent(second, memory_world.owner)["id"] == agent["id"]
+    from app.chat.session_memory import personal_notes_agent
+
+    assert personal_notes_agent(second, memory_world.owner)["id"] == agent["id"]
 
 
 def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memory_world, migrated):
@@ -189,11 +197,11 @@ def test_the_first_memory_delivery_after_the_switch_posts_one_inbox_notice(memor
                 )
             ]
 
-    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
-    assert notices() == [("u1", "/me/memories")]
+    _notes_members(memory_world.conversation())
+    assert notices() == [("u1", "/settings/memory")]
     assert agents_repo().get_by_id(agent_id)["memory_auto_notice_at"] is None
 
-    memory_world.kai._user_memory_members(memory_world.conversation(), agents_repo().get_by_id(agent_id))
+    _notes_members(memory_world.conversation())
     assert len(notices()) == 1
 
 
@@ -216,7 +224,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     assert result["ok"] is True and result["status"] == "active"
     assert result["message"].startswith("Saved.")
     assert note(agent, "old1")["status"] == "archived"
-    text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
+    text = _notes_members(memory_world.conversation())[".claude/rules/agnes_memory.md"].decode()
     assert _dated_line(result["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
 

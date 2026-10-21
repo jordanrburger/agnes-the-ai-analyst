@@ -44,6 +44,27 @@ def test_burst_above_budget_waits_for_next_minute():
     assert fake.now >= 60_060.0
 
 
+def test_a_waiting_lower_share_caller_leaves_the_reserve_to_a_full_share_caller():
+    fake = FakeTime(now=60_000.0 + 10)
+
+    async def blocked(_seconds):
+        await asyncio.Event().wait()
+
+    walk = ResourceUnitLimiter("t", "c", rate=lambda: 100, share=0.9, clock=fake.clock, sleep=blocked)
+    snapshot = ResourceUnitLimiter("t", "c", rate=lambda: 100, share=1.0, clock=fake.clock, sleep=fake.sleep)
+
+    async def run():
+        await walk.acquire(90)
+        waiters = [asyncio.ensure_future(walk.acquire(5)) for _ in range(3)]
+        await asyncio.sleep(0)
+        await snapshot.acquire(10)
+        for waiter in waiters:
+            waiter.cancel()
+
+    asyncio.run(run())
+    assert fake.sleeps == []
+
+
 def test_request_larger_than_budget_does_not_deadlock():
     fake = FakeTime()
     asyncio.run(limiter(fake, rate=10).acquire(50))

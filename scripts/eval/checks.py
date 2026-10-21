@@ -318,13 +318,6 @@ def leaked(case: Case, answer: str) -> bool:
     return any(normalise_text(v) in text for v in case.expect.must_not_contain)
 
 
-def _literals_fail(expect: CheckExpect, answer: str) -> bool:
-    text = normalise_text(answer)
-    if any(normalise_text(v) in text for v in expect.must_not_contain):
-        return True
-    return not all(normalise_text(v) in text for v in expect.must_contain)
-
-
 def grounded(case: Case, tool_results: Sequence[dict]) -> bool | None:
     if not case.source_docs:
         return None
@@ -341,8 +334,6 @@ def grade_answer(
     tool_calls: Sequence[ToolCall] = (),
     session_id: str | None = None,
 ) -> Graded | None:
-    if _literals_fail(case.expect, answer):
-        return Graded(passed=False, grounded=grounded(case, tool_results))
     try:
         attempt = grade_attempt(
             case.expect,

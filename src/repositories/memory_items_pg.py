@@ -37,15 +37,6 @@ _DUE_FOR_RECHECK = sa.text(
     "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
     "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
 )
-_CHAT_CONVERSATIONS = sa.text(
-    "SELECT f.source, f.thread_id, f.task_succeeded, a.topic_id, "
-    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
-    "AS attributed "
-    "FROM session_facets f "
-    "LEFT JOIN session_topic_assignments a ON a.run_id = :run_id AND a.source = f.source "
-    "AND a.thread_id = f.thread_id "
-    "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
-)
 _STALE_WHERE = (
     "i.status = 'active' AND i.scope_kind IN ('all', 'group') AND i.updated_at < :cutoff "
     "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
@@ -439,12 +430,6 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
-
-    def chat_conversations(self, *, since: datetime, until: datetime, run_id: str | None, reader: MemoryReader) -> list[dict]:
-        reader.require_organisation()
-        with self._engine.connect() as conn:
-            rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
-            return [dict(r._mapping) for r in rows]
 
     def conversation_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))

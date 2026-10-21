@@ -49,13 +49,13 @@ function PasswordSetupRoute() {
       {
         kind: 'secret',
         name: 'confirm_password',
-        label: 'Confirm Password',
+        label: 'Confirm password',
         state: 'unset',
         placeholder: 'Re-enter your password',
       },
     ],
     values: { name: '' },
-    submitLabel: 'Set Password',
+    submitLabel: 'Set password',
     onSubmit: async (values) => {
       setDone(
         follow(

@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Decoding helper: every optional wire key falls back rather than throwing,

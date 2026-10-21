@@ -1,2 +1,0 @@
-### Fixed
-- Corporate memory: when a conversation is re-read at a newer signals prompt version, proposal evidence from a lesson the new version no longer finds is withdrawn, so it stops counting toward a proposal's support and toward `min_distinct_users`; evidence from a lesson it finds again is moved to the new wording. An approved item that loses all its support gets a retire proposal for review, never an automatic retirement. Each change is recorded in the audit log as `memory.evidence_superseded` and shows in the proposal's evidence history.

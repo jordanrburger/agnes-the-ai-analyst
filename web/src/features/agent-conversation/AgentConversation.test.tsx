@@ -93,6 +93,8 @@ afterEach(() => {
 })
 
 function mount() {
+  if (window.parent !== window) document.documentElement.dataset.embedded = 'pane'
+  else delete document.documentElement.dataset.embedded
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -104,6 +106,17 @@ function mount() {
 const open = (detail: unknown) =>
   act(() => {
     window.dispatchEvent(new CustomEvent(CONVERSATION_EVENT, { detail }))
+    ;(window as { __agnesPaintedChat?: string }).__agnesPaintedChat = (
+      detail as { sessionId?: string } | null
+    )?.sessionId
+    if (window.parent !== window)
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes:agent-context', agent: shown, schedules: [] },
+          origin: window.location.origin,
+          source: window.parent as unknown as MessageEventSource,
+        }),
+      )
   })
 
 describe('AgentConversation', () => {
@@ -122,7 +135,7 @@ describe('AgentConversation', () => {
     expect(document.getElementById('agent-conv-header')).toBeEmptyDOMElement()
   })
 
-  it('lists earlier conversations under History', async () => {
+  it('lists the main conversation and earlier conversations in the switcher', async () => {
     mount()
     open({
       agentId: 'a1',
@@ -131,9 +144,31 @@ describe('AgentConversation', () => {
       readOnly: false,
       liveSessionId: 's2',
     })
-    await userEvent.click(await screen.findByRole('button', { name: /History/ }))
-    expect(await screen.findByRole('menuitem', { name: 'Current' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /Main conversation/ }))
+    expect(await screen.findByRole('menuitem', { name: /Main conversation/ })).toBeInTheDocument()
     expect(await screen.findByRole('menuitem', { name: /Q3 close review/ })).toBeInTheDocument()
+  })
+
+  it('names the open topic and offers to mark it done', async () => {
+    const post = vi.fn()
+    vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: post } as unknown as Window)
+    mount()
+    open({
+      agentId: 'a1',
+      agentSlug: 'close-checker',
+      sessionId: 't1',
+      readOnly: false,
+      liveSessionId: 's2',
+      topic: { title: 'Vendor invoices', closed: false },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: /Vendor invoices/ }))
+    expect(await screen.findByRole('menuitem', { name: 'Mark topic done' })).toBeInTheDocument()
+    await vi.waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 't1', pinned: true },
+        window.location.origin,
+      ),
+    )
   })
 
   it('asks the page to toggle the agent panel, and shows it pressed once told it is open', async () => {
@@ -235,7 +270,7 @@ describe('AgentConversation', () => {
     })
     await vi.waitFor(() =>
       expect(post).toHaveBeenCalledWith(
-        { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 's2' },
+        { type: 'agnes:agent-conversation-session', agentId: 'a1', sessionId: 's2', pinned: false },
         window.location.origin,
       ),
     )
