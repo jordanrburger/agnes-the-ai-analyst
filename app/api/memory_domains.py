@@ -182,6 +182,7 @@ async def get_memory_domain(
     scope: ReadScope = Depends(get_read_scope),
 ):
     """Detail view including the active memory items in this domain."""
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -190,8 +191,14 @@ async def get_memory_domain(
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     out = _serialize(domain)
     out["items"] = [
-        {"id": item["id"], "title": item.get("title"), "status": item.get("status"), "revision": item.get("revision")}
-        for item in items_in_domain(domain_id, scope=scope)
+        {
+            "id": item["id"],
+            "title": item.get("title"),
+            "status": item.get("status"),
+            "revision": item.get("revision"),
+            "disputed": item["disputed"],
+        }
+        for item in mark_disputed(items_in_domain(domain_id, scope=scope))
     ]
     return out
 

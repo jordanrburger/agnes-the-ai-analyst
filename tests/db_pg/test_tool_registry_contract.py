@@ -387,6 +387,9 @@ def test_mutating_check_any_of_several_groups(repo):
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a"]) is False
     assert repo.is_mutating_granted_to_groups("t-g4", ["grp-a", "grp-b"]) is True
     assert repo.is_granted_to_groups("t-g4", ["grp-a"]) is True
+    assert "t-g4" in repo.granted_tool_ids_for_groups(["grp-a"])
+    assert "t-g4" not in repo.granted_tool_ids_for_groups(["grp-z"])
+    assert repo.granted_tool_ids_for_groups([]) == set()
 
 
 def test_signin_regrant_pass_preserves_an_admins_optin(repo, monkeypatch):

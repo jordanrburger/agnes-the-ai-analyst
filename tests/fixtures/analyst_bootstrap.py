@@ -244,7 +244,8 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
             f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
         )
     assert resp.status_code == 302, (
-        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}"
+        f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}\n"
+        f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
     )
     # Sanity: the redirect Location must NOT carry ?error=invalid (form-login
     # bounces back to /login/password on bad creds with status 302 too).

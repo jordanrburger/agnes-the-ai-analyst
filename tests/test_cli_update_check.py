@@ -161,3 +161,65 @@ class TestFallbackHandlesStampedVersions:
         assert _fallback_key("0.101.0+abc") is None  # non-numeric local part
         # and the public function degrades to "no upgrade", never a downgrade
         assert _version_lt("unknown", "0.101.0+2026.09.1") is False
+
+
+@pytest.fixture
+def cli_server(monkeypatch):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"version": "9999.0.0", "download_url_path": "/cli/wheel/x.whl"}).encode()
+            self.send_response(200 if self.path == "/cli/latest" else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    monkeypatch.setenv("AGNES_SERVER", url)
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    yield url
+    server.shutdown()
+
+
+def _version_json(*args):
+    import json
+
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    result = CliRunner().invoke(app, ["version", "--json", *args])
+    assert result.exit_code == 0, result.output
+    return json.loads(result.output)
+
+
+def test_version_asks_the_server_past_a_fresh_cache(tmp_config, cli_server):
+    import json
+    import time
+
+    from cli.update_check import _installed_version
+
+    installed = _installed_version()
+    (tmp_config / "update_check.json").write_text(
+        json.dumps({"installed": installed, "server_url": cli_server, "latest": installed, "checked_at": time.time()}),
+        encoding="utf-8",
+    )
+    report = _version_json()
+    assert report["server_reachable"] is True
+    assert report["latest"] == "9999.0.0"
+    assert report["outdated"] is True
+
+
+def test_version_still_answers_when_the_server_is_unreachable(tmp_config, monkeypatch):
+    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:9")
+    report = _version_json()
+    assert report["server_reachable"] is False
+    assert report["latest"] is None
+    assert report["installed"]
