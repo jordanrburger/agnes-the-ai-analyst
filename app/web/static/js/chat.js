@@ -5890,7 +5890,7 @@ function _prefetchAgent(agentId) {
   return job;
 }
 
-const _idlePrefetch = { started: false, stopped: false };
+const _idlePrefetch = { started: false, stopped: false, running: false, epoch: 0, tried: null, fetched: 0 };
 
 function _idlePrefetchBlocked() {
   if (_idlePrefetch.stopped) return true;
@@ -5912,18 +5912,24 @@ function _whenIdle(run) {
 }
 
 function _startIdlePrefetch() {
-  if (_idlePrefetch.started || !_snapshots.enabled()) return;
-  _idlePrefetch.started = true;
-  const epoch = _snapshots.epoch();
-  const stop = () => { _idlePrefetch.stopped = true; };
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") stop();
-  });
-  const input = $("chat-input");
-  if (input) input.addEventListener("input", stop, { once: true });
-  const tried = new Set();
-  let fetched = 0;
+  if (!_snapshots.enabled() || _idlePrefetch.running || _idlePrefetch.stopped) return;
+  const run = _idlePrefetch;
+  if (!run.started) {
+    run.started = true;
+    run.epoch = _snapshots.epoch();
+    run.tried = new Set();
+    run.fetched = 0;
+    const stop = () => { run.stopped = true; };
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") stop();
+    });
+    const input = $("chat-input");
+    if (input) input.addEventListener("input", stop, { once: true });
+  }
+  if (run.epoch !== _snapshots.epoch()) return;
+  run.running = true;
   let waits = 0;
+  const end = () => { run.running = false; };
   const foregroundIds = () => {
     const refs = [_agentLanding && _agentLanding.agentRef, _agentConvDetail && _agentConvDetail.agentId];
     const painted = _sessionsCache.find((x) => x.id === window.__agnesPaintedChat);
@@ -5933,31 +5939,30 @@ function _startIdlePrefetch() {
     const ids = new Set();
     for (const ref of refs) {
       if (!ref) continue;
-      ids.add(ref);
       const agent = _agentFromRef(ref);
-      if (agent) {
-        ids.add(agent.id);
-        if (agent.slug) ids.add(agent.slug);
-      }
+      if (agent) ids.add(agent.id);
     }
     return ids;
   };
   const step = async () => {
-    if (_idlePrefetchBlocked() || epoch !== _snapshots.epoch()) return;
+    if (_idlePrefetchBlocked() || run.epoch !== _snapshots.epoch()) return end();
     if (_prefetching.size || (currentChatId && window.__agnesPaintedChat !== currentChatId)) {
-      if ((waits += 1) > 30) return;
+      if ((waits += 1) > 30) return end();
       await Promise.allSettled([..._prefetching.values()]);
       return setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
     }
-    if (fetched >= IDLE_PREFETCH_MAX_AGENTS || tried.size >= IDLE_PREFETCH_MAX_ATTEMPTS) return;
+    if (run.fetched >= IDLE_PREFETCH_MAX_AGENTS || run.tried.size >= IDLE_PREFETCH_MAX_ATTEMPTS) return end();
     const foreground = foregroundIds();
     const next = _rankByRecency(_agentsCache.filter((a) => a.slug && a.mine === true))
-      .filter((a) => !tried.has(a.id) && !foreground.has(a.id) && !foreground.has(a.slug))[0];
-    if (!next) return;
-    tried.add(next.id);
+      .filter((a) => !run.tried.has(a.id) && !foreground.has(a.id))[0];
+    if (!next) return end();
+    run.tried.add(next.id);
     const outcome = await _prefetchAgent(next.id);
-    if (outcome === false) return;
-    if (outcome === true) fetched += 1;
+    if (outcome === false) {
+      run.stopped = true;
+      return end();
+    }
+    if (outcome === true) run.fetched += 1;
     _whenIdle(step);
   };
   setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
