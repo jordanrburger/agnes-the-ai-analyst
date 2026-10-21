@@ -56,6 +56,33 @@ import {
 import { BigQueryConnectBody, BigQueryTablesBody } from './BigQuerySteps'
 import { BundleBody, PackagesOutcome, ShareBody, type Seed } from './PackageSteps'
 import {
+  EMPTY_SF_FORM,
+  SF_MODES,
+  SnowflakeSaveError,
+  checkSfForm,
+  checkSfRows,
+  connectSemantic,
+  isSchemaKey,
+  saveSnowflake,
+  schemaNodes,
+  searchSfTables,
+  sfFormFrom,
+  sfPickFor,
+  sfRegisterBody,
+  sfSelectedKeys,
+  sfTableName,
+  sfTableNodes,
+  toggleSchema,
+  type Confirmations,
+  type SemanticNote,
+  type SfForm,
+  type SfMode,
+  type SfPick,
+  type SfRefusal,
+  type SfRow,
+} from './snowflake'
+import { SnowflakeConnectBody, SnowflakeTablesBody } from './SnowflakeSteps'
+import {
   QUERY_MODES,
   bucketNodes,
   isBucketKey,
@@ -72,10 +99,10 @@ import {
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
 
-type Family = 'keboola' | 'bigquery' | 'csv' | 'jira'
+type Family = 'keboola' | 'bigquery' | 'snowflake' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
 
-const FAMILIES: readonly Family[] = ['keboola', 'bigquery', 'csv', 'jira']
+const FAMILIES: readonly Family[] = ['keboola', 'bigquery', 'snowflake', 'csv', 'jira']
 
 export function initialChoice(add: string | undefined): Choice {
   return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
@@ -136,6 +163,9 @@ const EMPTY_BQ_ROWS: readonly BqRow[] = [1, 2, 3].map((n) => ({
   dataset: '',
   table: '',
 }))
+
+const EMPTY_SF_ROWS: readonly SfRow[] = [{ key: 'sf-row-1', schema: '', table: '', mode: 'remote' }]
+const NO_CONFIRMATIONS: Confirmations = { repoint: false, widen: false }
 
 const takenText = (taken: readonly RegisterItem[], fix: string) => {
   const one = taken.length === 1
@@ -337,6 +367,15 @@ export function AddSourcePanel({
   const [bqWiden, setBqWiden] = useState<string[] | null>(null)
   const [bqConfirmWiden, setBqConfirmWiden] = useState(false)
   const bqRowCounter = useRef(EMPTY_BQ_ROWS.length)
+  const [sfForm, setSfForm] = useState<SfForm>(EMPTY_SF_FORM)
+  const [sfSeeded, setSfSeeded] = useState(false)
+  const [sfSaved, setSfSaved] = useState(false)
+  const [sfRefusal, setSfRefusal] = useState<SfRefusal | null>(null)
+  const [sfConfirm, setSfConfirm] = useState<Confirmations>(NO_CONFIRMATIONS)
+  const [sfPicks, setSfPicks] = useState<Map<string, SfPick>>(new Map())
+  const [sfRows, setSfRows] = useState<readonly SfRow[]>(EMPTY_SF_ROWS)
+  const [sfSemanticNote, setSfSemanticNote] = useState<SemanticNote | null>(null)
+  const sfRowCounter = useRef(EMPTY_SF_ROWS.length)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -357,6 +396,14 @@ export function AddSourcePanel({
       setBqRows(EMPTY_BQ_ROWS)
       setBqWiden(null)
       setBqConfirmWiden(false)
+      setSfForm(EMPTY_SF_FORM)
+      setSfSeeded(false)
+      setSfSaved(false)
+      setSfRefusal(null)
+      setSfConfirm(NO_CONFIRMATIONS)
+      setSfPicks(new Map())
+      setSfRows(EMPTY_SF_ROWS)
+      setSfSemanticNote(null)
       startOver()
     }
   }
@@ -390,6 +437,24 @@ export function AddSourcePanel({
     queryFn: client.secrets,
     enabled: open && choice === 'bigquery',
   })
+  const sfConnections = useQuery({
+    queryKey: ['admin-data-sources', 'snowflake-connections'],
+    queryFn: () => client.connections('snowflake'),
+    enabled: open && choice === 'snowflake',
+  })
+  const sfConnection = defaultConnection(sfConnections.data ?? [])
+  if (sfConnections.data && !sfSeeded) {
+    setSfSeeded(true)
+    setSfForm(sfFormFrom(sfConnection))
+  }
+  const sfListingOptions = {
+    queryKey: ['admin-data-sources', 'snowflake-tables'] as const,
+    queryFn: () => client.sourceTables('snowflake'),
+    staleTime: 60_000,
+    retry: false,
+  }
+  const sfListing = useQuery({ ...sfListingOptions, enabled: open && sfSaved })
+  const sfListingNow = () => queryClient.fetchQuery(sfListingOptions)
   const bqConnection = defaultConnection(bqConnections.data ?? [])
   const bqModeShown = bqMode ?? connectionMode(bqConnection)
   const rows = projects.data ?? []
@@ -648,8 +713,120 @@ export function AddSourcePanel({
     )
   }
 
-  const register = choice === 'bigquery' ? registerBigQuery : registerKeboola
-  const newCount = choice === 'bigquery' ? bqPending.length : pending.length
+  const sfCheck = checkSfRows(sfPicks, sfRows)
+  const sfPending = sfCheck.ready.filter((p) => !done.has(p.key))
+
+  const registerSnowflake = async (): Promise<string | null> => {
+    if (sfCheck.problem) return sfCheck.problem
+    if (sfPending.length === 0)
+      return nothingNew('Pick at least one table above, or fill in a schema and table row.')
+    return registerItems(
+      sfPending.map((pick) => ({
+        key: pick.key,
+        name: sfTableName(pick.schema, pick.table),
+        bucket: pick.schema,
+        body: sfRegisterBody(pick),
+        matches: (row) =>
+          row.source_type === 'snowflake' &&
+          row.bucket === pick.schema &&
+          row.source_table === pick.table,
+      })),
+      (taken) =>
+        takenText(
+          taken,
+          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or leave ${taken.length === 1 ? 'it' : 'them'} out.`,
+        ),
+    )
+  }
+
+  const register =
+    choice === 'bigquery'
+      ? registerBigQuery
+      : choice === 'snowflake'
+        ? registerSnowflake
+        : registerKeboola
+  const newCount =
+    choice === 'bigquery'
+      ? bqPending.length
+      : choice === 'snowflake'
+        ? sfPending.length
+        : pending.length
+
+  const saveSnowflakeStep = async (): Promise<string | null> => {
+    if (sfConnections.isPending)
+      return 'Still loading the Snowflake connection — try again in a moment.'
+    const invalid = checkSfForm(sfForm, sfConnection)
+    if (invalid) return invalid
+    const run = generation.current
+    let id: string
+    try {
+      id = await saveSnowflake(client, sfForm, sfConnection, sfConfirm)
+    } catch (error) {
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-data-sources', 'snowflake-connections'],
+      })
+      if (error instanceof SnowflakeSaveError) {
+        setSfRefusal(error.refusal)
+        return error.refusal
+          ? `${error.refusal.kind === 'repoint' ? 'This change repoints registered tables' : 'This change widens access'}. Tick the confirmation to save it, or change the settings back.`
+          : error.message
+      }
+      return detailOf(error)
+    }
+    if (run !== generation.current) return null
+    setSfRefusal(null)
+    setSfConfirm(NO_CONFIRMATIONS)
+    setSfForm((current) => ({ ...current, password: '', privateKey: '', passphrase: '' }))
+    setSfSaved(true)
+    queryClient.removeQueries({ queryKey: ['admin-data-sources', 'snowflake-tables'] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    setSfSemanticNote(null)
+    if (sfForm.semantic)
+      void connectSemantic(client.semantic, 'snowflake_semantic', 'Snowflake semantics', id).then(
+        (note) => {
+          if (run === generation.current) setSfSemanticNote(note)
+        },
+      )
+    return null
+  }
+
+  const sfLoad = async (trail: readonly TreeNode[]): Promise<TreeNode[]> => {
+    const data = await sfListingNow()
+    const schema = trail[0]
+    return schema ? sfTableNodes(data, schema.id) : schemaNodes(data)
+  }
+
+  const sfToggle = async (pick: TreePick, on: boolean) => {
+    const data = await sfListingNow()
+    if (isSchemaKey(pick.node.id)) {
+      setSfPicks((current) => toggleSchema(data, pick.node.id, current, on))
+      return
+    }
+    const chosen = on ? sfPickFor(data, pick.node.id) : undefined
+    setSfPicks((current) => {
+      const next = new Map(current)
+      if (chosen) next.set(chosen.key, chosen)
+      else next.delete(pick.node.id)
+      return next
+    })
+  }
+
+  const sfRowExtra = (pick: TreePick, checked: boolean): ReactNode => {
+    const entry = checked ? sfPicks.get(pick.node.id) : undefined
+    if (!entry) return null
+    return (
+      <Select
+        aria-label={`How ${entry.table} is queried`}
+        items={SF_MODES.map((m) => ({ value: m.value, label: m.label }))}
+        value={entry.mode}
+        onValueChange={(mode: string) =>
+          setSfPicks((current) =>
+            new Map(current).set(entry.key, { ...entry, mode: mode as SfMode }),
+          )
+        }
+      />
+    )
+  }
 
   const saveBigQuery = async (): Promise<string | null> => {
     if (bqConnections.isError)
@@ -661,8 +838,18 @@ export function AddSourcePanel({
     if (save.kind === 'none') return null
     try {
       if (save.kind === 'update')
-        await client.updateConnection(save.id, { enforcement_mode: save.mode }, bqConfirmWiden)
-      else await client.createBigQueryConnection(save.project, save.mode, bqConfirmWiden)
+        await client.updateConnection(
+          save.id,
+          { enforcement_mode: save.mode },
+          { widen: bqConfirmWiden },
+        )
+      else
+        await client.createDefaultConnection(
+          'bigquery',
+          'BigQuery',
+          { project: save.project, enforcement_mode: save.mode },
+          { widen: bqConfirmWiden },
+        )
     } catch (error) {
       const tables = widenTables(error)
       if (tables) {
@@ -765,6 +952,12 @@ export function AddSourcePanel({
       title: 'BigQuery',
       description: 'Live queries, no copy',
       leading: <LogoOrMonogram name="BigQuery" seed="bigquery" size={24} />,
+    },
+    {
+      value: 'snowflake' as Choice,
+      title: 'Snowflake',
+      description: 'Live or saved queries, SQL warehouse',
+      leading: <LogoOrMonogram name="Snowflake" seed="snowflake" size={24} />,
     },
     {
       value: 'csv' as Choice,
@@ -870,7 +1063,20 @@ export function AddSourcePanel({
   const tablesStep: PanelStep = {
     label: 'Tables',
     body:
-      choice === 'bigquery' ? (
+      choice === 'snowflake' ? (
+        <SnowflakeTablesBody
+          listing={sfListing}
+          semanticNote={sfSemanticNote}
+          load={sfLoad}
+          search={async (term, within) => searchSfTables(await sfListingNow(), term, within)}
+          selected={sfSelectedKeys(sfListing.data, sfPicks)}
+          onToggle={sfToggle}
+          rowExtra={sfRowExtra}
+          rows={sfRows}
+          newRowKey={() => `sf-row-${++sfRowCounter.current}`}
+          onRows={setSfRows}
+        />
+      ) : choice === 'bigquery' ? (
         <BigQueryTablesBody
           rows={bqRows}
           registered={new Set(bqCheck.ready.filter((r) => done.has(bqRowKey(r))).map(bqRowKey))}
@@ -934,7 +1140,11 @@ export function AddSourcePanel({
       applyBoard(
         seedOne(
           tables,
-          choice === 'bigquery' ? (bqConnection?.name ?? 'BigQuery') : projectName,
+          choice === 'bigquery'
+            ? (bqConnection?.name ?? 'BigQuery')
+            : choice === 'snowflake'
+              ? 'Snowflake'
+              : projectName,
           nextTrayKey(),
         ),
       )
@@ -1033,23 +1243,52 @@ export function AddSourcePanel({
     validate: saveBigQuery,
   }
 
-  const tableFlow = choice === 'keboola' || choice === 'bigquery' || chosenProject !== null
+  const sfConnectStep: PanelStep = {
+    label: 'Connect',
+    body: (
+      <SnowflakeConnectBody
+        form={sfForm}
+        onForm={(next) => {
+          setSfForm(next)
+          if (sfRefusal) {
+            setSfRefusal(null)
+            setSfConfirm(NO_CONFIRMATIONS)
+          }
+        }}
+        connection={{ ...sfConnections, data: sfConnection }}
+        refusal={sfRefusal}
+        confirm={sfConfirm}
+        onConfirm={setSfConfirm}
+      />
+    ),
+    submitLabel: 'Save & continue',
+    busyLabel: 'Saving…',
+    validate: saveSnowflakeStep,
+  }
+
+  const tableFlow =
+    choice === 'keboola' ||
+    choice === 'bigquery' ||
+    choice === 'snowflake' ||
+    chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
   const steps: PanelStep[] =
     choice === 'keboola'
       ? [sourceStep, connectStep, tablesStep, ...packageSteps]
       : choice === 'bigquery'
         ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
-        : chosenProject
-          ? [
-              {
-                ...sourceStep,
-                validate: () => (projectName ? null : 'Pick a project to add tables from.'),
-              },
-              tablesStep,
-              ...packageSteps,
-            ]
-          : [sourceStep]
+        : choice === 'snowflake'
+          ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
+          : chosenProject
+            ? [
+                {
+                  ...sourceStep,
+                  validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+                },
+                tablesStep,
+                ...packageSteps,
+              ]
+            : [sourceStep]
 
   const finishLabel = tableFlow
     ? fromPackageBuilder
@@ -1117,7 +1356,9 @@ export function AddSourcePanel({
             <Note tone={registered.syncError ? 'warn' : 'neutral'}>
               {registered.syncError
                 ? `The tables are registered, but starting the sync failed: ${registered.syncError}`
-                : 'Sync started — pulling the newly registered tables.'}
+                : choice === 'snowflake'
+                  ? 'Sync started — saved queries copy on this run; live queries read Snowflake directly.'
+                  : 'Sync started — pulling the newly registered tables.'}
             </Note>
           )}
       {bundled && (
