@@ -894,7 +894,7 @@ def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
         named = ", ".join(f"{sid} ({'; '.join(reasons)})" for sid, reasons in stuck.items())
         add(
             "error",
-            f"{len(stuck)} private session(s) still on the server: {named}; removal is retried on the next update",
+            f"{len(stuck)} private session(s) still on the server: {named}; removal is retried by a later update",
         )
     unconfirmed = [sid for sid in causes if sid not in stuck]
     if unconfirmed:

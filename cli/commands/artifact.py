@@ -565,12 +565,13 @@ def update(
 @artifact_app.command("actions", rich_help_panel=_SECTION_LIVE_DATA)
 def show_actions(
     artifact_id: str = _ARTIFACT_REF,
-    run: str | None = typer.Option(None, "--run", help="Read this action run's status instead of listing actions"),
+    run: str | None = typer.Option(None, "--run", help="Read an earlier run's status instead of listing actions"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the actions a report declares, or read one action run.
+    """List the actions a report declares, or read an earlier action run.
 
-    List the actions a report declares, or read one action run (--run). Confirming happens in the browser.
+    List the actions a report declares, or read an earlier action run (--run). Preparing an action and opening it
+    in a chat happens in the browser.
     """
     path = f"{_BASE}/{artifact_id}/action-runs/{run}" if run else f"{_BASE}/{artifact_id}/actions"
     resp = api_get(path)

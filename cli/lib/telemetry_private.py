@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cli.lib.private_list import read_all_private
 from cli.lib.removal_outcome import FAILED, REPORTED_FAILURE, Outcome, refused, request_failure
-from cli.lib.upload_log import mark_private_sent, read_private_sent
+from cli.lib.upload_log import mark_private_failed, mark_private_sent, read_private_sent
 
 PRIVATE_CAPABILITY = "session-private"
 
@@ -12,6 +13,13 @@ REMOVED = "removed"
 RECORDED = "recorded"
 FOREIGN = "foreign"
 NOT_ERASED = "not-erased"
+
+REPORTED_FAILURE_RETRY_DELAYS = (
+    timedelta(minutes=1),
+    timedelta(minutes=5),
+    timedelta(minutes=15),
+    timedelta(hours=1),
+)
 
 
 def server_supports_private() -> bool:
@@ -45,6 +53,22 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     except (ValueError, AttributeError, TypeError):
         failed, removed = False, 0
     if failed:
+        mark_private_failed(workspace, session_id)
         return Outcome(FAILED, REPORTED_FAILURE)
     mark_private_sent(workspace, session_id)
     return Outcome(REMOVED if removed else RECORDED)
+
+
+def next_private_attempt(failures: list[datetime], now: datetime) -> datetime | None:
+    if not failures or failures[-1] > now:
+        return None
+    delay = REPORTED_FAILURE_RETRY_DELAYS[min(len(failures), len(REPORTED_FAILURE_RETRY_DELAYS)) - 1]
+    return failures[-1] + delay
+
+
+def send_private_when_due(workspace: Path, session_id: str, failures: list[datetime]) -> Outcome:
+    now = datetime.now(UTC)
+    due = next_private_attempt(failures, now)
+    if due is not None and now < due:
+        return Outcome(FAILED, f"{REPORTED_FAILURE}; next attempt after {due.strftime('%Y-%m-%d %H:%M:%S')} UTC")
+    return send_private(workspace, session_id)

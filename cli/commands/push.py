@@ -88,6 +88,7 @@ from cli.lib.upload_log import (
     mark_session_skipped,
     mark_uploaded,
     read_failed_sessions,
+    read_private_failures,
     read_private_skipped_sessions,
     read_uploaded,
     session_skip_logged,
@@ -351,8 +352,10 @@ def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) 
 
     if not pending or not telemetry_private.server_supports_private():
         return
+    failures = read_private_failures(workspace)
     for session_id in pending:
-        _record_removal(results, session_id, telemetry_private.send_private(workspace, session_id))
+        outcome = telemetry_private.send_private_when_due(workspace, session_id, failures.get(session_id, []))
+        _record_removal(results, session_id, outcome)
 
 
 def retract_pending_private(workspace: Path) -> dict | None:

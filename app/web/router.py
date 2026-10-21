@@ -12832,7 +12832,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
 def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     params = request.query_params
     ref = params.get("artifact")
-    if not ref or "ask" in params or "session" in params:
+    if not ref or "ask" in params or "session" in params or "action_preview" in params:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact

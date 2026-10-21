@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from capacity import memory_budget, positive_integer, timestamp
+from capacity import memory_budget, positive_integer, summarize_allocations, timestamp
 
 CASES = {
     "kai_to_native_history_files",
@@ -17,6 +17,7 @@ CASES = {
     "disabled_provider_unchanged",
     "docker_daemon_recovery",
     "shared_data_apps_memory_budget",
+    "paused_capacity_reclaim",
 }
 
 
@@ -61,19 +62,43 @@ def validate(config, report, capacity):
     if (
         capacity.get("instance") != config["instance"]
         or capacity.get("measurement") != "sandbox_allocations"
+        or capacity.get("runtime") != "docker"
+        or capacity.get("application_image") != config["application_image"]
+        or capacity.get("sandbox_tag") != config["sandbox_tag"]
         or capacity.get("includes_paused") is not True
         or capacity.get("coverage_complete") is not True
         or not capacity.get("source_evidence")
         or not 0 <= (now - collected).total_seconds() <= 86400
         or not window_start < window_end <= collected
-        or (window_end - window_start).total_seconds() < 30 * 86400
+        or (collected - window_start).total_seconds() > 86400
         or (collected - window_end).total_seconds() > 86400
         or type(peak) is not int
-        or not 0 <= peak <= config["sandbox_count"]
+        or peak != config["sandbox_count"]
     ):
         raise ValueError(
-            "Fresh complete allocation lifecycle evidence including paused sandboxes is required; turn overlap is insufficient"
+            "Fresh exact-release native allocation evidence including paused sandboxes is required; turn overlap is insufficient"
         )
+    intervals = capacity.get("allocation_intervals")
+    if not isinstance(intervals, list) or not intervals:
+        raise ValueError("Native rehearsal requires observed container lifecycle intervals")
+    for states in ({"running", "paused", "stopped"}, {"running"}, {"paused"}):
+        measured = summarize_allocations(
+            [row for row in intervals if row["state"] in states],
+            capacity["window_start"],
+            capacity["window_end"],
+        )
+        expected = config["sandbox_count"] if "running" in states else None
+        if expected is not None and measured["peak_allocated_sandboxes"] != expected:
+            raise ValueError(
+                "Native rehearsal must reach the configured concurrency without exceeding its allocation limit"
+            )
+        if expected is None and measured["peak_allocated_sandboxes"] < 1:
+            raise ValueError("Native rehearsal must observe retained paused allocations")
+    if any(row["state"] not in {"running", "paused", "stopped"} for row in intervals):
+        raise ValueError("Unknown native allocation state")
+    evidence = {key: value for key, value in capacity.items() if key not in {"host_inventory", "collected_at"}}
+    if report.get("allocation_evidence_sha256") != digest(evidence):
+        raise ValueError("Rehearsal must bind the exact native allocation evidence")
     inventory = capacity["host_inventory"]
     if (
         inventory.get("instance") != config["instance"]

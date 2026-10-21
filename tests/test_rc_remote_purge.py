@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from tests.remote import _purge
+from tests.remote._config import load_config
 from tests.remote._purge import PurgeError, purge
 
 PREFIX = "rcqa-run1-"
@@ -590,3 +591,11 @@ def test_a_later_page_that_is_unavailable_stops_the_purge(monkeypatch):
         purge(admin, PREFIX)
     assert admin.deleted == []
     assert admin.posted == []
+
+
+def test_a_run_id_differing_only_in_case_names_the_same_run(monkeypatch):
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "Run1")
+    upper = load_config().prefix
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "run1")
+
+    assert upper == load_config().prefix == "rcqa-run1-"
