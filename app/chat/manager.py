@@ -10670,6 +10670,7 @@ class ChatManager:
             return
         if live.turn_interrupted_notice_persisted:
             del live.turn_buffer[: live.turn_interrupted_notice_frames]
+            live.turn_interrupted_notice_frames = 0
             if not live.turn_buffer:
                 return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
