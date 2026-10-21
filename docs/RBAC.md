@@ -399,6 +399,27 @@ Do not restore the short-circuit for these notes: the reads go through a
 (`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
 repository read returns one to anyone else.
 
+### Content exemption: Personal Knowledge Repositories
+
+The second content exemption from the Admin short-circuit. A person's
+Personal Knowledge Repository (the git copy of their Scout vault Agnes hosts
+for them, `/knowledge-repository.git`, `/api/me/knowledge-repository`) is read
+only by its owner. Every route resolves the caller's own repository from the
+caller's own identity, and none names a user, so another person, an admin or a
+paused admin reaches only their own repository, never someone else's; an admin
+under view-as, an agent token, a chat-sandbox or connector token and a service
+account get `404`. There is no `ResourceType` for it, so there
+is nothing to grant and nothing for god-mode to match. An admin sees counts
+and sizes (`GET /api/admin/knowledge-repositories`, `agnes admin
+knowledge-repo list`) and can erase one person's repository without reading it
+(`DELETE /api/admin/users/{user_id}/knowledge-repository`, `agnes admin user
+knowledge-repo erase`), both audited, and neither returns a path. Do not add an
+admin read: repository data is read through a `RepositoryReader`
+(`src/knowledge_repository/reader.py`) that has an owner reader and a
+counts-only reader and no admin reader, and the isolation sweep
+(`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
+returns repository content to anyone but its owner.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
@@ -815,6 +836,8 @@ Effective Required = OR across grants. Any grant with `requirement='required'` w
 
 - **Auto-membership — the default** (since Wave 0): BOTH `required` and `available` grants are automatically in the user's stack — no subscription needed for visibility or server-side query authorization. `user_stack_subscriptions` keeps its schema but is reinterpreted: a row means "keep a local copy" (`agnes pull` downloads it), not "is in the stack". The `required → available` downgrade needs no fan-out — the resource stays in every granted user's stack, only the "always downloaded" guarantee relaxes to "downloaded once subscribed".
 - **Classic — explicit opt-out** (the original v49 "subscribe to add" model): effective stack = `required ∪ (subscribed ∩ available)`. A `user_stack_subscriptions` row means "is in the stack", and every member is downloaded by `agnes pull`. A `required → available` downgrade on `PUT /api/admin/grants/{id}` eagerly fans out subscription rows to the group's members (idempotent `subscribe_group_members`) so nobody silently loses the resource. **Symptom of running classic without realizing it:** a group member holding an `available` data-package grant gets 403 `table_not_in_stack` on the package's tables until they subscribe — check the flag (env, `instance.yaml`, or the `/admin/server-config` overlay) before suspecting a grant bug.
+
+**What reaches an analyst's `agnes pull`.** Auto-sync flows through data packages only; a per-table `resource_grants` row never puts a table in an analyst's manifest. To distribute a table, an admin adds it (`query_mode` `local` or `materialized`) to a data package and grants the package to one of the analyst's groups; the mode above then decides whether it is downloaded immediately or once subscribed. There is no per-user sync configuration.
 
 The flag flips behavior instantly; rows are interpreted, never rewritten. `marketplace_plugin` grants are mode-independent: they resolve via `resolve_user_marketplace` (`granted ∩ (subscribed ∪ required)`) off the separate opt-out `user_plugin_optouts` table, so a `required → available` downgrade there always eagerly fans out to keep every group member's served set from silently shrinking.
 

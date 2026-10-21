@@ -111,9 +111,19 @@ messages, the agent's replies, and what each tool was given and returned,
 shell commands included) and the summaries derived from it, and from then on
 keeps what the session sends without that content. The rest stays: the session
 is listed with its token counts, cost, models, timing, and which tools, skills
-and subagents it used, so usage reports still add up. If the server cannot be reached at that moment, the next `agnes push`
-does both. Marking it at the start is still the safest: what was sent in the
-seconds before you marked it stayed on the server until then.
+and subagents it used, so usage reports still add up. The raw copies of what
+the session sent are deleted in the background, not at once: how soon depends
+on how busy the server is. If the server cannot be reached at that moment, the
+next `agnes push` does it. Marking it at the start is still the safest: what was
+sent in the seconds before you marked it stayed on the server until then. The
+server keeps the raw telemetry it received for about a week; marking a session
+private erases the raw copies of that session too. Some copies stay until that
+week is up, for example copies received before the server could tell sessions
+apart in them (a transition that ends about a week after an update) that were
+sent under someone else's account or a shared one, records your client sent in
+a form the server does not recognise, copies of a session an administrator moved
+to another person before the erasure ran, and copies whose background erasure
+failed. If you need a failed erasure finished sooner, ask your administrator.
 
 Marking a session private does not stop live telemetry from sending it: the
 session keeps arriving and is stored without its content, so it is still

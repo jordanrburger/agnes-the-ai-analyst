@@ -3111,7 +3111,7 @@
          in by the picker alongside `user_id` (the lens + person already live
          in the URL), and signed into the ticket so the whole browse comes
          back here however far it wandered. #}
-      <form method="post" action="/admin/view-as" id="ax-sim-viewas" hidden>
+      <form method="post" action="/admin/view-as" id="ax-sim-viewas" hidden onsubmit="try{new BroadcastChannel('agnes-identity').postMessage({type:'changed'})}catch(e){}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="user_id" id="ax-sim-viewas-uid" value="">
         <input type="hidden" name="next" value="/library">

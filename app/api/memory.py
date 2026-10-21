@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, can_access_session, require_admin
@@ -18,6 +18,7 @@ from src.sharepoint_access import turn_marks
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
+
 
 class MemoryDomainOut(BaseModel):
     id: str
@@ -132,7 +133,16 @@ def build_agent_bundle(user, conn=None, *, now=None, delivery=None, ranked_only:
 
 @router.get("/bundle")
 async def get_bundle(
+    request: Request,
     domain: str | None = None,
+    include: Literal["personal"] | None = Query(
+        None,
+        description=(
+            "`personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share "
+            "of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own "
+            "sign-in or personal access token, never a chat session's token; `null` when it does not apply."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -155,13 +165,19 @@ async def get_bundle(
     bundle = build_agent_bundle(user, conn)
     turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
+    params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}
+    if include == "personal":
+        from app.chat.session_memory import own_credential, personal_bundle
+
+        try:
+            personal = personal_bundle(user, own=own_credential(request, user))
+        except Exception:
+            logger.exception("memory bundle: personal notes unavailable; the response leaves them out")
+        else:
+            bundle = {**bundle, "personal": personal}
+            params["personal_count"] = (personal or {}).get("notes", 0)
     user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
-    )
+    log_safe(user_id=user_id, action="memory.bundle_download", resource="memory:bundle", params=params)
     return bundle
 
 
@@ -249,7 +265,9 @@ class PipelineOut(BaseModel):
     check_estimate_usd: float = Field(
         description="What one memory check attempt is expected to cost: the dearest recent attempt with its grading."
     )
-    check_budget_resets_at: datetime = Field(description="When the daily memory check budget starts again (UTC midnight).")
+    check_budget_resets_at: datetime = Field(
+        description="When the daily memory check budget starts again (UTC midnight)."
+    )
     checks_waiting: int = Field(
         description="Memory proposals waiting for their checks, including those stopped by a spent budget."
     )

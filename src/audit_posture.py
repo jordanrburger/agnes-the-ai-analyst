@@ -210,6 +210,11 @@ POSTURE: dict[str, str] = {
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
     "POST /api/admin/session-analysis/topics/refit": "session_topics_refit",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": "session_analysis.taxonomy.rename",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/move": "session_analysis.taxonomy.move",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
+    "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -658,6 +663,11 @@ POSTURE: dict[str, str] = {
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
     "POST /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "POST /knowledge-repository.git/{path:path}": "knowledge_repository.fetched",
+    "POST /api/me/knowledge-repository": "knowledge_repository.created",
+    "DELETE /api/me/knowledge-repository": "knowledge_repository.deleted",
+    "PUT /api/me/knowledge-repository/local-only-paths": "knowledge_repository.local_only_paths_set",
+    "DELETE /api/admin/users/{user_id}/knowledge-repository": "knowledge_repository.erased",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -816,6 +826,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
     "POST /api/certified-queries": "certified_query.create",
     "PATCH /api/certified-queries/{query_id}": "certified_query.update",
+    "PUT /api/certified-queries/{query_id}/refresh-policy": "certified_query.refresh_policy_update",
     "DELETE /api/certified-queries/{query_id}": "certified_query.delete",
     "PUT /api/certified-queries/{query_id}/certification": "certified_query.certify",
     "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
@@ -1377,6 +1388,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
@@ -1812,6 +1826,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "GET /knowledge-repository.git/{path:path}": "exempt:self",
+    "GET /api/me/knowledge-repository": "exempt:self",
+    "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2186,6 +2203,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /_legacy/admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
+    "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
@@ -2679,6 +2697,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
+        "GET /api/admin/knowledge-repositories",
         "GET /api/admin/users/{user_id}/memory/summary",
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
@@ -2888,6 +2907,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-facets": "job.run",
     "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
+    "private-session-batch-purge": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither
     # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
@@ -3131,6 +3151,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
+    "admin_session_taxonomy": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call

@@ -502,6 +502,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
   - → `gwChatApi` Chat API — Stops a deleted user's live chat sessions before the purge [in-process]
   - → `apiAuthProviders` Sign-in providers — Sends invite setup and password-reset mail [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — Deleting a user erases their repository [in-process]
 - Used by:
   - ← `cliAuth` Sign-in and tokens — Personal access tokens under /auth/tokens [HTTPS]
   - ← `cliClients` User scope and agent-client adapters — Mints the telemetry token [HTTPS]
@@ -946,6 +947,31 @@ The one place that decides which corpus files, chunks, claims and aliases a call
   - ← `wkRuntime` Job runtime — Marks SharePoint-origin files and rechecks folder reindex caller access [in-process]
   - ← `wkCrawler` SharePoint crawler — Authorizes folder ACL roots and filters per-caller reindex outcomes [in-process]
 
+##### Personal Knowledge Repository git — `apiKnowledgeRepositoryGit`
+
+*Component · FastAPI, git*
+
+git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits.
+
+- Uses:
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
+  - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+
+##### Personal Knowledge Repository API — `apiKnowledgeRepository`
+
+*Component · FastAPI*
+
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
+
+- Uses:
+  - → `appState` App state — knowledge_repositories rows [SQL]
+  - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+- Used by:
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
+  - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
+
 #### Agents and MCP
 
 ##### Agent profiles API — `apiAgentsApi`
@@ -1264,7 +1290,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiBuilders` Builder assistants — Clamps proposed example questions to the package API's limits [in-process]
-  - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library and /api/my-stack [HTTPS]
+  - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
   - ← `cliPublish` Publishing commands — Sharing [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — Data packages [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Data packages [HTTPS]
@@ -1520,6 +1546,7 @@ Ingests Claude Code and Codex OTLP logs and traces from analyst machines into cl
 - Uses:
   - → `apiSessionPipeline` Session pipeline — Usage projection and telemetry merge [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Queues client-session-projection [job queue]
+  - → `wkSessionAnalysis` Session facet analysis — Queues private-session-batch-purge [job queue]
   - → `stateDisk` Instance data disk — Searches and purges session transcripts [File]
   - → `appState` App state — client_sessions and usage rows [SQL]
   - → `apiProductEvents` Product events — Records product events [in-process]
@@ -2625,7 +2652,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export and client-session projection. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, conversation-export, client-session projection and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction and Conversation Topic naming [in-process]
@@ -2637,6 +2664,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
 - Used by:
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
+  - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
   - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
@@ -3000,6 +3028,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiVoice` Voice calls — voice_calls, phone numbers and vault secrets [SQL]
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories rows [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3120,6 +3149,8 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiSessionPipeline` Session pipeline — Parses session transcripts [File]
   - ← `apiIssues` Issue reports and support mirror — Attachments and screenshots [File]
   - ← `apiNotify` Notifications and operator mirrors — Reads report files to send; stores attachments fetched from the tracker [File]
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]
@@ -3260,6 +3291,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]
@@ -3343,7 +3375,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
 agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through an environment-fed credential helper, never argv; the helper is scoped to the configured marketplace host and unscoped only when no host is configured.
 
 - Uses:
-  - → `apiStackApi` Stack and library API — /api/stack, /api/library and /api/my-stack [HTTPS]
+  - → `apiStackApi` Stack and library API — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — /api/marketplace and /api/store [HTTPS]
   - → `apiMarketplaceServer` Aggregated marketplace server — Clone and fetch of the per-user marketplace [git smart HTTP]
   - → `claudeCode` Claude Code workspace — Registers the marketplace and installs plugins [claude CLI]
@@ -3411,6 +3443,7 @@ agnes admin for activity, analytics, artifacts, telemetry ask, conversations, kn
 - Uses:
   - → `apiUsage` Usage and sessions admin API — Activity, telemetry, sessions and usage [HTTPS]
   - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory, memory domains and digests [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — Personal Knowledge Repository counts and erase [HTTPS]
   - → `apiArtifacts` Artifacts API — Artifacts administration [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Marketplaces, store and contributed skills [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Fact graph [HTTPS]

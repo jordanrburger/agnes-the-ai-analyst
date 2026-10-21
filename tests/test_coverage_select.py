@@ -189,3 +189,66 @@ def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path)
     )
     _commit(repo_dir, {"tests/test_widget_calls.py": "def test_call(client):\n    pass\n"})
     assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
+
+
+QUARANTINE = """{{
+  "default_owner": "owner",
+  "entries": [{entries}]
+}}
+"""
+
+
+def _entry(test: str) -> str:
+    return f'{{"test": "{test}", "reason": "flaky", "added": "2026-10-16", "issue": "#1"}}'
+
+
+def test_a_harness_file_in_the_tests_root_selects_only_the_tests_that_name_it(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/test_value_ratchet_frozen.json": "{}\n",
+            "tests/test_ratchet.py": 'FROZEN = "tests/test_value_ratchet_frozen.json"\n\n\ndef test_ratchet(): pass\n',
+        },
+    )
+    head = _commit(repo_dir, {"tests/test_value_ratchet_frozen.json": '{"a": 1}\n'})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_ratchet.py" in selection.files
+    assert not {"tests/test_total.py", "tests/test_page.py"} & selection.files
+    assert not selection.full
+    _git(repo_dir, "mv", "tests/test_value_ratchet_frozen.json", "tests/ratchet_baseline.json")
+    _git(repo_dir, "commit", "-q", "-m", "rename")
+    renamed = _git(repo_dir, "rev-parse", "HEAD")
+    assert "tests/test_ratchet.py" in _select(repo_dir, head, renamed, None).files
+
+
+def test_removing_a_quarantine_entry_selects_the_test_file_it_held(repo):
+    repo_dir, _ = repo
+    held = "tests/test_page.py::test_page"
+    kept = "tests/test_kept.py::test_kept"
+    base = _commit(
+        repo_dir,
+        {
+            "tests/quarantine.json": QUARANTINE.format(entries=f"{_entry(held)}, {_entry(kept)}"),
+            "tests/test_kept.py": "def test_kept(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"tests/quarantine.json": QUARANTINE.format(entries=_entry(kept))})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/test_page.py" in selection.files
+    assert not {"tests/test_kept.py", "tests/test_total.py"} & selection.files
+
+
+def test_a_data_file_in_a_test_subdirectory_still_selects_its_directory(repo):
+    repo_dir, _ = repo
+    base = _commit(
+        repo_dir,
+        {
+            "tests/fixtures/sample.csv": "a\n",
+            "tests/fixtures/test_sample.py": "def test_sample(): pass\n",
+        },
+    )
+    head = _commit(repo_dir, {"tests/fixtures/sample.csv": "a\n1\n"})
+    selection = _select(repo_dir, base, head, None)
+    assert "tests/fixtures/test_sample.py" in selection.files
+    assert "tests/test_total.py" not in selection.files

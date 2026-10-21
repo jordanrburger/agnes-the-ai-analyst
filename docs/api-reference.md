@@ -620,7 +620,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 |---|---|---|---|
 | `GET` | `/api/admin/data-packages` | — | List all packages (flat array). Accepts `?include_table_ids=true` to embed table id arrays. |
 | `POST` | `/api/admin/data-packages` | see §4.3 | Create — `name` + `slug` required |
-| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array and `related_tools` |
+| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array (`{id, name, display_name}`, sorted by `display_name`) and `related_tools` |
 | `GET` | `/api/admin/data-packages/overview` | — | Everything the admin index at `/admin/data-packages` shows in one payload: every package and memory domain with its counts, drilldown link and sharing grants, plus the distributable tables no package carries. Sorted by name |
 | `GET` | `/api/admin/data-packages/{pkg_id}/overview` | — | Everything the package detail page shows in one payload: header, tables with sync freshness, sharing grants with their reach, at-a-glance facts. Accepts `?from=access&group=<id>` or `?from=simulate&user=<id>` for the back link. 404 for an unknown package |
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
@@ -1200,6 +1200,7 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/library-preview
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
+- /api/admin/users/{user_id}/knowledge-repository
 - /api/admin/users/{user_id}/memory
 - /api/admin/users/{user_id}/memory/summary
 - /api/admin/users/{user_id}/revoke-sessions
@@ -1757,6 +1758,47 @@ every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 
+The `taxonomy` routes (Session Analysis v2) read and curate the
+Conversation Taxonomy: durable Conversation Themes, Categories and Topics
+that survive refits. All are admin-only and Postgres-only (typed `501` on
+DuckDB). `GET taxonomy` returns `{run, placement, nodes}`: the active run,
+how many analysed conversations have a Conversation Category (`placed`),
+have none (`unplaced`, which includes a Topic with no Category yet) or are
+`probe`, and
+every active or dormant node with `level`, `parent_id`, `name`,
+`description`, `name_pinned`, `status`, `conversations` and `health`: the
+node's row from `GET taxonomy/health` below over the trailing `days`
+(1–365, default 30), `null` for a retired or merged node. `GET
+taxonomy/nodes/{node_id}?limit=&days=` returns one node (any status, so a merged
+or retired node stays readable) with its `path`, live `children` and up to
+`limit` member `conversations` nearest the Topic centre first; it is
+audited as `session_analysis.taxonomy.node_view`. The MCP tool
+`admin_session_taxonomy` reads these routes with `limit=0` and never
+returns member conversations. `GET
+taxonomy/events?since=&until=&kind=&node_id=&limit=` lists taxonomy events
+newest first; `kind` repeats, `since`/`until` are UTC days.
+
+The writes each take effect in one transaction, write a taxonomy event
+naming the admin as `actor_user_id`, and are audited as
+`session_analysis.taxonomy.<verb>`. They answer `{node, changed}`, `404`
+for an unknown node, `409` when a node is retired or merged or the target is
+not active, and `422` for a wrong level. `POST
+taxonomy/nodes/{id}/rename` `{name, description?}` renames and pins the
+node, so the naming job never renames it. `POST .../move` `{parent_id}`
+moves a Topic under an active Category or a Category under an active
+Theme. `POST .../merge` `{into_id}` merges two nodes at the same level: the
+node becomes `merged`, its live children move to the survivor, and its
+conversations resolve to the survivor. `POST .../retire` retires the node
+and clears its children's parent, so the conversations under it are
+Unplaced until they are placed again: a retired Topic's by the next fit, a
+retired Category's Topics by the next naming pass. `POST taxonomy/rebuilds` queues a
+`session-taxonomy-name` job in rebuild mode that regroups the named,
+unpinned Topics into Categories and Themes with the current ones in view,
+keeps pinned nodes in place, and retires unpinned Categories and Themes it
+leaves empty; it answers `{"status": "skipped", reason}` when clustering is
+off, no run is active, or there are no Categories yet. A cold refit is
+`POST topics/refit?cold=true` above.
+
 `GET taxonomy/health?level=topic|category|theme&days=30` returns one
 row per live Conversation Topic, Category or Theme at `level` (default
 `topic`) over the trailing `days` (1–365, default 30), windowed on each
@@ -1788,6 +1830,14 @@ and `null` rates.
 - /api/admin/session-analysis/topics
 - /api/admin/session-analysis/topics/{topic_id}
 - /api/admin/session-analysis/topics/refit
+- /api/admin/session-analysis/taxonomy
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}
+- /api/admin/session-analysis/taxonomy/events
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/rename
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/move
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge
+- /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire
+- /api/admin/session-analysis/taxonomy/rebuilds
 - /api/admin/session-analysis/taxonomy/health
 
 ### `/api/admin/activity` — Activity feed
@@ -5969,6 +6019,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/certified-queries/{query_id}
 - /api/certified-queries/{query_id}/certification
 - /api/certified-queries/{query_id}/certification/revoke
+- /api/certified-queries/{query_id}/refresh-policy
 - /api/admin/certified-query-owners/{query_id}
 - /api/admin/certified-queries/{query_id}/check
 
@@ -5984,6 +6035,10 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
   the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
   `definition_hash`; delete revokes the certifications and keeps them as history.
+- `PUT /api/certified-queries/{query_id}/refresh-policy` takes `{refresh_on_open}` (owner
+  or admin) and sets whether reports refresh the query's numbers when a reader opens
+  them. It sits outside the `definition_hash`, so it never touches the certification; a
+  refresh happens only while the certification is current and its daily check is healthy.
 - Placeholders are `$name`, declared in `parameters` as `{name, type, required, default,
   allowed | min/max}` with `type` one of `string`, `int`, `float`, `bool`, `date`. A
   placeholder stands for a value only: a comparison operand, an IN list item, a BETWEEN
@@ -7851,7 +7906,15 @@ metered server-side.
   `degraded: {"decision": "search_unavailable"}`.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
-  the DuckDB backend.
+  the DuckDB backend. Every `knowledge` hit carries `origin` and
+  `origin_label`: `organisation` / `organisation` for those items, and the
+  caller's own Memory Notes as `personal` / `your note` (no `revision`, never
+  recorded as retrieved). Notes are searched for the person's own sign-in or
+  personal access token (never a connector token, never while an admin views
+  as the person), and inside a chat session only when it is a Private
+  Conversation on an agent they own; the session's agent notes come back as
+  `agent` / `agent note`. A note never reaches another person's search, and
+  admins get no exception.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
   default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
@@ -7993,7 +8056,8 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
-  with per-table `sync_state`/`last_synced_at` and sync state, a memory
+  with per-table `display_name` (the catalog's name, the list is sorted by it)
+  and `sync_state`/`last_synced_at`, a memory
   domain's active items that reach the caller (`{id, title, content, status,
   revision, scope, audience}`, `audience` deprecated, empty while `corporate_memory_v2` is off), a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
@@ -8232,6 +8296,50 @@ sharepoint-refresh`.
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
+### `/api/me/knowledge-repository` — Personal Knowledge Repository
+
+A person's own git copy of their Scout vault, hosted by Agnes for them alone,
+behind the `knowledge_repository` switch (Postgres only). Every route resolves
+the caller's own repository from their own credential: there is no user id in
+the path, so nobody can address another person's. Agent tokens, chat-sandbox
+and connector tokens, service accounts and view-as answer `404`, as does an
+admin for anyone's repository but their own. Creating one needs membership of
+`knowledge_repository.include_groups`.
+
+- `GET /api/me/knowledge-repository` — clone address, size, last push, head,
+  Local-Only Paths; `exists: false` with `can_create` when there is none.
+- `POST /api/me/knowledge-repository` — create it (`201`); `403
+  knowledge_repository_not_available` outside the rollout groups, `409
+  knowledge_repository_exists`.
+- `DELETE /api/me/knowledge-repository` — delete it for good (`204`).
+- `PUT /api/me/knowledge-repository/local-only-paths` — body `{"paths": [...]}`;
+  replaces the list (`422 invalid_local_only_path`). Files already on `main`
+  that the new list covers are removed from `main` in a server commit and listed
+  in `removed_from_head`; older commits still hold them.
+
+The repository itself is `GET|POST /knowledge-repository.git/{path}`, git
+smart-HTTP with the person's own token as the Basic-auth password. A push is
+refused, with nothing written, when it is not a fast-forward of `main` alone
+(`repository_ref_refused`), touches a Local-Only Path (`local_only_path_pushed`
+with the path's top folder; the machine plumbing in `always_local_paths` plus
+the paths the person added, matched ignoring case), carries a secret file such as `.env*`,
+`.mcp.json`, `*.pem` or `id_rsa*` (`secret_file_pushed`), or passes
+`max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
+the code as the `[remote rejected]` reason.
+
+- /api/me/knowledge-repository
+- /api/me/knowledge-repository/local-only-paths
+
+### `/api/admin/knowledge-repositories` — Personal Knowledge Repository counts
+
+Admins see counts and sizes and can erase one; they never read a repository's
+content or its paths (the second content exemption from the Admin
+short-circuit, [`docs/RBAC.md`](RBAC.md)). `GET` lists owner, size, created
+and last push; `DELETE /api/admin/users/{user_id}/knowledge-repository` erases
+one person's repository without reading it.
+
+- /api/admin/knowledge-repositories
+
 ### `/api/me/phone-numbers` and `/api/me/phone-calls` — Phone Enrolment and phone-call history
 
 A person's verified phone numbers: a phone call to an agent is accepted only
@@ -8357,7 +8465,15 @@ the page is `/settings/profile`.
   entry carries `revision`. `?domain=<slug>` returns the per-domain markdown
   `agnes pull` writes (`403 no_grant` without a `memory_domain` grant). While
   `corporate_memory_v2.enabled` is off, or on the DuckDB backend, both are
-  empty: there is no legacy fallback.
+  empty: there is no legacy fallback. `?include=personal` adds `personal`:
+  `{notes, text}`, the caller's own Memory Notes within the personal share of
+  the memory budget, rendered as `agnes_memory.md` for `agnes pull` to write;
+  `null` for a chat session's token, a connector token, any other credential
+  that is not the person's own sign-in or personal access token, an admin
+  viewing as the person, a person whose memory is off, or while user memory is
+  unavailable; the key is left out when the notes could not be read, so a
+  client keeps the copy it has. Without the parameter the response is
+  unchanged.
 - /api/memory/checks
 - /api/memory/checks/{check_id}
 - /api/memory/domains
@@ -9531,7 +9647,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
-- /api/upload/private-sessions/{session_id} — `PUT`: marks the caller's own Claude Code or Codex session private. The session keeps its token counts, models, timing and which tools it called (tool name, timing, error flag, and from a tool's input only the skill name of `Skill` and the subagent type of `Task`/`Agent`); its content goes: prompts, responses, thinking, tool inputs and outputs, error messages and the `command` attribute of the events already received over `/api/otlp/v1` are erased, the raw export batches carrying the session id are deleted, the facets, memory signals and improvement-proposal evidence derived from it are deleted, and later telemetry for the session is stored the same way and without a raw batch. → `{status, session_id, removed: {sessions, events, batches, facets, memory_signals}, failed}` (`failed` names a derived store that could not be cleared; the client retries). Idempotent. A session id not seen yet is recorded too and applies only to telemetry that arrives attributed to the caller. `404 session_not_found` when a stored copy of the session is not attributed to the caller (another account's, or not attributed yet). Called by `agnes mark-private` and retried by `agnes push`; servers that support it advertise `session-private` in `X-Agnes-Accepts`. Postgres only (`501` on DuckDB).
+- /api/upload/private-sessions/{session_id} — `PUT`: marks the caller's own Claude Code or Codex session private. The session keeps its token counts, models, timing and which tools it called (tool name, timing, error flag, and from a tool's input only the skill name of `Skill` and the subagent type of `Task`/`Agent`); its content goes: prompts, responses, thinking, tool inputs and outputs, error messages and the `command` attribute of the events already received over `/api/otlp/v1` are erased, the raw export batches carrying the session id are deleted, the facets, memory signals and improvement-proposal evidence derived from it are deleted, and later telemetry for the session is stored the same way and without a raw batch. → `{status, session_id, removed: {sessions, events, batches, facets, memory_signals}, failed}` (`failed` names a derived store that could not be cleared, or `telemetry_batches` when the background job that deletes the raw batches could not be queued; the client retries. The raw batches are deleted asynchronously by the `private-session-batch-purge` worker job, one session at a time per instance, so how soon depends on the worker's backlog, and `removed.batches` is 0). Idempotent. A session id not seen yet is recorded too and applies only to telemetry that arrives attributed to the caller. `404 session_not_found` when a stored copy of the session is not attributed to the caller (another account's, or not attributed yet). Called by `agnes mark-private` and retried by `agnes push`; servers that support it advertise `session-private` in `X-Agnes-Accepts`. Postgres only (`501` on DuckDB).
 - /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`. Optional form field `memory_manifest` (at most 262,144 characters, else `422`): a JSON list of `{"id", "revision"}`, the corporate-memory items the workspace's `agnes pull` bundle carried when the session started (`agnes push` sends it). The items the caller can still receive are recorded as `delivered` to the session's conversation (`memory_item_usage`, `source='analyst'`, `thread_id` = the transcript's `sessionId`, the same key its facets use), and the response adds `memory_delivered` (rows newly written). A malformed manifest records nothing and never fails the upload; an upload without it behaves as before.
 - /api/upload/sessions/{filename} — `DELETE` one of the caller's own uploaded transcripts and everything derived from it. It also deletes the caller's own analyst `memory_item_usage` rows for the session id the filename names, even when no transcript was ever uploaded, which is how `/agnes-private` erases the searches a never-uploaded session recorded. `removed.memory_usage` counts them.
 

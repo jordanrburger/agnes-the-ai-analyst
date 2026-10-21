@@ -45,6 +45,7 @@ class ConversationOut(BaseModel):
     read_seq: int
     unread: bool
     segment_started_at: datetime | None = None
+    memory_off: bool = False
 
 
 class RailTopicOut(BaseModel):

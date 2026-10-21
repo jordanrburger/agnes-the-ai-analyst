@@ -34,6 +34,7 @@ import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
+import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
@@ -210,13 +211,19 @@ function AgentsRoute() {
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
+  const paintGate = usePaintGate()
+  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index, enabled: paintGate })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
-  const ownerSchedules = useQuery({ queryKey: SCHEDULES_KEY, queryFn: scheduleClient.list })
+  const ownerSchedules = useQuery({
+    queryKey: SCHEDULES_KEY,
+    queryFn: scheduleClient.list,
+    enabled: paintGate,
+  })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
     queryFn: client.templateCatalog,
     staleTime: 60_000,
+    enabled: paintGate,
   })
   const templateSections = useMemo(() => templateQuery.data?.sections ?? [], [templateQuery.data])
   const templateList = useMemo(() => allTemplates(templateSections), [templateSections])
@@ -654,7 +661,7 @@ function AgentsRoute() {
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
-    enabled: topicsOn && openAgent !== null,
+    enabled: topicsOn && openAgent !== null && paintGate,
     retry: false,
   })
   useEffect(() => {

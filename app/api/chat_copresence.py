@@ -13,8 +13,12 @@ App-state accessors mirror app/api/chat.py:
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
+from typing import Annotated, Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, JsonValue, PlainSerializer, WithJsonSchema
 
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
@@ -22,6 +26,7 @@ from app.chat.agent_conversations import refuse_agent_thread
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
+from app.serialization import encode_datetime
 from src.repositories import users_repo
 from src.source_access import session_audience
 from src.source_access.session_origin import inherited_origin
@@ -31,6 +36,56 @@ router = APIRouter(prefix="/api/chat", tags=["chat-copresence"])
 
 class InviteBody(BaseModel):
     invitee_email: str
+
+
+_Stamp = (
+    Annotated[
+        datetime,
+        PlainSerializer(encode_datetime, return_type=str, when_used="json"),
+        WithJsonSchema({"type": "string", "format": "date-time"}),
+    ]
+    | str
+)
+
+
+class CoSessionToolCall(BaseModel):
+    """A stored ``{tool, args}`` entry, or the marker an interrupted turn stores in place of one."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tool: str | None = None
+    args: dict[str, JsonValue] | None = None
+    interrupted: bool | None = None
+    reason: str | None = None
+
+
+class CoSessionMessage(BaseModel):
+    id: str
+    role: str
+    content: str | None = None
+    tool_calls: list[CoSessionToolCall] | None = None
+    sender_email: str | None = None
+    created_at: _Stamp | None = None
+
+
+class CoSessionInvited(BaseModel):
+    session_id: str
+    is_co_session: Literal[True]
+
+
+class CoSessionJoinTicket(BaseModel):
+    """A one-shot ticket for the participant join WebSocket at ``ws``."""
+
+    ticket: str
+    ws: str
+
+
+class CoSessionLeft(BaseModel):
+    ok: Literal[True]
+
+
+class CoSessionForked(BaseModel):
+    session_id: str
 
 
 def _get_repo(request: Request):
@@ -72,8 +127,8 @@ def _engine_session_id(request: Request):
     return engine_session_id(cfg) if cfg is not None else None
 
 
-@router.get("/{session_id}/messages")
-async def co_session_messages(
+@router.get("/{session_id}/messages", response_model=list[CoSessionMessage], response_model_exclude_unset=True)
+def co_session_messages(
     session_id: str,
     request: Request,
     user=Depends(require_chat_access),
@@ -110,8 +165,8 @@ async def co_session_messages(
     ]
 
 
-@router.post("/{session_id}/invite")
-async def invite(
+@router.post("/{session_id}/invite", response_model=CoSessionInvited)
+def invite(
     session_id: str,
     body: InviteBody,
     request: Request,
@@ -183,8 +238,8 @@ async def invite(
     return {"session_id": s1.id, "is_co_session": True}
 
 
-@router.post("/{session_id}/join-ticket")
-async def join_ticket(
+@router.post("/{session_id}/join-ticket", response_model=CoSessionJoinTicket)
+def join_ticket(
     session_id: str,
     request: Request,
     user=Depends(require_chat_access),
@@ -224,7 +279,21 @@ async def join_ticket(
     }
 
 
-@router.post("/{session_id}/leave")
+def _leaving_role(request: Request, session_id: str, user_email: str) -> Literal["owner", "participant"]:
+    repo = _get_repo(request)
+    s = repo.get_session(session_id)
+    if s is None:
+        raise HTTPException(404, "session not found")
+    if s.user_email == user_email:
+        return "owner"
+    if s.is_co_session and any(
+        p.user_email == user_email and p.left_at is None for p in repo.get_session_participants(session_id)
+    ):
+        return "participant"
+    raise HTTPException(403, "not a participant of this session")
+
+
+@router.post("/{session_id}/leave", response_model=CoSessionLeft)
 async def leave(
     session_id: str,
     request: Request,
@@ -235,39 +304,23 @@ async def leave(
     triggers the narrowed-intersection respawn (SR-7).
     """
     deny_principal(user)
-    repo = _get_repo(request)
-    s = repo.get_session(session_id)
-    if s is None:
-        raise HTTPException(404, "session not found")
-    # Resolve the manager only inside the authorized branches — an
-    # unauthorized caller is rejected before we touch chat state.
-    if s.user_email == user["email"]:
-        # Owner leaving ends the co-session entirely.
+    role = await asyncio.to_thread(_leaving_role, request, session_id, user["email"])
+    if role == "owner":
         await _get_manager(request).kill(session_id, reason="owner_leave")
-    elif s.is_co_session:
-        # A collaborator may leave only if they are a LIVE participant.
-        # Without this gate any authenticated caller who knows a co-session
-        # id could trigger leave_session → _respawn_co_runner repeatedly and
-        # DoS the real participants (the runner restart fires even when
-        # remove_participant matches no row).
-        parts = repo.get_session_participants(session_id)
-        if not any(p.user_email == user["email"] and p.left_at is None for p in parts):
-            raise HTTPException(403, "not a participant of this session")
-        await _get_manager(request).leave_session(session_id, user["email"])
     else:
-        raise HTTPException(403, "not a participant of this session")
+        await _get_manager(request).leave_session(session_id, user["email"])
     from app.chat.audit import write_audit
 
     write_audit(
         user_email=user["email"],
         action="chat.copresence.leave",
-        details={"session_id": session_id, "role": "owner" if s.user_email == user["email"] else "participant"},
+        details={"session_id": session_id, "role": role},
     )
     return {"ok": True}
 
 
-@router.post("/{session_id}/fork")
-async def fork(
+@router.post("/{session_id}/fork", response_model=CoSessionForked)
+def fork(
     session_id: str,
     request: Request,
     user=Depends(require_chat_access),

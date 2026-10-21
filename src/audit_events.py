@@ -235,6 +235,37 @@ CATALOG: dict[str, AuditEvent] = {
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
     ),
+    "session_analysis.taxonomy.rename": AuditEvent(
+        "session_analysis.taxonomy.rename",
+        "mutation",
+        "An admin renamed a Conversation Theme, Category or Topic, pinning the name against the naming job.",
+    ),
+    "session_analysis.taxonomy.move": AuditEvent(
+        "session_analysis.taxonomy.move",
+        "mutation",
+        "An admin moved a Conversation Topic to another Category, or a Category to another Theme.",
+    ),
+    "session_analysis.taxonomy.merge": AuditEvent(
+        "session_analysis.taxonomy.merge",
+        "mutation",
+        "An admin merged two Conversation Taxonomy nodes at the same level.",
+    ),
+    "session_analysis.taxonomy.retire": AuditEvent(
+        "session_analysis.taxonomy.retire",
+        "mutation",
+        "An admin retired a Conversation Taxonomy node; its children lost their parent.",
+    ),
+    "session_analysis.taxonomy.rebuild": AuditEvent(
+        "session_analysis.taxonomy.rebuild",
+        "mutation",
+        "An admin queued a rebuild of the Conversation Categories and Themes, one LLM grouping call or more.",
+    ),
+    "session_analysis.taxonomy.node_view": AuditEvent(
+        "session_analysis.taxonomy.node_view",
+        "read",
+        "An admin opened one Conversation Taxonomy node with its member conversations "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "session_topics_refit": AuditEvent(
         "session_topics_refit",
         "mutation",
@@ -2004,6 +2035,11 @@ CATALOG: dict[str, AuditEvent] = {
     "certified_query.update": AuditEvent(
         "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
     ),
+    "certified_query.refresh_policy_update": AuditEvent(
+        "certified_query.refresh_policy_update",
+        "mutation",
+        "The owner or an admin changed whether reports refresh a certified query's numbers when a reader opens them.",
+    ),
     "certified_query.delete": AuditEvent(
         "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
     ),
@@ -2338,6 +2374,45 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "memory.user_erase": AuditEvent(
         "memory.user_erase", "mutation", "An admin erased one person's personal memory."
+    ),
+    "knowledge_repository.created": AuditEvent(
+        "knowledge_repository.created",
+        "mutation",
+        "A person created their own Personal Knowledge Repository; params count its Local-Only Paths, never name them.",
+    ),
+    "knowledge_repository.deleted": AuditEvent(
+        "knowledge_repository.deleted", "mutation", "A person deleted their own Personal Knowledge Repository."
+    ),
+    "knowledge_repository.erased": AuditEvent(
+        "knowledge_repository.erased",
+        "mutation",
+        "An admin erased one person's Personal Knowledge Repository without reading it.",
+    ),
+    "knowledge_repository.pushed": AuditEvent(
+        "knowledge_repository.pushed",
+        "mutation",
+        "A person pushed to their own Personal Knowledge Repository; params carry SHAs, counts and sizes, never paths.",
+    ),
+    "knowledge_repository.push_refused": AuditEvent(
+        "knowledge_repository.push_refused",
+        "mutation",
+        "A push to a Personal Knowledge Repository was refused by its checks (Local-Only Path, secret file, ref, size); "
+        "params carry the refusal code, never a path.",
+    ),
+    "knowledge_repository.fetched": AuditEvent(
+        "knowledge_repository.fetched",
+        "read",
+        "A person fetched (cloned or pulled) their own Personal Knowledge Repository over git smart-HTTP.",
+    ),
+    "knowledge_repository.local_only_paths_set": AuditEvent(
+        "knowledge_repository.local_only_paths_set",
+        "mutation",
+        "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
+    ),
+    "knowledge_repository.metadata_read": AuditEvent(
+        "knowledge_repository.metadata_read",
+        "read",
+        "An admin read the counts and sizes of every Personal Knowledge Repository; no content and no paths.",
     ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",

@@ -633,8 +633,24 @@ def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_sc
     gone_id = repo.find("claude_code", "p1")["id"]
     repo.ensure_day(T0)
     with pg_engine_with_schema.begin() as conn:
-        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-gone", body=b"x")
-        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-stays", body=b"y")
+        repo.insert_batch_in(
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-gone",
+            body=b"x",
+            session_refs=[repo.find("claude_code", "p1")["id"]],
+        )
+        repo.insert_batch_in(
+            conn,
+            received_at=T0,
+            signal="logs",
+            token_id=None,
+            owner_user_id="u-stays",
+            body=b"y",
+            session_refs=[repo.find("claude_code", "p2")["id"]],
+        )
     assert repo.purge_owner("u-gone") == 1
     assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None
     assert repo.events(gone_id) == [] and _events_in(pg_engine_with_schema, "p2") == 5

@@ -46,11 +46,12 @@ several did. Neither is ever an error and neither is an empty panel.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
@@ -59,6 +60,82 @@ from src.metric_urls import metric_link, metrics_browse_path
 from src.source_links import source_urls_for_files
 
 logger = logging.getLogger(__name__)
+
+
+class CitationModel(BaseModel):
+    slug: str
+    title: str
+    href: str
+
+
+class CitationFact(BaseModel):
+    label: str
+    value: str
+
+
+class CitationBlock(BaseModel):
+    label: str
+    code: str
+
+
+class CitationList(BaseModel):
+    label: str
+    items: list[str]
+    code: bool
+
+
+class CitationColumn(BaseModel):
+    name: str | None = None
+    type: str | None = None
+    nullable: bool | None = None
+    masked: bool | None = None
+
+
+class CitationTerm(BaseModel):
+    """A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere."""
+
+    label: str
+    kind: Literal["table", "metric", "glossary"] | None = None
+    ref: str | None = None
+
+
+class CitationCandidate(BaseModel):
+    title: str
+    path: str | None = None
+    collection: str | None = None
+    url: str | None = None
+
+
+class CitationPreview(BaseModel):
+    collection_id: str | None = None
+    file_id: str | None = None
+    url: str
+
+
+class Citation(BaseModel):
+    """What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors."""
+
+    kind: Literal["table", "metric", "glossary", "document"]
+    ref: str
+    status: Literal["ok", "missing", "ambiguous"]
+    eyebrow: str
+    title: str
+    subtitle: str | None = None
+    summary: str | None = None
+    detail: str | None = None
+    defined_in: list[CitationModel]
+    defined_in_label: str | None = None
+    facts: list[CitationFact]
+    blocks: list[CitationBlock]
+    lists: list[CitationList]
+    columns: list[CitationColumn]
+    terms: list[CitationTerm]
+    candidates: list[CitationCandidate]
+    href: str | None = None
+    href_label: str
+    source_url: str | None = None
+    preview: CitationPreview | None = None
+
 
 router = APIRouter(tags=["chat"])
 
@@ -561,7 +638,7 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
 _RESOLVERS = {"metric": _metric, "glossary": _glossary, "table": _table, "document": _document}
 
 
-@router.get("/api/chat/citation")
+@router.get("/api/chat/citation", response_model=Citation, response_model_exclude_unset=True)
 async def get_citation(
     kind: str = Query(..., description="One of table / metric / glossary / document"),
     ref: str = Query(..., min_length=1, description="The claim's ref, exactly as the answer wrote it"),

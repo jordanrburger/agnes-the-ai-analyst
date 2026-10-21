@@ -13,6 +13,8 @@ import {
   OPEN_AGENT_EVENT,
   OPEN_SESSION_EVENT,
   PANEL_FOCUS_MESSAGE,
+  PREFETCH_HOVER_MS,
+  PREFETCH_MESSAGE,
   RUN_DETAILS_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
   SESSION_MESSAGE,
@@ -128,6 +130,39 @@ export function ConversationPane({
     setUnavailable(false)
     setFrame((current) => ({ src: conversationSrc(agentId, sessionId), epoch: current.epoch + 1 }))
   }, [agentId, sessionId, sessionIsTopic, unavailable])
+
+  useEffect(() => {
+    let timer: number | null = null
+    const cancel = () => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = null
+    }
+    const schedule = (event: Event) => {
+      if (event instanceof PointerEvent && event.pointerType === 'touch') return
+      const row = (event.target as Element | null)?.closest?.('[data-agent-row]')
+      const id = row?.getAttribute('data-agent-row')
+      cancel()
+      if (!id || id === agentId || aliasesRef.current.includes(id)) return
+      timer = window.setTimeout(() => {
+        timer = null
+        ;(frameWindow.current as Window | null)?.postMessage(
+          { type: PREFETCH_MESSAGE, agentId: id },
+          window.location.origin,
+        )
+      }, PREFETCH_HOVER_MS)
+    }
+    document.addEventListener('pointerover', schedule)
+    document.addEventListener('focusin', schedule)
+    document.addEventListener('pointerout', cancel)
+    document.addEventListener('focusout', cancel)
+    return () => {
+      cancel()
+      document.removeEventListener('pointerover', schedule)
+      document.removeEventListener('focusin', schedule)
+      document.removeEventListener('pointerout', cancel)
+      document.removeEventListener('focusout', cancel)
+    }
+  }, [agentId])
 
   const tell = useCallback((target: MessageEventSource | null, open: boolean) => {
     ;(target as Window | null)?.postMessage(

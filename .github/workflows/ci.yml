@@ -654,6 +654,14 @@ jobs:
             echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. Run 'pnpm --dir web gen:api' and commit the result."
             exit 1
           fi
+      - name: Regenerate chat frame types
+        run: pnpm gen:frames
+      - name: Generated chat frame types are committed and current
+        run: |
+          if ! git diff --exit-code -- src/api/chatFrames.d.ts; then
+            echo "::error::A generated file is stale. src/api/chatFrames.d.ts comes from tests/snapshots/chat_frames.json — 'make update-chat-frames' regenerates both. Run it and commit the result."
+            exit 1
+          fi
       - name: Lint
         run: pnpm lint
       - name: Format
