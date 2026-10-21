@@ -5287,6 +5287,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "hierarchy": {
+            "kind": "object",
+            "hint": (
+                "The Conversation Theme, Category and Topic hierarchy on /admin/session-analysis, "
+                "with each node's health, what changed, the drill-through and its admin edits, and "
+                "the Theme, Topic and text search filters on the Conversations tab."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "hierarchy", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
