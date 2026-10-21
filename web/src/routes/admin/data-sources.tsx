@@ -140,7 +140,9 @@ function AdminDataSourcesRoute() {
         ) : undefined,
         focusKey: selected?.id,
         bar: selected ? { menu: actions.menu } : undefined,
-        content: selected ? <SourceDetail source={selected} actions={actions} /> : null,
+        content: selected ? (
+          <SourceDetail source={selected} actions={actions} client={client} api={api} />
+        ) : null,
       }}
     >
       {actions.dialogs}

@@ -3,12 +3,10 @@
     "routes/admin/issues.tsx",
     "routes/admin/studio/suggestions.tsx",
     "routes/admin/tokens.tsx",
-    "routes/chats/index.tsx",
     "routes/me/issues.tsx",
     "routes/metric-catalog/index.tsx"
   ],
   "exclusiveFacetFilter": [
-    "features/chats/toolbar.tsx",
     "features/metrics/CatalogFilters.tsx",
     "features/tokens/TokenFilterBar.tsx",
     "features/wallet/mandates/MandateFilters.tsx",

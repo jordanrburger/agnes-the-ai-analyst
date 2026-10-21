@@ -591,6 +591,9 @@ export function draftStatus(draft: Draft, pending: PendingState): PageHeaderStat
     : { label: 'Draft — not saved yet', color: 'gray' }
 }
 
+export const GRAPH_OFF_MESSAGE =
+  'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.'
+
 export function failureMessage(error: unknown): {
   blocked: boolean
   database: boolean
@@ -600,8 +603,7 @@ export function failureMessage(error: unknown): {
     return {
       blocked: true,
       database: false,
-      message:
-        'The ontology builder is part of the fact-graph feature, which is off on this instance (graph.enabled). Ask an admin to enable it in instance.yaml or via AGNES_GRAPH_ENABLED=1.',
+      message: GRAPH_OFF_MESSAGE,
     }
   }
   if (error instanceof ApiError && error.status === 501) {

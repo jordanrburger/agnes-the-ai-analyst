@@ -26980,6 +26980,51 @@
         "title": "ConversationSession",
         "type": "object"
       },
+      "CorpusImpactOut": {
+        "properties": {
+          "attributable": {
+            "description": "Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed.",
+            "title": "Attributable",
+            "type": "boolean"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "conversations_attributed": {
+            "title": "Conversations Attributed",
+            "type": "integer"
+          },
+          "corpus": {
+            "enum": [
+              "chat",
+              "analyst"
+            ],
+            "title": "Corpus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "attributable",
+          "conversations",
+          "conversations_attributed",
+          "attributed_success_rate"
+        ],
+        "title": "CorpusImpactOut",
+        "type": "object"
+      },
       "CostRowOut": {
         "properties": {
           "calls": {
@@ -43869,6 +43914,14 @@
             ],
             "title": "Attributed Success Rate"
           },
+          "categories": {
+            "description": "The same comparison rolled up to Conversation Categories.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
           "comparison": {
             "$ref": "#/components/schemas/ImpactComparisonOut"
           },
@@ -43876,10 +43929,12 @@
             "title": "Conversations Attributed",
             "type": "integer"
           },
-          "corpus": {
-            "const": "chat",
-            "title": "Corpus",
-            "type": "string"
+          "corpora": {
+            "items": {
+              "$ref": "#/components/schemas/CorpusImpactOut"
+            },
+            "title": "Corpora",
+            "type": "array"
           },
           "days": {
             "title": "Days",
@@ -43939,9 +43994,18 @@
             ],
             "title": "Share Verified"
           },
-          "topics": {
+          "themes": {
+            "description": "The same comparison rolled up to Conversation Themes.",
             "items": {
-              "$ref": "#/components/schemas/TopicImpactOut"
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "topics": {
+            "description": "Conversation Topics with an attributed conversation, most first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
             },
             "title": "Topics",
             "type": "array"
@@ -43949,7 +44013,7 @@
         },
         "required": [
           "days",
-          "corpus",
+          "corpora",
           "proposals_created",
           "proposals_open",
           "proposals_decided",
@@ -43962,7 +44026,9 @@
           "conversations_attributed",
           "attributed_success_rate",
           "comparison",
-          "topics"
+          "topics",
+          "categories",
+          "themes"
         ],
         "title": "ImpactOut",
         "type": "object"
@@ -44977,6 +45043,11 @@
             "default": {},
             "title": "Arguments",
             "type": "object"
+          },
+          "for_model": {
+            "default": false,
+            "title": "For Model",
+            "type": "boolean"
           }
         },
         "title": "InvokeRequest",
@@ -47014,6 +47085,255 @@
           "participation_pct"
         ],
         "title": "LeaderboardTeam",
+        "type": "object"
+      },
+      "LeaseGrant": {
+        "description": "The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          },
+          "renewed": {
+            "default": false,
+            "title": "Renewed",
+            "type": "boolean"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "took_over": {
+            "default": false,
+            "title": "Took Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held",
+          "token"
+        ],
+        "title": "LeaseGrant",
+        "type": "object"
+      },
+      "LeaseRequest": {
+        "properties": {
+          "holder_kind": {
+            "default": "laptop",
+            "enum": [
+              "laptop",
+              "agnes"
+            ],
+            "title": "Holder Kind",
+            "type": "string"
+          },
+          "holder_label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Holder Label",
+            "type": "string"
+          },
+          "holder_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Holder Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holder_ref"
+        ],
+        "title": "LeaseRequest",
+        "type": "object"
+      },
+      "LeaseState": {
+        "description": "The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "LeaseState",
         "type": "object"
       },
       "LedgerEntryView": {
@@ -53728,6 +54048,18 @@
       },
       "MemoryItemUsageOut": {
         "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.",
+            "title": "Conversation Url"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -54299,9 +54631,29 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "evidence_summary": {
@@ -54611,9 +54963,29 @@
               }
             ]
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "gap_kind": {
@@ -54854,6 +55226,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name of `created_by`, or null when no user has that id.",
+            "title": "Created By Name"
           },
           "proposal_id": {
             "anyOf": [
@@ -57471,6 +57855,14 @@
             },
             "title": "Store",
             "type": "array"
+          },
+          "undelivered": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredPlugin"
+            },
+            "title": "Undelivered",
+            "type": "array"
           }
         },
         "required": [
@@ -57866,6 +58258,88 @@
           "recorded"
         ],
         "title": "NextActionRecorded",
+        "type": "object"
+      },
+      "NodeImpactOut": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "unattributed": {
+            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "node_id",
+          "name",
+          "parent_id",
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "NodeImpactOut",
         "type": "object"
       },
       "NoteCreateRequest": {
@@ -75347,6 +75821,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "hierarchy": {
+            "default": false,
+            "title": "Hierarchy",
+            "type": "boolean"
+          },
           "interval_label": {
             "anyOf": [
               {
@@ -80290,6 +80769,11 @@
             "title": "Collections No Group",
             "type": "integer"
           },
+          "collections_total": {
+            "default": 0,
+            "title": "Collections Total",
+            "type": "integer"
+          },
           "crawl_status": {
             "anyOf": [
               {
@@ -80300,6 +80784,67 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "document_permissions": {
+            "default": false,
+            "title": "Document Permissions",
+            "type": "boolean"
+          },
+          "extraction_ready": {
+            "default": false,
+            "title": "Extraction Ready",
+            "type": "boolean"
+          },
+          "extraction_unready_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Unready Reason"
+          },
+          "facts_extraction_ready": {
+            "default": false,
+            "title": "Facts Extraction Ready",
+            "type": "boolean"
+          },
+          "facts_extraction_unready_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Extraction Unready Switch"
+          },
+          "group_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Names",
+            "type": "array"
+          },
+          "groups_matched": {
+            "default": 0,
+            "title": "Groups Matched",
+            "type": "integer"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
           }
         },
         "required": [
@@ -85254,6 +85799,17 @@
             "title": "Id",
             "type": "string"
           },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyNodeImpact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+          },
           "last_run_id": {
             "anyOf": [
               {
@@ -85332,6 +85888,21 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TaxonomyTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.",
+            "title": "Trend"
           },
           "updated_at": {
             "format": "date-time",
@@ -85548,6 +86119,58 @@
         "title": "TaxonomyNodeHealth",
         "type": "object"
       },
+      "TaxonomyNodeImpact": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "unattributed": {
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "TaxonomyNodeImpact",
+        "type": "object"
+      },
       "TaxonomyPlacement": {
         "properties": {
           "placed": {
@@ -85660,6 +86283,43 @@
           "nodes"
         ],
         "title": "TaxonomyTree",
+        "type": "object"
+      },
+      "TaxonomyTrendPoint": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "conversations",
+          "success_rate"
+        ],
+        "title": "TaxonomyTrendPoint",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -87476,44 +88136,6 @@
           "incremental"
         ],
         "title": "TopicDrift",
-        "type": "object"
-      },
-      "TopicImpactOut": {
-        "properties": {
-          "attributed": {
-            "title": "Attributed",
-            "type": "integer"
-          },
-          "attributed_succeeded": {
-            "title": "Attributed Succeeded",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "topic_id": {
-            "title": "Topic Id",
-            "type": "integer"
-          },
-          "unattributed": {
-            "title": "Unattributed",
-            "type": "integer"
-          },
-          "unattributed_succeeded": {
-            "title": "Unattributed Succeeded",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "topic_id",
-          "name",
-          "attributed",
-          "attributed_succeeded",
-          "unattributed",
-          "unattributed_succeeded"
-        ],
-        "title": "TopicImpactOut",
         "type": "object"
       },
       "TopicRun": {
@@ -89464,6 +90086,33 @@
           "status"
         ],
         "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndeliveredPlugin": {
+        "properties": {
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_grant",
+              "unavailable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "reason"
+        ],
+        "title": "UndeliveredPlugin",
         "type": "object"
       },
       "UndoOut": {
@@ -96018,7 +96667,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -121298,6 +121947,63 @@
             }
           },
           {
+            "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "theme",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Theme"
+            }
+          },
+          {
+            "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Topic"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -121812,6 +122518,18 @@
               "minimum": 1,
               "title": "Days",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "trend",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Trend",
+              "type": "boolean"
             }
           },
           {
@@ -160523,6 +161241,283 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/lease": {
+      "delete": {
+        "description": "Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.",
+        "operationId": "release_lease_api_me_knowledge_repository_lease_delete",
+        "parameters": [
+          {
+            "description": "Free the lease whoever holds it; the old holder can no longer push",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Free the lease whoever holds it; the old holder can no longer push",
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "get": {
+        "description": "Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token.",
+        "operationId": "get_lease_api_me_knowledge_repository_lease_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "post": {
+        "description": "Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it, which ends the old token, so a second process of one holder reuses the first one's token; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.",
+        "operationId": "acquire_lease_api_me_knowledge_repository_lease_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseGrant"
+                }
+              }
+            },
+            "description": "The same holder renewed the lease it already held"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseGrant"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acquire Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/lease/renew": {
+      "post": {
+        "description": "Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing.",
+        "operationId": "renew_lease_api_me_knowledge_repository_lease_renew_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/local-only-paths": {
       "put": {
         "description": "Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.",
@@ -163588,7 +164583,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -163961,7 +164956,7 @@
     },
     "/api/memory/items/{item_id}/usage": {
       "get": {
-        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the\naudited transcript.",
         "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
         "parameters": [
           {
@@ -168233,7 +169228,7 @@
     },
     "/api/semantic-models/apply": {
       "post": {
-        "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
+        "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe admin branch runs concurrent applies of one slug one after another\nand answers 409 ``apply_in_progress`` after waiting longer than the\ndatabase pool timeout, or 503 ``apply_unavailable`` without a database\nconnection for the wait.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
         "operationId": "apply_semantic_model_endpoint_api_semantic_models_apply_post",
         "parameters": [
           {
@@ -174305,7 +175300,7 @@
     },
     "/api/user/setup-tokens/{token_id}": {
       "delete": {
-        "description": "Revoke (delete) a setup token. Only the owner may revoke their own tokens.",
+        "description": "Revoke (delete) a setup token and the access token baked into the same bundle.\n\nOnly the owner may revoke their own tokens.",
         "operationId": "revoke_setup_token_api_user_setup_tokens__token_id__delete",
         "parameters": [
           {

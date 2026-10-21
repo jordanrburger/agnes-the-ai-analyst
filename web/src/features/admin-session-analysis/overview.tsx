@@ -130,7 +130,7 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
   return rows.slice().sort(by[ordering])
 }
 
-function SuccessCell({ rate }: { rate: number }) {
+export function SuccessCell({ rate }: { rate: number }) {
   if (rate >= 40) return <>{`${rate}%`}</>
   return (
     <Badge variant="pill" color="red">
@@ -191,7 +191,15 @@ export function CategoriesUnavailable({
   )
 }
 
-export function ThemesTable({ rows }: { rows: ThemeRow[] }) {
+export function ThemesTable({
+  rows,
+  selectedId = null,
+  onOpen,
+}: {
+  rows: ThemeRow[]
+  selectedId?: string | null
+  onOpen?: (themeId: string) => void
+}) {
   const total = rows.reduce((sum, row) => sum + row.total, 0)
   return (
     <IndexBody<ThemeRow>
@@ -203,8 +211,10 @@ export function ThemesTable({ rows }: { rows: ThemeRow[] }) {
       ]}
       rows={rows}
       rowKey={(row) => row.theme_id ?? UNPLACED}
+      selectedKey={selectedId}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
+      onRowActivate={onOpen ? (row) => onOpen(row.theme_id ?? UNPLACED) : undefined}
       messages={{ loading: 'Loading themes…', empty: 'No conversations analyzed yet.' }}
     />
   )
