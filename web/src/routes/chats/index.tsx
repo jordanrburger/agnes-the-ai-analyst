@@ -1,28 +1,58 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { applyFacets } from '../../patterns/facets'
 import { toast } from '../../patterns/toast'
 import {
   BulkBar,
   ConfirmAction,
   IndexPage,
   matchesAllTerms,
-  OverflowMenu,
+  ViewTabs,
   type FacetSelection,
 } from '../../patterns'
 import { chatsApi } from '../../features/chats/api'
 import {
   chatFacets,
-  inStatus,
-  matchesFacets,
   chatSearchText,
-  sortChats,
+  inView,
+  ORDERINGS,
+  viewCounts,
+  VIEWS,
 } from '../../features/chats/filter'
-import { chatColumns, rowMenuItems } from '../../features/chats/parts'
-import { ChatsToolbar, RenameField } from '../../features/chats/toolbar'
-import type { ChatRow, ChatSort, ChatStatus } from '../../features/chats/types'
+import { chatColumns, rowMenuItems, SearchAllButton } from '../../features/chats/parts'
+import { RenameField } from '../../features/chats/RenameField'
+import type { ChatRow, ChatView } from '../../features/chats/types'
+
+type ChatsSearch = {
+  view?: Exclude<ChatView, 'active'>
+  q?: string
+  sort?: string
+  agent?: string
+  source?: string
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
+
+function validateSearch(raw: Record<string, unknown>): ChatsSearch {
+  const view = VIEWS.find((v) => v.id === raw.view)?.id
+  return {
+    view: view === 'active' ? undefined : view,
+    q: text(raw.q),
+    sort: ORDERINGS.some((o) => o.id === raw.sort && o.id !== 'recent')
+      ? text(raw.sort)
+      : undefined,
+    agent: text(raw.agent),
+    source: text(raw.source),
+  }
+}
+
+const splitValues = (raw: string | undefined) => (raw ? raw.split(',') : [])
 
 export const Route = createFileRoute('/chats/')({
+  validateSearch,
   component: ChatsRoute,
 })
 
@@ -37,15 +67,11 @@ function noun(count: number): string {
 
 function ChatsRoute() {
   const { api } = Route.useRouteContext()
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
   const client = useMemo(() => chatsApi(api), [api])
   const queryClient = useQueryClient()
 
-  const [term, setTerm] = useState('')
-  const [status, setStatus] = useState<ChatStatus>('active')
-  const [pinnedOnly, setPinnedOnly] = useState(false)
-  const [sharedOnly, setSharedOnly] = useState(false)
-  const [facetSelection, setFacetSelection] = useState<FacetSelection>({})
-  const [sort, setSort] = useState<ChatSort>('updated_desc')
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [renaming, setRenaming] = useState<ChatRow | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -58,32 +84,38 @@ function ChatsRoute() {
     if (overview.error) toast('Failed to load: ' + overview.error.message, 'error')
   }, [overview.error])
 
+  const setSearch = (patch: Partial<ChatsSearch>) =>
+    void navigate({
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
+
+  const view: ChatView = search.view ?? 'active'
+  const term = search.q ?? ''
   const list = overview.data
   const all = useMemo(() => list?.rows ?? [], [list])
-  const inView = useMemo(
-    () =>
-      all.filter(
-        (r) =>
-          (term.trim() !== '' || inStatus(r, status)) &&
-          (!pinnedOnly || r.pinned) &&
-          (!sharedOnly || r.shared),
-      ),
-    [all, term, status, pinnedOnly, sharedOnly],
-  )
+  const counts = useMemo(() => viewCounts(all), [all])
+  const rows = useMemo(() => all.filter((r) => inView(r, view)), [all, view])
   const facets = useMemo(() => chatFacets(list), [list])
-  const rows = useMemo(
-    () =>
-      sortChats(
-        inView.filter((r) => matchesFacets(r, facets, facetSelection)),
-        sort,
-      ),
-    [inView, facets, facetSelection, sort],
-  )
+  const facetSelection: FacetSelection = {
+    ...(search.agent ? { agent: splitValues(search.agent) } : {}),
+    ...(search.source ? { surface: splitValues(search.source) } : {}),
+  }
   const now = useMemo(
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
-  const chosen = rows.filter((r) => selected.has(r.id) && matchesAllTerms(chatSearchText(r), term))
+  const found = (source: ChatRow[]) =>
+    applyFacets(source, facets, facetSelection).filter((r) =>
+      matchesAllTerms(chatSearchText(r), term),
+    )
+  const chosen = found(rows).filter((r) => selected.has(r.id))
+  const elsewhere =
+    view === 'all' || term.trim() === '' ? 0 : found(all).length - found(rows).length
+  const shownViews = VIEWS.filter(
+    (v) => (v.id !== 'pinned' && v.id !== 'shared') || counts[v.id] > 0 || v.id === view,
+  )
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -165,50 +197,71 @@ function ChatsRoute() {
   const unpinnable = chosen.filter((r) => r.pinned)
   const archivable = chosen.filter((r) => !r.archived)
   const restorable = chosen.filter((r) => r.archived)
-  const filtered = all.length > 0 && rows.length === 0
 
   return (
     <IndexPage
       header={{ title: 'Chats', subtitle: SUBJECT }}
-      search={{
-        label: 'Search chats',
-        placeholder: 'Search chats…',
-        value: term,
-        onChange: setTerm,
-        searchText: chatSearchText,
-      }}
-      filter={
-        <ChatsToolbar
-          list={list}
-          rows={inView}
-          facets={facets}
-          status={status}
-          onStatusChange={setStatus}
-          pinnedOnly={pinnedOnly}
-          onPinnedOnlyChange={setPinnedOnly}
-          sharedOnly={sharedOnly}
-          onSharedOnlyChange={setSharedOnly}
-          selection={facetSelection}
-          onSelectionChange={setFacetSelection}
-          sort={sort}
-          onSortChange={setSort}
+      views={
+        <ViewTabs
+          views={shownViews.map((v) => ({
+            id: v.id,
+            label: v.label,
+            href: v.id === 'active' ? '/chats' : `/chats?view=${v.id}`,
+            count: list ? counts[v.id] : undefined,
+          }))}
+          activeId={view}
+          onSelect={(id) => {
+            setSelected(new Set())
+            setSearch({ view: id === 'active' ? undefined : (id as ChatsSearch['view']) })
+          }}
         />
       }
+      search={{
+        label: 'Search chats',
+        placeholder: 'Search chats',
+        value: term,
+        onChange: (q) => setSearch({ q }),
+        searchText: chatSearchText,
+      }}
+      facets={
+        facets.length > 0
+          ? {
+              label: 'Filter chats',
+              list: facets,
+              selection: facetSelection,
+              onChange: (next) =>
+                setSearch({
+                  agent: next.agent?.join(',') || undefined,
+                  source: next.surface?.join(',') || undefined,
+                }),
+              counts: true,
+            }
+          : undefined
+      }
+      display={{
+        ordering: {
+          items: facets.some((f) => f.key === 'agent')
+            ? ORDERINGS
+            : ORDERINGS.filter((o) => o.id !== 'agent'),
+          value: search.sort ?? 'recent',
+          onChange: (sort) => setSearch({ sort }),
+        },
+      }}
       primaryAction={{ label: 'New chat', href: '/chat' }}
       query={{
-        data: overview.data ? rows : undefined,
+        data: list ? rows : undefined,
         isPending: overview.isPending,
         isError: overview.isError,
         error: overview.error,
       }}
       body={{
-        columns: chatColumns(now),
+        columns: chatColumns(now, view),
         rowKey: (r: ChatRow) => r.id,
         onRowActivate: (r: ChatRow) => window.location.assign(r.href),
-        rowActions: (r: ChatRow) =>
-          r.owned ? (
-            <OverflowMenu label={`Actions for ${r.title}`} items={rowMenuItems(r, handlers)} />
-          ) : null,
+        rowActions: {
+          menu: (r: ChatRow) => (r.owned ? rowMenuItems(r, handlers) : []),
+          label: (r: ChatRow) => `Actions for ${r.title}`,
+        },
         selection: {
           selected,
           onChange: setSelected,
@@ -218,24 +271,25 @@ function ChatsRoute() {
         emptyAction: null,
         messages: {
           loading: 'Loading…',
-          empty: filtered ? (
-            <>
-              <p>Nothing matches these filters.</p>
-              <p>Take a filter off above.</p>
-            </>
-          ) : (
-            <>
-              <p>No conversations yet</p>
-              <p>
-                Start one and it lands here — with the agent that ran it, when you last touched it,
-                and everything you said in it, searchable.
-              </p>
-              <p>
-                <a href="/chat">Start a chat</a>
-              </p>
-            </>
-          ),
-          nothingFound: 'Nothing matches this search. Try a shorter search term.',
+          empty:
+            all.length === 0 ? (
+              <>
+                <p>No conversations yet</p>
+                <p>
+                  Start one and it lands here — with the agent that ran it, when you last touched
+                  it, and everything you said in it, searchable.
+                </p>
+                <p>
+                  <a href="/chat">Start a chat</a>
+                </p>
+              </>
+            ) : (
+              (VIEWS.find((v) => v.id === view)?.empty ?? '')
+            ),
+          nothingFoundExtra:
+            elsewhere > 0 ? (
+              <SearchAllButton count={elsewhere} onClick={() => setSearch({ view: 'all' })} />
+            ) : undefined,
           failed: overview.error ? 'Failed to load: ' + overview.error.message : undefined,
         },
       }}
@@ -247,28 +301,37 @@ function ChatsRoute() {
           busy={busy}
           onClear={() => setSelected(new Set())}
           actions={[
-            {
-              label: 'Pin',
-              disabled: pinnable.length === 0,
-              onClick: () => void run(pinnable, 'pinned', (r) => client.setPinned(r.id, true)),
-            },
-            {
-              label: 'Unpin',
-              disabled: unpinnable.length === 0,
-              onClick: () => void run(unpinnable, 'unpinned', (r) => client.setPinned(r.id, false)),
-            },
-            {
-              label: 'Archive',
-              disabled: archivable.length === 0,
-              onClick: () => void archive(archivable),
-            },
-            {
-              label: 'Restore',
-              disabled: restorable.length === 0,
-              onClick: () =>
-                void run(restorable, 'restored', (r) => client.setArchived(r.id, false)),
-            },
-            { label: 'Delete', tone: 'danger', onClick: () => setDeleting(chosen) },
+            ...(pinnable.length > 0
+              ? [
+                  {
+                    label: 'Pin',
+                    onClick: () =>
+                      void run(pinnable, 'pinned', (r) => client.setPinned(r.id, true)),
+                  },
+                ]
+              : []),
+            ...(unpinnable.length > 0
+              ? [
+                  {
+                    label: 'Unpin',
+                    onClick: () =>
+                      void run(unpinnable, 'unpinned', (r) => client.setPinned(r.id, false)),
+                  },
+                ]
+              : []),
+            ...(archivable.length > 0
+              ? [{ label: 'Archive', onClick: () => void archive(archivable) }]
+              : []),
+            ...(restorable.length > 0
+              ? [
+                  {
+                    label: 'Restore',
+                    onClick: () =>
+                      void run(restorable, 'restored', (r) => client.setArchived(r.id, false)),
+                  },
+                ]
+              : []),
+            { label: 'Delete', tone: 'danger' as const, onClick: () => setDeleting(chosen) },
           ]}
         />
       ) : null}
