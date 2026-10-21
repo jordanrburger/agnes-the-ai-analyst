@@ -5,11 +5,12 @@ section: Help and privacy
 order: 10
 ---
 
-{{ brand }} is self-hosted: it runs on infrastructure your organization
-operates, not a vendor's. This page covers what the product records about
-your work, who can see it, and what you control. For the short version, see
-[Where your data goes](/how-it-works#privacy). The public statement for this
-instance is at [/privacy](/privacy).
+{{ brand }} is self-hosted: this instance serves your organization alone and
+runs on a server that someone operates, either your organization on its own
+infrastructure or a company that hosts it for you. This page covers what the
+product records about your work, who can see it, and what you control. For the
+short version, see [Where your data goes](/how-it-works#privacy). The public
+statement for this instance is at [/privacy](/privacy).
 
 ## You only see what you have been given
 
@@ -41,6 +42,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
 | Actions that change things (grants, uploads, settings) | The audit log | Admins only |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
+| How the instance as a whole runs, as totals per day, with no account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -226,6 +228,40 @@ and exports you made yourself stay until you delete them.
 Your laptop copy is company data. Keep it on a managed device, and delete
 snapshots you no longer need (`agnes snapshot drop <name>`). To see how much
 space the local data uses, run `agnes disk-info`.
+
+## What the people who run the instance can see
+
+Someone operates the server {{ brand }} runs on: your organization when it
+runs the instance on its own infrastructure, or the company that hosts it for
+you. That operator can reach the server and what is stored on it. The audit
+log records what happens inside {{ brand }}; what an operator does directly on
+the server is generally not part of it.
+
+**Maintainer access** is an optional way for the operator to see how the
+instance is doing without reading anything of yours. It is off unless it is
+turned on for this instance, and an admin should turn it on only if your
+organization has agreed to it. When it is on:
+
+- The operator reads a few tables of aggregate operating numbers about the
+  instance as a whole: LLM spend and errors, sessions, tool and action counts,
+  extraction runs, issue counts and counts of people. They hold totals per
+  day, with no account ids, no email addresses and no column holding a prompt,
+  answer, message, file, query or title.
+- Short labels in them, such as a tool, origin or model name, pass through a
+  filter that accepts any short identifier-like text, and some are reported by
+  clients. On an instance with one active person, a day's totals are that
+  person's numbers, so a small team should weigh that before agreeing.
+- The reading is done by a service account that an admin has added to the
+  seeded **Maintainer** group, through the same query API as any other table.
+  The instance does not send anything out. A service account can never be an
+  admin, and your chats and agents cannot read these tables.
+- Turning it off applies at once: nothing can query the tables then, admins
+  included. Turning it on applies after a restart. Admins can also revoke the
+  account's tokens or its grant at any time.
+- Turning it on or off is a settings change, so it is recorded in the audit
+  log like any other.
+
+Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data
 

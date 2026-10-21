@@ -45,12 +45,36 @@ filtered.
 ### Where data goes
 
 **Runs where you decide** · Available — Self-hosted, on the managed cloud
-or your own servers, and sends no usage data unless the operator turns
-usage reporting on, to a destination they choose. It contacts your sign-in
-provider, AI model provider and the data sources and MCP servers you
-connect, plus the services of features you turn on: Slack, Telegram, an
-email relay, marketplace git repositories, voice calls and the wallet's
-payment network. The operator guide lists every destination.
+or your own servers. It sends no usage data of its own accord: it contacts
+your sign-in provider, AI model provider and the data sources and MCP
+servers you connect, plus the services of features you turn on: Slack,
+Telegram, an email relay, marketplace git repositories, voice calls and the
+wallet's payment network. Three optional features let usage numbers leave or
+be read, each off until it is turned on for the instance: OTLP trace export
+to a collector the operator names (token counts and sizes, and text only
+under a recorded policy), usage reporting (content-free event metadata sent
+to a receiver an admin enters), and maintainer access (the operator reads
+aggregate operating numbers with a service account of their own). The
+operator guide lists every destination.
+
+**Maintainer access** · Admin turns on — The operator is whoever runs the
+host: your organization on its own servers, or the company that hosts the
+instance for you. When an admin turns this on (it applies after a restart),
+the seeded **Maintainer** group can read a few tables of aggregate operating
+numbers about the instance: LLM spend and errors, sessions, tool and action
+counts, extraction runs, issue counts and counts of people. The tables hold
+totals per day, with no account id, no email address and no column holding a
+prompt, message, title, body or query text. Short labels such as a tool,
+origin or model name pass through a filter that accepts any short
+identifier-like text, and some are reported by clients. On an instance with
+one active person, a day's totals are that person's numbers. The operator
+reads them with a service account that an admin adds to the group, through the
+same query API as any other table. The instance sends nothing out, and a
+service account can never be an admin. Turning the switch off applies at
+once: nothing can query the tables then, admins included. An admin can also
+revoke the account's tokens, remove its grant or remove tables from the
+package. Turn it on only if your organization has agreed to it; changing the
+setting is recorded in the audit log like any other.
 
 **Your laptop and your own AI tools** · Available — `agnes pull` copies
 the data packages you are granted; a table kept on the server is not
@@ -153,6 +177,11 @@ caption: Every person sees their own usage and estimated cost.
 another OpenID Connect provider, a Keboola stack, an email link or a
 password), data sources, an AI model provider account and an admin.
 
+**Who operates it:** the operator is whoever runs the host. That is your
+organization when it runs the instance on its own servers, and the company
+that hosts it when it runs on a managed cloud. Admins control what Agnes
+does inside the instance; the operator controls the host it runs on.
+
 Admins can read chat and uploaded session transcripts, so keep the Admin
 group small.
 
@@ -243,6 +272,7 @@ gate.
 | Chat approvals, guardrails | on | `/admin/server-config` |
 | Daily chat spend per person (`chat.daily_anthropic_spend_usd`) | 20 USD, reset at midnight UTC | `/admin/server-config` (applies after a restart) |
 | Audit retention (`audit.retention_days`) | 365 | `instance.yaml` |
+| Maintainer access (`maintainer_ops`) | off; turning it on applies after a restart, turning it off at once | `/admin/server-config` |
 | Telegram notifications | not set up | operator step (bot token on the server) |
 
 Notifications, live session telemetry and Okta/OpenID Connect sign-in need

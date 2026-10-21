@@ -1605,11 +1605,68 @@ covered by this sweep: that table has no single "last changed" timestamp
 column to sweep on, only separate `created_at`/`activated_at`/`archived_at`
 markers for each lifecycle step.
 
+## Maintainer ops tables — aggregate operating numbers, pulled by the operator
+
+An instance can expose a few tables of aggregate operating numbers about how it
+runs, so whoever operates the host can see whether it is healthy without an
+admin account and without reading anything of the organization's. They are the
+`agnes_ops_*` tables of the seeded `agnes-ops` data package, granted to the
+seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
+(`features.maintainer_ops`, off by default, turning it on applies after a restart
+and turning it off applies at once, Postgres only; [`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, the tables
+are not registered and nothing can query them, admins included.
+
+| Table | One row per | Holds |
+|---|---|---|
+| `agnes_ops_llm_daily` | day, workload, purpose, model, status, error type | LLM calls, tokens, USD cost, latency percentiles |
+| `agnes_ops_sessions_daily` | day, origin, model | session counts, prompts, tool calls and errors, MCP calls, tokens |
+| `agnes_ops_actions_daily` | day, action, result, client kind, MCP target | audited-action counts, distinct accounts, p95 duration |
+| `agnes_ops_active_users_daily` | day, client kind | distinct active accounts and their action count |
+| `agnes_ops_mcp_errors_daily` | day, event type, tool, source | tool, skill, sub-agent and MCP event counts and errors |
+| `agnes_ops_extraction_runs_daily` | day, status, phase | extraction run counts |
+| `agnes_ops_issues_daily` | day, status, surface, triage category | reported-issue counts |
+| `agnes_ops_users_summary` | the instance | counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
+
+Each is an aggregate over every user, over the last 90 UTC days: totals per
+day with no account, session or correlation id, no path, no IP and no column
+holding a prompt, message, title, body or query text, and not scoped to the
+caller, so the package grant decides who reads it. Small cells are real: on an
+instance with one active person, a day's totals are that person's numbers.
+Every text column passes a label filter that accepts any short identifier-like
+text and turns anything else into `other`, and some labels (tool, origin,
+model) are reported by clients, so a label is not guaranteed free of names; calls made for a person's own
+memory fold into one `personal_memory` purpose; "people" are accounts of kind
+human, so service accounts are not counted as people. They are server-side only
+(`agnes pull` never carries them), they are not members of `agnes-usage`, and a
+chat or agent session is refused them.
+
+How this differs from the other ways numbers leave the instance:
+
+| | Direction | What it carries | Default |
+|---|---|---|---|
+| Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
+| OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
+| Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
+| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | aggregate operating numbers per day; no account ids, no message text | off |
+
+The instance sends nothing for this feature and opens no connection of its
+own, so there is no endpoint to configure and no row in the instance's
+outbound allowlist. Each pull is recorded in the audit log as an internal query
+(`query.internal`) by the service account, naming the tables it read, so an
+admin can see when it ran. Setting it up is the operator's one-time task:
+[`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
+Who may reach the tables:
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package). How the
+service account is protected from removal by an organization admin:
+[`runbooks/protected-identity.md`](runbooks/protected-identity.md).
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
-points it, with the operator's credential, and is off until they do. An
+points it, with the operator's credential, and is off until they do. The
+maintainer ops tables above are not sent anywhere either: the operator's
+service account pulls them, and only while `maintainer_ops` is on. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so
