@@ -83,6 +83,7 @@ def _seed_summary(
     distinct_tools=0,
     active_seconds=10,
     wall_seconds=20,
+    ended_at=None,
 ):
     repo.upsert_summary(
         {
@@ -95,7 +96,7 @@ def _seed_summary(
             "username": username,
             "user_id": user_id,
             "started_at": started_at,
-            "ended_at": started_at,
+            "ended_at": ended_at or started_at,
             "active_seconds": active_seconds,
             "wall_seconds": wall_seconds,
             "user_messages": user_messages,
@@ -3069,6 +3070,52 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     )
     ids = [r["user_id"] for r in repo.summary_active_days_by_user(since)]
     assert ids.index("u-dev") < ids.index("u-quiet")
+
+
+def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
+    repo, _raw, _backend = usage_repo
+    _seed_summary(
+        repo,
+        session_file="ad/span.jsonl",
+        username="olga",
+        user_id="u-olga",
+        started_at=datetime(2026, 9, 1, 10, 0, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 3, 8, 0, tzinfo=UTC),
+        input_tokens=40,
+        output_tokens=2,
+    )
+
+    since = datetime(2026, 8, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
+    assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
+    series = repo.tokens_daily_series("u-olga", 90, since=since)
+    assert [(d["day"], d["sessions"], d["total"]) for d in series] == [
+        ("2026-09-01", 1, 42),
+        ("2026-09-02", 1, 0),
+        ("2026-09-03", 1, 0),
+    ]
+
+
+def test_a_session_started_before_the_window_counts_its_days_inside_it(usage_repo):
+    repo, _raw, _backend = usage_repo
+    _seed_summary(
+        repo,
+        session_file="ad/long.jsonl",
+        username="pavel",
+        user_id="u-pavel",
+        started_at=datetime(2026, 8, 20, tzinfo=UTC),
+        ended_at=datetime(2026, 9, 2, 12, 0, tzinfo=UTC),
+        user_messages=4,
+        distinct_tools=3,
+        input_tokens=500,
+    )
+
+    since = datetime(2026, 9, 1, tzinfo=UTC)
+    row = repo.summary_active_days_by_user(since, user_id="u-pavel")[0]
+    assert (row["active_days"], row["sessions"], row["tools_used"]) == (2, 1, 3)
+    assert (row["prompts"], row["prompted_sessions"], row["tokens"]) == (0, 0, 0)
+    series = repo.tokens_daily_series("u-pavel", 30, since=since)
+    assert [(d["day"], d["sessions"], d["total"]) for d in series] == [("2026-09-01", 1, 0), ("2026-09-02", 1, 0)]
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):

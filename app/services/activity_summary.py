@@ -236,10 +236,6 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         logger.warning("could not read top tools for %s", user_id, exc_info=True)
     tools_explored = len(top_tools)
 
-    # Sessions per calendar day across the whole period — the strip's
-    # sparkline. Bucketed here from the caller's own session rows (the same
-    # rows the Sessions view lists) so the picture and the table agree; every
-    # day in the range is present, zero or not, so gaps read as gaps.
     daily: list[dict[str, Any]] = []
     daily_available = False
     by_day: dict[str, dict[str, int]] = {}
@@ -277,8 +273,9 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
                 continue
             key = started_dt.astimezone(UTC).date().isoformat()
             bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
-            bucket["sessions"] += 1
             bucket["prompts"] += int(row.get("user_messages") or 0)
+        for day_row in usage_stats.daily_token_series(user_id, period_days):
+            by_day.setdefault(day_row["day"], {"sessions": 0, "prompts": 0})["sessions"] = day_row["sessions"]
         daily_available = True
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)

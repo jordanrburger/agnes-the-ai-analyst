@@ -32,6 +32,7 @@ from src.repositories.usage import (
     _merge_top_tables,
     _registry_identity_keys,
     _slow_actions_from_raw,
+    _window_day,
 )
 
 logger = logging.getLogger(__name__)
@@ -350,30 +351,127 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
+    _ACTIVE_SESSION_DAYS = """
+        summaries AS (
+            SELECT
+                s.user_id,
+                regexp_replace(s.session_file, '^.*/', '') AS session,
+                s.started_at,
+                CAST((s.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
+                CAST((GREATEST(s.started_at, COALESCE(s.ended_at, s.started_at)) AT TIME ZONE 'UTC') AS DATE) AS end_day,
+                s.user_messages,
+                s.distinct_tools,
+                s.input_tokens,
+                s.output_tokens,
+                s.cache_read_tokens,
+                s.cache_creation_tokens,
+                EXISTS (
+                    SELECT 1 FROM usage_turns t
+                    WHERE t.session_file IN (s.session_file, regexp_replace(s.session_file, '^.*/', ''))
+                ) AS has_turns
+            FROM usage_session_summary s
+            WHERE s.user_id IS NOT NULL
+              AND GREATEST(s.started_at, COALESCE(s.ended_at, s.started_at)) >= :since
+              {summary_filter}
+        ),
+        active AS (
+            SELECT
+                user_id,
+                regexp_replace(session_file, '^.*/', '') AS session,
+                day,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_creation_tokens
+            FROM (
+                SELECT
+                    user_id,
+                    session_file,
+                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    SUM(input_tokens) AS input_tokens,
+                    SUM(output_tokens) AS output_tokens,
+                    SUM(cache_read_tokens) AS cache_read_tokens,
+                    SUM(cache_creation_tokens) AS cache_creation_tokens
+                FROM usage_turns
+                WHERE user_id IS NOT NULL
+                  AND occurred_at >= :since
+                  {turn_filter}
+                GROUP BY 1, 2, 3
+            ) turn_days
+            UNION ALL
+            SELECT
+                s.user_id,
+                s.session,
+                d.day,
+                CASE WHEN d.day = s.start_day AND s.started_at >= :since THEN s.input_tokens ELSE 0 END,
+                CASE WHEN d.day = s.start_day AND s.started_at >= :since THEN s.output_tokens ELSE 0 END,
+                CASE WHEN d.day = s.start_day AND s.started_at >= :since THEN s.cache_read_tokens ELSE 0 END,
+                CASE WHEN d.day = s.start_day AND s.started_at >= :since THEN s.cache_creation_tokens ELSE 0 END
+            FROM summaries s
+            CROSS JOIN LATERAL (
+                SELECT CAST(g AS DATE) AS day
+                FROM generate_series(
+                    CAST(GREATEST(s.start_day, CAST(:since_day AS DATE)) AS TIMESTAMP),
+                    CAST(s.end_day AS TIMESTAMP),
+                    INTERVAL '1 day'
+                ) AS g
+            ) d
+            WHERE NOT s.has_turns
+        )
+    """
+
+    def _active_session_days(self, user_filter: bool) -> str:
+        return self._ACTIVE_SESSION_DAYS.format(
+            summary_filter="AND s.user_id = :user_id" if user_filter else "",
+            turn_filter="AND user_id = :user_id" if user_filter else "",
+        )
+
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
-        """Mirrors ``UsageRepository.summary_active_days_by_user``. See that
-        docstring for the ``tools_used`` approximation and the two callers
-        (self strip / community leaderboard)."""
-        where = ["user_id IS NOT NULL", "started_at >= :since"]
-        params: dict = {"since": since}
+        """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
+        a session with rows in ``usage_turns`` counts on each day it has a
+        turn in the window and contributes the tokens of those turns, so a
+        session that started before the window still counts for what it did
+        inside it. A summary with no turn rows (not yet backfilled) falls back
+        to the DuckDB rule. ``prompts`` and ``prompted_sessions`` stay keyed on
+        session start: ``usage_turns`` holds assistant turns only."""
+        params: dict = {"since": since, "since_day": _window_day(since)}
         if user_id is not None:
-            where.append("user_id = :user_id")
             params["user_id"] = user_id
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT
+                    f"""
+                    WITH {self._active_session_days(user_id is not None)},
+                    days AS (
+                        SELECT
                             user_id,
-                            COUNT(DISTINCT CAST((started_at AT TIME ZONE 'UTC') AS DATE)) AS active_days,
-                            COUNT(*) AS sessions,
-                            COALESCE(SUM(user_messages), 0) AS prompts,
-                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                            COALESCE(SUM(distinct_tools), 0) AS tools_used,
+                            COUNT(DISTINCT day) AS active_days,
+                            COUNT(DISTINCT session) AS sessions,
                             COALESCE(SUM({self._TOKEN_SUM}), 0) AS tokens
-                        FROM usage_session_summary
-                        WHERE {" AND ".join(where)}
+                        FROM active
                         GROUP BY user_id
-                        ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC"""
+                    ),
+                    started AS (
+                        SELECT
+                            user_id,
+                            COALESCE(SUM(CASE WHEN started_at >= :since THEN user_messages ELSE 0 END), 0) AS prompts,
+                            SUM(CASE WHEN started_at >= :since AND user_messages > 0 THEN 1 ELSE 0 END)
+                                AS prompted_sessions,
+                            COALESCE(SUM(distinct_tools), 0) AS tools_used
+                        FROM summaries
+                        GROUP BY user_id
+                    )
+                    SELECT
+                        d.user_id,
+                        d.active_days,
+                        d.sessions,
+                        COALESCE(s.prompts, 0) AS prompts,
+                        COALESCE(s.prompted_sessions, 0) AS prompted_sessions,
+                        COALESCE(s.tools_used, 0) AS tools_used,
+                        d.tokens
+                    FROM days d
+                    LEFT JOIN started s ON s.user_id = d.user_id
+                    ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC"""
                 ),
                 params,
             ).fetchall()
@@ -1488,35 +1586,28 @@ class UsagePgRepository:
     # ------------------------------------------------------------------
 
     def tokens_daily_series(self, user_id: str, days: int, since: datetime | None = None) -> list[dict]:
-        """Mirrors ``UsageRepository.tokens_daily_series`` (explicit ``since``
-        boundary, else the rolling last ``days`` days)."""
-        # PARITY: PG interval window mirrors delete_older_than's dialect.
-        if since is not None:
-            window, params = "started_at >= :since", {"uid": user_id, "since": since}
-        else:
-            window, params = (
-                "started_at >= (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day'))",
-                {"uid": user_id, "days": days},
-            )
+        """Mirrors ``UsageRepository.tokens_daily_series`` with the turn-time
+        days and tokens of :meth:`summary_active_days_by_user`."""
+        if since is None:
+            since = datetime.now(UTC) - timedelta(days=days)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     f"""
+                    WITH {self._active_session_days(True)}
                     SELECT
-                        CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                        COALESCE(SUM(input_tokens), 0)          AS input_tokens,
-                        COALESCE(SUM(output_tokens), 0)         AS output_tokens,
-                        COALESCE(SUM(cache_read_tokens), 0)     AS cache_read,
-                        COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation,
-                        COUNT(*) AS sessions
-                    FROM usage_session_summary
-                    WHERE user_id = :uid
-                      AND {window}
-                    GROUP BY 1
-                    ORDER BY 1
+                        day,
+                        COALESCE(SUM(input_tokens), 0),
+                        COALESCE(SUM(output_tokens), 0),
+                        COALESCE(SUM(cache_read_tokens), 0),
+                        COALESCE(SUM(cache_creation_tokens), 0),
+                        COUNT(DISTINCT session)
+                    FROM active
+                    GROUP BY day
+                    ORDER BY day
                     """
                 ),
-                params,
+                {"user_id": user_id, "since": since, "since_day": _window_day(since)},
             ).fetchall()
         return [
             {
