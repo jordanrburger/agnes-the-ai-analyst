@@ -408,6 +408,13 @@ def test_a_status_without_an_analysis_never_approves(tmp_path: Path, description
         threads=[],
         statuses=skipped,
     )
+    approved_at_head = run_bridge(
+        tmp_path / "approved_at_head",
+        reviews=[devin_review(VERDICT_ID, CLEAN, HEAD), our_approval(HEAD)],
+        threads=[],
+        statuses=skipped,
+    )
     assert clean == []
     assert resolved == []
     assert approved == ["DISMISS", "777"]
+    assert approved_at_head == ["DISMISS", "777"]
