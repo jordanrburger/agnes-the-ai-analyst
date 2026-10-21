@@ -39,6 +39,17 @@ def _mode_words(query_mode: str | None, server_only: bool = False) -> dict[str, 
     return {"label": label, "word": word}
 
 
+def named_package_tables(package_id: str) -> list[dict]:
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    registry = table_registry_repo()
+    tables = [
+        {**table, "display_name": display_name_for_registry_row(registry.get(table["id"]) or table)}
+        for table in data_packages_repo().list_tables(package_id)
+    ]
+    return sorted(tables, key=lambda table: table["display_name"])
+
+
 # ── Arrival context resolvers ───────────────────────────────────────────────
 def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
     """Who the admin came here to fix, when arriving from the person lens.

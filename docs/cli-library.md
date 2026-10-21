@@ -91,6 +91,9 @@ none.
 Prints the row's name, description, owner, sharing and access state, plus
 its kind-specific detail fields (a plugin's version and inner skills/agents,
 a data package's tables and sync state, a hosted app's URL, and so on).
+For a data package (`data_package`) it lists each table by the name the
+catalog shows, with its id when the two differ (for example a table made from
+an uploaded file) and its sync state. In `--json` that name is each table's `display_name`.
 For an app table (`data_app_table`, a table a hosted app declares and fills; the id is its catalog view name `app_<slug>_<table>`) it lists the columns with their types and the detail carries an example `agnes query`; the row is visible only to the app's owner, collaborators and admins, and `add`/`remove` answer `unsupported_kind`.
 For a connection (`mcp_source`) it lists every tool by name, marked
 `read-only` or `changes data` (with `not allowed for your groups` when an
