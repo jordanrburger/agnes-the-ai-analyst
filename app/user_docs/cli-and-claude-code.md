@@ -315,7 +315,9 @@ check is refused, and the message says why. What to do instead:
   create` and the other commands that scan a remote table. To wait longer,
   set the `AGNES_QUERY_TIMEOUT` environment variable to a number of
   seconds, for example `AGNES_QUERY_TIMEOUT=1800 agnes snapshot create …`.
-  Waiting longer doesn't lift the server's own limit.
+  Waiting longer doesn't lift the server's own limit. The size estimate
+  `agnes snapshot create` runs before the fetch keeps its own 120-second
+  limit; `--no-estimate` skips it.
 - **Very long statements** (over the inspection limit, 256 KiB unless an
   admin changed it) are refused. Split the work into several smaller
   queries.

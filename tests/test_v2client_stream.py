@@ -182,9 +182,20 @@ def test_a_new_file_gets_the_umask_derived_mode(tmp_path):
     assert stat.S_IMODE(dest.stat().st_mode) == 0o666 & ~umask
 
 
+def _arrow_response() -> httpx.Response:
+    import pyarrow as pa
+
+    sink = pa.BufferOutputStream()
+    table = pa.table({"n": [1]})
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table)
+    return httpx.Response(200, content=sink.getvalue().to_pybytes())
+
+
 @pytest.mark.parametrize(
     ("target", "invoke", "response"),
     [
+        ("post", lambda tmp: v2.api_post_arrow("/api/v2/scan", {}), _arrow_response()),
         ("post", lambda tmp: v2.api_post_multipart("/api/x", data={"a": "b"}), httpx.Response(200, json={})),
         ("put", lambda tmp: v2.api_put_multipart("/api/x", data={"a": "b"}), httpx.Response(200, json={})),
         ("stream", lambda tmp: v2.api_get_stream("/api/x", str(tmp / "out.bin")), _FakeStream(_response(200))),
