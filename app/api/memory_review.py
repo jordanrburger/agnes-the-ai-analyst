@@ -272,6 +272,9 @@ class MemoryRevisionOut(BaseModel):
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     proposal_id: str | None
     created_by: str | None
+    created_by_name: str | None = Field(
+        default=None, description="The display name of `created_by`, or null when no user has that id."
+    )
     created_at: str | None
 
 
@@ -289,6 +292,11 @@ class MemoryItemUsageOut(BaseModel):
     first_seen_at: str | None
     task_succeeded: bool | None
     outcome_type: str | None
+    conversation_url: str | None = Field(
+        default=None,
+        description="Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; "
+        "null for anyone else.",
+    )
 
 
 class MemoryItemUsageTotalsOut(BaseModel):
@@ -648,13 +656,17 @@ def _evidence(
             "withdrawn_at": _iso(row.get("withdrawn_at")),
             "agent_name": _agent_name(row.get("agent_id")),
             "user_name": names.get(row.get("user_id") or ""),
-            "conversation_url": conversation_url(
-                row,
-                viewer_email=str(reviewer.user.get("email") or ""),
-                viewer_is_admin=reviewer.curated is None,
-                chats=chats,
-            ),
+            "conversation_url": _conversation_url(row, reviewer, chats),
         }
+    )
+
+
+def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[str, ChatAccess]) -> str | None:
+    return conversation_url(
+        row,
+        viewer_email=str(reviewer.user.get("email") or ""),
+        viewer_is_admin=reviewer.curated is None,
+        chats=chats,
     )
 
 
@@ -816,10 +828,15 @@ def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -
     return improvement_proposals_repo().admin_only_ids([pid for pid in proposal_ids if pid], reader=MemoryReader.organisation())
 
 
-def _revision(row: dict[str, Any], hidden: Collection[str]) -> MemoryRevisionOut:
+def _revision(row: dict[str, Any], hidden: Collection[str], names: Mapping[str, str | None]) -> MemoryRevisionOut:
     scope = str(row.get("scope") or "all")
     out = MemoryRevisionOut.model_validate(
-        {**_fields(MemoryRevisionOut, row, "created_at"), "scope": scope, "audience": scope}
+        {
+            **_fields(MemoryRevisionOut, row, "created_at"),
+            "scope": scope,
+            "audience": scope,
+            "created_by_name": names.get(row.get("created_by") or ""),
+        }
     )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
@@ -1144,11 +1161,11 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     evidence = improvement_proposals_repo().evidence_for_proposals(
         [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN, reader=MemoryReader.organisation()
     )
-    names = _user_names([e.get("user_id") for e in evidence])
+    names = _user_names([*(e.get("user_id") for e in evidence), *(r.get("created_by") for r in revisions)])
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
-            "revisions": [_revision(r, hidden) for r in revisions],
+            "revisions": [_revision(r, hidden, names) for r in revisions],
             "evidence": _evidence_list(evidence, names, reviewer),
         }
     )
@@ -1170,9 +1187,13 @@ def get_memory_item_usage(
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
     usage_repo = memory_item_usage_repo()
+    rows = usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
+    chats = chats_by_id(chat_thread_ids(rows), _chat_access)
     usage = [
-        MemoryItemUsageOut.model_validate(_fields(MemoryItemUsageOut, r, "first_seen_at"))
-        for r in usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
+        MemoryItemUsageOut.model_validate(
+            {**_fields(MemoryItemUsageOut, r, "first_seen_at"), "conversation_url": _conversation_url(r, reviewer, chats)}
+        )
+        for r in rows
     ]
     return MemoryItemUsageResponse(
         usage=usage, totals=MemoryItemUsageTotalsOut.model_validate(usage_repo.usage_totals(item_id, reader=MemoryReader.organisation()))

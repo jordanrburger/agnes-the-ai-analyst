@@ -51997,6 +51997,11 @@ export interface components {
         };
         /** MemoryItemUsageOut */
         MemoryItemUsageOut: {
+            /**
+             * Conversation Url
+             * @description Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.
+             */
+            conversation_url?: string | null;
             /** First Seen At */
             first_seen_at: string | null;
             /** Kind */
@@ -52338,6 +52343,11 @@ export interface components {
             created_at: string | null;
             /** Created By */
             created_by: string | null;
+            /**
+             * Created By Name
+             * @description The display name of `created_by`, or null when no user has that id.
+             */
+            created_by_name?: string | null;
             /** Proposal Id */
             proposal_id: string | null;
             /** Revision */

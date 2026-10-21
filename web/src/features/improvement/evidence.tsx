@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { AppLink, IndexBody, ReadMore, Timestamp, type Column } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { label, SIGNAL_LABELS } from './format'
-import { userPath } from './paths'
+import { PersonName } from './PersonName'
 import type { Evidence } from './types'
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -24,8 +24,6 @@ function conversationLabel(row: Evidence): string {
   return SOURCE_LABELS[row.source] ?? humanizeSource(row.source)
 }
 
-const UNKNOWN_PERSON = 'Unknown person'
-
 function ConversationCell({ row }: { row: Evidence }) {
   const text = conversationLabel(row)
   return row.conversation_url ? (
@@ -33,12 +31,6 @@ function ConversationCell({ row }: { row: Evidence }) {
   ) : (
     text
   )
-}
-
-function PersonCell({ row, isAdmin }: { row: Evidence; isAdmin: boolean }) {
-  if (!row.user_id) return null
-  const name = row.user_name ?? UNKNOWN_PERSON
-  return isAdmin && row.user_name ? <AppLink href={userPath(row.user_id)}>{name}</AppLink> : name
 }
 
 function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
@@ -76,7 +68,14 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
       ),
     },
     { id: 'conversation', header: 'Conversation', cell: (row) => <ConversationCell row={row} /> },
-    { id: 'user', header: 'Person', cell: (row) => <PersonCell row={row} isAdmin={isAdmin} /> },
+    {
+      id: 'user',
+      header: 'Person',
+      cell: (row) =>
+        row.user_id ? (
+          <PersonName userId={row.user_id} name={row.user_name} isAdmin={isAdmin} />
+        ) : null,
+    },
     { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.conversation_end} /> },
   ]
 }

@@ -53686,6 +53686,18 @@
       },
       "MemoryItemUsageOut": {
         "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.",
+            "title": "Conversation Url"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -54812,6 +54824,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name of `created_by`, or null when no user has that id.",
+            "title": "Created By Name"
           },
           "proposal_id": {
             "anyOf": [
