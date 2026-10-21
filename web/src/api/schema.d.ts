@@ -23178,7 +23178,9 @@ export interface paths {
          * Retire Memory Item
          * @description Retire a memory item so it is no longer delivered. Its history is kept.
          *
-         *     A curator retires only an item whose domains are all domains they curate.
+         *     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
+         *     close as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that
+         *     is already retired answers `409 target_not_active` and still closes any retire proposal left open.
          */
         post: operations["retire_memory_item_api_memory_items__item_id__retire_post"];
         delete?: never;
@@ -23503,6 +23505,12 @@ export interface paths {
          *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
          *     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
          *     and `new_text` is the one field an approval may edit.
+         *
+         *     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
+         *     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
+         *     nothing is applied. An update or conflict resolution whose current item was retired answers
+         *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
+         *     proposal whose item is already retired closes as applied without changing it.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -52133,10 +52141,17 @@ export interface components {
             id: string;
             /** Legacy Required */
             legacy_required: boolean;
+            /**
+             * Open Proposals
+             * @description The open proposals the reader may see that target or name this item.
+             */
+            open_proposals: components["schemas"]["MemoryItemOpenProposalOut"][];
             /** Proposal Id */
             proposal_id: string | null;
             /** Provenance */
             provenance: string;
+            /** Retired At */
+            retired_at: string | null;
             /** Revision */
             revision: number;
             /** Revisions */
@@ -52192,6 +52207,23 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryItemOpenProposalOut */
+        MemoryItemOpenProposalOut: {
+            /** Action */
+            action: string;
+            /** Id */
+            id: string;
+            /**
+             * Role
+             * @description `target`: the proposal changes or retires this item; `conflict`: it names this item as conflicting.
+             * @enum {string}
+             */
+            role: "target" | "conflict";
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
         /** MemoryItemOut */
         MemoryItemOut: {
             /**
@@ -52217,6 +52249,8 @@ export interface components {
             proposal_id: string | null;
             /** Provenance */
             provenance: string;
+            /** Retired At */
+            retired_at: string | null;
             /** Revision */
             revision: number;
             /** Scope */
@@ -52326,6 +52360,11 @@ export interface components {
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
             /**
+             * As New Item
+             * @description Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement as a new item; without it such an approval answers `409 target_not_active`.
+             */
+            as_new_item?: boolean | null;
+            /**
              * Audience
              * @description Deprecated: use scope; removed in the next release.
              */
@@ -52339,6 +52378,16 @@ export interface components {
             domain_ids?: string[] | null;
             /** Entities */
             entities?: string[] | null;
+            /**
+             * Expected Statement
+             * @description The statement the approver was looking at; a different current one is `409 statement_changed`.
+             */
+            expected_statement?: string | null;
+            /**
+             * Expected Title
+             * @description The title the approver was looking at; a different current one is `409 statement_changed`.
+             */
+            expected_title?: string | null;
             /** New Text */
             new_text?: string | null;
             /** Note */
