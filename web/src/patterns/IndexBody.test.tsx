@@ -59,6 +59,12 @@ describe('IndexBody row actions', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
+  it('renders the quiet form without an overflow menu when it has no menu', () => {
+    render(body({ rowActions: { quick: (r) => <button>Approve {r.name}</button> } }))
+    expect(screen.getByRole('button', { name: 'Approve Alpha' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument()
+  })
+
   it('puts the same quiet actions in the card footer', () => {
     render(
       body({

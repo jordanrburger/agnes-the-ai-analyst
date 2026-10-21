@@ -178,6 +178,7 @@ function ReviewRoute() {
         onRowActivate: open,
         ...(waiting
           ? {
+              pinnedActions: true,
               rowActions: {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
@@ -186,8 +187,6 @@ function ReviewRoute() {
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                   />
                 ),
-                menu: (row: ProposalSummary) => [{ label: 'Open', onSelect: () => open(row) }],
-                label: (row: ProposalSummary) => `Actions for ${proposalTitle(row)}`,
               },
             }
           : {}),
