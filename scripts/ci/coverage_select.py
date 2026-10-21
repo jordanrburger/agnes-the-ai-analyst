@@ -382,17 +382,17 @@ class Selector:
             self.add_python_references(path, [path, name])
 
     def select_test_data(self, change: Change) -> None:
-        path = change.path
         tree_data = load_rules()["test_tree_data"]
-        directory = str(PurePosixPath(path).parent)
-        if directory in tree_data["harness_roots"]:
-            self.sel.note(path, "harness file in a test-tree root: the tests that name it")
-        else:
-            self.sel.files.update(self.repo.test_files_under(directory))
-            self.sel.note(path, "test data: tests in its directory")
-        if tree_data["quarantine_file"] in (path, change.old_path):
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            directory = str(PurePosixPath(path).parent)
+            if directory in tree_data["harness_roots"]:
+                self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
+            else:
+                self.sel.files.update(self.repo.test_files_under(directory))
+                self.sel.note(change.path, "test data: tests in its directory")
+            self.add_named(path)
+        if tree_data["quarantine_file"] in (change.path, change.old_path):
             self.select_quarantine_entries(change)
-        self.add_named(path)
 
     def select_quarantine_entries(self, change: Change) -> None:
         sides = []

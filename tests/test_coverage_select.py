@@ -216,6 +216,10 @@ def test_a_harness_file_in_the_tests_root_selects_only_the_tests_that_name_it(re
     assert "tests/test_ratchet.py" in selection.files
     assert not {"tests/test_total.py", "tests/test_page.py"} & selection.files
     assert not selection.full
+    _git(repo_dir, "mv", "tests/test_value_ratchet_frozen.json", "tests/ratchet_baseline.json")
+    _git(repo_dir, "commit", "-q", "-m", "rename")
+    renamed = _git(repo_dir, "rev-parse", "HEAD")
+    assert "tests/test_ratchet.py" in _select(repo_dir, head, renamed, None).files
 
 
 def test_removing_a_quarantine_entry_selects_the_test_file_it_held(repo):
