@@ -1175,6 +1175,7 @@ def decide_memory_proposal(
         resource=f"improvement_proposal:{proposal_id}",
         params={
             "decision": body.decision,
+            "target_kind": result["proposal"]["target_kind"],
             "action": result["proposal"]["action"],
             "item_id": item["id"] if item else None,
             "edited": sorted(edits),
