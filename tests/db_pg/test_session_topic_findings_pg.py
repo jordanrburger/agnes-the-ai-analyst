@@ -80,7 +80,14 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
     assert sorted(low["evidence"]) == ["chat/inv0", "chat/inv1", "chat/inv2"]
     assert body["availability"] == {"available": True, "reason": None}
 
+    from src.db_pg import get_engine
+
+    w = World(get_engine())
+    w.conversation("inv9", cluster=1, user="u9", ok=False, failure="misunderstanding", days_ago=0)
     assert _run(NOW + timedelta(days=1))["held"] == 3
+    held = next(f for f in client.get(ROOT, headers=admin).json()["findings"] if f["id"] == low["id"])
+    assert (held["metrics"], held["evidence"]) == (low["metrics"], low["evidence"])
+    assert held["window_end"] > low["window_end"]
     dismissed = client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin)
     assert dismissed.status_code == 200 and dismissed.json()["dismissed_by"] == "admin1"
     assert client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin).status_code == 409
@@ -92,13 +99,17 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
     assert statuses == {"low_success": "dismissed", "recurring_missing_knowledge": "resolved"}
 
 
-def test_a_non_admin_cannot_read_or_dismiss_findings(world):
+def test_a_non_admin_cannot_read_or_dismiss_findings_and_nobody_can_while_off(world, monkeypatch):
     client, analyst = world["client"], _auth(world["analyst_token"])
     _run()
     finding_id = client.get(ROOT, headers=_auth(world["admin_token"])).json()["findings"][0]["id"]
 
     assert client.get(ROOT, headers=analyst).status_code == 403
     assert client.post(f"{ROOT}/{finding_id}/dismiss", headers=analyst).status_code == 403
+
+    monkeypatch.setattr("app.api.admin_session_taxonomy_findings.switch_value", lambda name: False)
+    assert client.get(ROOT, headers=_auth(world["admin_token"])).status_code == 404
+    assert client.post(f"{ROOT}/{finding_id}/dismiss", headers=_auth(world["admin_token"])).status_code == 404
 
 
 def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(world, monkeypatch):

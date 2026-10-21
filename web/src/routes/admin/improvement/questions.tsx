@@ -72,8 +72,7 @@ function QuestionsRoute() {
   )
   const { term, setTerm } = useListState(search, update)
   const columns = useMemo(
-    () =>
-      questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
+    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
     [search, bootstrap],
   )
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)

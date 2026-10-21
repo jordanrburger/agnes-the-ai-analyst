@@ -4,7 +4,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_findings_config
-from src.repositories import RequiresPostgresBackend, session_taxonomy_repo, session_topic_findings_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    jobs_repo,
+    session_taxonomy_repo,
+    session_topic_findings_repo,
+)
 from src.session_analysis.topic_findings import (
     EVIDENCE_SAMPLE,
     FINDING_KINDS,
@@ -47,8 +52,17 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                     _stats(level, row, signals.get(row["node_id"], {})), baseline, cfg
                 ).items():
                     holding[(row["node_id"], kind)] = (level, metrics)
-        outcome = _apply(findings, holding, cfg=cfg, since=since, now=now)
+        outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=_last_run(now))
     return {"status": "ok", "baseline_conversations": baseline.conversations, **outcome}
+
+
+def _last_run(now: datetime) -> datetime | None:
+    for job in jobs_repo().list(kind=FINDINGS_KIND, status="done", limit=20):
+        result = (job.get("payload_json") or {}).get("result") or {}
+        finished = job.get("finished_at")
+        if result.get("status") == "ok" and finished is not None and finished < now:
+            return finished
+    return None
 
 
 def _stats(level: str, row: dict[str, Any], signals: dict[str, int]) -> NodeStats:
@@ -74,6 +88,7 @@ def _apply(
     cfg: FindingThresholds,
     since: datetime,
     now: datetime,
+    last_run: datetime | None,
 ) -> dict[str, int]:
     latest = findings.latest()
     counts = {"opened": 0, "held": 0, "resolved": 0}
@@ -82,7 +97,7 @@ def _apply(
         if kind not in FINDING_KINDS:
             continue
         current = latest.get(key)
-        action = reconcile(current, holds=key in holding, now=now, window_days=cfg.window_days)
+        action = reconcile(current, holds=key in holding, now=now, window_days=cfg.window_days, last_run=last_run)
         if action == "resolve" and current is not None:
             findings.resolve(current["id"], now=now)
             counts["resolved"] += 1

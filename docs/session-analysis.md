@@ -1488,8 +1488,10 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   day to day where it could be differenced to single one person out. Once the
   condition has stayed clear for a full window, an `open` or `acted` finding
   becomes `resolved`. A `dismissed` finding stays dismissed and keeps the
-  node quiet while the condition holds; only after it has been clear for a
-  full window does a return open a new finding. `acted` is set when a
+  node quiet while the condition holds. A return opens a new finding only
+  when the job's previous successful run had already seen the condition
+  clear for a full window, so a stretch with the job off never reopens a
+  dismissed finding by itself. `acted` is set when a
   proposal is made from a finding (the skill-proposal slice); this slice
   never sets it.
 - **A finding changes nothing by itself.** It is read, routed and
@@ -1508,10 +1510,14 @@ Where findings go:
   repeated-teaching findings on the Topics and Categories of its evidence
   (`topic_findings`) as context for the reviewer: where, and how many of
   the proposal's own conversations sit there; no rates, no counts of people,
-  no conversation keys.
+  no conversation keys. Every reviewer who may open the proposal sees this,
+  domain curators included, since it describes the proposal's own evidence;
+  a metric owner reading a semantic-layer finding gets neither `topic` nor
+  `topic_findings`.
 
 Surfaces: `GET /api/admin/session-analysis/taxonomy/findings` and `POST
-.../findings/{id}/dismiss` ([API reference](api-reference.md)), `agnes admin
+.../findings/{id}/dismiss` ([API reference](api-reference.md)), both `404`
+while the switch is off, `agnes admin
 session-analysis findings list|dismiss`, and the `admin_session_taxonomy`
 MCP tool with `findings=true`. The read route is audited because `evidence`
 names other people's conversations. The MCP tool returns node, kind, status

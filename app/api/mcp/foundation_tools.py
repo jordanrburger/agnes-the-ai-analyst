@@ -5955,7 +5955,8 @@ def register_foundation_tools(
         and kind and the ``open`` and acted-on findings with ``node_id``,
         ``level``, ``kind``, ``status`` and their window, never the
         conversations behind them (join ``node_id`` against the tree for names
-        and health).
+        and health). While Topic Findings are off, ``findings`` is
+        ``{"available": false}`` with nothing in it.
 
         Reads ``GET /api/admin/session-analysis/taxonomy[/nodes/{id}|/events|/findings]``
         (aggregates only). Requires an admin PAT and the Postgres app-state
@@ -5998,8 +5999,11 @@ def register_foundation_tools(
                 f = await c.get(
                     f"{root}/findings", params={"status": ["open", "acted"]}, headers=headers_fn(), timeout=30
                 )
-                _raise_for_status_with_detail(f)
-                result["findings"] = _taxonomy_findings_aggregate(f.json())
+                if f.status_code == 404:
+                    result["findings"] = {"counts": {}, "available": False, "open": []}
+                else:
+                    _raise_for_status_with_detail(f)
+                    result["findings"] = _taxonomy_findings_aggregate(f.json())
         return ensure_output_size(result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node")
 
     @tool(read_only=True)

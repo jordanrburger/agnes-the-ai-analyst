@@ -1869,6 +1869,9 @@ and window, never `metrics` or `evidence`. `POST
 taxonomy/findings/{finding_id}/dismiss` dismisses an `open` or `acted`
 finding and returns it, audited as `session_analysis.finding.dismiss`;
 `404` for an unknown finding, `409` for one already dismissed or resolved.
+Both routes answer `404` (`session_analysis_topic_findings_disabled`) while
+the `session_analysis_topic_findings` switch is off, and the MCP tool then
+reports `findings` as `{"available": false}`.
 
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets

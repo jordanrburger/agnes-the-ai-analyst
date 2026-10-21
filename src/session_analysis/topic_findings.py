@@ -128,13 +128,20 @@ def evaluate(node: NodeStats, baseline: Baseline, t: FindingThresholds) -> dict[
     return {kind: metrics for kind, metrics in found.items() if metrics is not None}
 
 
-def reconcile(current: dict[str, Any] | None, *, holds: bool, now: datetime, window_days: int) -> Reconcile:
+def reconcile(
+    current: dict[str, Any] | None,
+    *,
+    holds: bool,
+    now: datetime,
+    window_days: int,
+    last_run: datetime | None = None,
+) -> Reconcile:
     if current is None or current["status"] not in LIVE_STATUSES:
         return "open" if holds else "none"
-    status = current["status"]
-    clear_for_window = now - current["window_end"] >= timedelta(days=window_days)
+    window = timedelta(days=window_days)
+    if current["status"] == STATUS_DISMISSED:
+        observed_clear = last_run is not None and last_run - current["window_end"] >= window
+        return ("open" if observed_clear else "hold") if holds else "none"
     if holds:
-        return "open" if status == STATUS_DISMISSED and clear_for_window else "hold"
-    if clear_for_window and status != STATUS_DISMISSED:
-        return "resolve"
-    return "none"
+        return "hold"
+    return "resolve" if now - current["window_end"] >= window else "none"

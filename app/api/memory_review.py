@@ -1021,7 +1021,7 @@ def list_memory_proposals(
     owners = _gap_owners(rows)
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
     waits = _check_waits(ids) if target_kind == "memory" else {}
-    topics = _proposal_topics(ids)
+    topics = {} if owner_list else _proposal_topics(ids)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         next_cursor=next_cursor,

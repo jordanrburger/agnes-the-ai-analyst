@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_clustering_config, get_session_analysis_findings_config
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.repositories import session_topic_findings_repo
 from src.repositories.session_topic_findings_pg import FindingNotDismissable
@@ -55,9 +56,20 @@ class TopicFindings(BaseModel):
     findings: list[TopicFinding]
 
 
+def require_findings_on() -> None:
+    if not switch_value("session_analysis_topic_findings"):
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_topic_findings_disabled",
+                "message": "Topic Findings need the session_analysis_topic_findings switch on",
+            },
+        )
+
+
 def availability() -> dict[str, Any]:
     if get_session_analysis_findings_config() is None:
-        return {"available": False, "reason": "Topic Findings are off (session_analysis.findings.enabled)"}
+        return {"available": False, "reason": "Topic Findings need session analysis on"}
     if get_session_analysis_clustering_config() is None:
         return {"available": False, "reason": "Topic Findings need Conversation Topics, and clustering is off"}
     return {"available": True, "reason": None}
@@ -82,8 +94,10 @@ def list_findings(
     window and records at most one open finding per node and kind. A finding
     resolves itself once its condition has stayed clear for a full window; it
     never changes anything by itself. `evidence` names sample conversations
-    by key, so this read is audited.
+    by key, so this read is audited. Answers `404` while the
+    `session_analysis_topic_findings` switch is off.
     """
+    require_findings_on()
     repo = session_topic_findings_repo()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
@@ -102,6 +116,7 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
     It stops flagging its node. The same node and kind are flagged again only
     after the condition has stayed clear for a full window and then returns.
     """
+    require_findings_on()
     try:
         row = session_topic_findings_repo().dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))
     except FindingNotDismissable as exc:

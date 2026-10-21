@@ -675,7 +675,7 @@ SWITCHES: tuple[Switch, ...] = (
             "success, recurring missing knowledge or repeated teaching. Findings are listed on "
             "the Improvement page, raise the Open Knowledge Questions in a flagged Topic and give "
             "memory reviewers the Topic as context. A finding never changes anything by itself. "
-            "Needs `session_analysis` and Conversation Topics. Postgres-only. Makes no LLM calls. "
+            "Needs `session_analysis` and clustering (Conversation Topics) on. Postgres-only. Makes no LLM calls. "
             "Off by default."
         ),
     ),

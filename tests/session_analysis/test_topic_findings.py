@@ -86,19 +86,21 @@ def _finding(status: str, last_held_days_ago: float) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("current", "holds", "expected"),
+    ("current", "holds", "last_run_days_ago", "expected"),
     [
-        (None, True, "open"),
-        (None, False, "none"),
-        (_finding("resolved", 1), True, "open"),
-        (_finding("open", 1), True, "hold"),
-        (_finding("acted", 40), True, "hold"),
-        (_finding("open", 29), False, "none"),
-        (_finding("open", 30), False, "resolve"),
-        (_finding("acted", 30), False, "resolve"),
-        (_finding("dismissed", 2), True, "hold"),
-        (_finding("dismissed", 30), False, "none"),
-        (_finding("dismissed", 30), True, "open"),
+        (None, True, None, "open"),
+        (None, False, None, "none"),
+        (_finding("resolved", 1), True, 1, "open"),
+        (_finding("open", 1), True, 1, "hold"),
+        (_finding("acted", 40), True, 1, "hold"),
+        (_finding("open", 29), False, 1, "none"),
+        (_finding("open", 30), False, 1, "resolve"),
+        (_finding("acted", 30), False, 1, "resolve"),
+        (_finding("dismissed", 2), True, 1, "hold"),
+        (_finding("dismissed", 31), False, 1, "none"),
+        (_finding("dismissed", 31), True, 1, "open"),
+        (_finding("dismissed", 31), True, 31, "hold"),
+        (_finding("dismissed", 31), True, None, "hold"),
     ],
     ids=[
         "first_time",
@@ -112,7 +114,12 @@ def _finding(status: str, last_held_days_ago: float) -> dict:
         "dismissed_keeps_quiet_while_it_holds",
         "dismissed_never_becomes_resolved",
         "dismissed_comes_back_after_a_clear_window",
+        "dismissed_stays_quiet_when_no_run_saw_it_clear",
+        "dismissed_stays_quiet_on_the_first_run",
     ],
 )
-def test_a_finding_resolves_only_after_its_condition_stays_clear_for_a_full_window(current, holds, expected):
-    assert reconcile(current, holds=holds, now=NOW, window_days=30) == expected
+def test_a_finding_resolves_only_after_its_condition_stays_clear_for_a_full_window(
+    current, holds, last_run_days_ago, expected
+):
+    last_run = None if last_run_days_ago is None else NOW - timedelta(days=last_run_days_ago)
+    assert reconcile(current, holds=holds, now=NOW, window_days=30, last_run=last_run) == expected
