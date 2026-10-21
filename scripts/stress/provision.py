@@ -157,7 +157,7 @@ class LoginPacer:
     def wait(self) -> None:
         self._drop_expired()
         while len(self.stamps) >= _LOGIN_PER_WINDOW:
-            sleep_for = _LOGIN_WINDOW_S - (time.monotonic() - self.stamps[0]) + 0.5
+            sleep_for = max(0.0, _LOGIN_WINDOW_S - (time.monotonic() - self.stamps[0]) + 0.5)
             print(f"[pace] {sleep_for:.0f}s to stay under the login rate limit", file=sys.stderr)
             time.sleep(sleep_for)
             self._drop_expired()
@@ -422,6 +422,8 @@ def create_user_identity(
         timeout=30.0,
         follow_redirects=False,
     )
+    if confirm.status_code == 429:
+        raise SystemExit(f"reset confirm for {email} rate-limited (429) despite pacing — retry the run")
     if confirm.status_code != 302:
         raise SystemExit(f"reset confirm {email} -> {confirm.status_code}: {confirm.text[:300]}")
     login_status, login_body = api.request("POST", "/auth/token", json_body={"email": email, "password": password})
