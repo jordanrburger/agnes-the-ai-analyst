@@ -26,6 +26,8 @@ def request_failure(exc: Exception) -> Outcome:
         return Outcome(TIMEOUT, TIMED_OUT)
     if isinstance(exc, AgnesMaintenanceError):
         return Outcome(FAILED, "the server is in maintenance")
+    if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return Outcome(FAILED, "could not reach the server")
     return Outcome(FAILED, type(exc.__cause__ or exc).__name__)
 
 

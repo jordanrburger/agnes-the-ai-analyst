@@ -60,9 +60,9 @@ session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
 private are never uploaded either way, and `agnes update` still removes a
 server copy of a session you marked private after it was uploaded. When it
 cannot, its report names each such session and why (the HTTP status, a failed
-request, or a server that cannot remove it yet); a request the server did not
-answer in time is reported as not confirmed, because the server may have
-finished it. Either way the next update tries again.
+request, or a server that cannot remove an uploaded copy yet); a request the
+server did not answer in time is reported as not confirmed, because the server
+may have finished it. Either way the next update tries again.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,
