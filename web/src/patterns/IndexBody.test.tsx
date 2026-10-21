@@ -60,9 +60,8 @@ describe('IndexBody row actions', () => {
   })
 
   it('renders the quiet form without an overflow menu when it has no menu', () => {
-    render(body({ rowActions: { quick: (r) => <button>Approve {r.name}</button> } }))
-    expect(screen.getByRole('button', { name: 'Approve Alpha' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Actions' })).not.toBeInTheDocument()
+    render(body({ rowActions: { quick: (r) => <button>{r.name}</button> } }))
+    expect(within(screen.getByRole('table')).getAllByRole('button')).toHaveLength(ROWS.length)
   })
 
   it('puts the same quiet actions in the card footer', () => {
