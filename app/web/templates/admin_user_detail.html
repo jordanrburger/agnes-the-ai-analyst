@@ -1296,7 +1296,7 @@ async function loadSessions() {
   tbody.innerHTML = "";
   for (const row of data.rows) {
     const tr = document.createElement("tr");
-    const dlHref = `/api/admin/users/${encodeURIComponent(USER_ID)}/sessions/${encodeURIComponent(row.session_file)}/download`;
+    const dlHref = `/api/admin/users/${encodeURIComponent(USER_ID)}/sessions/${encodeURIComponent(row.session_file.split("/").pop())}/download`;
     const modelText = row.primary_model
       ? esc(row.primary_model).replace(/claude-/i, "").replace(/-\d{8}$/, "")
       : `<span class="ud-nil">—</span>`;

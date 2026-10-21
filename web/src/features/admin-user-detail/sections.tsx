@@ -641,7 +641,7 @@ function SessionsBody({
             actions={[
               {
                 label: 'Download',
-                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file)}/download`,
+                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file.split('/').pop() ?? '')}/download`,
               },
             ]}
           />
