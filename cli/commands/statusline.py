@@ -301,6 +301,8 @@ def _stage_phrase(step: dict) -> Optional[str]:
         return None
     if stage == "token":
         return _token_phrase(step)
+    if stage == "private-removal" and status == "warning":
+        return "private session removal not confirmed"
     if status == "error":
         if stage == "pull":
             return "data pull error"
