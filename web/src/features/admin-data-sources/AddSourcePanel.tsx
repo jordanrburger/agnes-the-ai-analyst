@@ -442,7 +442,7 @@ export function AddSourcePanel({
     queryFn: () => client.connections('snowflake'),
     enabled: open && choice === 'snowflake',
   })
-  const sfConnection = sfConnections.data?.[0]
+  const sfConnection = defaultConnection(sfConnections.data ?? [])
   if (sfConnections.data && !sfSeeded) {
     setSfSeeded(true)
     setSfForm(sfFormFrom(sfConnection))
@@ -762,6 +762,9 @@ export function AddSourcePanel({
     try {
       id = await saveSnowflake(client, sfForm, sfConnection, sfConfirm)
     } catch (error) {
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-data-sources', 'snowflake-connections'],
+      })
       if (error instanceof SnowflakeSaveError) {
         setSfRefusal(error.refusal)
         return error.refusal

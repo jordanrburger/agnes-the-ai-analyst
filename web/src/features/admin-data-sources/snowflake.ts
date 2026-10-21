@@ -204,6 +204,9 @@ export async function saveSnowflake(
     } catch (error) {
       const after = index > 0 ? ` after the ${writes[0]?.label ?? 'first secret'} was stored` : ''
       let message = `Could not save Snowflake settings: the ${write.label} was not saved${after} (${detailOf(error)}).`
+      if (write.kind === 'storage' && index > 0)
+        message +=
+          ' The stored key now pairs with the new passphrase, so Snowflake cannot read it until the key is saved: save the key again with its passphrase.'
       if (switched && previous) {
         const restored = await client
           .updateConnection(id, { config: { ...config, auth_type: previous } }, { repoint: true })
@@ -291,7 +294,7 @@ const TABLE_PREFIX = 'sf:'
 export const isSchemaKey = (key: string) => key.startsWith(SCHEMA_PREFIX)
 const schemaKey = (name: string) => `${SCHEMA_PREFIX}${name}`
 export const sfTableKey = (schema: string, table: string) =>
-  `${TABLE_PREFIX}${schema.trim().toUpperCase()}.${table.trim().toUpperCase()}`
+  `${TABLE_PREFIX}${schema.trim()}.${table.trim()}`
 
 export interface SfPick {
   key: string
@@ -409,6 +412,17 @@ export function checkSfRows(
         table: r.table.trim(),
         mode: r.mode === 'materialized' ? 'materialized' : 'remote',
       })
+  }
+  const names = new Map<string, SfPick>()
+  for (const pick of ready.values()) {
+    const name = sfTableName(pick.schema, pick.table)
+    const other = names.get(name)
+    if (other)
+      return {
+        ready: [],
+        problem: `${other.schema}.${other.table} and ${pick.schema}.${pick.table} would both be registered as “${name}”. Register one of them from Tables with another name.`,
+      }
+    names.set(name, pick)
   }
   return { ready: [...ready.values()], problem: null }
 }

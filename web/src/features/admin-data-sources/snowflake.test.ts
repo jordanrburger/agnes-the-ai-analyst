@@ -4,6 +4,7 @@ import {
   EMPTY_SF_FORM,
   SnowflakeSaveError,
   checkSfForm,
+  checkSfRows,
   saveSnowflake,
   sfRefusal,
   sfTableName,
@@ -102,5 +103,10 @@ describe('snowflake', () => {
     expect(refusal?.kind).toBe('repoint')
     expect(refusal?.text).toContain('2 registered tables')
     expect(sfTableName('PUBLIC', 'Orders-2024')).toBe('public_orders_2024')
+    const clash = checkSfRows(new Map(), [
+      { key: 'a', schema: 'PUBLIC', table: 'ORDERS', mode: 'remote' },
+      { key: 'b', schema: 'PUBLIC', table: 'Orders', mode: 'remote' },
+    ])
+    expect(clash.problem).toContain('would both be registered as “public_orders”')
   })
 })
