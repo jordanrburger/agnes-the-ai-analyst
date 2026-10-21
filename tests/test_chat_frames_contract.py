@@ -223,6 +223,24 @@ def test_every_answer_frame_the_stream_sends_matches_the_protocol(chat_client):
         server_frames.validate_python(frame)
 
 
+def test_a_session_plugins_changed_refusal_matches_the_protocol():
+    refusals = [
+        {"type": "error", "kind": "session_plugins_changed", "message": "Plugin access changed.", "persisted": False},
+        {
+            "type": "error",
+            "kind": "session_plugins_changed",
+            "message": "Plugin access changed.",
+            "persisted": True,
+            "client_msg_id": "submit-1",
+            "message_id": "msg_1",
+        },
+    ]
+
+    for refusal in refusals:
+        frame = server_frames.validate_python(refusal)
+        assert frame.model_dump(exclude_unset=True) == refusal
+
+
 def test_every_status_stream_frame_matches_the_protocol(chat_client):
     from app.chat.session_status import publish_session_status
 
