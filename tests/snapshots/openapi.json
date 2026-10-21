@@ -45043,6 +45043,11 @@
             "default": {},
             "title": "Arguments",
             "type": "object"
+          },
+          "for_model": {
+            "default": false,
+            "title": "For Model",
+            "type": "boolean"
           }
         },
         "title": "InvokeRequest",
@@ -96692,7 +96697,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {
