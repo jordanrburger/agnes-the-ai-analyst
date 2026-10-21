@@ -16,6 +16,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+from tests.test_chat_parts_native_path import _workdir_mgr
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = REPO_ROOT / "tests" / "snapshots" / "chat_frames.json"
@@ -140,14 +141,14 @@ async def _drive_a_turn(repo: ChatRepository, mgr: ChatManager) -> FakeWS:
     return ws
 
 
-def test_every_frame_a_turn_broadcasts_matches_the_protocol():
+def test_every_frame_a_turn_broadcasts_matches_the_protocol(tmp_path):
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
         provider=AsyncMock(),
-        workdir_mgr=AsyncMock(),
+        workdir_mgr=_workdir_mgr(tmp_path, repo),
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
     ws = asyncio.run(_drive_a_turn(repo, mgr))
 
