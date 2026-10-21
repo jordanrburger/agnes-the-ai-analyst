@@ -18,6 +18,7 @@ import { ConversationLink } from './ConversationLink'
 import { EvidenceTable } from './evidence'
 import { DomainCell } from './DomainCell'
 import { ITEM_VERIFICATION_LABELS, label } from './format'
+import { disputingProposal } from './item-open-proposals'
 import { PersonName } from './PersonName'
 import { ReachCell } from './ReachCell'
 import { StatementBody } from './StatementBody'
@@ -25,12 +26,15 @@ import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
 export function itemNotes(item: ItemDetail) {
-  if (!item.disputed) return null
+  if (!item.disputed || item.status !== 'active') return null
+  const conflict = disputingProposal(item.open_proposals)
   return (
     <Note
       tone="warn"
       heading="A newer statement contradicts this item"
-      actions={[{ label: 'Open the conflict', href: CONFLICTS_PATH }]}
+      actions={[
+        { label: 'Open the conflict', href: conflict ? proposalPath(conflict.id) : CONFLICTS_PATH },
+      ]}
     >
       Agents receive it marked as disputed until someone decides which statement holds.
     </Note>

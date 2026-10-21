@@ -254,7 +254,7 @@ function ReviewRoute() {
       {dialog?.kind === 'approve-one' && (
         <DecisionDialog
           open
-          proposal={dialog.proposal}
+          proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}

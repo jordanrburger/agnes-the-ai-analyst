@@ -19,6 +19,7 @@
   "tests/test_adoption_connector_activity.py": "new_feature",
   "tests/test_agent_memory_materialize.py": "security",
   "tests/test_api_library_show.py": "bug",
+  "tests/test_artifacts_webhooks.py": "security",
   "tests/test_audit_gap_secrets_distribution.py": "security",
   "tests/test_bench_memory_report.py": "non_obvious_logic",
   "tests/test_chat_runtime_host_reconcile.py": "non_obvious_logic",
