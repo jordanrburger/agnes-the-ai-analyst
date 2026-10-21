@@ -124,14 +124,7 @@ def owner_schedules(
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
 ) -> OwnerSchedules:
-    """Assemble the activity view's rows for one owner.
-
-    One query for the schedules (joined to their agents in the repository) and
-    one per schedule for its newest run. That second read is per-row on
-    purpose: an owner's schedule count is small and bounded by a per-agent cap
-    of 20, and the alternative — a window function over ``agent_runs`` — has no
-    DuckDB-side meaning on an instance where the table does not exist at all.
-    """
+    """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
     # One agent's rows only (the builder's schedule list): the per-row reads
@@ -181,10 +174,7 @@ def owner_schedules(
     runs_available = True
     try:
         repo = agent_runs_repo()
-        for row in rows:
-            found = repo.latest_for_trigger("schedule", row["id"])
-            if found is not None:
-                latest[row["id"]] = found
+        latest = repo.latest_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
             # The repository already narrows to runs a row here can carry; the
             # membership check only guards against a schedule deleted between

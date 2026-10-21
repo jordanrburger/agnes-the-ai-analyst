@@ -462,8 +462,11 @@ Numbers stored before this state existed need one refresh before they can
 show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
-a report** on the metric's page); only numbers from approved metrics that are
-due are refreshed, and never numbers from your own SQL.
+a report** on the metric's page). The owner or an admin of a certified query
+can do the same on the certified query's page. Only numbers from approved
+metrics and from certified queries that are due are refreshed, a certified query
+only while its certification is current and its daily check is healthy, and
+never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set

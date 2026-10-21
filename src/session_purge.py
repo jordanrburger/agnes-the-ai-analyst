@@ -43,6 +43,7 @@ class PurgeReport:
     llm_calls: int = 0
     agent_scope_snapshots: int = 0
     client_sessions: int = 0
+    knowledge_repositories: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -199,7 +200,16 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.schedule_proposals += _attempt(
         report, "agent_schedule_proposals", lambda: agent_schedule_proposals_repo().purge_for_user(user_id)
     )
+    report.knowledge_repositories += _attempt(
+        report, "knowledge_repositories", lambda: int(_erase_knowledge_repository(user_id))
+    )
     return report
+
+
+def _erase_knowledge_repository(user_id: str) -> bool:
+    from src.knowledge_repository.service import erase_knowledge_repository
+
+    return bool(erase_knowledge_repository(user_id)["erased"])
 
 
 def _erase_agent_lessons_from(user_id: str) -> int:

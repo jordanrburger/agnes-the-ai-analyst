@@ -234,6 +234,36 @@ def proposals_reject(
     _decide(proposal_id, body, yes, "Reject")
 
 
+@proposals_app.command("edit")
+def proposals_edit(
+    proposal_id: str,
+    statement: str = typer.Option(..., "--statement", help="The new statement"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you started from; defaults to the current one"
+    ),
+    discard_original: bool = typer.Option(
+        False, "--discard-original", help="Also delete the stored original wording"
+    ),
+):
+    """Rewrite a waiting memory proposal's statement and run its checks again."""
+    if expected is None:
+        shown = api_get(f"/api/memory/proposals/{proposal_id}")
+        if shown.status_code != 200:
+            _fail(shown, "read memory proposal")
+        expected = shown.json()["statement"]
+    body: dict = {"statement": statement, "expected_statement": expected}
+    if title:
+        body["title"] = title
+    if discard_original:
+        body["discard_original"] = True
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/statement", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "edit memory proposal statement")
+    result = resp.json()
+    typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
 @proposals_app.command("retarget")
 def proposals_retarget(
     proposal_id: str,
@@ -302,7 +332,8 @@ def items_list(
         _echo_json(rows)
         return
     for row in rows:
-        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}")
+        disputed = "  (disputed)" if row.get("disputed") else ""
+        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
 
 
 @items_app.command("show")
@@ -316,6 +347,8 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
         _echo_json(row)
         return
     typer.echo(f"{row['id']}  {row['status']}  revision {row['revision']}  ({row['provenance']})")
+    if row.get("disputed"):
+        typer.echo("disputed: an open proposal contradicts this item and waits for a decision")
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")

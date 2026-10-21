@@ -154,6 +154,9 @@ operator-facing toggle. Each entry declares:
   `chat_bootstrap_marketplace` and `chat_provider` are the current four). `switch_value()` raises `ValueError` for any switch that
   sets this rather than risk returning a value the runtime does not
   actually use — see "How to add a switch" below.
+- `purpose`, `issue`, `introduced`, `default_on_since` — the lifecycle fields,
+  see "Lifecycle of a feature switch" below. `purpose` is required on every
+  entry; the other three are required or forbidden depending on it.
 - `description` — the operator-facing summary shown in the panel and in the
   table below.
 
@@ -172,29 +175,106 @@ from the same registry: any config section holding at least one
 editable switch can no longer leave its section rejecting saves — the gap
 that shipped `mcp.allow_query_param_token` without a write path.
 
+## Lifecycle of a feature switch
+
+**What needs a switch.** A *feature* is a change that a user, an admin or an
+agent can newly see or use, or that changes how an existing capability behaves
+for them: a new page or route, an API endpoint, a CLI command, an MCP tool,
+agent behaviour, an integration or a new outbound destination, a background
+job with a user-visible effect, a changed behaviour of an existing feature.
+*Not a feature*, so no switch: a bug fix that restores intended behaviour, a
+security fix, a copy or text change, a refactor, internal tooling, CI, tests,
+dev skills and agents, documentation, a performance change with no behaviour
+change. When in doubt, it is a feature.
+
+**Every new feature ships behind a rollout switch**: a `Switch` with
+`purpose="rollout"` and `default=False`, whose feature code path is unreachable
+while it is off. One switch gates one feature; a feature split across several
+PRs reuses its switch.
+
+**The three purposes** (the `purpose` field):
+
+- `rollout` — gates a new feature through the lifecycle below. Temporary by
+  design.
+- `kill` — a permanent emergency off switch for a shipped capability, default
+  on.
+- `config` — a permanent setting (mode, limit, integration toggle, security
+  posture) that admins choose per instance. Not part of a feature rollout.
+
+**The lifecycle of a rollout switch:**
+
+1. **New.** The switch exists with `default=False`. The feature is off on every
+   instance until that instance's admin turns it on in `/admin/server-config`.
+2. **Done (shipped).** The feature has run switched on across every instance of
+   the managed fleet for at least 14 days with no regression attributed to it.
+   A PR then flips the switch to `default=True`, records the date in
+   `default_on_since` and states the evidence in its description: which
+   instances, since when, no open regression.
+3. **Removed.** Within 30 days after `default_on_since`, a PR deletes the
+   switch and the switch-off code path. Alternatively that PR deliberately
+   reclassifies the switch as `purpose="kill"` with a one-line reason in its
+   `description`.
+
+A rollout switch with `default=True` whose `default_on_since` is more than 30
+days old is **overdue**.
+
+**The fields:**
+
+| Field | Required | Meaning |
+|---|---|---|
+| `purpose` | every switch | `rollout`, `kill` or `config` |
+| `issue` | a rollout switch added from now on | number of the GitHub issue of the feature; never shown in user-visible text |
+| `introduced` | every rollout switch | ISO date the switch was added |
+| `default_on_since` | a rollout switch with `default=True`; forbidden otherwise | ISO date the default was flipped to on |
+
+Rollout switches that predate the `issue` field are grandfathered in a frozen
+set in `tests/test_switches.py`. That set may only shrink: give a switch its
+`issue` (or remove the switch) and delete its name from the set.
+
+**Flipping a default.** Edit the entry: `default=True` and
+`default_on_since="<today, ISO>"`. Put the 14-day evidence in the PR
+description.
+
+**Removing a switch.** Delete the `Switch` entry, its row in the table below and
+the switch-off code path, keeping the on path at each read site, and drop any
+documentation text that names the switch. To keep it as a permanent kill switch
+instead, set `purpose="kill"`, drop `default_on_since` and say why in
+`description`.
+
+**The weekly check.** `.github/workflows/switch-lifecycle.yml` runs every
+Monday and on demand. It runs
+`python3 scripts/dev/switch_lifecycle.py --overdue-days 30`, which lists every
+rollout switch with its age and state (new, default-on, overdue), writes the
+report to the job summary and fails when a switch is overdue. It never runs on
+a pull request.
+
 ## How to add a switch
 
-1. Pick a name and config key: does the switch own a config section
+1. Choose the purpose. A new feature is `purpose="rollout"` with `default=False`,
+   `issue=<the feature's GitHub issue number>` and `introduced="<today, ISO>"`.
+   A permanent kill switch is `kill`, a permanent per-instance setting is
+   `config`. See "Lifecycle of a feature switch" above.
+2. Pick a name and config key: does the switch own a config section
    (`<section>.enabled`), or is it small enough for `features.<name>`? Also
    decide its `effect` (`live` / `restart` / `deploy`) and whether it's
    `editable` — most switches are; give the others a `lock_reason`.
-2. At the read site, call `switch_value("<name>")` instead of hand-rolling
+3. At the read site, call `switch_value("<name>")` instead of hand-rolling
    `os.environ.get(...)` / `get_value(...)`. **Caveat:** this only works if
    the switch's runtime actually reads the merged config `switch_value()`
    resolves from. If your read site instead boots from its own
    caller-supplied config — as `chat` and `chat_approvals` do, from
    `load_chat_config(DATA_DIR/state/instance.yaml)`, the writable overlay
-   file alone — declare `runtime_view` on the `Switch` entry instead (step 3)
+   file alone — declare `runtime_view` on the `Switch` entry instead (step 4)
    and give the panel its own resolver alongside `_chat_flag_runtime_view`
    in `app/api/admin.py`. `switch_value()` raises `ValueError` for any
    switch that sets `runtime_view`, so this cannot be discovered by a quiet
    wrong answer — only by the exception.
-3. Append a `Switch` entry to `SWITCHES` in `app/switches.py` with a short
+4. Append a `Switch` entry to `SWITCHES` in `app/switches.py` with a short
    operator-facing `description`.
-4. Add a row to this doc's flag list below (or update the section it belongs
+5. Add a row to this doc's flag list below (or update the section it belongs
    to) so operators reading `docs/feature-flags.md` see it without reading
    the registry source.
-5. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
+6. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
    tracked row there too.
 
 ## Current flags
@@ -294,6 +374,7 @@ key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mo
 | `acl_sync_interval_hours` | `acl_sync.interval_hours` | `AGNES_ACL_SYNC_INTERVAL_HOURS` | `4` | yes (live — the scheduler re-reads it every minute) | Hours between SharePoint ACL sync runs (scope + zone root permission re-reads). The source-side revocation window is at most this long. |
 | `acl_sweep_interval_days` | `acl_sync.sweep_interval_days` | `AGNES_ACL_SWEEP_INTERVAL_DAYS` | `1` | yes | Days between full `sharepoint-subtree-sweep` passes (broken-inheritance folder detection, spec §3(b)) for one connection's mirrored scopes. The scheduler row itself already fires daily (native cron); this is a per-connection self-guard against a restart-refire, not the primary cadence. Daily by default so a newly broken-inheritance subtree is detected within ~a day (MUST NOT posture); raise it if the Graph probe budget on a very large tenant becomes a problem. |
 | `product_events` | `product_events.enabled` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Product events: Agnes records what people and agents do (which action, when, from which client, how long it took, whether it worked; never a prompt, message, title, comment, query or file name) in a table on the instance and sends it in JSON batches to the receiver set under `product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` removes even those from what is sent. Off: nothing is recorded, no queued event is sent and nothing else leaves the instance except an admin's *Send test*; events already queued stay until the retention window ends. Postgres only: on the DuckDB app-state backend the switch has no effect and the admin routes answer a typed `501`. Live: the worker re-reads the switch on every flush. The other settings (`endpoint`, `instance_slug`, `crm_account_id`, `domain_accounts`, `include_person`, `batch_size`, `flush_interval_s`, `retention_days`) are the `product_events` section of `/admin/server-config`; the receiver's header and path secret are vault rows set with `agnes admin product-events auth-header|endpoint-secret`. See [`superpowers/specs/2026-10-16-agnes-usage-events-design.md`](superpowers/specs/2026-10-16-agnes-usage-events-design.md). |
+| `knowledge_repository` | `knowledge_repository.enabled` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault at `/knowledge-repository.git`, which only that person fetches and pushes with their own token; admins see counts and sizes (`GET /api/admin/knowledge-repositories`) and can erase one, never read it. Members of `knowledge_repository.include_groups` may create one (empty, so nobody, until set). Off: the git route and `/api/me/knowledge-repository` answer `404`; repositories already created stay on disk, and the admin count and erase keep working. Postgres only: on the DuckDB app-state backend the routes answer a typed `501`. Live: read on every request. The other settings (`max_repository_mb`, `max_blob_mb`, `default_local_only_paths`) are the `knowledge_repository` section of `/admin/server-config`. See [`superpowers/specs/2026-10-20-scout-in-agnes-design.md`](superpowers/specs/2026-10-20-scout-in-agnes-design.md). |
 
 > **Migration note (2026-09-01):** four separate SharePoint flags —
 > `extraction.enabled` (`AGNES_EXTRACTION_ENABLED`),

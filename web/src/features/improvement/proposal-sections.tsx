@@ -13,7 +13,8 @@ import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
-import { nextStepNoteAction } from './next-step-action'
+import { canEditStatement } from './edit-statement'
+import { nextStepNoteActions } from './next-step-action'
 import {
   label,
   nextStep,
@@ -36,6 +37,7 @@ export interface ProposalHandlers {
   approve: () => void
   reject: () => void
   requeue: () => void
+  edit: () => void
   retarget: () => void
   promote: () => void
 }
@@ -69,8 +71,14 @@ export function proposalHeader(
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
-  const requeueIsRecommended = !gap && nextStep(proposal, domains)?.action?.kind === 'requeue'
+  const step = gap
+    ? null
+    : nextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+  const requeueIsRecommended = step?.action?.kind === 'requeue'
+  const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
+  if (canEditStatement(proposal) && !editIsRecommended)
+    menu.push({ label: 'Edit statement', onSelect: handlers.edit })
   if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
@@ -104,22 +112,24 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
     proposal.target_kind === 'source_gap'
       ? null
       : nextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
-  const action = step
-    ? nextStepNoteAction(step, {
+  const actions = step
+    ? nextStepNoteActions(step, {
         isAdmin: handlers.isAdmin,
         canDecide: proposal.can_decide,
+        canEdit: canEditStatement(proposal),
         approve: handlers.approve,
         reject: handlers.reject,
+        edit: handlers.edit,
         requeue: handlers.requeue,
       })
-    : undefined
+    : []
   return (
     <>
       {step && (
         <Note
           tone={step.href ? 'warn' : 'neutral'}
           heading={`Next step: ${step.label}`}
-          actions={action ? [action] : undefined}
+          actions={actions.length > 0 ? actions : undefined}
         >
           {step.detail}
         </Note>
@@ -163,7 +173,19 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
   )
 }
 
+function originalFact(proposal: Proposal) {
+  return proposal.original_statement
+    ? [
+        {
+          label: 'Originally proposed',
+          value: <StatementBody statement={proposal.original_statement} />,
+        },
+      ]
+    : []
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
+  const original = proposal.original_statement
   return {
     id: 'statement',
     title: 'Statement',
@@ -173,6 +195,15 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
         facts={[
           { label: 'Now', value: <StatementBody statement={current.statement} /> },
           { label: 'Proposed', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
+        ]}
+      />
+    ) : original ? (
+      <FactList
+        layout="columns"
+        facts={[
+          { label: 'Statement', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
         ]}
       />
     ) : (

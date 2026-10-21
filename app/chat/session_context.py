@@ -6,11 +6,11 @@ import os
 import shutil
 import stat
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from app.chat.memory_rules import RULES_SUBDIR
+from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -121,82 +121,6 @@ def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, 
         for name, path in paths.items()
         if not (name.startswith(_SEMANTIC_ARC_PREFIX) and name.split("/", 2)[1] in replaced)
     }
-
-
-def _user_memory_arcname() -> str:
-    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
-
-    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
-
-
-def _chat_user_memory_available() -> bool:
-    from app.chat.user_memory import chat_user_memory_available
-
-    return chat_user_memory_available()
-
-
-def _agent_row(agent_id: str) -> dict[str, Any] | None:
-    from src.repositories import agents_repo
-
-    return agents_repo().get_by_id(agent_id)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
-def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_notes_repo
-    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
-
-    user_id = str(agent["owner_user_id"])
-    notes = readable_agent_memories(
-        reader_scopes([user_id]), memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(user_id))
-    )
-    as_of = getattr(session, "started_at", None)
-    if as_of is not None:
-        cutoff = _as_utc(as_of)
-        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
-    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return in_budget
-
-
-def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
-    from app.chat.user_memory import session_agent_in_scope
-
-    if not _chat_user_memory_available():
-        return None
-    agent_id = getattr(session, "agent_id", None)
-    if session is None or not agent_id:
-        return None
-    try:
-        agent = _agent_row(agent_id)
-    except Exception:
-        logger.exception("session context: user memory agent lookup failed")
-        return None
-    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
-        return None
-    return agent
-
-
-def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
-    from app.chat.user_memory import memory_on_for, write_mode_of
-
-    if not memory_on_for(session, agent):
-        return {}
-    from app.services.memory_auto_default_notify import notify_memory_auto_default
-
-    notify_memory_auto_default(agent)
-    try:
-        from app.chat.user_memory_rules import render_user_memory_rules
-
-        text = render_user_memory_rules(_active_notes_in_budget(agent, session), write_mode=write_mode_of(agent))
-    except Exception:
-        logger.exception("session context: user memory rule file failed")
-        return {}
-    return {_user_memory_arcname(): text.encode("utf-8")}
 
 
 def _materialize_prompt_links(session_dir: Path, workspace: Path | None) -> None:
@@ -460,9 +384,6 @@ def materialize_session_context(
             owner = None
         members.update(_memory_rule_members(session, conn, owner))
         members.update(_data_overview_members(session, conn, owner))
-        agent = _user_memory_agent(session, owner)
-        if agent is not None:
-            members.update(_user_memory_members(session, agent))
     claude_dir = session_dir / ".claude"
     shared = claude_dir.is_symlink()
     if shared:
@@ -489,7 +410,7 @@ def materialize_session_context(
             if name.startswith(f"{RULES_SUBDIR}/km_")
         }
         write_rule_files(rules_dir, rules)
-    for name in (_data_overview_arcname(), _user_memory_arcname()):
+    for name in (_data_overview_arcname(), USER_NOTES_PATH):
         path = session_dir / name
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
@@ -518,26 +439,25 @@ def _memory_rule_members(session: Any, conn: Any = None, owner: dict[str, Any] |
     user_email = getattr(session, "user_email", None)
     if not user_email:
         return {}
-    from app.chat.memory_rules import RULES_SUBDIR, render_check_session_rules, render_memory_rule_files
-    from app.chat.session_identity import content_principal, narrows_the_caller
+    from app.chat.memory_rules import (
+        RULES_SUBDIR,
+        decisions_payload,
+        record_session_memory_delivery,
+        render_check_session_rules,
+    )
+    from app.chat.session_memory import organisation_rule_files, select_session_memory, session_memory_members
 
     check_files = render_check_session_rules(session)
     if check_files is not None:
         return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
-    principal = None
-    if getattr(session, "agent_id", None):
-        if owner is None:
-            return {}
-        principal = content_principal(session, owner)
-        if not narrows_the_caller(principal, owner):
-            principal = None
-        elif principal is None:
-            return {}
-    files = render_memory_rule_files(
-        user_email, principal=principal, conn=conn, now=getattr(session, "started_at", None)
+    selection = select_session_memory(session, owner)
+    decisions = (
+        None
+        if selection.subject is None
+        else decisions_payload(selection.subject, user_email, getattr(session, "started_at", None))
     )
-    if files:
-        from app.chat.memory_rules import record_session_memory_delivery
-
-        record_session_memory_delivery(session, owner=owner)
-    return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+    members = session_memory_members(session, owner, decisions, selection=selection)
+    members.pop(AGENT_NOTES_PATH, None)
+    if organisation_rule_files(selection, decisions):
+        record_session_memory_delivery(session, owner=owner, selection=selection)
+    return members
