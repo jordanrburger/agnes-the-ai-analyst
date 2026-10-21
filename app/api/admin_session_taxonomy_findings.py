@@ -97,8 +97,8 @@ def list_findings(
     by key, so this read is audited. Answers `404` while the
     `session_analysis_topic_findings` switch is off.
     """
-    require_findings_on()
     repo = session_topic_findings_repo()
+    require_findings_on()
     rows = repo.findings(
         statuses=tuple(status) if status else None,
         kinds=tuple(kind) if kind else None,
@@ -116,9 +116,10 @@ def dismiss_finding(finding_id: str, user: dict = Depends(require_admin)) -> dic
     It stops flagging its node. The same node and kind are flagged again only
     after the condition has stayed clear for a full window and then returns.
     """
+    repo = session_topic_findings_repo()
     require_findings_on()
     try:
-        row = session_topic_findings_repo().dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))
+        row = repo.dismiss(finding_id, user_id=user["id"], now=datetime.now(UTC))
     except FindingNotDismissable as exc:
         raise HTTPException(
             status_code=409, detail={"code": "conflict", "message": f"a {exc.status} finding cannot be dismissed"}
