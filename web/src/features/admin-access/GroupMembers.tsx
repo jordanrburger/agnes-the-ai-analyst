@@ -90,7 +90,13 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       await reload()
       const warning = response.data?.domain_warning
       if (warning) {
-        toast.error(`${email} is now in ${name}, but: ${warning}`)
+        toast.error(
+          `${email} is now in ${name}, but: ${warning}${
+            response.data?.invite_email_sent
+              ? ''
+              : ' No email was sent; share the sign-in link from People.'
+          }`,
+        )
         return
       }
       toast.success(
