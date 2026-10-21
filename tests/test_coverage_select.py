@@ -11,7 +11,7 @@ SOURCE = """LIMIT = 5
 
 
 def total(rows):
-    return sum(rows)
+    return sum(rows[:LIMIT])
 
 
 def render(request):
@@ -74,16 +74,82 @@ def _select(repo_dir: Path, base: str, head: str, coverage_map: dict | None = MA
 
 def test_a_function_change_selects_only_the_tests_covering_that_function(repo):
     repo_dir, base = repo
-    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows)", "sum(rows) + 1")})
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("sum(rows[:LIMIT])", "sum(rows[:LIMIT]) + 1")})
     selection = _select(repo_dir, base, head)
     assert selection.tests == {"tests/test_total.py::test_total"}
     assert not selection.full
 
 
-def test_a_module_level_change_widens_to_every_test_covering_the_file(repo):
+def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_it(repo):
     repo_dir, base = repo
     head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+
+
+def test_a_module_level_statement_with_a_side_effect_widens_to_every_test_covering_the_file(repo):
+    repo_dir, base = repo
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 5\nregister(LIMIT)")})
     assert _select(repo_dir, base, head).tests == set(TESTS)
+
+
+def test_a_new_function_selects_the_tests_of_its_callers_not_the_whole_file(repo):
+    repo_dir, base = repo
+    head = _commit(
+        repo_dir,
+        {
+            "src/report.py": SOURCE.replace("sum(rows[:LIMIT])", "clip(rows)")
+            + "\n\ndef clip(rows):\n    return sum(rows[:LIMIT])\n"
+        },
+    )
+    assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
+
+
+def test_a_class_attribute_change_selects_the_methods_using_it_and_a_header_change_the_whole_class(tmp_path):
+    repo_dir = tmp_path / "classes"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    source = (
+        "class Box:\n    size = 1\n\n    def area(self):\n        return self.size\n\n"
+        "    def label(self):\n        return 'box'\n"
+    )
+    base = _commit(repo_dir, {"src/box.py": source, "tests/test_box.py": "def test_area(): pass\n"})
+    coverage_map = {
+        **MAP,
+        "tests": ["tests/test_box.py::test_area", "tests/test_box.py::test_label"],
+        "files": {"src/box.py": {"<module>": [], "Box.<class>": [], "Box.area": [0], "Box.label": [1]}},
+    }
+    head = _commit(repo_dir, {"src/box.py": source.replace("size = 1", "size = 2")})
+    assert _select(repo_dir, base, head, coverage_map).tests == {"tests/test_box.py::test_area"}
+    header = _commit(repo_dir, {"src/box.py": source.replace("class Box:", "class Box(dict):")})
+    assert _select(repo_dir, base, header, coverage_map).tests == {
+        "tests/test_box.py::test_area",
+        "tests/test_box.py::test_label",
+    }
+
+
+def test_a_changed_module_constant_reaches_the_functions_of_the_modules_importing_it(tmp_path):
+    repo_dir = tmp_path / "importers"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    view = "from src.report import LIMIT\n\n\ndef show():\n    return LIMIT\n\n\ndef hide():\n    return 0\n"
+    base = _commit(
+        repo_dir,
+        {
+            "src/report.py": SOURCE,
+            "src/view.py": view,
+            "tests/test_show.py": "def test_show(): pass\n",
+            "tests/test_hide.py": "def test_hide(): pass\n",
+        },
+    )
+    tests = [*TESTS, "tests/test_show.py::test_show", "tests/test_hide.py::test_hide"]
+    files = {**MAP["files"], "src/view.py": {"<module>": [], "show": [2], "hide": [3]}}
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    selected = _select(repo_dir, base, head, {**MAP, "tests": tests, "files": files}).tests
+    assert selected == {"tests/test_total.py::test_total", "tests/test_show.py::test_show"}
 
 
 def test_an_included_template_reaches_the_tests_covering_its_render_site(repo):
@@ -189,3 +255,48 @@ def test_route_callers_are_found_in_the_head_revision_not_the_checkout(tmp_path)
     )
     _commit(repo_dir, {"tests/test_widget_calls.py": "def test_call(client):\n    pass\n"})
     assert "tests/test_widget_calls.py" in _select(repo_dir, base, head, None).files
+
+
+def _pg_repo(tmp_path: Path) -> tuple[Path, str]:
+    repo_dir = tmp_path / "pg"
+    repo_dir.mkdir()
+    _git(repo_dir, "init", "-q", "-b", "main")
+    _git(repo_dir, "config", "user.email", "ci@example.com")
+    _git(repo_dir, "config", "user.name", "CI Test")
+    base = _commit(
+        repo_dir,
+        {
+            "migrations/versions/0001_a.py": "def upgrade():\n    pass\n",
+            "tests/db_pg/test_widgets_pg.py": "def test_w(): run('SELECT 1 FROM widgets')\n",
+            "tests/db_pg/test_gadgets_pg.py": "def test_g(): run('SELECT 1 FROM gadgets')\n",
+        },
+    )
+    return repo_dir, base
+
+
+def test_a_migration_selects_the_tests_naming_its_tables_not_the_whole_postgres_tier(tmp_path):
+    repo_dir, base = _pg_repo(tmp_path)
+    migration = 'def upgrade():\n    op.add_column("widgets", sa.Column("size", sa.Integer()))\n'
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": migration})
+    files = _select(repo_dir, base, head, None).files
+    assert "tests/db_pg/test_widgets_pg.py" in files
+    assert "tests/db_pg/test_gadgets_pg.py" not in files
+
+
+def test_a_migration_whose_tables_cannot_be_read_runs_the_whole_postgres_tier(tmp_path):
+    repo_dir, base = _pg_repo(tmp_path)
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": "def upgrade():\n    op.execute(statement)\n"})
+    files = _select(repo_dir, base, head, None).files
+    assert {"tests/db_pg/test_widgets_pg.py", "tests/db_pg/test_gadgets_pg.py"} <= files
+
+
+def test_test_data_selects_the_tests_naming_it_and_its_directory_only_when_none_does(repo):
+    repo_dir, _ = repo
+    _commit(repo_dir, {"tests/test_total.py": "def test_total(): open('totals.csv')\n"})
+    named_base = _git(repo_dir, "rev-parse", "HEAD")
+    head = _commit(repo_dir, {"tests/totals.csv": "a,b\n"})
+    files = _select(repo_dir, named_base, head, None).files
+    assert "tests/test_total.py" in files
+    assert "tests/test_page.py" not in files
+    head = _commit(repo_dir, {"tests/unnamed.csv": "a,b\n"})
+    assert {"tests/test_total.py", "tests/test_page.py"} <= _select(repo_dir, head + "~1", head, None).files

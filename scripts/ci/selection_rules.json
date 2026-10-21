@@ -198,6 +198,18 @@
       "app/main.py"
     ]
   },
+  "migration_tables": {
+    "versions": "migrations/versions/",
+    "operations": [
+      "op\\.(?:create_table|drop_table|rename_table|add_column|drop_column|alter_column|batch_alter_table)\\(\\s*[\"'](\\w+)[\"']",
+      "op\\.(?:create_index|drop_index|create_foreign_key|create_unique_constraint|create_check_constraint|create_primary_key|drop_constraint)\\(\\s*[\"']\\w+[\"']\\s*,\\s*[\"'](\\w+)[\"']",
+      "table_name\\s*=\\s*[\"'](\\w+)[\"']",
+      "(?m)^_?[A-Z][A-Z0-9_]*\\s*(?::\\s*str\\s*)?=\\s*[\"'](\\w+)[\"']"
+    ],
+    "sql": "\\b(?:TABLE|FROM|UPDATE|INTO|JOIN|ON)\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+|ONLY\\s+)?\"?([a-z_][a-z0-9_]*)",
+    "ignore": ["alembic_version"],
+    "skip_sources": ["src/repositories/__init__.py"]
+  },
   "source_scanners": {
     "pattern": "rglob\\(|ast\\.parse\\(|os\\.walk\\(|glob\\(\"\\*\\*",
     "globs": [
