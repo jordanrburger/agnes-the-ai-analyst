@@ -16,6 +16,23 @@ SHORT_PROMPT = "Reply with exactly the word PONG and nothing else."
 TERMINAL_EVENTS = ("RUN_FINISHED", "RUN_ERROR")
 RATE_LIMIT_MARKER = "429"
 PROBE_JOB_KIND = "webhook-deliver"
+SEMANTIC_APPLIES = 6
+SEMANTIC_DOCUMENT = """version: "0.2.0.dev0"
+semantic_model:
+  - name: {name}
+    description: RC regression concurrency probe model, safe to delete
+    datasets:
+      - name: {name}_ds
+        source: rcqa.concurrency.nothing
+        primary_key: [id]
+        description: probe dataset
+        fields:
+          - name: id
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: id
+"""
 
 
 @dataclass
@@ -125,4 +142,40 @@ def test_job_enqueue_dedups_on_idempotency_key(admin, remote_config):
     again_id = ((json_or_none(again) or {}).get("job") or {}).get("id")
     assert again.status_code == 202 and again_id in ids, (
         f"JobQueue idempotency: a repeat enqueue while the job is live must return the same job; {brief(again)}"
+    )
+
+
+def _burst(base_url: str, token: str, timeout_s: float, count: int, method: str, path: str, body: dict | None):
+    barrier = threading.Barrier(count, timeout=timeout_s)
+
+    def send() -> tuple[int, dict]:
+        with RemoteClient(base_url, token, timeout_s) as client:
+            barrier.wait()
+            response = client.request(method, path, json=body)
+            parsed = json_or_none(response)
+            return response.status_code, parsed if isinstance(parsed, dict) else {"code": error_code(response)}
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return [f.result() for f in [pool.submit(send) for _ in range(count)]]
+
+
+def test_concurrent_identical_semantic_apply_never_500s(admin, remote_config):
+    name = f"{remote_config.slug_prefix.replace('-', '_')}concurrent_model"
+    document = SEMANTIC_DOCUMENT.format(name=name)
+    results = _burst(
+        remote_config.base_url,
+        remote_config.admin_token,
+        remote_config.http_timeout_s,
+        SEMANTIC_APPLIES,
+        "POST",
+        "/api/semantic-models/apply",
+        {"document": document},
+    )
+    model_ids = {str((b.get("model") or {}).get("id") or b.get("slug")) for status, b in results if status == 200}
+    for model_id in model_ids - {"None"}:
+        admin.delete(f"/api/admin/semantic-models/{model_id}")
+    statuses = sorted(status for status, _ in results)
+    assert all(status < 500 for status in statuses), (
+        f"C5-005: {SEMANTIC_APPLIES} concurrent applies of one document must create-or-replace (200) or refuse "
+        f"with a typed 409, never 500; statuses={statuses}"
     )
