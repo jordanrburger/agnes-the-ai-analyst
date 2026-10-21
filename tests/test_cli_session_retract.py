@@ -329,3 +329,30 @@ def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_50
     assert "sid-refused (HTTP 503)" in stuck["detail"] and "sid-slow" not in stuck["detail"]
     assert unconfirmed["detail"].startswith("1 ") and "sid-slow" in unconfirmed["detail"]
     assert read_private_sent(tmp_path) == {"sid-gone"}
+
+
+def test_push_backs_off_a_telemetry_mark_the_server_reported_failed_teag_604(tmp_path, monkeypatch, deletes, puts):
+    from datetime import UTC, datetime, timedelta
+
+    from cli.lib.telemetry_private import next_private_attempt
+
+    add_private(tmp_path, "sid-1")
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1}, "failed": ["telemetry_batches"]})
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert puts == ["/api/upload/private-sessions/sid-1"]
+    assert first["retract_failed"] == 1 and second["retract_failed"] == 1
+    assert "next attempt after" in second["private_unresolved"]["sid-1"][0]["cause"]
+
+    due = next_private_attempt(tmp_path, "sid-1")
+    assert due is not None and due - datetime.now(UTC) <= timedelta(minutes=1)
+    monkeypatch.setattr(
+        "cli.lib.telemetry_private.next_private_attempt", lambda *_: datetime.now(UTC) - timedelta(seconds=1)
+    )
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1}, "failed": []})
+    json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert puts == ["/api/upload/private-sessions/sid-1"] * 2
+    assert read_private_sent(tmp_path) == {"sid-1"}

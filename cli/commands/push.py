@@ -352,7 +352,7 @@ def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) 
     if not pending or not telemetry_private.server_supports_private():
         return
     for session_id in pending:
-        _record_removal(results, session_id, telemetry_private.send_private(workspace, session_id))
+        _record_removal(results, session_id, telemetry_private.send_private_when_due(workspace, session_id))
 
 
 def retract_pending_private(workspace: Path) -> dict | None:
