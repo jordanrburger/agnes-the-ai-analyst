@@ -60240,6 +60240,13 @@ export interface components {
              */
             status: "unavailable";
         };
+        /** SourceSchema */
+        SourceSchema: {
+            /** Name */
+            name: string;
+            /** Tables */
+            tables: components["schemas"]["SourceTable"][];
+        };
         /**
          * SourceSemanticCell
          * @description Keboola-only: the master token and what the Metastore imported.
@@ -60266,6 +60273,13 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** SourceTable */
+        SourceTable: {
+            /** Name */
+            name: string;
+            /** Table Type */
+            table_type: string;
+        };
         /**
          * SourceTablesCell
          * @description Registered tables attributed to one source.
@@ -60281,6 +60295,15 @@ export interface components {
             unlinked: number;
             /** Unpackaged */
             unpackaged: number;
+        };
+        /** SourceTablesListing */
+        SourceTablesListing: {
+            /** Database */
+            database: string;
+            /** Schemas */
+            schemas: components["schemas"]["SourceSchema"][];
+            /** Source Type */
+            source_type: string;
         };
         /** SourceToolDTO */
         SourceToolDTO: {
@@ -70728,7 +70751,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceTablesListing"];
                 };
             };
             /** @description Not authenticated */

@@ -6,7 +6,6 @@ GET /api/admin/contributed-skills
 GET /api/admin/conversations/corpus
 GET /api/admin/data-packages
 GET /api/admin/data-packages/{pkg_id}
-GET /api/admin/data-sources/{source_type}/tables
 GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach

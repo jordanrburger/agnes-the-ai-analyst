@@ -12,7 +12,10 @@ import type {
   RegistryRow,
   SecretsStatus,
   SourceConnection,
+  SourceTablesListing,
 } from './types'
+import { semanticSourcesApi } from '../semantic-sources/api'
+import type { Confirmations } from './snowflake'
 
 function packageOption(raw: Record<string, unknown>): PackageOption | null {
   const id = typeof raw.id === 'string' ? raw.id : ''
@@ -56,34 +59,50 @@ export function adminDataSourcesApi(api: ApiClient) {
     updateConnection: (
       id: string,
       body: { name?: string; config?: Record<string, unknown>; enforcement_mode?: string },
-      confirmWiden = false,
+      confirm: Partial<Confirmations> = {},
     ): Promise<SourceConnection> =>
       unwrap(
         api.PUT('/api/admin/source-connections/{connection_id}', {
           params: { path: { connection_id: id } },
-          body: { ...body, confirm_connection_change: false, confirm_widen: confirmWiden },
+          body: {
+            ...body,
+            confirm_connection_change: confirm.repoint ?? false,
+            confirm_widen: confirm.widen ?? false,
+          },
         }),
       ),
-    createBigQueryConnection: (
-      project: string,
-      mode: string,
-      confirmWiden = false,
+    createDefaultConnection: (
+      source_type: string,
+      name: string,
+      config: Record<string, unknown>,
+      confirm: Partial<Confirmations> = {},
     ): Promise<SourceConnection> =>
       unwrap(
         api.POST('/api/admin/source-connections', {
           body: {
-            name: 'BigQuery',
-            source_type: 'bigquery',
-            config: { project, enforcement_mode: mode },
+            name,
+            source_type,
+            config,
             is_default: true,
             seed_from_instance_credentials: false,
-            confirm_connection_change: false,
-            confirm_widen: confirmWiden,
+            confirm_connection_change: confirm.repoint ?? false,
+            confirm_widen: confirm.widen ?? false,
           },
         }),
       ),
+    sourceTables: (source_type: string): Promise<SourceTablesListing> =>
+      unwrap(
+        api.GET('/api/admin/data-sources/{source_type}/tables', {
+          params: { path: { source_type } },
+        }),
+      ),
+    semantic: semanticSourcesApi(api),
     secrets: (): Promise<SecretsStatus> => unwrap(api.GET('/api/admin/datasource-secrets')),
-    storeSecret: async (id: string, value: string, kind: 'storage' | 'master'): Promise<void> => {
+    storeSecret: async (
+      id: string,
+      value: string,
+      kind: 'storage' | 'master' | 'passphrase',
+    ): Promise<void> => {
       await unwrap(
         api.PUT('/api/admin/source-connections/{connection_id}/secret', {
           params: { path: { connection_id: id } },
