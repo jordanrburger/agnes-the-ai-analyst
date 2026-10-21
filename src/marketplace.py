@@ -12,6 +12,7 @@ Callable from:
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -891,7 +893,12 @@ def read_plugins(slug: str, manifest_dir: str | None = None) -> List[Dict[str, A
     return out
 
 
-def _refresh_plugin_cache(slug: str, commit_sha: str | None = None, manifest_dir: str | None = None) -> int:
+def _refresh_plugin_cache(
+    slug: str,
+    commit_sha: str | None = None,
+    manifest_dir: str | None = None,
+    on_written: Callable[[], None] | None = None,
+) -> int:
     """Reload plugins from disk into marketplace_plugins. Returns plugin count.
 
     Failures here are logged but never re-raised: the primary sync result
@@ -1127,6 +1134,11 @@ def _refresh_plugin_cache(slug: str, commit_sha: str | None = None, manifest_dir
     except Exception as e:  # noqa: BLE001
         logger.warning("marketplace %s: plugin cache write failed: %s", slug, e)
         return 0
+    if on_written is not None:
+        try:
+            on_written()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("marketplace %s: recording the synced manifest folder failed: %s", slug, e)
 
     # Curator-side lifecycle: a plugin whose marketplace-metadata.json section
     # carries the literal `"deprecated": true` is admin-disabled right after
@@ -1238,8 +1250,8 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 marketplace_id,
                 commit_sha=result["commit"],
                 manifest_dir=result.get("manifest_dir"),
+                on_written=functools.partial(_record_synced_manifest_dir, repo, spec, result.get("manifest_dir")),
             )
-            _record_synced_manifest_dir(repo, spec, result.get("manifest_dir"))
             result["token_warning"] = token_warning
             _invalidate_served_caches()
             return result
@@ -1291,12 +1303,13 @@ def sync_marketplaces() -> Dict[str, Any]:
                     commit_sha=result["commit"],
                     synced_at=datetime.now(timezone.utc),
                 )
+                written_dir = result.get("manifest_dir")
                 result["plugin_count"] = _refresh_plugin_cache(
                     slug,
                     commit_sha=result["commit"],
-                    manifest_dir=result.get("manifest_dir"),
+                    manifest_dir=written_dir,
+                    on_written=functools.partial(_record_synced_manifest_dir, repo, spec, written_dir),
                 )
-                _record_synced_manifest_dir(repo, spec, result.get("manifest_dir"))
                 synced.append(result)
             except (RuntimeError, ValueError) as e:
                 err = {"id": slug, "error": str(e)}

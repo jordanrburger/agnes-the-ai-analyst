@@ -172,3 +172,20 @@ def test_switched_off_folder_marketplaces_are_not_served(monkeypatch):
     assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset({"scoutmkt"})
     monkeypatch.setattr(switches, "switch_value", lambda name: True)
     assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset()
+
+
+def test_marker_is_recorded_only_after_the_rows_are_written(data_dir, monkeypatch):
+    from src import marketplace
+
+    clone = data_dir / "marketplaces" / "cachemkt" / ".claude-plugin"
+    clone.mkdir(parents=True)
+    (clone / "marketplace.json").write_text(json.dumps({"name": "c", "plugins": [{"name": "p", "source": "./"}]}))
+
+    class _Failing:
+        def replace_for_marketplace(self, slug, rows):
+            raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr("src.repositories.marketplace_plugins_repo", lambda: _Failing())
+    recorded = []
+    marketplace._refresh_plugin_cache("cachemkt", on_written=lambda: recorded.append(True))
+    assert recorded == []
