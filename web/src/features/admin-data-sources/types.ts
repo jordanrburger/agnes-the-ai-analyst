@@ -14,3 +14,4 @@ export interface PackageOption {
   id: string
   name: string
 }
+export type SecretsStatus = components['schemas']['DatasourceSecretsResponse']
