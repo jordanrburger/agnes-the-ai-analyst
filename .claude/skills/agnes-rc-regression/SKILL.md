@@ -188,7 +188,10 @@ copy the token anywhere.
    ```
 
    When upstream's `rc-nightly.yml` and `rc-baseline.yml` ran for this
-   candidate's commit, use their results instead of a serial run of your own
+   candidate's commit after both instances reached the converged
+   configuration of step 1 (convergence enables features, such as agent
+   profiles, whose tests skip without them), use their results instead of a
+   serial run of your own
    (several hours on a stack-scoped PAT). Without a junit, recover results from
    the `-q` progress lines against
    `pytest tests/remote -m "<the run's RC_PYTEST_MARKERS>" --collect-only -q`,
@@ -236,9 +239,9 @@ copy the token anywhere.
   it in place. Show the operator the printed plan before `--apply`;
   convergence never changes the instances' chat model: when the profile's
   `ai.model` differs from what both instances run, stop and fix the profile
-  instead. Restart-bound settings (chat concurrency and rate limits, daily
-  spend, `max_session_tokens`) take effect only after a restart of the
-  processes the save response's `restart_targets` names, with the
+  instead. A setting the save marks restart-bound takes effect only after a
+  restart of the processes the save response's `restart_targets` names
+  (none named: nothing to restart), with the
   operator's OK and recorded in the report. Send one
   `POST /api/admin/processes/restart` per target, one at a time (chat needs
   `api` and `gateway`). `this_process.all_in_one` in
