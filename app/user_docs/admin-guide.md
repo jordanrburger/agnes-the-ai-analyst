@@ -324,11 +324,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
 
 Opening an app someone shared with them needs no special permission, but
 creating, pushing and deploying one does. It is a capability that nobody has
-until you grant it. Open [Access](/admin/access), open the group that should
-build apps, choose **Grant access** and search for "authoring": the item is
-**Author data apps**, listed under **Capabilities** and tagged *authoring*.
-Admins can always build. Viewing a single app is a different grant, set by the
-app's owner in the share dialog or by you on the same page.
+until you grant it, and admins always have it. When data apps are on and no
+group holds it, the [admin overview](/admin) lists a last step, **Let a team
+build apps**; **Choose a group** opens [Access](/admin/access) with one chip per
+group, and a click turns it on or off. You can also open a group in Access and
+use its **Can build apps** switch. Under **Grant access** the same permission is
+the item **Author data apps**, listed first under **Capabilities**. Viewing a
+single app is a different grant, set by the app's owner in the share dialog or
+by you on the same page.
 
 This is separate from artifact live data. An artifact that runs its queries as
 each reader needs its publisher to be in the system group **Artifact live-data
