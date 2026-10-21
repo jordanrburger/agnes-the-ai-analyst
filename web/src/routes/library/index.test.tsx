@@ -150,6 +150,7 @@ function mount(path = '/library') {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
 }
 
 describe('Library page', () => {
@@ -158,6 +159,14 @@ describe('Library page', () => {
     mount()
     expect(await screen.findAllByRole('button', { name: 'Upload files' })).toHaveLength(2)
     expect(screen.queryByText('Customer interviews')).not.toBeInTheDocument()
+  })
+
+  it('opens the upload dialog from an upload link, and drops the link once it closes', async () => {
+    const router = mount('/library?upload=1')
+    expect(await screen.findByRole('dialog', { name: 'Upload files' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty('upload'))
+    expect(screen.queryByRole('dialog', { name: 'Upload files' })).not.toBeInTheDocument()
   })
 
   it('offers a retry when the page cannot load', async () => {
