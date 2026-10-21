@@ -479,7 +479,10 @@ entries and pushes are not affected by this variable.
 
 ### Cutting on a release branch: `release-branch-cut.yml`
 
-The alternative to the cut PR, for when the merge queue must not hold the release back.
+The alternative to the cut PR, for when the merge queue must not hold the release back. It tags
+the cut before its back-merge reaches `main`; everything else in this document that says a tag
+follows the merge describes the cut-PR path. The repairs under Post-merge: tag + Release apply to
+both, with `target` = the cut commit on `release/YYYY.W` for this path.
 `gh workflow run release-branch-cut.yml -f version=YYYY.W.P [-f commit=<main commit>]`:
 
 1. takes `main`'s head or the named commit, and refuses one without a successful `ci.yml` and
