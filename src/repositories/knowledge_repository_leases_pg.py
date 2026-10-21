@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -7,12 +8,23 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.pool import NullPool
 
 from src.knowledge_repository.locks import advisory_key
 from src.knowledge_repository.reader import RepositoryReader
 
 _LEASE_COLUMNS = "holder_kind, holder_ref, holder_label, token_hash, generation, acquired_at, expires_at"
 _LOCK_TIMEOUT = "30s"
+_lock_engines: dict[str, Engine] = {}
+_lock_engines_guard = threading.Lock()
+
+
+def _lock_engine(engine: Engine) -> Engine:
+    key = engine.url.render_as_string(hide_password=False)
+    with _lock_engines_guard:
+        if key not in _lock_engines:
+            _lock_engines[key] = sa.create_engine(engine.url, poolclass=NullPool)
+        return _lock_engines[key]
 
 
 def _read(conn: Connection, user_id: str) -> tuple[datetime | None, dict | None] | None:
@@ -119,7 +131,7 @@ class KnowledgeRepositoryLeasesPgRepository:
             return _read(conn, user_id)
 
     def try_hold(self, user_id: str) -> Connection | None:
-        conn = self._engine.connect()
+        conn = _lock_engine(self._engine).connect()
         try:
             held = conn.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": advisory_key(user_id)}).scalar()
             conn.commit()

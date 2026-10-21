@@ -131,8 +131,12 @@ def test_the_first_lease_waits_for_an_unleased_push_already_updating_the_ref(wor
     from src.knowledge_repository import lease
     from src.knowledge_repository.locks import writer_lock
 
+    from src.db_pg import get_engine
+
+    pooled = get_engine().pool.checkedout()
     in_flight = writer_lock("analyst1")
     assert in_flight.acquire(blocking=False)
+    assert get_engine().pool.checkedout() == pooled
     assert lease.push_refusal("analyst1", None, None) is None
     granted: list[lease.Grant] = []
     acquirer = threading.Thread(
