@@ -191,8 +191,10 @@ copy the token anywhere.
    candidate's commit after both instances reached the converged
    configuration of step 1 (convergence enables features, such as agent
    profiles, whose tests skip without them), use their results instead of a
-   serial run of your own
-   (several hours on a stack-scoped PAT). Without a junit, recover results from
+   serial run of your own (several hours on a stack-scoped PAT), and run on
+   both instances the tests their selection (`RC_PYTEST_MARKERS`) leaves out
+   of `remote and not llm`; a test that cannot run is reported as blocked.
+   Without a junit, recover results from
    the `-q` progress lines against
    `pytest tests/remote -m "<the run's RC_PYTEST_MARKERS>" --collect-only -q`,
    with the run's environment. When the run completed (the secret scanner
@@ -243,10 +245,10 @@ copy the token anywhere.
   disagree, stop and ask the operator. A setting the save marks
   restart-bound takes effect only after a restart of the processes the save
   response's `restart_targets` names, with the operator's OK and recorded in
-  the report. Whatever the targets, a change to the `telegram` section needs
-  the operator to restart Telegram (until then its checks are blocked), and a
-  change to the `email` section never takes effect (mail reads SMTP from the
-  environment), so its checks are blocked. Send one
+  the report. Whatever the targets, a change to the `telegram` or `email`
+  section is not shown to reach what the bot or the mailer reads (mail reads
+  SMTP from the environment), so their checks are blocked unless the operator
+  shows the new value in effect. Send one
   `POST /api/admin/processes/restart` per target, one at a time (chat needs
   `api` and `gateway`). `this_process.all_in_one` in
   `GET /api/admin/processes/restarts` describes only the process that
