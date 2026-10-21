@@ -521,7 +521,7 @@ export function IndexBody<T>({
         ) : (
           <div className={cardsClass}>{(rows ?? []).map((row) => renderCard(row))}</div>
         )}
-        {footer}
+        {footer && <div className="index-cards__footer">{footer}</div>}
       </>
     )
   }

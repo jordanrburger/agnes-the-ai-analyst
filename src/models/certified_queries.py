@@ -22,6 +22,7 @@ class CertifiedQuery(Base):
     definition: Mapped[dict] = mapped_column(JSONB, nullable=False)
     definition_hash: Mapped[str] = mapped_column(String, nullable=False)
     canon_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    refresh_on_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
     owner_user_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

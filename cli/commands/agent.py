@@ -2080,8 +2080,8 @@ def webhooks_delete(
 def _memory_in_budget_marker(row: dict) -> str:
     """`in_budget` is only present on `active` rows (see `_serialize_memory`
     in `app/api/agents_admin.py`) — C4: an approved memory can still be
-    shadowed behind newer active content past the ~6000-token materialize
-    budget, so "active" alone doesn't mean "in effect"."""
+    shadowed behind newer active content past the agent's share of the
+    session memory budget, so "active" alone doesn't mean "in effect"."""
     if row.get("status") != "active":
         return "-"
     return "in effect" if row.get("in_budget") else "shadowed"
@@ -2111,10 +2111,10 @@ def memory_list(
 ):
     """List an agent's private memory notebook.
 
-    Every `active` row is marked "in effect" or "shadowed" — the same
-    newest-first, ~6000-token materialize-budget split the server applies
-    when spawning a fresh session, so an owner who just approved a memory
-    can tell whether it will actually land in the agent's next run.
+    Every `active` row is marked "in effect" or "shadowed" — newest first,
+    within the notebook's guaranteed share of the session memory budget a
+    fresh session receives, so an owner who just approved a memory can tell
+    whether it will actually land in the agent's next run.
     """
     row = _resolve_agent(slug)
     params: dict = {}

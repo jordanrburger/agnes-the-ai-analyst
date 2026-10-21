@@ -1264,3 +1264,36 @@ def test_the_configured_identity_fallback_is_off_outside_dev_mode(monkeypatch):
     monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
     assert va_mod.local_dev_viewer_id() == "dev-user-1"
     assert va_mod.session_matches_viewer(None, ticket) is True
+
+
+def test_identity_fingerprint_cookie_follows_who_is_reading(va):
+    from app.auth.identity_fingerprint import COOKIE, HEADER
+
+    client = va["client"]
+
+    def read_as_current() -> str:
+        r = client.get("/me/profile")
+        assert r.status_code == 200
+        assert r.headers[HEADER] == client.cookies.get(COOKIE)
+        return r.headers[HEADER]
+
+    admin_fp = read_as_current()
+    assert ADMIN not in admin_fp and ADMIN_EMAIL not in admin_fp
+
+    csrf = _mint_csrf(client)
+    entered = _enter(client, csrf=csrf)
+    assert entered.status_code in (302, 303)
+    assert client.cookies.get(COOKIE) is None
+    viewing_fp = read_as_current()
+    assert viewing_fp != admin_fp
+
+    _exit(client)
+    assert client.cookies.get(COOKIE) is None
+    assert read_as_current() == admin_fp
+
+    client.cookies.set("access_token", va["analyst_token"])
+    analyst_fp = read_as_current()
+    assert analyst_fp not in (admin_fp, viewing_fp)
+
+    client.post("/auth/logout", data={"csrf_token": client.cookies.get("web_csrf") or ""}, follow_redirects=False)
+    assert client.cookies.get(COOKIE) is None

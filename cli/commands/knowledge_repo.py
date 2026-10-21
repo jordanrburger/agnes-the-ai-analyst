@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+
+import typer
+
+from cli.client import api_delete, api_get, api_post, api_put
+from cli.error_render import render_error
+
+knowledge_repo_app = typer.Typer(
+    help="Your Personal Knowledge Repository, the private copy of your Scout vault.\n\n"
+    "Agnes hosts it for you alone: only you fetch and push it.",
+    no_args_is_help=True,
+)
+local_only_app = typer.Typer(
+    help="Folders and files of your vault that never leave your computer.", no_args_is_help=True
+)
+knowledge_repo_app.add_typer(local_only_app, name="local-only")
+
+_PATH = "/api/me/knowledge-repository"
+
+
+def _fail(resp) -> None:
+    if resp.status_code == 501:
+        typer.echo(
+            "This command needs the Postgres app-state backend — this instance still runs the frozen DuckDB backend.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        body = resp.text
+    typer.echo(render_error(resp.status_code, body), err=True)
+    raise typer.Exit(1)
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _print_status(data: dict) -> None:
+    if not data["exists"]:
+        hint = "create it with `agnes knowledge-repo create`" if data["can_create"] else "it is not offered to you"
+        typer.echo(f"You have no Personal Knowledge Repository; {hint}.")
+        return
+    typer.echo(f"Clone: git clone {data['clone_url']}")
+    typer.echo("       (git asks for a password: use your Agnes personal access token)")
+    typer.echo(f"Size: {_megabytes(data['size_bytes'])}; last push {data.get('last_push_at') or 'never'}")
+    typer.echo(f"Head: {data.get('head_sha') or 'empty'}")
+    typer.echo("Local-Only Paths: " + (", ".join(data["local_only_paths"]) or "none"))
+
+
+def _status() -> dict:
+    resp = api_get(_PATH)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+@knowledge_repo_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show your repository: its clone address, size, last push and Local-Only Paths."""
+    data = _status()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_status(data)
+
+
+@knowledge_repo_app.command("create")
+def create(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Create your Personal Knowledge Repository.
+
+    It starts as an empty git repository that only you can fetch and push.
+    """
+    resp = api_post(_PATH)
+    if resp.status_code != 201:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo("Created your Personal Knowledge Repository.")
+    _print_status(data)
+
+
+@knowledge_repo_app.command("delete")
+def delete(yes: bool = typer.Option(False, "--yes", help="Confirm the delete; it cannot be undone")):
+    """Delete your repository in Agnes for good.
+
+    The vault on your computer is not touched.
+    """
+    if not yes:
+        typer.echo("Deleting your repository in Agnes cannot be undone; pass --yes to confirm.", err=True)
+        raise typer.Exit(2)
+    resp = api_delete(_PATH)
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Your Personal Knowledge Repository in Agnes is deleted.")
+
+
+def _save(paths: list[str], as_json: bool) -> None:
+    resp = api_put(f"{_PATH}/local-only-paths", json={"paths": paths})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo("Local-Only Paths: " + (", ".join(data["local_only_paths"]) or "none"))
+    if data["removed_from_head"]:
+        typer.echo(
+            f"Removed {len(data['removed_from_head'])} file(s) from the repository's main branch. Older commits "
+            "still hold them; delete and re-create the repository to drop them from its history."
+        )
+
+
+@local_only_app.command("list")
+def local_only_list(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """List your Local-Only Paths and the ones that are always local."""
+    data = _status()
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {"local_only_paths": data["local_only_paths"], "always_local_paths": data["always_local_paths"]},
+                indent=2,
+            )
+        )
+        return
+    if not data["exists"]:
+        _print_status(data)
+        return
+    for path in data["local_only_paths"]:
+        typer.echo(path)
+    typer.echo("Always local: " + ", ".join(data["always_local_paths"]))
+
+
+@local_only_app.command("add")
+def local_only_add(
+    path: str = typer.Argument(..., help="A folder ending in / or a file, relative to the vault root"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Keep a folder or file on your computer.
+
+    Files already in the repository under it are removed from its main branch.
+    """
+    current = _status()
+    if not current["exists"]:
+        _print_status(current)
+        raise typer.Exit(1)
+    _save([*current["local_only_paths"], path], as_json)
+
+
+@local_only_app.command("remove")
+def local_only_remove(
+    path: str = typer.Argument(..., help="An entry exactly as `agnes knowledge-repo local-only list` shows it"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Let a folder or file reach Agnes again."""
+    current = _status()
+    if path not in current["local_only_paths"]:
+        typer.echo(f"{path} is not one of your Local-Only Paths.", err=True)
+        raise typer.Exit(1)
+    _save([entry for entry in current["local_only_paths"] if entry != path], as_json)

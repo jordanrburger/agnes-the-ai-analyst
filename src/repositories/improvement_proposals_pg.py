@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
@@ -34,6 +35,7 @@ STATUS_APPLIED = "applied"
 STATUS_OPEN = "open"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
+STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
@@ -72,7 +74,9 @@ _UNBACKED_LIST = sa.text(
 )
 _LATEST_CHECK = (
     "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
-    "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
+    "AND v.status IN ('verified', 'unverified') "
+    "AND (p.payload->>'statement_edited_at' IS NULL "
+    "OR v.started_at > (p.payload->>'statement_edited_at')::timestamptz) ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
 )
 _IMPACT = sa.text(
     "SELECT COUNT(*) AS created, "
@@ -836,6 +840,29 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def requeue_with_payload(
+        self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                status=STATUS_DRAFTED,
+                payload=sa.cast(payload, JSONB).op("||")(
+                    sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
+                ),
+                directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+
+    def drop_payload_key(self, proposal_id: str, key: str, *, conn: Connection) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(payload=self._proposals.c.payload.op("-")(key), updated_at=sa.func.now())
+        )
+
     def move_to_memory(
         self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
     ) -> None:
@@ -976,13 +1003,12 @@ class ImprovementProposalsPgRepository:
         reader.require_organisation()
         proposals = self._proposals
         conflicts = proposals.c.payload["conflict_item_ids"]
+        is_array = sa.func.jsonb_typeof(conflicts) == "array"
+        conflict_count = sa.case((is_array, sa.func.jsonb_array_length(conflicts)), else_=0)
         stmt = sa.select(proposals.c.action, proposals.c.target_id, conflicts).where(
             proposals.c.target_kind == TARGET_KIND_MEMORY,
             proposals.c.status.in_(OPEN_STATUSES),
-            sa.or_(
-                proposals.c.action == "resolve_conflict",
-                sa.and_(sa.func.jsonb_typeof(conflicts) == "array", sa.func.jsonb_array_length(conflicts) > 0),
-            ),
+            sa.or_(proposals.c.action == "resolve_conflict", conflict_count > 0),
         )
         disputed: set[str] = set()
         with self._engine.connect() as conn:

@@ -529,6 +529,7 @@ def _free_identifiers(src: str) -> list[str]:
 
 
 _SUBMIT_STUBS = r"""
+const _snapshots = { drop() {} };
 // Values the function reads as such (a no-op function would be truthy).
 let _composerHeld = false, _sessionEmptyConfirmed = false, _localSubmitPending = false, _reattachGuessedTurn = false;
 _sessionHasTurns = false; // the harness's own: an empty existing session, so the composer is cleared, not held

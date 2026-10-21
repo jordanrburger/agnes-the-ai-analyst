@@ -4552,6 +4552,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/knowledge-repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Repositories
+         * @description Every Personal Knowledge Repository on the instance with its size and last push. Admins never read a repository's content or its paths.
+         */
+        get: operations["list_repositories_api_admin_knowledge_repositories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-catalog": {
         parameters: {
             query?: never;
@@ -8466,6 +8486,201 @@ export interface paths {
         get: operations["summary_api_admin_session_analysis_summary_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tree
+         * @description The live Conversation Taxonomy: every active or dormant Theme, Category and Topic with its conversation count and health.
+         *
+         *     `placement` counts the analysed conversations that have a Conversation
+         *     Category (`placed`), have none (`unplaced`: outside every Topic, not yet
+         *     grouped, or in a Topic with no Category yet), or were set aside as probe
+         *     and test traffic (`probe`).
+         */
+        get: operations["get_tree_api_admin_session_analysis_taxonomy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Events
+         * @description Taxonomy events, newest first: what was created, renamed, moved, merged, split, went dormant or was retired.
+         */
+        get: operations["get_events_api_admin_session_analysis_taxonomy_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Taxonomy Health
+         * @description Per-node health of the conversation taxonomy over a trailing window.
+         *
+         *     One row per live Conversation Theme, Category or Topic at `level`: conversations and
+         *     distinct users, success rate, the behavioural share of failures and the failure-type mix,
+         *     memory signals per conversation by kind, and the share of conversations an attributed
+         *     memory item reached. A conversation counts toward the node its current path places it
+         *     in; probes and unplaced conversations count toward none.
+         */
+        get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Node
+         * @description One node with its path, its live child nodes and its member conversations, nearest the Topic centre first.
+         */
+        get: operations["get_node_api_admin_session_analysis_taxonomy_nodes__node_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Node
+         * @description Merge this node into another node at the same level; its children move to the survivor.
+         */
+        post: operations["merge_node_api_admin_session_analysis_taxonomy_nodes__node_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Node
+         * @description Move a Topic to another active Category, or a Category to another active Theme.
+         */
+        post: operations["move_node_api_admin_session_analysis_taxonomy_nodes__node_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rename Node
+         * @description Rename a node and pin the name, so later regroupings keep it.
+         */
+        post: operations["rename_node_api_admin_session_analysis_taxonomy_nodes__node_id__rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire Node
+         * @description Retire a node. Its children lose their parent, so its conversations are Unplaced until they are placed again.
+         */
+        post: operations["retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/taxonomy/rebuilds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild Categories
+         * @description Queue a rebuild of the Categories and Themes over the named Topics.
+         *
+         *     The job reruns grouping with the current Categories and Themes in view,
+         *     keeps pinned nodes where they are, and records every change as a
+         *     taxonomy event naming this admin.
+         */
+        post: operations["rebuild_categories_api_admin_session_analysis_taxonomy_rebuilds_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12489,6 +12704,9 @@ export interface paths {
          *     fetch the next older page via the composite keyset — rows sharing the
          *     exact boundary timestamp are never skipped between pages. ``before``
          *     alone still works (single-column cursor, kept for compatibility).
+         *
+         *     Calls made for a person's own memory are listed only to that person;
+         *     ``llm-cost`` totals include them.
          */
         get: operations["llm_calls_api_admin_telemetry_llm_calls_get"];
         put?: never;
@@ -12847,6 +13065,26 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/knowledge-repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Erase Repository
+         * @description Erase one person's Personal Knowledge Repository for good, for offboarding or a data-subject request. Erasing never reads it.
+         */
+        delete: operations["erase_repository_api_admin_users__user_id__knowledge_repository_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15638,6 +15876,30 @@ export interface paths {
          * @description Revoke the query's certifications (owner or admin). The rows stay as history.
          */
         post: operations["revoke_certification_api_certified_queries__query_id__certification_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certified-queries/{query_id}/refresh-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Certified Query Refresh Policy
+         * @description Set whether reports refresh this query's numbers when a reader opens them (owner or admin).
+         *
+         *     The setting sits outside the definition hash: changing it never touches the
+         *     certification. A report entry is refreshed on open only while the certification
+         *     is current and its daily check is healthy.
+         */
+        put: operations["set_certified_query_refresh_policy_api_certified_queries__query_id__refresh_policy_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -21662,6 +21924,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Past Conversations
+         * @description Search the asking person's own earlier web chat conversations by keyword (BM25).
+         *
+         *     Searched: the person's own plain web chats, the ones with their default agent. Never another
+         *     person's, never a shared conversation, a Slack, channel or agent-API conversation, a
+         *     conversation with any other agent, a conversation started without memory or archived, the
+         *     conversation the call comes from, or a conversation that became private by reading data as the
+         *     person, unless the call comes from one of their own private conversations. Only the person's
+         *     most recent 5,000 turns are searched, and only the first 20,000 characters of each. Each result
+         *     is one turn, user or assistant, with its conversation id and time; long turns are shortened to
+         *     their first 1,500 characters.
+         *
+         *     The call must come from the person alone: their own session or personal access token, or their
+         *     own plain web chat. Anything else is `not_a_person`: a shared conversation, a channel or Slack
+         *     conversation, a scheduled or agent-API run, a conversation with any other agent, an agent's own
+         *     token, a connector token, a data app or viewing Agnes as someone else. `chat_not_granted` when
+         *     the person has no chat access. The search follows the person's memory settings:
+         *     `memory_unavailable` while the instance has personal memory off, `memory_off_for_user` when the
+         *     person chose Don't remember, and `memory_off_for_session` from a conversation started without
+         *     memory.
+         */
+        get: operations["search_past_conversations_api_me_conversations_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/display-name": {
         parameters: {
             query?: never;
@@ -21811,6 +22111,54 @@ export interface paths {
          */
         get: operations["get_home_stats_api_me_home_stats_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Own Repository
+         * @description Your own Personal Knowledge Repository: its clone address, size, last push and Local-Only Paths, or whether you may create one.
+         */
+        get: operations["get_own_repository_api_me_knowledge_repository_get"];
+        put?: never;
+        /**
+         * Create Own Repository
+         * @description Create your Personal Knowledge Repository, an empty git repository only you can fetch and push, seeded with the instance's default Local-Only Paths.
+         */
+        post: operations["create_own_repository_api_me_knowledge_repository_post"];
+        /**
+         * Delete Own Repository
+         * @description Delete your Personal Knowledge Repository for good. The copy on your own computer is not touched.
+         */
+        delete: operations["delete_own_repository_api_me_knowledge_repository_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/local-only-paths": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Local Only Paths
+         * @description Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.
+         */
+        put: operations["set_local_only_paths_api_me_knowledge_repository_local_only_paths_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -23144,6 +23492,37 @@ export interface paths {
          *     read. Only `to: "memory"` is supported.
          */
         post: operations["retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/statement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Memory Proposal Statement
+         * @description Replace the statement (and optionally the title) of a waiting memory proposal and check it again.
+         *
+         *     Needs a person's credential and the right to decide the proposal: an admin, or a curator of every one of its
+         *     domains. Only a memory proposal that is drafted, unverified or verified can be edited; one whose checks are
+         *     running (`409 proposal_evaluating`) or that was decided (`409 proposal_not_open`) cannot.
+         *     `expected_statement` is the statement the editor started from; if the proposal's statement is different now,
+         *     someone edited it first and the answer is `409 statement_changed`.
+         *     The checks the check runner drafted are retired so they are drafted again from the new statement (checks a
+         *     reviewer wrote are kept), the proposal goes back to `drafted`, and the check run is requested. `checks` says
+         *     what happens next: `queued`, `waiting` (the next check tick picks it up), `budget_spent` (it runs once the
+         *     daily check budget resets) or `disabled` (checks are off or the budget is 0, so nothing runs until an admin
+         *     changes that). `expected_title` guards a title change the way `expected_statement` guards the statement.
+         */
+        put: operations["edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -26150,7 +26529,10 @@ export interface paths {
          *     received as live session telemetry are erased, the raw export batches that
          *     carry them are deleted, the analysis derived from them (facets, memory
          *     signals, improvement-proposal evidence) is deleted, and telemetry that
-         *     arrives later is stored the same way. Idempotent; a
+         *     arrives later is stored the same way. The raw batches are deleted
+         *     asynchronously by a background job, one session at a time per instance,
+         *     so `removed.batches` is 0; when the job cannot be queued, the response
+         *     lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
          *     session id the server has not seen yet is recorded too and applies only to
          *     telemetry that arrives attributed to the caller. Answers 404 when a stored
          *     copy of the session is not attributed to the caller.
@@ -32321,6 +32703,24 @@ export interface paths {
         get: operations["install_redirect_install_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/knowledge-repository.git/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge Repository Git */
+        get: operations["knowledge_repository_git_get"];
+        put?: never;
+        /** Knowledge Repository Git */
+        post: operations["knowledge_repository_git_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39559,6 +39959,12 @@ export interface components {
             /** Question */
             question: string;
             reference?: components["schemas"]["CertifiedQueryReference"] | null;
+            /**
+             * Refresh On Open
+             * @description Whether a report refreshes this query's numbers when a reader opens it, while the certification is current and its daily check is healthy.
+             * @default false
+             */
+            refresh_on_open: boolean;
             /** Slug */
             slug: string;
             /** Sql */
@@ -39602,6 +40008,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** CertifiedQueryRefreshPolicyBody */
+        CertifiedQueryRefreshPolicyBody: {
+            /** Refresh On Open */
+            refresh_on_open: boolean;
+        };
         /** CertifiedQueryRevokeBody */
         CertifiedQueryRevokeBody: {
             /** Reason */
@@ -39636,6 +40047,12 @@ export interface components {
             }[];
             /** Question */
             question: string;
+            /**
+             * Refresh On Open
+             * @description Whether a report refreshes this query's numbers when a reader opens it, while the certification is current and its daily check is healthy.
+             * @default false
+             */
+            refresh_on_open: boolean;
             /** Slug */
             slug: string;
             /** Title */
@@ -41686,6 +42103,11 @@ export interface components {
             agent_post_seq: number;
             /** Last Message At */
             last_message_at?: string | null;
+            /**
+             * Memory Off
+             * @default false
+             */
+            memory_off: boolean;
             /** Message Count */
             message_count: number;
             /** Read Seq */
@@ -41719,10 +42141,6 @@ export interface components {
             surface: string;
             /** Title */
             title?: string | null;
-            /** Ws Ticket */
-            ws_ticket: string;
-            /** Ws Url */
-            ws_url: string;
         } & {
             [key: string]: unknown;
         };
@@ -44704,6 +45122,11 @@ export interface components {
             created: boolean;
             /** Last Message At */
             last_message_at?: string | null;
+            /**
+             * Memory Off
+             * @default false
+             */
+            memory_off: boolean;
             /** Message Count */
             message_count: number;
             /** Read Seq */
@@ -47806,6 +48229,11 @@ export interface components {
             kind: "bug" | "wrong_answer" | "request" | "question" | "other";
             /** Page Url */
             page_url?: string | null;
+            /**
+             * Screenshot File
+             * @description A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached as the report's screenshot. PNG, JPEG, WebP or GIF, stored as a PNG of at most 3 MiB. Only for a call made from inside one of the reporter's own conversations.
+             */
+            screenshot_file?: string | null;
             /** Title */
             title: string;
         };
@@ -49181,6 +49609,21 @@ export interface components {
         LocalMdRequest: {
             /** Content */
             content: string;
+        };
+        /** LocalOnlyPathsRequest */
+        LocalOnlyPathsRequest: {
+            /** Paths */
+            paths: string[];
+        };
+        /**
+         * LocalOnlyPathsResponse
+         * @description The saved list, and the files a server commit removed from the repository's main branch because they now fall under it. Older commits still hold them; only erasing and re-linking the repository removes them from history.
+         */
+        LocalOnlyPathsResponse: {
+            /** Local Only Paths */
+            local_only_paths: string[];
+            /** Removed From Head */
+            removed_from_head: string[];
         };
         /** LockedGroupOut */
         LockedGroupOut: {
@@ -50757,6 +51200,12 @@ export interface components {
             audience?: string | null;
             /** Content */
             content?: string | null;
+            /**
+             * Disputed
+             * @description An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.
+             * @default false
+             */
+            disputed: boolean;
             /** Id */
             id: string;
             /** Revision */
@@ -51139,6 +51588,11 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Original Statement
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
+             */
+            original_statement?: string | null;
             /** Policy Decision */
             policy_decision: string | null;
             /**
@@ -51223,6 +51677,11 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Original Statement
+             * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
+             */
+            original_statement?: string | null;
             /** Policy Decision */
             policy_decision: string | null;
             /**
@@ -51430,6 +51889,40 @@ export interface components {
              */
             to: "memory" | "semantic_model";
         };
+        /** MemoryStatementEditIn */
+        MemoryStatementEditIn: {
+            /**
+             * Discard Original
+             * @description Also delete the stored original wording, for when it held something that must not be kept. Admins only: a curator sending it gets 403 admin_only_option.
+             * @default false
+             */
+            discard_original: boolean;
+            /**
+             * Expected Statement
+             * @description The statement the editor was looking at; a different current one is a 409.
+             */
+            expected_statement: string;
+            /**
+             * Expected Title
+             * @description The title the editor was looking at; required to change the title safely.
+             */
+            expected_title?: string | null;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryStatementEditOut */
+        MemoryStatementEditOut: {
+            /**
+             * Checks
+             * @enum {string}
+             */
+            checks: "queued" | "waiting" | "budget_spent" | "disabled" | "unchanged";
+            proposal: components["schemas"]["MemoryProposalOut"];
+            /** Retired Checks */
+            retired_checks: number;
+        };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
             /** Baseline Rate */
@@ -51533,6 +52026,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** MergeRequest */
+        MergeRequest: {
+            /** Into Id */
+            into_id: string;
         };
         /** MetricCatalog */
         MetricCatalog: {
@@ -51791,6 +52289,11 @@ export interface components {
         MoveFileBody: {
             /** Target Collection Id */
             target_collection_id: string;
+        };
+        /** MoveRequest */
+        MoveRequest: {
+            /** Parent Id */
+            parent_id: string;
         };
         /** MutableNoticeKind */
         MutableNoticeKind: {
@@ -53243,6 +53746,51 @@ export interface components {
         PasswordUpdate: {
             /** Password */
             password: string;
+        };
+        /** PastConversationSearchOut */
+        PastConversationSearchOut: {
+            /** Hint */
+            hint?: string | null;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["PastTurnOut"][];
+            /**
+             * Scope
+             * @default your_web_chats
+             */
+            scope: string;
+            /** Searched Conversations */
+            searched_conversations: number;
+            /** Searched Turns */
+            searched_turns: number;
+            /**
+             * Source
+             * @default server
+             */
+            source: string;
+        };
+        /** PastTurnOut */
+        PastTurnOut: {
+            /** Conversation Id */
+            conversation_id: string;
+            /** Conversation Title */
+            conversation_title?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Message Id */
+            message_id: string;
+            /** Role */
+            role: string;
+            /** Score */
+            score: number;
+            /** Text */
+            text: string;
+            /** Truncated */
+            truncated: boolean;
         };
         /**
          * PatchDataAppRequest
@@ -55145,6 +55693,16 @@ export interface components {
              */
             confirm_reattach: boolean;
         };
+        /** RebuildResult */
+        RebuildResult: {
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "enqueued" | "skipped";
+        };
         /** ReceivedItemOut */
         ReceivedItemOut: {
             /**
@@ -55679,6 +56237,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** RenameRequest */
+        RenameRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+        };
         /** RenameSessionBody */
         RenameSessionBody: {
             /** Title */
@@ -55708,6 +56273,77 @@ export interface components {
              * @description People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).
              */
             mentions?: string[] | null;
+        };
+        /** RepositoryMetadata */
+        RepositoryMetadata: {
+            /** Created At */
+            created_at?: string | null;
+            /** Indexed Sha */
+            indexed_sha?: string | null;
+            /** Last Push At */
+            last_push_at?: string | null;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * RepositoryMetadataList
+         * @description Counts and sizes of every Personal Knowledge Repository on the instance. Never a path or a file.
+         */
+        RepositoryMetadataList: {
+            /** Count */
+            count: number;
+            /** Repositories */
+            repositories: components["schemas"]["RepositoryMetadata"][];
+            /** Total Size Bytes */
+            total_size_bytes: number;
+        };
+        /**
+         * RepositoryStatus
+         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.
+         */
+        RepositoryStatus: {
+            /**
+             * Always Local Paths
+             * @default [
+             *       ".scout-logs/",
+             *       ".scout-cache/",
+             *       ".claude/",
+             *       ".venv/",
+             *       ".obsidian/",
+             *       ".pytest_cache/",
+             *       ".mcp.json",
+             *       ".env*",
+             *       ".scout-state/"
+             *     ]
+             */
+            always_local_paths: string[];
+            /** Can Create */
+            can_create: boolean;
+            /** Clone Url */
+            clone_url: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Exists */
+            exists: boolean;
+            /** Head Sha */
+            head_sha?: string | null;
+            /** Last Push At */
+            last_push_at?: string | null;
+            /**
+             * Local Only Paths
+             * @default []
+             */
+            local_only_paths: string[];
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
         };
         /** RequiredGroupRow */
         RequiredGroupRow: {
@@ -60800,6 +61436,223 @@ export interface components {
             /** Tried */
             tried: string;
         };
+        /** TaxonomyConversation */
+        TaxonomyConversation: {
+            /** Conversation Start */
+            conversation_start: string | null;
+            /** Distance */
+            distance: number | null;
+            /** Source */
+            source: string;
+            /** Task Label */
+            task_label: string | null;
+            /** Task Succeeded */
+            task_succeeded: boolean | null;
+            /** Task Summary */
+            task_summary: string | null;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** TaxonomyEditResult */
+        TaxonomyEditResult: {
+            /** Changed */
+            changed: boolean;
+            node: components["schemas"]["TaxonomyNode"];
+        };
+        /** TaxonomyEvent */
+        TaxonomyEvent: {
+            /** Actor User Id */
+            actor_user_id: string | null;
+            /** After */
+            after: {
+                [key: string]: unknown;
+            } | null;
+            /** Before */
+            before: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Node Id */
+            node_id: string;
+            /** Related Node Id */
+            related_node_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+        };
+        /** TaxonomyEvents */
+        TaxonomyEvents: {
+            /** Events */
+            events: components["schemas"]["TaxonomyEvent"][];
+        };
+        /** TaxonomyHealth */
+        TaxonomyHealth: {
+            /** Days */
+            days: number;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "topic" | "category" | "theme";
+            /** Nodes */
+            nodes: components["schemas"]["TaxonomyNodeHealth"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** TaxonomyNode */
+        TaxonomyNode: {
+            /** Absent Cold Refits */
+            absent_cold_refits: number;
+            /**
+             * Conversations
+             * @description Placed conversations in the active run under this node.
+             * @default 0
+             */
+            conversations: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string | null;
+            /** First Run Id */
+            first_run_id: string | null;
+            /** @description Per-node health over the trailing `days` window; null for a retired or merged node. */
+            health?: components["schemas"]["TaxonomyNodeHealth"] | null;
+            /** Id */
+            id: string;
+            /** Last Run Id */
+            last_run_id: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "theme" | "category" | "topic";
+            /** Merged Into Id */
+            merged_into_id: string | null;
+            /** Name */
+            name: string | null;
+            /** Name Pinned */
+            name_pinned: boolean;
+            /** Named At */
+            named_at: string | null;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "dormant" | "retired" | "merged";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TaxonomyNodeDetail */
+        TaxonomyNodeDetail: {
+            /** Children */
+            children: components["schemas"]["TaxonomyNode"][];
+            /** Conversations */
+            conversations: components["schemas"]["TaxonomyConversation"][];
+            /** Conversations Total */
+            conversations_total: number;
+            /** Days */
+            days: number;
+            node: components["schemas"]["TaxonomyNode"];
+            /** Path */
+            path: components["schemas"]["TaxonomyNode"][];
+        };
+        /** TaxonomyNodeHealth */
+        TaxonomyNodeHealth: {
+            /** Attributed Conversations */
+            attributed_conversations: number;
+            /** Attributed Share */
+            attributed_share: number | null;
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** Behavioral Share */
+            behavioral_share: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Failure Types */
+            failure_types: {
+                [key: string]: number;
+            };
+            /** Failures */
+            failures: number;
+            /** Knowledge Missing */
+            knowledge_missing: number;
+            /** Name */
+            name: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Signals */
+            signals: {
+                [key: string]: number;
+            };
+            /** Signals Per Conversation */
+            signals_per_conversation: {
+                [key: string]: number | null;
+            };
+            /** Status */
+            status: string;
+            /** Succeeded */
+            succeeded: number;
+            /** Success Rate */
+            success_rate: number | null;
+            /** Users */
+            users: number;
+        };
+        /** TaxonomyPlacement */
+        TaxonomyPlacement: {
+            /** Placed */
+            placed: number;
+            /** Probe */
+            probe: number;
+            /** Unplaced */
+            unplaced: number;
+        };
+        /** TaxonomyRun */
+        TaxonomyRun: {
+            /** Completed At */
+            completed_at: string | null;
+            /** Fit Mode */
+            fit_mode: string;
+            /** Id */
+            id: string;
+            /** K */
+            k: number | null;
+            /** N Conversations */
+            n_conversations: number | null;
+        };
+        /** TaxonomyTree */
+        TaxonomyTree: {
+            /** Days */
+            days: number;
+            /** Nodes */
+            nodes: components["schemas"]["TaxonomyNode"][];
+            placement: components["schemas"]["TaxonomyPlacement"];
+            run: components["schemas"]["TaxonomyRun"] | null;
+        };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
             /** Chat Id */
@@ -63859,6 +64712,11 @@ export interface components {
              * @default 0
              */
             attachment_count: number;
+            /**
+             * Attachment File
+             * @description A file in the workspace of the chat conversation this request comes from, as the conversation names it (uploads/<name> or outputs/<name>), attached to the comment. Only for a call made from inside one of the author's own conversations.
+             */
+            attachment_file?: string | null;
             /** Body */
             body: string;
         };
@@ -72921,6 +73779,51 @@ export interface operations {
             };
         };
     };
+    list_repositories_api_admin_knowledge_repositories_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryMetadataList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_catalog_api_admin_mcp_catalog_get: {
         parameters: {
             query?: never;
@@ -81809,6 +82712,454 @@ export interface operations {
             };
         };
     };
+    get_tree_api_admin_session_analysis_taxonomy_get: {
+        parameters: {
+            query?: {
+                /** @description Window, in days, for each node's health. */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyTree"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_events_api_admin_session_analysis_taxonomy_events_get: {
+        parameters: {
+            query?: {
+                /** @description Only events on or after this day (UTC). */
+                since?: string | null;
+                /** @description Only events before this day (UTC). */
+                until?: string | null;
+                /** @description Only events of these kinds. */
+                kind?: ("created" | "renamed" | "moved" | "merged" | "split" | "dormant" | "reactivated" | "retired")[] | null;
+                /** @description Only events naming this node. */
+                node_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEvents"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get: {
+        parameters: {
+            query?: {
+                level?: "topic" | "category" | "theme";
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyHealth"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_node_api_admin_session_analysis_taxonomy_nodes__node_id__get: {
+        parameters: {
+            query?: {
+                /** @description How many member conversations to return. */
+                limit?: number;
+                /** @description Window, in days, for each node's health. */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyNodeDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_node_api_admin_session_analysis_taxonomy_nodes__node_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_node_api_admin_session_analysis_taxonomy_nodes__node_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_node_api_admin_session_analysis_taxonomy_nodes__node_id__rename_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retire_node_api_admin_session_analysis_taxonomy_nodes__node_id__retire_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxonomyEditResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebuild_categories_api_admin_session_analysis_taxonomy_rebuilds_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RebuildResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     tools_api_admin_session_analysis_tools_get: {
         parameters: {
             query?: {
@@ -88266,6 +89617,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EffectiveAccessResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_repository_api_admin_users__user_id__knowledge_repository_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -94924,6 +96320,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CertifiedQueryRevokeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_certified_query_refresh_policy_api_certified_queries__query_id__refresh_policy_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryRefreshPolicyBody"];
             };
         };
         responses: {
@@ -106540,6 +107987,56 @@ export interface operations {
             };
         };
     };
+    search_past_conversations_api_me_conversations_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for, at most 2,000 characters */
+                q: string;
+                /** @description How many turns to return, best match first */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastConversationSearchOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_display_name_api_me_display_name_patch: {
         parameters: {
             query?: never;
@@ -106751,6 +108248,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeStatsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_own_repository_api_me_knowledge_repository_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_own_repository_api_me_knowledge_repository_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_own_repository_api_me_knowledge_repository_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_local_only_paths_api_me_knowledge_repository_local_only_paths_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalOnlyPathsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalOnlyPathsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -108664,6 +110343,8 @@ export interface operations {
         parameters: {
             query?: {
                 domain?: string | null;
+                /** @description `personal` adds the caller's own notes under `personal` (`{notes, text}`), within the personal share of the memory budget, for `agnes pull` to write to their workspace. Only for the person's own sign-in or personal access token, never a chat session's token; `null` when it does not apply. */
+                include?: "personal" | null;
             };
             header?: {
                 authorization?: string | null;
@@ -109940,6 +111621,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryProposalOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_memory_proposal_statement_api_memory_proposals__proposal_id__statement_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryStatementEditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryStatementEditOut"];
                 };
             };
             /** @description Not authenticated */
@@ -129510,6 +131242,68 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+        };
+    };
+    knowledge_repository_git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    knowledge_repository_git_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

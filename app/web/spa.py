@@ -60,6 +60,7 @@ from app.instance_config import (
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
+    get_instance_logo_svg,
     get_instance_name,
     get_instance_support,
     get_instance_theme,
@@ -1260,6 +1261,10 @@ def support_parts() -> list[dict[str, str | None]]:
     return [part for part in parts if part["text"]]
 
 
+def _instance_logo() -> dict[str, Any]:
+    return {"has_logo": True} if get_instance_logo_svg() else {}
+
+
 def build_bootstrap(
     user: dict | None,
     csrf_token: str,
@@ -1286,6 +1291,7 @@ def build_bootstrap(
             "brand": get_instance_brand(),
             "brand_short": get_instance_brand_short(),
             "support": support_parts(),
+            **_instance_logo(),
         },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],

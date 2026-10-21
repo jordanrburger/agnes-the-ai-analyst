@@ -184,6 +184,38 @@ Note two things the request may say, because Step 10 acts on them and never
 asks: whether the person will work on it or wants to be assigned, and whether
 they explicitly asked for a comment on an existing issue.
 
+## Step 1a - Feature switch decision
+
+Decide whether the request is a **feature** for the switch rule, and if so
+which rollout switch gates it.
+
+**Feature:** a change that a user, an admin or an agent can newly see or use,
+or that changes how an existing capability behaves for them: a new page or
+route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
+integration or new outbound destination, a background job with a user-visible
+effect, a changed behaviour of an existing feature.
+
+**Not a feature** (no switch): a bug fix that restores intended behaviour, a
+security fix, a copy or text change, a refactor, internal tooling, CI, tests,
+dev skills and agents, documentation, a performance change without a behaviour
+change. When in doubt, it is a feature.
+
+For a feature, pick the switch:
+
+- **Existing:** search `app/switches.py` by the area and the name of the
+  capability (`grep -n "<keyword>" app/switches.py`). A feature split across
+  several issues reuses one switch; a sub-issue of a feature names the parent
+  feature's switch.
+- **New:** propose a registry name (`Switch.name`, snake_case such as
+  `agent_topics`) and its config key per `docs/feature-flags.md`
+  (`<section>.enabled` or `features.<name>`). The issue records the registry
+  name, the one `switch_value(...)` reads.
+
+If the request does not make the decision clear, ask it once, together with
+the other Step 1 blocking questions. Record the decision (`New rollout
+switch: <name>`, `Existing switch: <name>` or `Not needed: <reason>`): it is
+the content of the `## Feature switch` section in Step 7.
+
 ## Step 1b - Quick duplicate check (before any code work)
 
 Most repeated reports can be caught in a minute. Do this before Step 2, so a
@@ -463,6 +495,11 @@ Do not:
 - AC-1: WHEN <trigger> THE SYSTEM SHALL <behaviour>
 - AC-2: IF <error or edge condition> THEN THE SYSTEM SHALL <behaviour>
 
+## Feature switch
+<only when this bug adds or changes user-visible behaviour, i.e. is a feature
+in disguise; otherwise leave the section out>
+Existing switch: <name>
+
 ## Out of scope
 What must not change.
 
@@ -503,6 +540,9 @@ Who needs it (role), the problem today, evidence (report, metric, client ask).
 - AC-1: WHEN <trigger> THE SYSTEM SHALL <behaviour>
 - AC-2: IF <condition> THEN THE SYSTEM SHALL <behaviour>
 
+## Feature switch
+New rollout switch: <registry name, e.g. agent_topics>
+
 ## Out of scope
 ## Open questions
 - [ ] <decision needed, e.g. rendering engine>
@@ -526,6 +566,11 @@ needed, what happens if it is not done, and where it belongs>
 ## Goal
 ## Done when
 - [ ] <verifiable item>
+
+## Feature switch
+<only when this task adds or changes user-visible behaviour, i.e. is a
+feature in disguise; otherwise leave the section out>
+Existing switch: <name>
 
 ## Code pointers
 ## Related
@@ -594,6 +639,16 @@ test catching the quadratic regression it exists for, so it belongs under
 feature gets no suggested fix: rule F3 warns against locking in a solution
 before the open questions are decided. The parent keeps its `## Fix strategy`.
 
+**Feature switch.** Every new feature ships dark behind a rollout switch, so
+an admin can turn it on per instance and off again. The `## Feature switch`
+section is required on a Feature (lint rule F5) and holds exactly one line:
+`New rollout switch: <name>`, `Existing switch: <name>` or `Not needed:
+<reason from the not-a-feature list>`, decided in Step 1a. A Bug or Task
+that is in fact a feature gets the section too; one that is not leaves it out.
+A sub-issue of a feature names the parent feature's switch. The switch moves
+from New through Done to Removed as described in `docs/feature-flags.md` ->
+"Lifecycle of a feature switch".
+
 **Ending.** Every body ends with `---` and then the bare footer line `Filed via
 agnes-backlog for @<person> · Pattern: \`<slug>\``, which must be the last
 non-empty line (lint rule C13). The sweep SHA and the `agnes-backlog:v1`
@@ -651,7 +706,7 @@ you cannot fix goes into the report with its rule id, so the person sees it.
 
 | Field | Where | How |
 |---|---|---|
-| Type | org issue type: `Bug`, `Feature`, `Task` | Bug = behaviour differs from intent; Feature = new capability; Task = everything else |
+| Type | org issue type: `Bug`, `Feature`, `Task` | Bug = behaviour differs from intent; Feature = new capability; Task = everything else. The Feature type and a rollout switch go together: a Feature always has its Step 1a switch, and a Bug or Task that Step 1a found to be a feature in disguise carries one too |
 | Area | label `area:<slug>` | from `.github/backlog/labels.yml` |
 | Feature | label `feature:<slug>` | only if the work belongs to an active feature in `.github/backlog/features.yml`; otherwise none |
 | Priority | org issue field `Priority` (Urgent, High, Medium, Low) | rubric below |
@@ -711,6 +766,7 @@ Lint: <errors> errors, <warnings> warnings (lint_issue.py)
  ├─ [1] #<n> <title> <url>      Bug  area:<a>  Priority Medium  Effort Low  R2
  └─ [2] #<n> <title> <url>      Bug  area:<a>  Priority Low     Effort Low  R2
 [C] comment on #<n>: <first line>   (posted | not posted: command below)
+Switch: <per issue: New rollout switch: <name> | Existing switch: <name> | Not needed: <reason>>
 Labels skipped (not allowed or not in the repo): <list | none>
 Assigned: <@login to #<n> | nobody: gh issue edit <n> --repo keboola/agnes-the-ai-analyst --add-assignee @me>
 
@@ -1015,7 +1071,7 @@ The last line runs only for shape "parent with
 sub-issues" and must list every sub-issue.
 
 Report in the format of Step 9, with the real numbers and links: every
-created issue (parent first) with its lint result (errors and warnings by rule
+created issue (parent first) with its `Switch:` line and its lint result (errors and warnings by rule
 id, or "lint clean"), the sub-issue links, the comments posted, the labels
 skipped because they do not exist, the assignment (or, when nobody was
 assigned, the `gh issue edit <n> --repo keboola/agnes-the-ai-analyst

@@ -469,7 +469,9 @@ The memory items that reach the caller (an active item whose audience
 includes them and that sits in a memory domain granted to them, see
 [`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
 their session as `.claude/rules/km_approved.md`, the core set within the
-bundle's token budget — the directory Claude Code loads at session start.
+organisation's part of the session's memory budget (see *One memory budget*
+in [`corporate-memory-v2.md`](corporate-memory-v2.md)) — the directory Claude
+Code loads at session start.
 There is no Required tier and no per-item `km_<id>.md` any more, and while
 `corporate_memory_v2` is off nothing is written. The selection is the body
 of `GET /api/memory/bundle`
@@ -537,18 +539,26 @@ archive and the prompt are byte-for-byte what they were.
 ### User memory
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
-`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+both providers; needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
-`user:<id>` scope, served as the notebook of the user's default agent. With the feature available, a plain solo session of that
-agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `&`, `<` and `>` written as entities,
-inside a fence the header names as saved data, and the recipe for
-proposing a new one
-(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/rules/agent_memory.md`, is withheld for that session — nothing
-loads it, and it would otherwise carry the notes of a conversation started
-without memory.
+`user:<id>` scope, served as the notebook of the user's default agent. With
+the feature available, a Private Conversation of the user with their default
+agent or with an agent they own gets `.claude/rules/agnes_memory.md`: the
+user's active notes within the personal part of the session's memory budget,
+one per line with its id and the date it was observed, with `&`, `<` and `>`
+written as entities, inside a fence the header names as saved data. A
+Private Conversation has the user as its only reader, origin `session`,
+`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+authoring profile, and was not started without memory, and a delegated child is one only when every
+conversation above it is one, on agents the user owns; a conversation later
+shared or driven by someone else stops receiving the notes at its next spawn,
+and someone else's agent never receives them (its owner can read the
+conversations on it). The default agent's file also carries the recipe for
+proposing a new note (`app/chat/user_memory_rules.py`); an agent the user owns
+gets the notes read-only. The engine archive and the native workdir are built
+from the same selection (`app/chat/session_memory.py`), so both ship the same
+bytes.
 
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
@@ -611,7 +621,7 @@ save automatically unless the user picks **Ask before saving** (`propose`) or
 still starts in `propose`. Migration `0324` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
-(`app/api/kai.py::_user_memory_members`),
+(`app/chat/session_memory.py::session_memory_members`),
 `app/services/memory_auto_default_notify.py` posts one Inbox item (kind
 `memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
 the stamp; a failure there never stops the chat.
@@ -1884,6 +1894,26 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
           plain 404 here (no harvested-fallback distinction to make).
 ```
 
+## Native runtime: invariants for code changes
+
+- **Everything native is gated on the provider shape** —
+  `provides_own_credentials is not True` in `ChatManager`,
+  `native_session_context` in `WorkdirManager` — so an instance that keeps
+  `kai-agent` runs exactly the code it ran before the native runtime existed.
+  A change to the native path keeps that gate.
+- **Provider handoff preserves the conversation ID and the persisted
+  transcript** (`app/chat/runtime_handoff.py`). Durable per-chat state tracks
+  runtime generations; a new engine UUID prevents an earlier Kai process from
+  resuming stale context after another native period. Full paginated history,
+  including message parts and tool calls, accompanies a bounded prompt
+  excerpt. Shared and channel workspaces retain user files during handoff, and
+  native mode never contacts Kai to recover files.
+- **Enabling `docker` is deployment work**: the `customer-instance` module's
+  per-VM `chat_provider` provisions apps-runner, the sandbox image and
+  `AGNES_INTERNAL_URL`; saving the switch alone on a default VM fails the boot
+  gates loudly. `chat.llm.model` is resolved per turn and a pinned agent model
+  wins.
+
 ## Choosing a provider
 
 Both providers serve the same web/Slack surface; the trade is where the
@@ -2218,6 +2248,10 @@ chat turn a recorded thing instead of an in-memory one. See
   returns 503 until it recovers.
 
 ### Bundled native runtime releases
+
+For an existing instance, follow the [manual native runtime migration
+runbook](native-runtime-migration.md), including complete workspace transfer,
+shared host capacity, backup verification and managed boot reconciliation.
 
 The manually dispatched **Native runtime release variant** workflow takes a
 published application digest and its full revision. It builds the sandbox from

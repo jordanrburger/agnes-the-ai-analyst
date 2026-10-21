@@ -469,29 +469,45 @@ class LiveDataService:
         from src.repositories import RequiresPostgresBackend, metric_execution_policies_repo
 
         metric_queries = [q for q in manifest.queries if q.metric is not None]
-        if not metric_queries:
+        certified_queries = [q for q in manifest.queries if q.certified is not None]
+        if not metric_queries and not certified_queries:
             return set()
         try:
-            allowed = metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+            allowed = (
+                metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+                if metric_queries
+                else set()
+            )
+            floor = timedelta(seconds=self._interval(artifact))
+            due: set[str] = set()
+            for query in metric_queries:
+                if query.metric_id not in allowed:
+                    continue
+                approval, metric = verified_metrics.load_pinned(query)
+                if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                    continue
+                if self._older_than(rows.get(query.name), now, floor):
+                    due.add(query.name)
+            registry_rows = self.catalog.list_all() if certified_queries else []
+            for query in certified_queries:
+                row = rows.get(query.name)
+                if self._older_than(row, now, floor) and certified_entries.refreshable_on_open(
+                    query, now, row, registry_rows
+                ):
+                    due.add(query.name)
         except RequiresPostgresBackend:
             return set()
-        floor = timedelta(seconds=self._interval(artifact))
-        due: set[str] = set()
-        for query in metric_queries:
-            if query.metric_id not in allowed:
-                continue
-            approval, metric = verified_metrics.load_pinned(query)
-            if verified_metrics.lapse_reason(query, approval, metric) is not None:
-                continue
-            row = rows.get(query.name) or {}
-            stamps = [
-                stamp
-                for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
-                if stamp is not None
-            ]
-            if not stamps or now - max(stamps) >= floor:
-                due.add(query.name)
         return due
+
+    @staticmethod
+    def _older_than(row: dict | None, now: datetime, floor: timedelta) -> bool:
+        row = row or {}
+        stamps = [
+            stamp
+            for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
+            if stamp is not None
+        ]
+        return not stamps or now - max(stamps) >= floor
 
     def auto_refresh_candidates(self, artifact: dict) -> list[str]:
         if (artifact.get("data_mode") or "none") != "shared":

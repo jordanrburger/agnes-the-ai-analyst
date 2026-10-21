@@ -28,6 +28,8 @@ def test_rank_items_scores_by_share_of_query_terms_and_drops_misses():
         "domain": None,
         "domain_ids": ["md_finance"],
         "score": 1.0,
+        "origin": "organisation",
+        "origin_label": "organisation",
     }
 
 

@@ -150,8 +150,6 @@ export interface CheckState {
   passed: boolean
 }
 
-export const DISPUTED_LABEL = 'Disputed'
-
 export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
   verified: 'Verified',
   unverified: 'Not verified',
@@ -288,13 +286,16 @@ export function CheckBadge({
 
 export type NextStepAction =
   | { kind: 'link'; label: string; href: string }
-  | { kind: 'requeue' | 'reject' | 'approve'; label: string }
+  | { kind: 'requeue' | 'reject' | 'approve' | 'edit'; label: string }
+
+const EDIT_STATEMENT: NextStepAction = { kind: 'edit', label: 'Edit statement' }
 
 export interface NextStep {
   label: string
   detail: string
   href?: string
   action?: NextStepAction
+  secondaryAction?: NextStepAction
 }
 
 export function nextStep(
@@ -345,6 +346,7 @@ export function nextStep(
       detail:
         'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
       action: { kind: 'approve', label: 'Edit and approve' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
@@ -355,6 +357,7 @@ export function nextStep(
       detail:
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
       action: { kind: 'reject', label: 'Reject' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (check.label === "Couldn't check") {
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
