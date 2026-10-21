@@ -22,9 +22,12 @@ while read -r tag; do
 done < <(git tag --no-merged "$main_ref" --list 'v*')
 while read -r branch; do
   [[ "${branch#refs/remotes/origin/}" =~ ^release/[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])$ ]] || continue
-  if cut_on_main "$branch"; then
-    echo "${branch#refs/remotes/origin/}"
-    found=1
-  fi
+  while read -r commit; do
+    if cut_on_main "$commit"; then
+      echo "${branch#refs/remotes/origin/}"
+      found=1
+      break
+    fi
+  done < <(git rev-list "$main_ref..$branch")
 done < <(git for-each-ref --no-merged "$main_ref" --format='%(refname)' 'refs/remotes/origin/release/')
 exit "$found"

@@ -62,7 +62,7 @@ jobs:
             [ "$(green "$workflow")" = true ] || { echo "::error::$C has no successful $workflow run; pick a green commit"; exit 1; }
           done
 
-          release_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$C&event=push&status=success&per_page=1" \
+          release_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$C&event=push&branch=main&status=success&per_page=1" \
             --jq '.workflow_runs[0].id // empty')"
           [ -n "$release_run" ] || { echo "::error::$C has no successful Release run on main"; exit 1; }
           smoke="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$release_run/jobs?per_page=100" \
