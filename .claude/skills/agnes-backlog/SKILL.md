@@ -206,8 +206,10 @@ For a feature, pick the switch:
   capability (`grep -n "<keyword>" app/switches.py`). A feature split across
   several issues reuses one switch; a sub-issue of a feature names the parent
   feature's switch.
-- **New:** propose a name that follows `docs/feature-flags.md`:
-  `<section>.enabled` or `features.<name>`.
+- **New:** propose a registry name (`Switch.name`, snake_case such as
+  `agent_topics`) and its config key per `docs/feature-flags.md`
+  (`<section>.enabled` or `features.<name>`). The issue records the registry
+  name, the one `switch_value(...)` reads.
 
 If the request does not make the decision clear, ask it once, together with
 the other Step 1 blocking questions. Record the decision (`New rollout
@@ -539,7 +541,7 @@ Who needs it (role), the problem today, evidence (report, metric, client ask).
 - AC-2: IF <condition> THEN THE SYSTEM SHALL <behaviour>
 
 ## Feature switch
-New rollout switch: <section.enabled | features.name>
+New rollout switch: <registry name, e.g. agent_topics>
 
 ## Out of scope
 ## Open questions

@@ -132,8 +132,8 @@ kinds:
       - id: F5-feature-switch
         severity: error
         check: lint
-        rule: "Has a '## Feature switch' section holding exactly one line: 'New rollout switch: <name>', 'Existing switch: <name>' or 'Not needed: <reason>'. <name> is a Switch id from app/switches.py (<section>.enabled or features.<name>); the reason comes from the not-a-feature list in docs/feature-flags.md."
-        pattern: '\A(?:(?:New rollout switch|Existing switch): `?[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+`?|Not needed: \S.{2,})\Z'
+        rule: "Has a '## Feature switch' section holding exactly one line: 'New rollout switch: <name>', 'Existing switch: <name>' or 'Not needed: <reason>'. <name> is the switch's registry name (Switch.name in app/switches.py, e.g. agent_topics), not its config key; the reason comes from the not-a-feature list in docs/feature-flags.md."
+        pattern: '\A(?:(?:New rollout switch|Existing switch): `?[a-z][a-z0-9_]*`?|Not needed: \S.{2,})\Z'
   task:
     required_sections: [Goal, Done when, Related]
     rules:

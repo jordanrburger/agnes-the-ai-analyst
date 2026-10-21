@@ -45,7 +45,7 @@ Every consumer re-implements the rules.
 - AC-2: IF the rules file is missing THEN THE SYSTEM SHALL fail.
 
 ## Feature switch
-New rollout switch: `backlog.lint_enabled`
+New rollout switch: `backlog_lint`
 
 ## Out of scope
 - Writing to GitHub.
@@ -233,20 +233,20 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
         (
             "F5-feature-switch",
             "feature",
-            {"body": _body("feature", "New rollout switch: `backlog.lint_enabled`", line)},
+            {"body": _body("feature", "New rollout switch: `backlog_lint`", line)},
             verdict,
         )
         for line, verdict in (
-            ("Existing switch: features.memory", "pass"),
+            ("Existing switch: agent_topics", "pass"),
             ("Not needed: refactor", "pass"),
             ("It is gated by some switch", "fail"),
-            ("New rollout switch: `backlog.lint_enabled`\nExisting switch: features.memory", "fail"),
+            ("New rollout switch: `backlog_lint`\nExisting switch: agent_topics", "fail"),
         )
     ],
     (
         "F5-feature-switch",
         "feature",
-        {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog.lint_enabled`\n\n", "")},
+        {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog_lint`\n\n", "")},
         "fail",
     ),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:memory-rebuild",)}, "pass"),
