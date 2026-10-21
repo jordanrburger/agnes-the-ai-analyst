@@ -1,5 +1,5 @@
 import { Button, ButtonInline, FormGroup, Label, TextInput } from '@keboola/design'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
@@ -18,6 +18,10 @@ import {
   aclSnapshotText,
   documentPermissionRows,
   grantsLines,
+  membershipOutcome,
+  refreshOutcome,
+  walkOutcome,
+  type JobOutcome,
   permissionCheckRows,
   sharedWithText,
   type CheckRow,
@@ -36,6 +40,16 @@ function message(error: unknown, fallback: string): string {
     if (typeof detail.error === 'string') return detail.error
   }
   return error instanceof Error && error.message ? error.message : fallback
+}
+
+const ACCESS_POLL_MS = 30000
+
+function refreshAccess(queryClient: QueryClient, id: string) {
+  return Promise.all(
+    ['sp-scopes', 'sp-acl-snapshot', 'sp-access'].map((key) =>
+      queryClient.invalidateQueries({ queryKey: ['admin-data-sources', key, id] }),
+    ),
+  )
 }
 
 const isPgOnly = (error: unknown) => error instanceof ApiError && error.status === 501
@@ -70,11 +84,13 @@ export function SharePointAccess({ source, client, connection }: Props) {
   const scopes = useQuery({
     queryKey: ['admin-data-sources', 'sp-scopes', id],
     queryFn: () => client.spScopes(id),
+    refetchInterval: ACCESS_POLL_MS,
   })
   const snapshot = useQuery({
     queryKey: ['admin-data-sources', 'sp-acl-snapshot', id],
     queryFn: () => client.spAclSnapshot(id, false),
     retry: false,
+    refetchInterval: ACCESS_POLL_MS,
   })
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busy, setBusy] = useState(false)
@@ -85,10 +101,14 @@ export function SharePointAccess({ source, client, connection }: Props) {
     setChecks(null)
   }, [id])
 
-  const act = (work: () => Promise<unknown>, done: string, failed: string) => {
+  const act = (work: () => Promise<JobOutcome>, failed: string) => {
     setBusy(true)
     work()
-      .then(() => toast.success(done))
+      .then((outcome) => {
+        if (outcome.queued) toast.success(outcome.text)
+        else toast.info(outcome.text)
+        void refreshAccess(queryClient, id)
+      })
       .catch((e: unknown) => toast.error(`${failed}: ${message(e, 'request failed')}`))
       .finally(() => setBusy(false))
   }
@@ -163,7 +183,11 @@ export function SharePointAccess({ source, client, connection }: Props) {
     {
       label: 'Sync now',
       disabled: busy,
-      onSelect: () => act(() => client.spAclSync(id), 'Access sync queued.', 'Sync failed'),
+      onSelect: () =>
+        act(
+          () => client.spAclSync(id).then(() => ({ queued: true, text: 'Access sync queued.' })),
+          'Sync failed',
+        ),
     },
     ...(docPerms
       ? [
@@ -171,19 +195,14 @@ export function SharePointAccess({ source, client, connection }: Props) {
             label: 'Read permissions now',
             disabled: busy,
             onSelect: () =>
-              act(
-                () => client.spPermissionWalk(id),
-                'Permission Walk queued.',
-                'Permission Walk failed',
-              ),
+              act(() => client.spPermissionWalk(id).then(walkOutcome), 'Permission Walk failed'),
           },
           {
             label: 'Refresh permissions now',
             disabled: busy,
             onSelect: () =>
               act(
-                () => client.spPermissionRefresh(id),
-                'Permission Refresh queued.',
+                () => client.spPermissionRefresh(id).then(refreshOutcome),
                 'Permission Refresh failed',
               ),
           },
@@ -209,7 +228,13 @@ export function SharePointAccess({ source, client, connection }: Props) {
         }
         end={
           <>
-            <Button type="button" variant="secondary" size="small" onClick={() => setDialog('map')}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={!connection}
+              onClick={() => setDialog('map')}
+            >
               Map site groups…
             </Button>
             <OverflowMenu label="More access actions" items={menu} variant="invisible" />
@@ -331,14 +356,21 @@ function DocumentsDialog({
     queryKey: ['admin-data-sources', 'sp-access', connectionId],
     queryFn: () => client.spAccessStatus(connectionId),
     retry: false,
+    refetchInterval: ACCESS_POLL_MS,
   })
+  const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
   const refreshMemberships = () => {
     setBusy(true)
     setError(null)
     client
       .spMembershipRefresh(connectionId)
-      .then(() => toast.success('Membership refresh queued.'))
+      .then((r) => {
+        const outcome = membershipOutcome(r)
+        if (outcome.queued) toast.success(outcome.text)
+        else toast.info(outcome.text)
+        void refreshAccess(queryClient, connectionId)
+      })
       .catch((e: unknown) => setError(`Membership refresh failed: ${message(e, 'request failed')}`))
       .finally(() => setBusy(false))
   }
@@ -445,7 +477,7 @@ function SiteGroupMapDialog({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" variant="primary" disabled={busy} onClick={save}>
+          <Button type="button" variant="primary" disabled={busy || !groups.data} onClick={save}>
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </>

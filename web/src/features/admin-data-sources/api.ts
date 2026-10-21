@@ -30,6 +30,8 @@ import {
   type AclSnapshot,
   type ConnectionAccessStatus,
   type ConsentCheckReport,
+  type MembershipRefreshStarted,
+  type PermissionRefreshStarted,
   type PermissionWalkStarted,
 } from './spAccess'
 import {
@@ -426,20 +428,18 @@ export function adminDataSourcesApi(api: ApiClient) {
           params: { path: { connection_id: id } },
         }),
       ),
-    spPermissionRefresh: async (id: string): Promise<void> => {
-      await unwrap(
+    spPermissionRefresh: (id: string): Promise<PermissionRefreshStarted> =>
+      unwrap(
         api.POST('/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh', {
           params: { path: { connection_id: id } },
         }),
-      )
-    },
-    spMembershipRefresh: async (id: string): Promise<void> => {
-      await unwrap(
+      ),
+    spMembershipRefresh: (id: string): Promise<MembershipRefreshStarted> =>
+      unwrap(
         api.POST('/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh', {
           params: { path: { connection_id: id } },
         }),
-      )
-    },
+      ),
     spPermissionCheck: (id: string): Promise<ConsentCheckReport> =>
       unwrap(
         api.POST('/api/admin/sharepoint/connections/{connection_id}/access/consent-check', {

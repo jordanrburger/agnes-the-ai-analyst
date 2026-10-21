@@ -1,10 +1,49 @@
 import type { components } from '../../api/schema'
-import { formatAbsolute } from '../../patterns/timeFormat'
+import { formatTimestamp } from '../../patterns/timeFormat'
 import type { DataSource, SpScope } from './types'
 
 export type ConnectionAccessStatus = components['schemas']['ConnectionAccessStatus']
 export type ConsentCheckReport = components['schemas']['ConsentCheckReport']
 export type PermissionWalkStarted = components['schemas']['PermissionWalkStarted']
+export type PermissionRefreshStarted = components['schemas']['PermissionRefreshStarted']
+export type MembershipRefreshStarted = components['schemas']['MembershipRefreshStarted']
+
+export interface JobOutcome {
+  queued: boolean
+  text: string
+}
+
+export function walkOutcome(r: PermissionWalkStarted): JobOutcome {
+  if (r.jobs.length > 0)
+    return {
+      queued: true,
+      text: `Permission Walk queued for ${plural(r.jobs.length, 'drive')}.`,
+    }
+  const sites = r.sites_without_drives
+  return {
+    queued: false,
+    text: `Nothing to walk — no drive found${sites.length ? ` on ${sites.join(', ')}` : ''}.`,
+  }
+}
+
+export function refreshOutcome(r: PermissionRefreshStarted): JobOutcome {
+  const started = r.jobs.filter((job) => job.job_id !== null || job.deduped)
+  if (started.length > 0)
+    return {
+      queued: true,
+      text: `Permission Refresh queued for ${plural(started.length, 'drive')}.`,
+    }
+  return {
+    queued: false,
+    text: 'Nothing to refresh — no drive has had a Permission Walk yet.',
+  }
+}
+
+export function membershipOutcome(r: MembershipRefreshStarted): JobOutcome {
+  if (r.deduped) return { queued: true, text: 'A membership refresh is already running.' }
+  if (r.job_id) return { queued: true, text: 'Membership refresh queued.' }
+  return { queued: false, text: 'Nothing to refresh — no Membership Snapshots to read.' }
+}
 
 export interface AclPrincipal {
   display_name: string
@@ -103,7 +142,7 @@ export function grantsLines(scopes: readonly SpScope[]): string[] {
     )
   if (mirrored.length) {
     const sync = mirrored.map((s) => s.acl_sync_last_run).find(Boolean)
-    const when = sync?.at ? formatAbsolute(sync.at) : 'never synced'
+    const when = sync?.at ? formatTimestamp(sync.at) : 'never synced'
     const match =
       sync && sync.matched != null
         ? ` · ${sync.matched} matched${sync.unmatched ? `, ${sync.unmatched} not` : ''}`
@@ -145,7 +184,7 @@ export function permissionCheckRows(report: ConsentCheckReport): CheckRow[] {
   }))
 }
 
-const when = (v: string | null | undefined) => (v ? formatAbsolute(v) : 'never')
+const when = (v: string | null | undefined) => (v ? formatTimestamp(v) : 'never')
 
 function countsText(obj: unknown): string {
   const parts = Object.entries(rec(obj)).map(
