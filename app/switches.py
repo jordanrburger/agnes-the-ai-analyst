@@ -1580,6 +1580,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="activity_leaderboard_teams",
+        purpose="config",
         config_keys=("instance", "activity_leaderboard_teams"),
         env_var="",
         kind="select",

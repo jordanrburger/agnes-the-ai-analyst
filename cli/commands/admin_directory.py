@@ -124,7 +124,7 @@ def import_rows(
 
 @admin_directory_app.command("sources")
 def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show the sources the directory was imported from and how much of each is visible."""
+    """Show the directory's sources and how much of each is visible today."""
     resp = api_get(f"{BASE}/sources")
     if resp.status_code != 200:
         _fail(resp)
