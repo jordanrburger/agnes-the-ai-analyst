@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from src.artifacts import auth_header
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
@@ -256,6 +257,9 @@ def deliver_digest(payload: dict) -> None:
     # One delivery per channel at a time: under the lock, a batch still in
     # flight was left by an attempt that is gone, never one still running.
     with repo.delivery_lock(channel_id):
+        channel = repo.get_channel(channel_id)
+        if channel is None:
+            return
         batch = repo.claim_batch(channel_id)
         if batch is not None and batch["resumed"]:
             _deliver_batch(repo, channel, batch)
@@ -338,11 +342,15 @@ def _post_digest(channel: dict, entries: list[dict], event_id: str) -> None:
         "changes": [{k: e.get(k) for k in ("artifact_id", "title", "url", "kinds", "head_version")} for e in entries],
     }
     try:
+        headers = auth_header.headers_for_send(auth_header.PURPOSE_CHANNEL, channel)
+    except auth_header.AuthHeaderUnreadable:
+        raise w.WatchDeliveryError(auth_header.UNREADABLE_MESSAGE, retry=True) from None
+    try:
         pinned_ip = validate_and_resolve(channel["url"])
     except ValueError as exc:
         raise w.WatchDeliveryError(f"url refused at send time: {exc}") from None
     try:
-        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body)
+        ok = _post_to_pinned_ip(channel["url"], channel["signing_key"], pinned_ip, body, headers)
     except Exception as exc:  # noqa: BLE001 — a transport error is a failed delivery
         raise w.WatchDeliveryError(f"delivery failed: {type(exc).__name__}", retry=True) from None
     if not ok:

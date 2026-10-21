@@ -38,6 +38,7 @@ export interface FactListProps {
   facts: Fact[]
   layout?: 'rows' | 'grid' | 'columns' | 'properties'
   label?: string
+  wrapLabels?: boolean
 }
 
 function rowKeys(facts: Fact[]): string[] {
@@ -91,10 +92,15 @@ function FactValue({ fact, wrap }: { fact: Fact; wrap: boolean }) {
   return wrap || fact.title ? <span title={fact.title}>{fact.value}</span> : fact.value
 }
 
-export function FactList({ facts, layout = 'rows', label }: FactListProps) {
+export function FactList({ facts, layout = 'rows', label, wrapLabels = false }: FactListProps) {
   const keys = rowKeys(facts)
   return (
-    <dl className="pattern-facts" data-layout={layout} aria-label={label}>
+    <dl
+      className="pattern-facts"
+      data-layout={layout}
+      data-labels={wrapLabels ? 'wrap' : undefined}
+      aria-label={label}
+    >
       {facts.map((fact, index) => (
         <div className="pattern-facts__row" key={keys[index]} data-edit={fact.edit?.kind}>
           <dt className="pattern-facts__label">{fact.label}</dt>

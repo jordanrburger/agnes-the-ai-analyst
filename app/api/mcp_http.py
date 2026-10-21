@@ -241,18 +241,6 @@ class _AuthMiddleware:
             await _send_401(scope, send, PRINCIPAL_WRONG_SURFACE)
             return
 
-        # An MCP-OAuth connector token is a session JWT the resolver accepts on
-        # signature alone; the streamable transport additionally consults the
-        # OAuth row (RFC 7009 revocation, expiry, RFC 8707 audience) in
-        # load_access_token. Apply the same decision here, or this transport
-        # is a bypass for all three.
-        if isinstance(user, dict) and user.get("token_type") == "mcp_oauth":
-            from app.auth.mcp_oauth import AgnesMCPOAuthProvider
-
-            if await AgnesMCPOAuthProvider().load_access_token(raw_token) is None:
-                await _send_401(scope, send, "invalid_token")
-                return
-
         tok = _current_token.set(raw_token)
         uid = _current_user_id.set(str(user.get("id") or ""))
         # F2c (audit-full-coverage plan, Task 5): stamp the session's client

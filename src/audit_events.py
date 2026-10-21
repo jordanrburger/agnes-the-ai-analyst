@@ -3488,25 +3488,26 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
         "mutation",
-        "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
-        "shown; nothing was started.",
+        "A reader prepared a report action: its inputs were frozen from their own results into a private "
+        "preview of the task; nothing was sent.",
     ),
     "artifact.action.read": AuditEvent(
         "artifact.action.read",
         "read",
-        "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
+        "A reader opened a report action's frozen preview, or a legacy action run: its status and, for the "
+        "reader who owns it, the frozen task and numbers.",
     ),
     "artifact.action.approval": AuditEvent(
         "artifact.action.approval",
         "mutation",
-        "A reader allowed or denied the one external change a running report action asked to make; allowing "
-        "authorizes exactly that call once.",
+        "Retired: a reader's answer to the external change a running report action asked to make. Rows written "
+        "before report actions opened a pre-filled chat instead of running an agent.",
     ),
     "artifact.action.confirm": AuditEvent(
         "artifact.action.confirm",
         "mutation",
-        "A reader confirmed a prepared report action: the run was reserved once and the pinned agent's session "
-        "started (or the existing run answered).",
+        "Retired: a reader's confirmation of a prepared report action. Rows written before report actions "
+        "opened a pre-filled chat instead of running an agent.",
     ),
     "artifact.access_request.create": AuditEvent(
         "artifact.access_request.create",

@@ -3837,7 +3837,7 @@ class ChatManager:
                     return
                 if live.state == SessionState.ACTIVE:
                     try:
-                        await self._pause_live(live, kill_on_failure=False)
+                        await self._pause_live(live, kill_on_failure=False, interrupt_reason="server_shutdown")
                         await self._release_routing_lease_on_shutdown(chat_id)
                         return
                     except Exception:
@@ -5087,7 +5087,9 @@ class ChatManager:
             return  # a sink came back, or state already changed
         await self._pause_live(live)
 
-    async def _pause_live(self, live: LiveSession, *, kill_on_failure: bool = True) -> None:
+    async def _pause_live(
+        self, live: LiveSession, *, kill_on_failure: bool = True, interrupt_reason: str = "session_paused"
+    ) -> None:
         """Snapshot the sandbox and mark the session PAUSED.
 
         Sets state=PAUSED FIRST so _wait_for_exit_and_respawn (which holds
@@ -5132,7 +5134,7 @@ class ChatManager:
             logger.exception("pause failed for %s — falling back to kill", live.chat_id)
             await self.kill(live.chat_id, reason="pause_failed")
             return
-        self._interrupt_bound_turns(live, "session_paused")
+        self._interrupt_bound_turns(live, interrupt_reason)
         await self._install_runner(live, None)
         # A turn still in flight when the session parks has no future writer
         # in THIS process: the run id and the turn span live only in this

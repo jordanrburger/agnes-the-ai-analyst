@@ -1418,22 +1418,30 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
             return
 
     from app.chat.webhook_delivery import _post_to_pinned_ip, validate_and_resolve, webhook_max_failures
+    from src.artifacts import auth_header
 
     body = payload.get("body") or {}
     ok = False
     try:
-        pinned_ip = validate_and_resolve(webhook["url"])
-    except ValueError:
-        logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
+        headers = auth_header.headers_for_send(auth_header.PURPOSE_WEBHOOK, webhook)
+    except auth_header.AuthHeaderUnreadable:
+        logger.warning("artifact-webhook-deliver %s: %s", webhook_id, auth_header.UNREADABLE_MESSAGE)
     else:
         try:
-            # Signed with the stored `signing_key` — the very value the owner
-            # was shown once as `secret` — so a receiver verifies with
-            # HMAC-SHA256(secret, raw body) and nothing else.
-            ok = _post_to_pinned_ip(webhook["url"], webhook["signing_key"], pinned_ip, body)
-        except Exception:
-            logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
-            ok = False
+            pinned_ip = validate_and_resolve(webhook["url"])
+        except ValueError:
+            logger.warning("artifact-webhook-deliver %s: SSRF re-validation denied delivery at send time", webhook_id)
+        else:
+            try:
+                ok = _post_to_pinned_ip(webhook["url"], webhook["signing_key"], pinned_ip, body, headers)
+            except Exception as exc:
+                if headers:
+                    logger.warning(
+                        "artifact-webhook-deliver %s: delivery request failed (%s)", webhook_id, type(exc).__name__
+                    )
+                else:
+                    logger.warning("artifact-webhook-deliver %s: delivery request failed", webhook_id, exc_info=True)
+                ok = False
 
     if ok:
         repo.record_success(webhook_id)
@@ -2528,27 +2536,9 @@ def _run_support_sync(payload: dict) -> dict | None:
 
 
 def _run_report_action_start(payload: dict) -> dict:
-    import asyncio
+    from src.artifacts.action_runs import retire_queued_start
 
-    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
-    from src.artifacts.action_runs import start_run
-
-    from src.artifacts.action_runs import settle_failed_start
-
-    manager = get_current_chat_manager()
-    loop = get_current_chat_loop()
-    try:
-        if manager is None or loop is None:
-            raise RuntimeError("report-action-start: chat is disabled on this worker process")
-        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
-        try:
-            return {"outcome": future.result(timeout=300)}
-        except BaseException:
-            future.cancel()
-            raise
-    except BaseException:
-        settle_failed_start(payload["run_id"])
-        raise
+    return {"outcome": retire_queued_start(payload["run_id"]) or "skipped"}
 
 
 def register_all_kinds() -> None:
@@ -3465,18 +3455,18 @@ def register_all_kinds() -> None:
             retry_in_seconds=3600,
         )
     )
+    register_kind(
+        JobKind(
+            name="report-action-start",
+            handler=_run_report_action_start,
+            lane=AGENT_LANE,
+            lease_seconds=60,
+            retry_in_seconds=None,
+        )
+    )
     from app.chat.manager import get_current_chat_manager
 
     if get_current_chat_manager() is not None:
-        register_kind(
-            JobKind(
-                name="report-action-start",
-                handler=_run_report_action_start,
-                lane=AGENT_LANE,
-                lease_seconds=420,
-                retry_in_seconds=None,
-            )
-        )
         register_kind(
             JobKind(
                 name="agent_response",
