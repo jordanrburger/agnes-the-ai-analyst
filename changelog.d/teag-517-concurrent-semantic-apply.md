@@ -6,4 +6,6 @@
   answers 200, and two applies of one model can no longer interleave their
   writes to the stored document and its projected metrics and glossary terms.
   A call that waits longer than the database pool timeout for another apply of
-  the same model answers 409 `apply_in_progress` instead; retry it.
+  the same model answers 409 `apply_in_progress`, and one that cannot get a
+  database connection in that time answers 503 `apply_unavailable`; retry
+  either.

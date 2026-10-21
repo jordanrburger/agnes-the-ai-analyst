@@ -5750,8 +5750,11 @@ never touches `semantic_models` before approval. Shared guards for both
 roles: schema-invalid 422; a slug owned by an imported source 409
 `source_owned` (stronger than the raw admin POST — apply refuses to shadow
 an imported model even for admins); a stale `expected_content_hash` 409
-`stale_document` (the optimistic lock for read → modify → re-apply). The
-non-admin branch also 409s `duplicate_pending` while an earlier proposal for
+`stale_document` (the optimistic lock for read → modify → re-apply).
+Concurrent admin applies of one slug run one after another; a call that
+waits longer than the database pool timeout answers 409
+`apply_in_progress`, and one that cannot get a database connection for the
+wait answers 503 `apply_unavailable` (retry both). The non-admin branch also 409s `duplicate_pending` while an earlier proposal for
 the same slug awaits review, and 403s `studio_disabled` when the Studio
 toggle is off. CLI: `agnes semantic-model apply`. MCP:
 `apply_semantic_model`.

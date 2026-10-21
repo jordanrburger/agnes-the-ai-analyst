@@ -1842,6 +1842,10 @@ def apply_semantic_model_endpoint(
     Shared guards, both roles: schema-invalid documents 422; a slug owned by
     an imported source 409 ``source_owned``; a supplied
     ``expected_content_hash`` that no longer matches 409 ``stale_document``.
+    The admin branch runs concurrent applies of one slug one after another
+    and answers 409 ``apply_in_progress`` after waiting longer than the
+    database pool timeout, or 503 ``apply_unavailable`` without a database
+    connection for the wait.
     The non-admin branch additionally 409s ``duplicate_pending`` while an
     earlier proposal for the same slug awaits review, and 403s
     ``studio_disabled`` when the instance-level Studio toggle is off (the

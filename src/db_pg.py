@@ -1251,7 +1251,7 @@ def _hold_semantic_model_apply_lease(
                 {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
             )
         except sa.exc.DBAPIError as exc:
-            if exceeded_statement_bound(exc):
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
                 raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease") from None
             raise
         conn.commit()
