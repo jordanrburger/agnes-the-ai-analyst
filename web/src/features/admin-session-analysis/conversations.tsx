@@ -1,11 +1,13 @@
-import { Badge, Button } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import {
+  DebouncedSearchInput,
   FacetChips,
   FacetFilter,
   IndexBody,
   Note,
+  Pager,
   TitleCell,
   useFacetMenu,
   type Column,
@@ -20,12 +22,15 @@ import {
   type FacetRow,
   type SessionAnalysisApi,
   type Summary,
+  type TaxonomyLevel,
+  type TaxonomyTree,
 } from './api'
 import { fmtN, humanize, placementLabel } from './format'
 import {
   conversationQuery,
   filterKey,
   hrefFor,
+  pageOffset,
   type FilterKey,
   type Outcome,
   type Quality,
@@ -57,17 +62,51 @@ export interface ConversationFilters {
   menu: FacetMenu
 }
 
+function nodeNames(tree: TaxonomyTree | undefined, level: TaxonomyLevel): Map<string, string> {
+  return new Map(
+    (tree?.nodes ?? [])
+      .filter((node) => node.level === level && node.name)
+      .map((node) => [node.id, node.name!] as const),
+  )
+}
+
+function hierarchyFacets(tree: TaxonomyTree): Facet<FacetRow>[] {
+  const themes = nodeNames(tree, 'theme')
+  const topics = nodeNames(tree, 'topic')
+  return [
+    {
+      key: 'theme',
+      label: 'Theme',
+      single: true,
+      values: (row) => present([row.theme_id]),
+      options: [...themes.keys()],
+      display: (id) => themes.get(id) ?? id,
+    },
+    {
+      key: 'topic',
+      label: 'Topic',
+      single: true,
+      values: (row) => present([row.topic_id]),
+      options: [...topics.keys()],
+      display: (id) => topics.get(id) ?? id,
+    },
+  ]
+}
+
 export function useConversationFilters(
   search: SaSearch,
   summary: Summary | undefined,
   setSearch: (patch: SaSearch) => void,
+  tree?: TaxonomyTree,
 ): ConversationFilters {
   const menu = useFacetMenu()
   const categoryNames = new Map<string, string>([[UNPLACED, UNPLACED_LABEL]])
   for (const row of summary?.by_category ?? [])
     if (row.category_id && row.category_name) categoryNames.set(row.category_id, row.category_name)
   const categoryLabel = (id: string) => categoryNames.get(id) ?? id
+  const taxonomyFacets = tree ? hierarchyFacets(tree) : []
   const facets: Facet<FacetRow>[] = [
+    ...taxonomyFacets.slice(0, 1),
     {
       key: 'category',
       label: 'Category',
@@ -81,6 +120,7 @@ export function useConversationFilters(
         : [],
       display: categoryLabel,
     },
+    ...taxonomyFacets.slice(1),
     {
       key: 'outcome',
       label: 'Outcome',
@@ -114,7 +154,9 @@ export function useConversationFilters(
     },
   ]
   const labels: Record<FilterKey, (value: string) => string> = {
+    theme: (value) => value,
     category: (value) => value,
+    topic: (value) => value,
     outcome: (value) => OUTCOME_LABELS[value as Outcome],
     sentiment: (value) => value,
     failure: (value) => value,
@@ -135,7 +177,9 @@ export function useConversationFilters(
     const outcome = pick('outcome')
     const quality = pick('quality')
     setSearch({
+      theme: pick('theme'),
       category,
+      topic: pick('topic'),
       outcome: outcome ? reverse(OUTCOME_LABELS, outcome) : undefined,
       sentiment: pick('sentiment'),
       failure: pick('failure'),
@@ -252,56 +296,32 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
   ]
 }
 
-export function Pager({
-  offset,
-  shown,
-  total,
-  limit,
-  busy,
-  noun,
-  onChange,
-}: {
-  offset: number
-  shown: number
-  total: number
-  limit: number
-  busy: boolean
-  noun: string
-  onChange: (offset: number) => void
-}) {
-  if (total <= limit) return null
-  const to = Math.min(offset + shown, total)
-  return (
-    <span className="tw:flex tw:items-center tw:justify-end tw:gap-2">
-      <span>{`${fmtN(offset + 1)}–${fmtN(to)} of ${fmtN(total)} ${noun}`}</span>
-      <Button
-        variant="secondary"
-        disabled={busy || offset <= 0}
-        onClick={() => onChange(Math.max(0, offset - limit))}
-      >
-        Previous
-      </Button>
-      <Button
-        variant="secondary"
-        disabled={busy || to >= total}
-        onClick={() => onChange(offset + limit)}
-      >
-        Next
-      </Button>
-    </span>
-  )
-}
-
 export function useConversations(client: SessionAnalysisApi, search: SaSearch) {
   const key = filterKey(search)
-  const [page, setPage] = useState({ key, offset: 0 })
-  const offset = page.key === key ? page.offset : 0
+  const offset = search.thread ? 0 : pageOffset(search, PAGE_SIZE)
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'facets', key, offset],
     queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE)),
     placeholderData: keepPreviousData,
   })
-  return { query, offset, setOffset: (next: number) => setPage({ key, offset: next }) }
+  return { query, page: search.page ?? 1 }
+}
+
+export function ConversationSearch({
+  search,
+  setSearch,
+}: {
+  search: SaSearch
+  setSearch: (patch: SaSearch) => void
+}) {
+  return (
+    <DebouncedSearchInput
+      q={search.q}
+      label="Search conversations"
+      placeholder="Search labels and summaries"
+      onCommit={(next) => setSearch({ q: next || undefined, thread: undefined, source: undefined })}
+    />
+  )
 }
 
 export function conversationsMeta(search: SaSearch, total: number | undefined): string | undefined {
@@ -325,7 +345,7 @@ export function ConversationsBody({
   openKey: string | null
   onOpen: (row: FacetRow) => void
 }) {
-  const { query, offset, setOffset } = conversations
+  const { query, page } = conversations
   const rows = query.data?.rows
   const opened = useRef<string | null>(null)
   const settled = !query.isPlaceholderData
@@ -339,7 +359,7 @@ export function ConversationsBody({
     opened.current = key
     onOpen(first)
   }, [rows, settled, search.thread, search.source, onOpen])
-  const narrowed = Object.keys(filters.selection).length > 0
+  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(search.q)
   return (
     <>
       {search.thread && (
@@ -377,22 +397,32 @@ export function ConversationsBody({
         }
         tableClassName="ds-table"
         onRowActivate={onOpen}
+        onClear={() =>
+          setSearch({
+            q: undefined,
+            theme: undefined,
+            category: undefined,
+            topic: undefined,
+            outcome: undefined,
+            sentiment: undefined,
+            failure: undefined,
+            quality: undefined,
+          })
+        }
         messages={{
           loading: 'Loading conversations…',
           empty: 'No conversations analyzed in this window.',
-          nothingFound: 'No conversations match these filters.',
+          nothingFound: search.q
+            ? 'No conversations match this search.'
+            : 'No conversations match these filters.',
           failed: 'Failed to load conversations.',
         }}
         footer={
-          query.data && !search.thread ? (
+          query.data && !search.thread && query.data.total > PAGE_SIZE ? (
             <Pager
-              offset={offset}
-              shown={query.data.rows.length}
-              total={query.data.total}
-              limit={PAGE_SIZE}
-              busy={query.isPlaceholderData}
-              noun="conversations"
-              onChange={setOffset}
+              label="Conversation pages"
+              page={page}
+              range={{ total: query.data.total, pageSize: PAGE_SIZE, noun: 'conversations' }}
             />
           ) : null
         }

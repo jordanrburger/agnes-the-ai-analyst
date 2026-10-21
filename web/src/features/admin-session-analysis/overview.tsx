@@ -130,7 +130,7 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
   return rows.slice().sort(by[ordering])
 }
 
-function SuccessCell({ rate }: { rate: number }) {
+export function SuccessCell({ rate }: { rate: number }) {
   if (rate >= 40) return <>{`${rate}%`}</>
   return (
     <Badge variant="pill" color="red">
@@ -191,20 +191,65 @@ export function CategoriesUnavailable({
   )
 }
 
-export function ThemesTable({ rows }: { rows: ThemeRow[] }) {
+const PROBE = '__probe__'
+
+type ThemeLine = ThemeRow & { probe?: boolean }
+
+export function ThemesTable({
+  rows,
+  probes = 0,
+  selectedId = null,
+  onOpen,
+}: {
+  rows: ThemeRow[]
+  probes?: number
+  selectedId?: string | null
+  onOpen?: (themeId: string) => void
+}) {
   const total = rows.reduce((sum, row) => sum + row.total, 0)
+  const lines: ThemeLine[] = probes
+    ? [
+        ...rows,
+        {
+          theme_id: PROBE,
+          theme_name: 'Probe & test',
+          total: probes,
+          succeeded: 0,
+          tokens: 0,
+          cost: 0,
+          tool_errors: 0,
+          probe: true,
+        },
+      ]
+    : rows
   return (
-    <IndexBody<ThemeRow>
+    <IndexBody<ThemeLine>
       columns={[
         { id: 'theme', header: 'Theme', cell: themeName },
         { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
-        { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, total)}%` },
-        { id: 'rate', header: 'Success', cell: (row) => <SuccessCell rate={rateOf(row)} /> },
+        {
+          id: 'share',
+          header: 'Share',
+          cell: (row) => (row.probe ? 'not counted' : `${pct(row.total, total)}%`),
+        },
+        {
+          id: 'rate',
+          header: 'Success',
+          cell: (row) => (row.probe ? '—' : <SuccessCell rate={rateOf(row)} />),
+        },
       ]}
-      rows={rows}
+      rows={lines}
       rowKey={(row) => row.theme_id ?? UNPLACED}
+      selectedKey={selectedId}
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
+      onRowActivate={
+        onOpen
+          ? (row) => {
+              if (!row.probe) onOpen(row.theme_id ?? UNPLACED)
+            }
+          : undefined
+      }
       messages={{ loading: 'Loading themes…', empty: 'No conversations analyzed yet.' }}
     />
   )

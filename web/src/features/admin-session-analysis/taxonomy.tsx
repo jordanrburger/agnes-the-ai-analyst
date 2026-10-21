@@ -1,0 +1,1124 @@
+import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useId, useState, type ReactNode } from 'react'
+import { errorDetail } from '../../api/errors'
+import {
+  ActivityList,
+  AppLink,
+  ChoiceList,
+  ConfirmAction,
+  DateRangeFilter,
+  DialogShell,
+  FactList,
+  IndexBody,
+  ListSearch,
+  OverflowMenu,
+  QUICK_FILTER_THRESHOLD,
+  ResourceName,
+  SidePanel,
+  SidePanelSection,
+  StateView,
+  TitleCell,
+  dayAfter,
+  matchesAllTerms,
+  relativeAgo,
+  type ActivityRowItem,
+  type Column,
+  type DateRangeValue,
+  type Fact,
+  type IndexGroup,
+  type OverflowMenuItem,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import type {
+  SessionAnalysisApi,
+  TaxonomyConversation,
+  TaxonomyEvent,
+  TaxonomyLevel,
+  TaxonomyNode,
+  TaxonomyTree,
+  TopicsOverview,
+} from './api'
+import { OutcomeChip } from './conversations'
+import { fmtN, humanize, pct, plural } from './format'
+import { SuccessCell } from './overview'
+import { hrefFor, type SaSearch } from './search'
+import { runFacts } from './topics'
+
+const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
+
+export const LEVEL_WORD: Record<TaxonomyLevel, string> = {
+  theme: 'Theme',
+  category: 'Category',
+  topic: 'Topic',
+}
+
+const LEVEL_PLURAL: Record<TaxonomyLevel, string> = {
+  theme: 'themes',
+  category: 'categories',
+  topic: 'topics',
+}
+
+const CHILD_LEVEL: Partial<Record<TaxonomyLevel, TaxonomyLevel>> = {
+  theme: 'category',
+  category: 'topic',
+}
+
+const PARENT_LEVEL: Partial<Record<TaxonomyLevel, TaxonomyLevel>> = {
+  category: 'theme',
+  topic: 'category',
+}
+
+const NO_PARENT_GROUP = '__no_parent__'
+
+export function nodeName(node: TaxonomyNode): string {
+  return node.name ?? `Unnamed ${LEVEL_WORD[node.level].toLowerCase()}`
+}
+
+export function useTaxonomy(client: SessionAnalysisApi, days: number, enabled: boolean) {
+  return useQuery({
+    queryKey: [...TAXONOMY_KEY, days],
+    queryFn: () => client.taxonomy(days),
+    placeholderData: keepPreviousData,
+    enabled,
+  })
+}
+
+export interface TaxonomyIndex {
+  tree: TaxonomyTree
+  byId: Map<string, TaxonomyNode>
+  children: (parentId: string) => TaxonomyNode[]
+  themes: TaxonomyNode[]
+  orphanCategories: TaxonomyNode[]
+  orphanTopics: TaxonomyNode[]
+  level: (level: TaxonomyLevel) => TaxonomyNode[]
+}
+
+function byWeight(a: TaxonomyNode, b: TaxonomyNode): number {
+  return b.conversations - a.conversations || nodeName(a).localeCompare(nodeName(b))
+}
+
+export function indexTree(tree: TaxonomyTree): TaxonomyIndex {
+  const byId = new Map(tree.nodes.map((node) => [node.id, node]))
+  const kids = new Map<string, TaxonomyNode[]>()
+  const orphans: TaxonomyNode[] = []
+  for (const node of tree.nodes) {
+    const parent = node.parent_id ? byId.get(node.parent_id) : undefined
+    if (node.level !== 'theme' && (!parent || parent.level !== PARENT_LEVEL[node.level])) {
+      orphans.push(node)
+      continue
+    }
+    if (parent) kids.set(parent.id, [...(kids.get(parent.id) ?? []), node])
+  }
+  const level = (wanted: TaxonomyLevel) =>
+    tree.nodes.filter((node) => node.level === wanted).sort(byWeight)
+  return {
+    tree,
+    byId,
+    children: (parentId) => (kids.get(parentId) ?? []).slice().sort(byWeight),
+    themes: level('theme'),
+    orphanCategories: orphans.filter((node) => node.level === 'category').sort(byWeight),
+    orphanTopics: orphans.filter((node) => node.level === 'topic').sort(byWeight),
+    level,
+  }
+}
+
+function pathOf(index: TaxonomyIndex, node: TaxonomyNode): TaxonomyNode[] {
+  const path: TaxonomyNode[] = []
+  let parent = node.parent_id ? index.byId.get(node.parent_id) : undefined
+  while (parent && path.length < 2) {
+    path.unshift(parent)
+    parent = parent.parent_id ? index.byId.get(parent.parent_id) : undefined
+  }
+  return path
+}
+
+function rateOf(node: TaxonomyNode): number | null {
+  const rate = node.health?.success_rate
+  return rate == null ? null : Math.round(rate * 100)
+}
+
+function share(value: number | null | undefined): string {
+  return value == null ? '—' : `${Math.round(value * 100)}%`
+}
+
+function signalsPerConversation(node: TaxonomyNode): string {
+  const health = node.health
+  if (!health?.conversations) return '—'
+  const total = Object.values(health.signals).reduce((sum, count) => sum + count, 0)
+  return (total / health.conversations).toFixed(1)
+}
+
+export function trendText(node: TaxonomyNode): string {
+  const weeks = (node.trend ?? []).filter((week) => week.conversations > 0)
+  if (weeks.length < 2) return '—'
+  const first = Math.round((weeks[0]!.success_rate ?? 0) * 100)
+  const last = Math.round((weeks[weeks.length - 1]!.success_rate ?? 0) * 100)
+  return `${first}% → ${last}%`
+}
+
+function nodeMatches(node: TaxonomyNode, term: string): boolean {
+  return matchesAllTerms([nodeName(node), node.description ?? ''].join(' '), term)
+}
+
+interface Shown {
+  groups: IndexGroup<TaxonomyNode>[]
+  topics: (category: TaxonomyNode) => TaxonomyNode[]
+  opened: (category: TaxonomyNode) => boolean
+}
+
+function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<string>): Shown {
+  const searching = term.trim().length > 0
+  const topicsOf = (category: TaxonomyNode, inherited: boolean) => {
+    const topics = index.children(category.id)
+    if (!searching || inherited || nodeMatches(category, term)) return topics
+    return topics.filter((topic) => nodeMatches(topic, term))
+  }
+  const visibleCategories = (categories: TaxonomyNode[], inherited: boolean) =>
+    categories.filter(
+      (category) =>
+        !searching ||
+        inherited ||
+        nodeMatches(category, term) ||
+        topicsOf(category, false).length > 0,
+    )
+  const groups: IndexGroup<TaxonomyNode>[] = []
+  const inheritedBy = new Set<string>()
+  for (const theme of index.themes) {
+    const inherited = searching && nodeMatches(theme, term)
+    const rows = visibleCategories(index.children(theme.id), inherited)
+    if (searching && !inherited && rows.length === 0) continue
+    if (inherited) for (const row of rows) inheritedBy.add(row.id)
+    groups.push({
+      key: theme.id,
+      label: nodeName(theme),
+      hint: `${plural(theme.conversations, 'conversation', 'conversations')} · ${share(theme.health?.success_rate)} success`,
+      countLabel: plural(rows.length, 'category', 'categories'),
+      rows,
+    })
+  }
+  const loose = visibleCategories(index.orphanCategories, false)
+  if (loose.length)
+    groups.push({
+      key: NO_PARENT_GROUP,
+      label: 'Not in a Theme yet',
+      countLabel: plural(loose.length, 'category', 'categories'),
+      rows: loose,
+    })
+  const looseTopics = index.orphanTopics.filter((topic) => !searching || nodeMatches(topic, term))
+  if (looseTopics.length)
+    groups.push({
+      key: `${NO_PARENT_GROUP}:topics`,
+      label: 'Not in a Category yet',
+      countLabel: plural(looseTopics.length, 'topic', 'topics'),
+      rows: looseTopics,
+    })
+  return {
+    groups,
+    topics: (category) => topicsOf(category, inheritedBy.has(category.id)),
+    opened: (category) =>
+      expanded.has(category.id) ||
+      (searching && !nodeMatches(category, term) && topicsOf(category, false).length > 0),
+  }
+}
+
+function taxonomyColumns(
+  placed: number,
+  shown: Shown,
+  onToggle: (id: string) => void,
+): Column<TaxonomyNode>[] {
+  return [
+    {
+      id: 'name',
+      header: 'Category / Topic',
+      cell: (node) => {
+        const topics = node.level === 'category' ? shown.topics(node) : []
+        const meta = [
+          node.level === 'category' ? plural(topics.length, 'topic', 'topics') : null,
+          node.status === 'dormant' ? 'dormant' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        return (
+          <ResourceName
+            title={nodeName(node)}
+            meta={meta || undefined}
+            nested={node.level === 'topic' && Boolean(node.parent_id)}
+            alignWithExpand={node.level === 'topic'}
+            expand={
+              node.level === 'category' && topics.length > 0
+                ? {
+                    open: shown.opened(node),
+                    onToggle: () => onToggle(node.id),
+                    label: `Show topics in ${nodeName(node)}`,
+                  }
+                : undefined
+            }
+          />
+        )
+      },
+    },
+    { id: 'conversations', header: 'Conversations', cell: (node) => fmtN(node.conversations) },
+    { id: 'share', header: 'Share', cell: (node) => `${pct(node.conversations, placed)}%` },
+    {
+      id: 'success',
+      header: 'Success',
+      cell: (node) => {
+        const rate = rateOf(node)
+        return rate == null ? '—' : <SuccessCell rate={rate} />
+      },
+    },
+    { id: 'trend', header: '4-week trend', cell: trendText, compact: 'hide' },
+    {
+      id: 'behavioral',
+      header: 'Behavioral failures',
+      cell: (node) => share(node.health?.behavioral_share),
+      compact: 'hide',
+    },
+    {
+      id: 'signals',
+      header: 'Signals / conversation',
+      cell: signalsPerConversation,
+      compact: 'hide',
+    },
+  ]
+}
+
+export function TaxonomyTable({
+  index,
+  term,
+  selectedId,
+  onOpen,
+  onClear,
+}: {
+  index: TaxonomyIndex
+  term: string
+  selectedId: string | null
+  onOpen: (node: TaxonomyNode) => void
+  onClear: () => void
+}) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (id: string) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const shown = shownTree(index, term, expanded)
+  const total = index.tree.nodes.length
+  return (
+    <IndexBody<TaxonomyNode>
+      columns={taxonomyColumns(index.tree.placement.placed, shown, toggle)}
+      rows={shown.groups.flatMap((group) => group.rows)}
+      groups={shown.groups}
+      rowKey={(node) => node.id}
+      nested={(node) =>
+        node.level === 'category' && shown.opened(node) ? { rows: shown.topics(node) } : undefined
+      }
+      selectedKey={selectedId}
+      state={total === 0 ? 'empty' : shown.groups.length === 0 ? 'nothing_found' : 'ready'}
+      tableClassName="ds-table"
+      onRowActivate={onOpen}
+      onClear={onClear}
+      messages={{
+        loading: 'Loading the taxonomy…',
+        empty: 'No Conversation Topics are named yet. They appear after the next topic refit.',
+        nothingFound: 'No Themes, Categories or Topics match.',
+      }}
+    />
+  )
+}
+
+export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | undefined): Fact[] {
+  const { placement } = index.tree
+  return [
+    ...(topics ? runFacts(topics) : []),
+    { label: 'Placed', value: fmtN(placement.placed) },
+    { label: 'Unplaced', value: fmtN(placement.unplaced) },
+    { label: 'Probe & test', value: fmtN(placement.probe) },
+  ]
+}
+
+export function taxonomyFind(index: TaxonomyIndex, term: string, setTerm: (term: string) => void) {
+  const count = index.tree.nodes.filter((node) => node.level !== 'theme').length
+  if (count <= QUICK_FILTER_THRESHOLD) return null
+  return (
+    <ListSearch
+      count={count}
+      noun={{ one: 'category or topic', other: 'categories and topics' }}
+      value={term}
+      onChange={setTerm}
+    />
+  )
+}
+
+type Confirming = 'rebuild' | 'refit' | null
+
+export function TaxonomyActions({
+  client,
+  topics,
+}: {
+  client: SessionAnalysisApi
+  topics: TopicsOverview | undefined
+}) {
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState<Confirming>(null)
+  const done = () => {
+    setConfirming(null)
+    void queryClient.invalidateQueries({ queryKey: ['admin-session-analysis'] })
+  }
+  const rebuild = useMutation({
+    mutationFn: () => client.rebuild(),
+    onSuccess: (result) => {
+      if (result.status === 'enqueued')
+        toast.success('Rebuild queued. Categories and Themes update when it finishes.')
+      else toast.info(result.reason || 'Rebuild skipped.')
+      done()
+    },
+    onError: (error) => {
+      setConfirming(null)
+      toast.error(`Could not queue the rebuild: ${errorDetail(error)}`)
+    },
+  })
+  const refit = useMutation({
+    mutationFn: () => client.refit(),
+    onSuccess: (result) => {
+      if (result.status === 'enqueued')
+        toast.success('Refit queued. Topics are matched to the taxonomy when it finishes.')
+      else toast.info(result.reason || 'Refit skipped.')
+      done()
+    },
+    onError: (error) => {
+      setConfirming(null)
+      toast.error(`Could not start the refit: ${errorDetail(error)}`)
+    },
+  })
+  const items: OverflowMenuItem[] = [
+    { label: 'Rebuild categories…', onSelect: () => setConfirming('rebuild') },
+    {
+      label: 'Refit topics from scratch…',
+      onSelect: () => setConfirming('refit'),
+      disabled: !topics?.refit_available,
+    },
+  ]
+  return (
+    <>
+      <OverflowMenu label="Taxonomy actions" items={items} />
+      <ConfirmAction
+        open={confirming === 'rebuild'}
+        title="Rebuild Categories and Themes?"
+        body="The Topics are grouped again with the current Categories and Themes in view. Renamed and pinned nodes stay where they are, and every change shows under What changed."
+        confirmLabel="Rebuild"
+        busyLabel="Queuing…"
+        busy={rebuild.isPending}
+        tone="primary"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => rebuild.mutate()}
+      />
+      <ConfirmAction
+        open={confirming === 'refit'}
+        title="Refit topics from scratch?"
+        body="A cold refit clusters every analyzed conversation again instead of starting from the current topics. The new topics are matched to the existing ones, so names that still fit are kept."
+        confirmLabel="Refit"
+        busyLabel="Queuing…"
+        busy={refit.isPending}
+        tone="primary"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => refit.mutate()}
+      />
+    </>
+  )
+}
+
+const EVENT_WORDS: Record<string, string> = {
+  created: 'New',
+  renamed: 'Renamed',
+  moved: 'Moved',
+  merged: 'Merged',
+  split: 'Split',
+  dormant: 'Went quiet',
+  reactivated: 'Back again',
+  retired: 'Retired',
+}
+
+function named(index: TaxonomyIndex, id: string | null | undefined, fallback: string): string {
+  const node = id ? index.byId.get(id) : undefined
+  return node ? `“${nodeName(node)}”` : fallback
+}
+
+function field(payload: Record<string, unknown> | null | undefined, key: string): string | null {
+  const value = payload?.[key]
+  return typeof value === 'string' ? value : null
+}
+
+export function eventTitle(index: TaxonomyIndex, event: TaxonomyEvent): string {
+  const node = index.byId.get(event.node_id)
+  const word = node ? LEVEL_WORD[node.level] : 'node'
+  const self = named(index, event.node_id, `a ${word === 'node' ? 'retired node' : word}`)
+  switch (event.kind) {
+    case 'created':
+      return `New ${word}: ${node ? self : `“${field(event.after, 'name') ?? 'unnamed'}”`}`
+    case 'renamed':
+      return `Renamed “${field(event.before, 'name') ?? 'unnamed'}” to “${field(event.after, 'name') ?? 'unnamed'}”`
+    case 'moved': {
+      const parent = field(event.after, 'parent_id')
+      return parent
+        ? `Moved ${self} to ${named(index, parent, 'another node')}`
+        : `${self} lost its parent`
+    }
+    case 'merged':
+      return `Merged ${self} into ${named(index, event.related_node_id, 'another node')}`
+    case 'split':
+      return `${self} split off ${named(index, event.related_node_id, 'another node')}`
+    case 'dormant':
+      return `${self} went quiet`
+    case 'reactivated':
+      return `${self} is back`
+    case 'retired':
+      return `Retired ${self}`
+    default:
+      return `${EVENT_WORDS[event.kind] ?? humanize(event.kind)} ${self}`
+  }
+}
+
+function eventItems(
+  index: TaxonomyIndex,
+  events: TaxonomyEvent[],
+  onOpen: (nodeId: string) => void,
+): ActivityRowItem[] {
+  const now = new Date()
+  return events.map((event) => ({
+    id: event.id,
+    tone: 'ready',
+    title: eventTitle(index, event),
+    context: event.actor_user_id ? 'by an admin' : 'by the regrouping run',
+    when: relativeAgo(event.created_at, now),
+    onOpen: () =>
+      onOpen(
+        index.byId.has(event.node_id) ? event.node_id : (event.related_node_id ?? event.node_id),
+      ),
+  }))
+}
+
+function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10)
+}
+
+export function changesRange(search: SaSearch): DateRangeValue {
+  return {
+    since: search.since ?? isoDay(new Date(Date.now() - 7 * 86_400_000)),
+    until: search.until ?? '',
+  }
+}
+
+export function useTaxonomyEvents(
+  client: SessionAnalysisApi,
+  range: DateRangeValue,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [...TAXONOMY_KEY, 'events', range.since, range.until],
+    queryFn: () =>
+      client.events({
+        since: range.since || undefined,
+        until: range.until ? dayAfter(range.until) : undefined,
+      }),
+    placeholderData: keepPreviousData,
+    enabled,
+  })
+}
+
+export function ChangesControls({
+  range,
+  onRange,
+  count,
+  term,
+  setTerm,
+}: {
+  range: DateRangeValue
+  onRange: (range: DateRangeValue) => void
+  count: number
+  term: string
+  setTerm: (term: string) => void
+}) {
+  return (
+    <>
+      {count > QUICK_FILTER_THRESHOLD && (
+        <ListSearch
+          count={count}
+          noun={{ one: 'change', other: 'changes' }}
+          value={term}
+          onChange={setTerm}
+        />
+      )}
+      <DateRangeFilter value={range} onChange={onRange} placeholder="Since" />
+    </>
+  )
+}
+
+export function ChangesList({
+  index,
+  query,
+  term,
+  onOpen,
+}: {
+  index: TaxonomyIndex
+  query: ReturnType<typeof useTaxonomyEvents>
+  term: string
+  onOpen: (nodeId: string) => void
+}) {
+  if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
+  if (query.isError) return <StateView state="failed" message="Could not load what changed." />
+  const items = eventItems(index, query.data, onOpen).filter((item) =>
+    matchesAllTerms([item.title, item.context ?? ''].join(' '), term),
+  )
+  if (query.data.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message="Nothing changed in this range. Pick an earlier date to see older changes."
+      />
+    )
+  if (items.length === 0) return <StateView state="nothing_found" message="No changes match." />
+  return <ActivityList label="Taxonomy changes" items={items} />
+}
+
+type Edit =
+  | { kind: 'rename'; name: string; description: string | null }
+  | { kind: 'move'; parentId: string }
+  | { kind: 'merge'; intoId: string }
+  | { kind: 'retire' }
+
+function editMessage(edit: Edit, node: TaxonomyNode, index: TaxonomyIndex | null): string {
+  if (edit.kind === 'rename') return `Renamed to “${edit.name}”.`
+  if (edit.kind === 'retire') return `Retired “${nodeName(node)}”.`
+  const target = index?.byId.get(edit.kind === 'move' ? edit.parentId : edit.intoId)
+  const name = target ? `“${nodeName(target)}”` : 'the chosen node'
+  return edit.kind === 'move'
+    ? `Moved “${nodeName(node)}” to ${name}.`
+    : `Merged “${nodeName(node)}” into ${name}.`
+}
+
+function RenameDialog({
+  node,
+  busy,
+  error,
+  onCancel,
+  onSave,
+}: {
+  node: TaxonomyNode
+  busy: boolean
+  error: string | undefined
+  onCancel: () => void
+  onSave: (name: string, description: string | null) => void
+}) {
+  const nameId = useId()
+  const descriptionId = useId()
+  const [name, setName] = useState(node.name ?? '')
+  const [description, setDescription] = useState(node.description ?? '')
+  const valid = name.trim().length > 0
+  return (
+    <DialogShell
+      open
+      title={`Rename this ${LEVEL_WORD[node.level]}`}
+      body="A renamed node keeps its name through later refits and rebuilds."
+      initialFocusId={nameId}
+      error={error}
+      onDismiss={onCancel}
+      actions={
+        <>
+          <Button variant="invisible" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button
+            disabled={busy || !valid}
+            onClick={() => onSave(name.trim(), description.trim() || null)}
+          >
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={nameId}>Name</Label>
+        <TextInput id={nameId} value={name} maxLength={120} onValueChange={setName} />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor={descriptionId}>Description</Label>
+        <Textarea
+          id={descriptionId}
+          minRows={2}
+          maxRows={5}
+          maxLength={600}
+          value={description}
+          onValueChange={setDescription}
+        />
+      </FormGroup>
+    </DialogShell>
+  )
+}
+
+function PickDialog({
+  title,
+  body,
+  label,
+  confirmLabel,
+  candidates,
+  busy,
+  error,
+  onCancel,
+  onPick,
+}: {
+  title: string
+  body: string
+  label: string
+  confirmLabel: string
+  candidates: TaxonomyNode[]
+  busy: boolean
+  error: string | undefined
+  onCancel: () => void
+  onPick: (id: string) => void
+}) {
+  const [picked, setPicked] = useState(candidates[0]?.id ?? '')
+  return (
+    <DialogShell
+      open
+      size="large"
+      title={title}
+      body={body}
+      error={error}
+      onDismiss={onCancel}
+      actions={
+        <>
+          <Button variant="invisible" onClick={onCancel} disabled={busy}>
+            Cancel
+          </Button>
+          <Button disabled={busy || !picked} onClick={() => onPick(picked)}>
+            {busy ? 'Saving…' : confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {candidates.length === 0 ? (
+        <StateView state="empty" message="There is nothing else at this level to choose." />
+      ) : (
+        <ChoiceList
+          label={label}
+          value={picked}
+          onChange={setPicked}
+          items={candidates.map((candidate) => ({
+            value: candidate.id,
+            title: nodeName(candidate),
+            description: candidate.description ?? undefined,
+            detail: plural(candidate.conversations, 'conversation', 'conversations'),
+            searchText: [nodeName(candidate), candidate.description ?? ''].join(' '),
+          }))}
+        />
+      )}
+    </DialogShell>
+  )
+}
+
+function EditDialogs({
+  node,
+  index,
+  editing,
+  busy,
+  error,
+  onCancel,
+  onEdit,
+}: {
+  node: TaxonomyNode
+  index: TaxonomyIndex | null
+  editing: Edit['kind'] | null
+  busy: boolean
+  error: string | undefined
+  onCancel: () => void
+  onEdit: (edit: Edit) => void
+}) {
+  const name = `“${nodeName(node)}”`
+  const parentLevel = PARENT_LEVEL[node.level]
+  if (editing === 'rename')
+    return (
+      <RenameDialog
+        node={node}
+        busy={busy}
+        error={error}
+        onCancel={onCancel}
+        onSave={(next, description) => onEdit({ kind: 'rename', name: next, description })}
+      />
+    )
+  if (editing === 'move' && parentLevel)
+    return (
+      <PickDialog
+        title={`Move ${name}`}
+        body={`Pick the ${LEVEL_WORD[parentLevel]} it belongs under. Its conversations move with it.`}
+        label={`${LEVEL_WORD[parentLevel]} to move under`}
+        confirmLabel="Move"
+        candidates={(index?.level(parentLevel) ?? []).filter(
+          (candidate) => candidate.status === 'active' && candidate.id !== node.parent_id,
+        )}
+        busy={busy}
+        error={error}
+        onCancel={onCancel}
+        onPick={(parentId) => onEdit({ kind: 'move', parentId })}
+      />
+    )
+  if (editing === 'merge')
+    return (
+      <PickDialog
+        title={`Merge ${name} into…`}
+        body={`${name} goes away and everything under it moves to the ${LEVEL_WORD[node.level]} you pick.`}
+        label={`${LEVEL_WORD[node.level]} to keep`}
+        confirmLabel="Merge"
+        candidates={(index?.level(node.level) ?? []).filter(
+          (candidate) => candidate.id !== node.id,
+        )}
+        busy={busy}
+        error={error}
+        onCancel={onCancel}
+        onPick={(intoId) => onEdit({ kind: 'merge', intoId })}
+      />
+    )
+  if (editing === 'retire')
+    return (
+      <ConfirmAction
+        open
+        title={`Retire ${name}?`}
+        body={
+          node.level === 'topic'
+            ? 'Its conversations are Unplaced until the next refit places them again.'
+            : `Everything under it loses its ${LEVEL_WORD[node.level]}, so its conversations are Unplaced until the next naming pass places them again.`
+        }
+        confirmLabel="Retire"
+        busyLabel="Retiring…"
+        busy={busy}
+        onCancel={onCancel}
+        onConfirm={() => onEdit({ kind: 'retire' })}
+      />
+    )
+  return null
+}
+
+function healthFacts(node: TaxonomyNode): Fact[] {
+  const health = node.health
+  const rate = rateOf(node)
+  return [
+    { label: 'Conversations', value: fmtN(node.conversations) },
+    { label: 'People', value: health ? fmtN(health.users) : '—' },
+    { label: 'Success', value: rate == null ? '—' : <SuccessCell rate={rate} /> },
+    { label: '4-week trend', value: trendText(node) },
+    {
+      label: 'Behavioral failures',
+      value: health?.failures
+        ? `${share(health.behavioral_share)} of ${plural(health.failures, 'failure', 'failures')}`
+        : '—',
+    },
+    { label: 'Signals per conversation', value: signalsPerConversation(node) },
+  ]
+}
+
+function countFacts(counts: Record<string, number>): Fact[] {
+  return Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([kind, count]) => ({ label: humanize(kind), value: fmtN(count) }))
+}
+
+function memoryFacts(node: TaxonomyNode): Fact[] {
+  const health = node.health
+  if (!health) return []
+  return [
+    ...countFacts(health.signals),
+    { label: 'Knowledge missing', value: fmtN(health.knowledge_missing) },
+    {
+      label: 'Reached by a memory item',
+      value: `${share(health.attributed_share)} of conversations`,
+    },
+  ]
+}
+
+function NodeChildren({
+  index,
+  node,
+  onOpen,
+}: {
+  index: TaxonomyIndex | null
+  node: TaxonomyNode
+  onOpen: (nodeId: string) => void
+}) {
+  const [term, setTerm] = useState('')
+  const level = CHILD_LEVEL[node.level]
+  if (!level || !index) return null
+  const children = index.children(node.id)
+  if (children.length === 0) return null
+  const shown = children.filter((child) => nodeMatches(child, term))
+  return (
+    <SidePanelSection
+      title={`${LEVEL_WORD[level] === 'Category' ? 'Categories' : 'Topics'} (${fmtN(children.length)})`}
+      end={
+        children.length > QUICK_FILTER_THRESHOLD ? (
+          <ListSearch
+            count={children.length}
+            noun={{ one: level, other: LEVEL_PLURAL[level] }}
+            value={term}
+            onChange={setTerm}
+          />
+        ) : undefined
+      }
+    >
+      <IndexBody<TaxonomyNode>
+        columns={[
+          {
+            id: 'name',
+            header: LEVEL_WORD[level],
+            cell: (child) => <ResourceName title={nodeName(child)} />,
+          },
+          {
+            id: 'conversations',
+            header: 'Conversations',
+            cell: (child) => fmtN(child.conversations),
+          },
+          {
+            id: 'success',
+            header: 'Success',
+            cell: (child) => {
+              const rate = rateOf(child)
+              return rate == null ? '—' : <SuccessCell rate={rate} />
+            },
+          },
+        ]}
+        rows={shown}
+        rowKey={(child) => child.id}
+        state={shown.length === 0 ? 'nothing_found' : 'ready'}
+        tableClassName="ds-table"
+        onRowActivate={(child) => onOpen(child.id)}
+        onClear={() => setTerm('')}
+        messages={{
+          loading: 'Loading…',
+          empty: '',
+          nothingFound: `No ${LEVEL_PLURAL[level]} match.`,
+        }}
+      />
+    </SidePanelSection>
+  )
+}
+
+function NodeConversations({
+  node,
+  rows,
+  total,
+  search,
+}: {
+  node: TaxonomyNode
+  rows: TaxonomyConversation[]
+  total: number
+  search: SaSearch
+}) {
+  const filtered = hrefFor({
+    view: 'conversations',
+    days: search.days,
+    corpus: search.corpus,
+    [node.level]: node.id,
+  })
+  return (
+    <SidePanelSection
+      title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
+      end={
+        total > 0 ? (
+          <AppLink href={filtered}>{`Show all ${fmtN(total)} in Conversations`}</AppLink>
+        ) : undefined
+      }
+    >
+      <IndexBody<TaxonomyConversation>
+        columns={[
+          {
+            id: 'conversation',
+            header: 'Conversation',
+            cell: (row) => (
+              <TitleCell
+                href={hrefFor({
+                  ...search,
+                  view: 'conversations',
+                  node: undefined,
+                  thread: row.thread_id,
+                  source: row.source as 'chat' | 'analyst',
+                })}
+                title={row.task_label || '(no label)'}
+                description={row.task_summary || 'No summary produced.'}
+              />
+            ),
+          },
+          {
+            id: 'outcome',
+            header: 'Outcome',
+            cell: (row) => <OutcomeChip succeeded={row.task_succeeded} />,
+          },
+        ]}
+        rows={rows}
+        rowKey={(row) => `${row.source}/${row.thread_id}`}
+        state={rows.length === 0 ? 'empty' : 'ready'}
+        tableClassName="ds-table"
+        messages={{ loading: 'Loading…', empty: 'No conversations are placed here yet.' }}
+      />
+    </SidePanelSection>
+  )
+}
+
+function NodeHistory({
+  client,
+  index,
+  nodeId,
+  onOpen,
+}: {
+  client: SessionAnalysisApi
+  index: TaxonomyIndex | null
+  nodeId: string
+  onOpen: (nodeId: string) => void
+}) {
+  const query = useQuery({
+    queryKey: [...TAXONOMY_KEY, 'events', 'node', nodeId],
+    queryFn: () => client.events({ node_id: nodeId }),
+  })
+  return (
+    <SidePanelSection title="History">
+      {query.isPending ? (
+        <StateView state="loading" message="Loading the history…" />
+      ) : query.isError ? (
+        <StateView state="failed" message="Could not load the history." />
+      ) : query.data.length === 0 || !index ? (
+        <StateView state="empty" message="No changes recorded yet." />
+      ) : (
+        <ActivityList
+          label="History"
+          layout="compact"
+          items={eventItems(index, query.data, onOpen)}
+        />
+      )}
+    </SidePanelSection>
+  )
+}
+
+export function NodePanel({
+  client,
+  index,
+  nodeId,
+  days,
+  search,
+  onOpen,
+  onClose,
+}: {
+  client: SessionAnalysisApi
+  index: TaxonomyIndex | null
+  nodeId: string | null
+  days: number
+  search: SaSearch
+  onOpen: (nodeId: string) => void
+  onClose: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [editing, setEditing] = useState<Edit['kind'] | null>(null)
+  const detail = useQuery({
+    queryKey: [...TAXONOMY_KEY, 'node', nodeId, days],
+    queryFn: () => client.node(nodeId!, days),
+    enabled: nodeId !== null,
+  })
+  const listed = nodeId ? index?.byId.get(nodeId) : undefined
+  const node: TaxonomyNode | undefined = detail.data
+    ? { ...detail.data.node, trend: listed?.trend ?? detail.data.node.trend }
+    : listed
+  const edit = useMutation({
+    mutationFn: (change: Edit) => {
+      const id = nodeId!
+      if (change.kind === 'rename') return client.rename(id, change.name, change.description)
+      if (change.kind === 'move') return client.move(id, change.parentId)
+      if (change.kind === 'merge') return client.merge(id, change.intoId)
+      return client.retire(id)
+    },
+    meta: { errorShownInline: true },
+    onSuccess: (_result, change) => {
+      if (node) toast.success(editMessage(change, node, index))
+      setEditing(null)
+      void queryClient.invalidateQueries({ queryKey: ['admin-session-analysis'] })
+      if (change.kind === 'merge') onOpen(change.intoId)
+      if (change.kind === 'retire') onClose()
+    },
+  })
+  const cancel = () => {
+    setEditing(null)
+    edit.reset()
+  }
+  const live = node && (node.status === 'active' || node.status === 'dormant')
+  const menu: OverflowMenuItem[] = live
+    ? [
+        { label: 'Rename…', onSelect: () => setEditing('rename') },
+        ...(PARENT_LEVEL[node.level]
+          ? [{ label: 'Move…', onSelect: () => setEditing('move') }]
+          : []),
+        { label: 'Merge into…', onSelect: () => setEditing('merge') },
+        { label: 'Retire…', onSelect: () => setEditing('retire'), danger: true },
+      ]
+    : []
+  const path = detail.data?.path ?? (node && index ? pathOf(index, node) : [])
+  const subtitle: ReactNode = node
+    ? [LEVEL_WORD[node.level], ...path.map(nodeName), node.name_pinned ? 'named by an admin' : null]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined
+  return (
+    <SidePanel
+      open={nodeId !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={node ? nodeName(node) : ''}
+      subtitle={subtitle}
+      size="wide"
+      lockEscape={editing !== null}
+      bar={{ menu }}
+    >
+      {detail.isPending && !node ? (
+        <StateView state="loading" message="Loading this node…" />
+      ) : detail.isError && !node ? (
+        <StateView state="failed" message="Could not load this node." />
+      ) : node ? (
+        <>
+          <SidePanelSection title="Health" description={node.description ?? undefined}>
+            <FactList layout="columns" facts={healthFacts(node)} />
+          </SidePanelSection>
+          {node.health && countFacts(node.health.failure_types).length > 0 && (
+            <SidePanelSection title="Failures by type">
+              <FactList layout="columns" facts={countFacts(node.health.failure_types)} />
+            </SidePanelSection>
+          )}
+          {memoryFacts(node).length > 0 && (
+            <SidePanelSection
+              title="Memory"
+              description="Memory signals the conversations here raised, by kind."
+            >
+              <FactList layout="columns" facts={memoryFacts(node)} />
+            </SidePanelSection>
+          )}
+          <NodeChildren index={index} node={node} onOpen={onOpen} />
+          {detail.data && (
+            <NodeConversations
+              node={node}
+              rows={detail.data.conversations}
+              total={detail.data.conversations_total}
+              search={search}
+            />
+          )}
+          <NodeHistory client={client} index={index} nodeId={node.id} onOpen={onOpen} />
+          <EditDialogs
+            key={`${node.id}:${editing ?? ''}`}
+            node={node}
+            index={index}
+            editing={editing}
+            busy={edit.isPending}
+            error={edit.error ? errorDetail(edit.error) : undefined}
+            onCancel={cancel}
+            onEdit={(change) => edit.mutate(change)}
+          />
+        </>
+      ) : null}
+    </SidePanel>
+  )
+}
