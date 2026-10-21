@@ -24,6 +24,7 @@ from services.session_processors.usage_lib import (
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
@@ -763,20 +764,27 @@ class UsagePgRepository:
             rows = [tuple(r) for r in res.fetchall()]
         return cols, rows
 
-    def execute_readonly_select(self, sql: str) -> tuple[list[str], list[tuple]]:
+    def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.
 
         The caller MUST pass the statement through
         ``src.usage_ask.validate_select_only`` first — this method adds no
-        validation of its own. Uses ``exec_driver_sql`` (raw DBAPI
-        passthrough) so colons inside string/time literals in the
-        LLM-generated SQL are not mistaken for SQLAlchemy bind params.
-        Returns ``(columns, rows)``.
+        validation of its own. Returns ``(columns, rows)``.
         """
-        with self._engine.connect() as conn:
-            res = conn.exec_driver_sql(sql)
-            cols = list(res.keys())
-            rows = [tuple(r) for r in res.fetchall()]
+        try:
+            with bounded_statements(timeout_ms), self._engine.connect() as conn, conn.begin():
+                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+                cursor = conn.connection.driver_connection.cursor(name="usage_ask")
+                try:
+                    cursor.execute(sql, None)
+                    cols = [column.name for column in cursor.description]
+                    rows = [tuple(r) for r in cursor.fetchmany(max_rows)]
+                finally:
+                    cursor.close()
+        except Exception as exc:
+            if exceeded_statement_bound(exc):
+                raise TimeoutError(f"query exceeded {timeout_ms} ms") from exc
+            raise
         return cols, rows
 
     # ------------------------------------------------------------------

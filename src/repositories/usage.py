@@ -19,6 +19,7 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
+from src.query_deadline import arm_query_deadline
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -567,16 +568,26 @@ class UsageRepository:
         cols = [d[0] for d in rel.description]
         return cols, rel.fetchall()
 
-    def execute_readonly_select(self, sql: str) -> tuple[list[str], list[tuple]]:
+    def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.
 
         The caller MUST pass the statement through
         ``src.usage_ask.validate_select_only`` first — this method adds no
         validation of its own. Returns ``(columns, rows)``.
         """
-        rel = self.conn.execute(sql)
-        cols = [d[0] for d in rel.description]
-        return cols, rel.fetchall()
+        self.conn.execute("BEGIN TRANSACTION")
+        deadline = arm_query_deadline(self.conn, timeout_ms / 1000)
+        try:
+            rel = self.conn.execute(sql)
+            cols = [d[0] for d in rel.description]
+            rows = rel.fetchmany(max_rows)
+        except duckdb.InterruptException as exc:
+            raise TimeoutError(f"query exceeded {timeout_ms} ms") from exc
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+            self.conn.execute("ROLLBACK")
+        return cols, rows
 
     # ------------------------------------------------------------------
     # /home status frame (DuckDB).  Source: app.api.me.compute_home_stats.
