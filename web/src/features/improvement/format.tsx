@@ -129,7 +129,12 @@ export const whyText = (
   proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by'>,
 ): string => {
   const kinds = Object.entries(proposal.signal_kinds ?? {})
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .sort(
+      (a, b) =>
+        Number(a[0] === REVIEWER_KIND) - Number(b[0] === REVIEWER_KIND) ||
+        b[1] - a[1] ||
+        a[0].localeCompare(b[0]),
+    )
     .map(([kind]) => kind)
   if (kinds.length === 0) return 'No evidence yet'
   const phrases = kinds.map((kind) => evidencePhrase(kind, proposal.evidence_added_by ?? []))
