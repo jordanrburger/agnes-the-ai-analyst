@@ -41,7 +41,7 @@
     padding: 6px;
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-xl);
     box-shadow: var(--ds-shadow-md);
     animation: rdet-menu-in var(--ds-motion-fast, .16s) var(--ds-ease-enter, ease) both;
 }
@@ -86,7 +86,7 @@
 }
 
 .detail-menu__item:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 .detail-menu__item--danger { color: var(--ds-accent-danger-ink); }

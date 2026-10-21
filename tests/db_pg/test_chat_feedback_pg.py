@@ -35,7 +35,6 @@ from app.chat.turn_context import TurnRecord, publish_turn
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from src.duckdb_conn import _open_duckdb
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.test_otel_export import otel_exporter  # noqa: F401 - the in-memory-exporter fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -44,14 +43,8 @@ USER = {"id": "pgfeedback1", "email": "pg-feedback@test.com", "is_admin": False}
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -76,7 +69,7 @@ def client(engine, monkeypatch) -> TestClient:
         provider=provider,
         workdir_mgr=workdirs,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=3),
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(user: dict = Depends(get_current_user)) -> dict:

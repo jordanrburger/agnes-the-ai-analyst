@@ -7,7 +7,7 @@ from scripts.bench_extraction.errors import BenchError
 from scripts.bench_extraction.ontology import load_model, render_for_gliner
 from scripts.bench_extraction.registry import ModelSpec, build_arm, load_registry
 
-_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/ontology.yaml"
+_YAML = Path(__file__).resolve().parents[1] / "tests/fixtures/bench_extraction/ontology.yaml"
 _MODELS_YAML = Path(__file__).resolve().parents[1] / "scripts/bench_extraction/models.yaml"
 
 
@@ -91,15 +91,6 @@ def test_span_adapter_passes_descriptions_not_bare_type_names(registry_file):
     )
     assert isinstance(seen["labels"], dict), "must pass name->description, not a list"
     assert seen["labels"] == dict(schema.entities)
-
-
-def test_span_adapter_carries_its_confidence_floors(registry_file):
-    schema = render_for_gliner(load_model(_YAML))
-    from scripts.bench_extraction.adapters.span import SpanAdapter
-
-    arm = SpanAdapter(schema=schema, model=object(), checkpoint="x", entity_confidence=0.4, attr_confidence=0.6)
-    assert arm.entity_confidence == 0.4
-    assert arm.attr_confidence == 0.6
 
 
 def test_unknown_adapter_fails_loudly(tmp_path):

@@ -1,12 +1,13 @@
 import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 import {
   ConfirmAction,
   FactList,
   IndexPage,
   IndexSection,
+  PrimaryActionButton,
   RowActions,
   SidePanel,
   type Column,
@@ -59,9 +60,8 @@ const MESSAGES = {
   failed: 'Could not load data packages. Try again in a moment.',
 }
 
-function matches(row: PackageRow, term: string) {
-  const needle = term.trim().toLowerCase()
-  return row.name.toLowerCase().includes(needle) || row.owner.toLowerCase().includes(needle)
+function searchText(row: PackageRow) {
+  return [row.name, row.owner]
 }
 
 function PackageCard(row: PackageRow) {
@@ -105,7 +105,7 @@ function PackagesIndex({
         placeholder: 'Search by name or owner',
         value: term,
         onChange: setTerm,
-        matches,
+        searchText,
       }}
       primaryAction={{ label: 'New package', onClick: onCreate }}
       cards={cards ? { card: PackageCard, defaultView: 'cards' } : undefined}
@@ -136,7 +136,7 @@ function PackagesIndex({
         title={viewing?.name ?? ''}
         subtitle={viewing?.description}
         footer={
-          <Button type="button" variant="outline" onClick={() => setViewing(null)}>
+          <Button type="button" variant="secondary" onClick={() => setViewing(null)}>
             Close
           </Button>
         }
@@ -217,8 +217,7 @@ export const ConfirmDeleteOpen: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: 'Delete Finance' }))
-    const dialog = await canvas.findByRole('dialog', { name: 'Delete Finance?' })
-    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+    await within(document.body).findByRole('dialog', { name: 'Delete Finance?' })
   },
 }
 
@@ -247,6 +246,37 @@ export const Sections: Story = {
           <PackageSection title="Archived" rows={ARCHIVED} />
         </>
       }
+    />
+  ),
+}
+
+export const HeaderActions: Story = {
+  render: () => (
+    <IndexPage
+      header={{ eyebrow: 'Admin', title: 'Data packages', count: PACKAGES.length }}
+      secondaryAction={{ label: 'Suggest packages by bucket', href: '#' }}
+      primaryAction={{
+        label: 'New',
+        menu: [
+          { label: 'New package', href: '#' },
+          { label: 'New memory domain', href: '#' },
+        ],
+      }}
+      sections={<PackageSection title="In use" rows={ACTIVE} />}
+    />
+  ),
+}
+
+export const NewMenuOnItsOwn: Story = {
+  render: () => (
+    <PrimaryActionButton
+      action={{
+        label: 'New',
+        menu: [
+          { label: 'New artifact', onClick: () => undefined },
+          { label: 'New report', href: '#' },
+        ],
+      }}
     />
   ),
 }

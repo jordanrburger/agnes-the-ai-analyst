@@ -81,7 +81,7 @@ export function objectHeader(
     status: status(detail),
     facts: facts(detail),
     secondaryAction: detail.registry_href ? (
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a href={detail.registry_href}>Open in the metric registry</a>
       </Button>
     ) : undefined,

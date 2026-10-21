@@ -232,77 +232,6 @@ class TestUsersCRUD:
         assert resp.status_code == 204
 
 
-# ---- Knowledge / Memory ----
-
-
-class TestMemory:
-    def test_create_and_list(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        # Create
-        resp = client.post(
-            "/api/memory",
-            json={
-                "title": "MRR Definition",
-                "content": "Monthly recurring revenue",
-                "category": "metrics",
-            },
-            headers=headers,
-        )
-        assert resp.status_code == 201
-
-        # List
-        resp = client.get("/api/memory", headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["count"] == 1
-
-    def test_vote(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        resp = client.post(
-            "/api/memory",
-            json={
-                "title": "Test",
-                "content": "test",
-                "category": "test",
-            },
-            headers=headers,
-        )
-        item_id = resp.json()["id"]
-
-        resp = client.post(f"/api/memory/{item_id}/vote", json={"vote": 1}, headers=headers)
-        assert resp.status_code == 200
-        assert resp.json()["upvotes"] == 1
-
-    def test_search(self, seeded_client):
-        client, _, analyst_token = seeded_client
-        headers = {"Authorization": f"Bearer {analyst_token}"}
-
-        client.post(
-            "/api/memory",
-            json={
-                "title": "Revenue report",
-                "content": "MRR trends",
-                "category": "finance",
-            },
-            headers=headers,
-        )
-        client.post(
-            "/api/memory",
-            json={
-                "title": "Support SLA",
-                "content": "Response times",
-                "category": "support",
-            },
-            headers=headers,
-        )
-
-        resp = client.get("/api/memory?search=revenue", headers=headers)
-        assert resp.json()["count"] == 1
-
-
 # ---- Upload ----
 
 
@@ -328,6 +257,45 @@ class TestUpload:
         )
         assert resp.status_code == 200
         assert resp.json()["user"] == "analyst@acme.com"
+
+    def test_local_md_limit_counts_bytes_and_changes_live(self, seeded_client, monkeypatch):
+        from app import instance_config
+        from app.utils import local_md_filename, uploaded_local_md_dir
+
+        settings = {"upload": {"local_md_max_bytes": 6}}
+        monkeypatch.setattr(instance_config, "_instance_config", settings)
+        client, _, token = seeded_client
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 6
+        response = client.post("/api/upload/local-md", json={"content": "ééé"}, headers=headers)
+        assert response.status_code == 200, response.text
+        target = uploaded_local_md_dir() / local_md_filename("analyst@acme.com")
+        response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "local_md_too_large"
+        assert target.read_text(encoding="utf-8") == "ééé"
+        settings["upload"]["local_md_max_bytes"] = 8
+        response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
+        assert response.status_code == 200, response.text
+        for invalid_value in (True, 1.5):
+            settings["upload"]["local_md_max_bytes"] = invalid_value
+            assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1_048_576
+
+    def test_local_md_limit_admin_save_requires_a_positive_integer(self, seeded_client):
+        client, admin_token, _ = seeded_client
+        headers = _auth(admin_token)
+        endpoint = "/api/admin/server-config"
+        response = client.post(endpoint, json={"sections": {"upload": {"local_md_max_bytes": 1}}}, headers=headers)
+        assert response.status_code == 200, response.text
+        for value in (0, 0.5, True):
+            response = client.post(
+                endpoint, json={"sections": {"upload": {"local_md_max_bytes": value}}}, headers=headers
+            )
+            assert response.status_code == 422, response.text
+            assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1
+        response = client.post(endpoint, json={"sections": {"upload": {"local_md_max_bytes": None}}}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1_048_576
 
 
 # ---- Metrics API ----

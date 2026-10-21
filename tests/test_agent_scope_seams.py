@@ -110,18 +110,6 @@ def test_require_resource_access_uses_intersection_for_agent_principal(monkeypat
     assert exc.value.status_code == 403
 
 
-def test_memory_privileged_viewer_denies_agent_principal(monkeypatch):
-    import app.api.memory as memory
-
-    monkeypatch.setattr(
-        memory,
-        "is_user_admin",
-        lambda *a, **k: pytest.fail("is_user_admin must not be consulted for an AgentPrincipal"),
-    )
-    assert memory._is_privileged_viewer(_agent_principal(), None) is False
-    assert memory._effective_groups(_agent_principal(), None) == []
-
-
 def test_deny_principal_denies_agent_principal():
     from app.chat.session_principal_guard import deny_principal
 

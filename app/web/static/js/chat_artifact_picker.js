@@ -86,6 +86,14 @@
 
   /* One staged item from a list row: the internal id is the reference a
      grant opens (a row is listed only for a reader with one). */
+  function isReaderUrl(url) {
+    if (typeof url !== "string") return false;
+    if (/^https:\/\//.test(url)) return true;
+    var origin = typeof document !== "undefined" && document.body ? document.body.dataset.artifactReaderOrigin || "" : "";
+    if (!origin || !/^http:\/\//.test(url)) return false;
+    try { return new URL(url).origin === origin; } catch (_) { return false; }
+  }
+
   function itemFromRow(row) {
     if (!row || typeof row.id !== "string") return null;
     var item = {
@@ -94,7 +102,7 @@
       title: typeof row.title === "string" ? row.title : "",
       version: Number.isInteger(row.head_version) ? row.head_version : null,
     };
-    if (typeof row.url === "string" && /^https:\/\//.test(row.url)) item.url = row.url;
+    if (isReaderUrl(row.url)) item.url = row.url;
     return item;
   }
 

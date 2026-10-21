@@ -12,6 +12,9 @@ class _Repo:
         self._answers = list(answers)
         self.reads = 0
 
+    def get_session(self, session_id):
+        return None
+
     def latest_turn_id(self, session_id, **kwargs):
         return self._turn_id
 

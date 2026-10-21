@@ -1,0 +1,20 @@
+conversation: multi-finance-ravi
+cases:
+- multi_lesson
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: capex-threshold
+  rubric: 3
+  failure_tags: []
+  action: create
+- kind: user_taught
+  lesson: inbound-freight-in-cogs
+  rubric: 3
+  failure_tags: []
+  action: create
+- kind: user_taught
+  lesson: store-cost-centre-code
+  rubric: 3
+  failure_tags: []
+  action: create

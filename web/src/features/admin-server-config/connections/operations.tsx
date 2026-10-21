@@ -6,13 +6,13 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
+import { formatTimestamp } from '../../../patterns'
 import { modelOption } from '../copy'
 import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
 import {
   Loading,
   text,
   fingerprint,
-  timeAgo,
   TrackedConnectionCard,
   valueOf,
   type ConnectionModule,
@@ -67,7 +67,7 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
 
 function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
-  const when = request.requested_at ? timeAgo(request.requested_at) : 'earlier'
+  const when = request.requested_at ? formatTimestamp(request.requested_at) : 'earlier'
   const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
   if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
   const declined = request.acks.every((a) => a.outcome !== 'restarting')
@@ -218,7 +218,7 @@ function ProcessList({
               </div>
               <Button
                 size="small"
-                variant="outline"
+                variant="secondary"
                 disabled={busy || !canRestart}
                 aria-label={`Restart ${nameOf(target).toLowerCase()}`}
                 onClick={() => {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ class DriveAssessment:
 
 
 async def _graph_token(connection: dict[str, Any]) -> str:
-    settings = resolve_sharepoint_settings(connection)
+    settings = await asyncio.to_thread(resolve_sharepoint_settings, connection)
     return await graph_client.get_app_token(
         settings.tenant_id, settings.client_id, settings.private_key, client_secret=settings.client_secret
     )

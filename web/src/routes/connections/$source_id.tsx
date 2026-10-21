@@ -13,6 +13,7 @@ import {
   mainSections,
 } from '../../features/connection-detail/sections'
 import type { SourceDetail } from '../../features/connection-detail/types'
+import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
 
 const FALLBACK_BACK = { href: '/library?section=mcp_source', label: 'All connections' }
 
@@ -43,6 +44,7 @@ function ConnectionDetailRoute() {
       header={(source) => ({
         eyebrow: 'Connection',
         title: source.name,
+        media: mcpHeaderMedia(source.catalog_slug, source.catalog_name || source.name),
         subtitle: connectionSubtitle(source),
         back,
         facts: headerFacts(source),
@@ -51,7 +53,7 @@ function ConnectionDetailRoute() {
       notes={connectionNotes}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading connection…" />}
+      loading="Loading connection…"
       failed={<StateView state="failed" message="Failed to load this connection." />}
       notFound={<StateView state="not_found" message="This connection no longer exists." />}
     />

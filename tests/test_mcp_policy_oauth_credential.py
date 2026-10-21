@@ -92,12 +92,12 @@ def test_fresh_token_row_is_not_missing(oauth_db):
     MCPUserOAuthTokenRepository(oauth_db).upsert(
         "src_oauth1", "user1", "at-1", refresh_token="rt-1", expires_at=datetime.now(timezone.utc) + timedelta(hours=1)
     )
-    enforce_per_user_credential(_SOURCE, "user1")  # no raise
+    assert enforce_per_user_credential(_SOURCE, "user1") is None
 
 
 def test_non_expiring_row_is_not_missing(oauth_db):
     MCPUserOAuthTokenRepository(oauth_db).upsert("src_oauth1", "user1", "at-1", expires_at=None)
-    enforce_per_user_credential(_SOURCE, "user1")  # no raise
+    assert enforce_per_user_credential(_SOURCE, "user1") is None
 
 
 def _seed_client_row(conn, source_id="src_oauth1"):
@@ -122,7 +122,7 @@ def test_expired_with_refresh_token_and_client_row_is_not_missing(oauth_db):
         refresh_token="rt-1",
         expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
     )
-    enforce_per_user_credential(_SOURCE, "user1")  # no raise
+    assert enforce_per_user_credential(_SOURCE, "user1") is None
 
 
 def test_expired_with_refresh_token_but_no_client_row_is_missing(oauth_db):
@@ -165,15 +165,15 @@ def test_missing_row_raises_the_same_remedy_contract_as_secret_backed_sources(oa
     secret_msg = str(secret_exc.value).replace("secret-src", "X").replace("src_secret1", "Y")
 
     assert oauth_msg.split(". ")[0] == secret_msg.split(". ")[0] == "You are not connected to 'X'"
-    assert "https://agnes.example/me/connections?source=Y" in oauth_msg
-    assert "https://agnes.example/me/connections?source=Y" in secret_msg
+    assert "https://agnes.example/settings/connections?source=Y" in oauth_msg
+    assert "https://agnes.example/settings/connections?source=Y" in secret_msg
     assert "token" not in oauth_msg and "sign in" in oauth_msg
 
 
 def test_caller_less_path_is_noop_even_for_oauth(oauth_db):
     """Materialize path (no caller) never reaches oauth or vault lookups."""
-    enforce_per_user_credential(_SOURCE, None)  # no raise
+    assert enforce_per_user_credential(_SOURCE, None) is None
 
 
 def test_shared_scope_is_noop_even_with_oauth_auth_method(oauth_db):
-    enforce_per_user_credential({**_SOURCE, "scope": "shared"}, "user1")  # no raise
+    assert enforce_per_user_credential({**_SOURCE, "scope": "shared"}, "user1") is None

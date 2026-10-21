@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.chat.config import load_chat_config
 
 
@@ -17,8 +19,26 @@ def test_default_disabled(tmp_path: Path):
     # A budget of tokens billed over the conversation's life, not a context
     # window — the 200k default matched one and tripped mid-conversation.
     assert cfg.max_session_tokens == 2_000_000
+    assert cfg.sidecar_max_parts == 40
+    assert cfg.sidecar_continuation_streak_cap == 40
+    assert cfg.sidecar_progress_ttl_hours == 24
     assert not hasattr(cfg, "e2b_template_id")
     assert not hasattr(cfg, "e2b_kill_on_ws_disconnect")
+
+
+def test_sidecar_limits_are_overridable(tmp_path: Path):
+    yaml = tmp_path / "instance.yaml"
+    yaml.write_text(
+        "instance_name: test\n"
+        "chat:\n"
+        "  sidecar_max_parts: 10\n"
+        "  sidecar_continuation_streak_cap: 5\n"
+        "  sidecar_progress_ttl_hours: 2\n"
+    )
+    cfg = load_chat_config(yaml)
+    assert cfg.sidecar_max_parts == 10
+    assert cfg.sidecar_continuation_streak_cap == 5
+    assert cfg.sidecar_progress_ttl_hours == 2
 
 
 def test_enabled_with_overrides(tmp_path: Path):
@@ -454,6 +474,19 @@ def test_concurrency_cap_reads_an_admin_save_without_a_restart(tmp_path, monkeyp
     assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 9
 
 
+def test_the_check_runner_alone_may_hold_as_many_sessions_as_parallel_check_attempts(tmp_path, monkeypatch):
+    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+    from app.chat.config import ChatConfig, concurrency_cap_for
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "corporate_memory_v2:\n  enabled: true\n  check_parallel_attempts: 8\n")
+    _reset_instance_config_cache()
+
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=3), MEMORY_CHECK_RUNNER_USER_EMAIL) == 8
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=3), "analyst@example.com") == 3
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=12), MEMORY_CHECK_RUNNER_USER_EMAIL) == 12
+
+
 def test_concurrency_cap_ignores_a_value_that_would_refuse_everything(tmp_path, monkeypatch):
     """0 or a negative number would 429 every new conversation on the
     instance, reading like a quota bug rather than a setting. Turning chat off
@@ -538,6 +571,29 @@ def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_pa
     _reset_instance_config_cache()
     assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
     assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
+
+
+@pytest.mark.parametrize(
+    "key,reader_name",
+    [
+        ("sidecar_max_parts", "sidecar_max_parts"),
+        ("sidecar_continuation_streak_cap", "sidecar_continuation_streak_cap"),
+        ("sidecar_progress_ttl_hours", "sidecar_progress_ttl_hours"),
+    ],
+)
+def test_sidecar_settings_read_an_admin_save_without_a_restart(tmp_path, monkeypatch, key, reader_name):
+    import app.chat.config as chat_config_module
+    from app.chat.config import ChatConfig
+
+    reader = getattr(chat_config_module, reader_name)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, f"chat:\n  {key}: 12\n")
+    _reset_instance_config_cache()
+
+    assert reader(ChatConfig(**{key: 3})) == 12
+
+    _write_overlay(tmp_path, f"chat:\n  {key}: 5\n")
+    assert reader(ChatConfig(**{key: 3})) == 5
 
 
 def test_kai_max_total_sandboxes_defaults_and_overrides(tmp_path: Path):

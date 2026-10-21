@@ -10,7 +10,7 @@
 .cc-card {
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card);
   padding: 15px 16px;
   display: flex;
   flex-direction: column;
@@ -45,11 +45,11 @@
   flex-shrink: 0;
 }
 .cc-icon svg { width: 20px; height: 20px; display: block; }
-.cc-icon--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
-.cc-icon--plugins { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
-.cc-icon--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
-.cc-icon--recipes { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe); }
-.cc-icon--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
+.cc-icon--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data-mark, var(--ds-kind-data)); }
+.cc-icon--plugins { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin-mark, var(--ds-kind-plugin)); }
+.cc-icon--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory-mark, var(--ds-kind-memory)); }
+.cc-icon--recipes { background: var(--ds-kind-recipe-soft);  color: var(--ds-kind-recipe-mark, var(--ds-kind-recipe)); }
+.cc-icon--library { background: var(--ds-kind-library-soft); color: var(--ds-kind-library-mark, var(--ds-kind-library)); }
 
 .cc-titlewrap { min-width: 0; }
 .cc-title {
@@ -195,7 +195,7 @@
               border-color var(--ds-motion-fast) var(--ds-ease-standard),
               color var(--ds-motion-fast) var(--ds-ease-standard);
 }
-.cc-btn:hover { background: var(--ds-surface-dim); }
+.cc-btn:hover { background: var(--ds-state-hover); }
 .cc-btn:disabled { opacity: .6; cursor: default; }
 .cc-btn svg { width: 15px; height: 15px; }
 
@@ -215,7 +215,7 @@
 .cc-btn-instack, .cc-btn-remove { display: inline-flex; align-items: center; gap: 6px; }
 .cc-btn--instack .cc-btn-remove { display: none; }
 .cc-btn--instack:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   border-color: var(--ds-border);
   color: var(--ds-text-secondary);
 }

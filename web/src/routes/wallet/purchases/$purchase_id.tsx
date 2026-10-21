@@ -52,11 +52,10 @@ function WalletPurchaseRoute() {
       notes={() => shell.notice}
       sections={mainSections}
       aside={(purchase) => [summarySection(purchase)]}
-      loading={<StateView state="loading" message="Loading purchase…" />}
+      loading="Loading purchase…"
       failed={<StateView state="failed" message="Failed to load this purchase." />}
       notFound={<StateView state="not_found" message="This purchase does not exist" />}
     >
-      {shell.toasts}
       {controls.dialogs}
     </DetailPage>
   )

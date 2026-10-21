@@ -9,13 +9,18 @@ validation is a pure function of (document, ``remote_allowed``, catalog).
 
 from __future__ import annotations
 
-import pytest
+import hashlib
+import json
 
+import pytest
+from cachetools import LRUCache
+
+import src.artifacts.queries as queries_module
 from src.artifacts.queries import (
-    DEFAULT_MAX_ROWS,
     HARD_MAX_ROWS,
     InvalidQueries,
     Manifest,
+    parse_manifest,
     validate_manifest,
 )
 
@@ -23,6 +28,12 @@ CATALOG = [
     {"id": "orders", "query_mode": "local"},
     {"id": "web_sessions", "query_mode": "remote"},
 ]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_verdict_caches(monkeypatch):
+    for name in ("_SQL_ERROR_CACHE", "_REMOTE_REFERENCE_CACHE"):
+        monkeypatch.setattr(queries_module, name, LRUCache(maxsize=queries_module._VERDICT_CACHE_SIZE))
 
 
 def _q(**over) -> dict:
@@ -71,8 +82,9 @@ def test_every_bad_query_is_reported_not_just_the_first():
     assert [f["index"] for f in findings] == [0, 1]
 
 
-def test_max_rows_defaults_and_is_capped_at_the_hard_ceiling():
-    assert _validate([_q()]).queries[0].max_rows == DEFAULT_MAX_ROWS
+def test_an_undeclared_max_rows_stays_undeclared_and_a_declared_one_is_capped_at_the_hard_ceiling():
+    assert _validate([_q()]).queries[0].max_rows is None
+    assert "max_rows" not in _validate([_q()]).as_dict()["queries"][0]
     assert _validate([_q(max_rows=10)]).queries[0].max_rows == 10
     assert _findings([_q(max_rows=HARD_MAX_ROWS + 1)])[0]["error"].endswith(str(HARD_MAX_ROWS))
     assert _findings([_q(max_rows=0)])[0]["error"].startswith("max_rows must be")
@@ -196,6 +208,17 @@ def test_the_hash_is_stable_across_equal_manifests_and_key_order():
     assert len(a.hash) == 64
 
 
+def test_a_bundle_stored_with_the_old_default_keeps_its_bytes_and_hash():
+    stored = (
+        b'{"queries":[{"description":null,"max_rows":5000,"name":"orders_default",'
+        b'"sql":"SELECT order_id FROM orders"}],"schema":1}'
+    )
+    manifest = parse_manifest(json.loads(stored))
+    assert manifest.to_json() == stored
+    assert manifest.hash == hashlib.sha256(stored).hexdigest()
+    assert manifest.queries[0].max_rows == 5000
+
+
 def test_the_hash_moves_when_anything_executable_moves():
     base = _validate([_q()])
     assert base.hash != _validate([_q(sql="SELECT 2 AS n FROM orders")]).hash
@@ -262,24 +285,40 @@ def test_the_remote_verdict_is_reused_until_the_catalog_moves(monkeypatch):
 
 def test_concurrent_cold_validations_compute_each_verdict_once(monkeypatch):
     import threading
-    import time
+    from collections import Counter
 
     import src.artifacts.queries as queries_module
+    from tests._wait import wait_until
 
+    workers = 8
     calls: list[str] = []
+    arrivals: Counter[str] = Counter()
+    arrivals_lock = threading.Lock()
+    real_memoized = queries_module._memoized_allowance
     real_sql_error = queries_module._sql_error
 
-    def slow_sql_error(sql):
+    def counting_memoized(cache, key, compute):
+        if cache is queries_module._SQL_ERROR_CACHE:
+            with arrivals_lock:
+                arrivals[key[0]] += 1
+        return real_memoized(cache, key, compute)
+
+    def gated_sql_error(sql):
         calls.append(sql)
-        time.sleep(0.05)
+        wait_until(lambda: arrivals[sql] == workers, timeout=5)
         return real_sql_error(sql)
 
-    monkeypatch.setattr(queries_module, "_sql_error", slow_sql_error)
+    monkeypatch.setattr(queries_module, "_memoized_allowance", counting_memoized)
+    monkeypatch.setattr(queries_module, "_sql_error", gated_sql_error)
     manifest = [_q(name=f"q{i}", sql=f"SELECT {40 + i} AS n FROM orders") for i in range(3)]
-    threads = [threading.Thread(target=_validate, args=(manifest,)) for _ in range(8)]
+    results: list[Manifest] = []
+    threads = [threading.Thread(target=lambda: results.append(_validate(manifest))) for _ in range(workers)]
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join()
+        thread.join(timeout=10)
 
+    assert not any(thread.is_alive() for thread in threads)
+    assert len(results) == workers
+    assert arrivals == Counter({q["sql"]: workers for q in manifest})
     assert sorted(calls) == sorted(q["sql"] for q in manifest)

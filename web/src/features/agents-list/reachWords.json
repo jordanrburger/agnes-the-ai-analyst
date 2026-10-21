@@ -1,0 +1,9 @@
+{
+  "viewer": "sign in as you",
+  "open_ended": "anything {owner} can reach",
+  "limited": "{owners} access",
+  "shared_open_ended": "anything you and {owner} can both reach",
+  "shared_limited": "your access, within what {owner} attached",
+  "acts_as": "{service} uses {owners} account: anything you change through this agent happens under {owners} account.",
+  "owner_not_connected": "{service} isn’t connected on {owners} side, so runs that need it fail."
+}

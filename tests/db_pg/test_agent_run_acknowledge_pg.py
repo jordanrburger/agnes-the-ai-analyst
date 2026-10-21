@@ -5,6 +5,8 @@ import uuid
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 _SLUG = "nightly"
 _ATTENTION = "/api/v1/agent-runs/attention"
 
@@ -188,3 +190,33 @@ def test_a_grantees_dismiss_all_clears_nothing_of_the_owners(pg_env):
         assert r.status_code == 200, r.text
         assert r.json() == {"acknowledged": 0, "count": 0}
     assert _owner_badge(env) == 1
+
+
+def test_dismissing_a_stuck_run_clears_the_badge_but_keeps_its_outcome_open(pg_env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_runs_repo, agent_schedules_repo
+
+    env = pg_env
+    seeded = _seed()
+    agent_runs_repo().acknowledge(seeded["run_id"], "analyst1")
+    hourly = f"sch_{uuid.uuid4().hex[:8]}"
+    agent_schedules_repo().create(id=hourly, agent_id=seeded["agent_id"], name="h", schedule="every 1h", prompt="p")
+    stuck_id = f"run_{uuid.uuid4().hex[:8]}"
+    agent_runs_repo().open_run(
+        id=stuck_id,
+        agent_id=seeded["agent_id"],
+        owner_user_id="analyst1",
+        trigger_kind="schedule",
+        prompt="p",
+        trigger_ref=hourly,
+        started_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+    agent_runs_repo().mark_running(stuck_id)
+    assert _owner_badge(env) == 1
+
+    r = env["client"].post(_ack_url(stuck_id), headers=_auth(env["analyst_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["stuck_dismissed_at"] is not None
+    assert _owner_badge(env) == 0
+    assert agent_runs_repo().get(stuck_id)["acknowledged_at"] is None

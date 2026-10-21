@@ -207,13 +207,17 @@ class TestReplaySince:
         not break live delivery (see app.chat.manager._broadcast, which
         calls this with no try/except of its own)."""
 
+        attempts: list[tuple] = []
+
         async def _run():
-            def _raise(*_a, **_kw):
+            def _raise(*a, **_kw):
+                attempts.append(a)
                 raise CoordinationUnavailable("blip")
 
             monkeypatch.setattr(coordination(), "stream_append", _raise)
             frame = stamp_frame("chat_g", {"type": "token"})
-            await append_frame("chat_g", frame)  # must not raise
+            assert await append_frame("chat_g", frame) is None
+            assert len(attempts) == 1
 
         asyncio.run(_run())
 
@@ -302,7 +306,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -812,7 +816,6 @@ class TestReaderLoopAfterFailedSend:
 
         with pytest.raises(RuntimeError, match="not connected"):
             self._run_route(tmp_path, WebSocketState.CONNECTED)
-
 
 
 def test_the_gate_forwards_an_explicit_close_code_and_still_closes_plainly_without_one():

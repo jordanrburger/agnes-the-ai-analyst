@@ -19,7 +19,7 @@ def _outcome(result, parsed_type, function_allowed) -> str:
     return "parsed"
 
 
-def main(path: str) -> None:
+def replay(path: str) -> dict[str, collections.Counter[str]]:
     sys.path.insert(0, str(ROOT))
     from src.sql_gate.functions import function_allowed
     from src.sql_gate.parse import ParsedSql, parse_sql
@@ -27,14 +27,22 @@ def main(path: str) -> None:
     buckets: dict[str, collections.Counter[str]] = {
         "replayable": collections.Counter(),
         "ambiguous_200": collections.Counter(),
+        "unavailable": collections.Counter(),
     }
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            preview = (json.loads(line).get("params") or {}).get("sql_preview") or ""
+            preview = (json.loads(line).get("params") or {}).get("sql_preview")
+            if not isinstance(preview, str) or not preview.strip():
+                buckets["unavailable"]["sql_preview_missing"] += 1
+                continue
             bucket = "replayable" if len(preview) < PREVIEW_CAP else "ambiguous_200"
             result = parse_sql(preview, max_bytes=256 * 1024)
             buckets[bucket][_outcome(result, ParsedSql, function_allowed)] += 1
-    for bucket, counts in buckets.items():
+    return buckets
+
+
+def main(path: str) -> None:
+    for bucket, counts in replay(path).items():
         print(f"{bucket}: {sum(counts.values())}")
         for key, value in counts.most_common():
             print(f"{value:8d}  {key}")

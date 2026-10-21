@@ -68,6 +68,9 @@ logger = logging.getLogger(__name__)
 
 ARTIFACT_FORMAT_VERSION = 1
 _STATE_FILE = "state.json"
+SHAREPOINT_EXCLUDED_KEY = "sharepoint_excluded"
+SHAREPOINT_ORIGIN = "sharepoint"
+SHAREPOINT_EXCLUDED_SUFFIX = ".sp-excluded.duckdb"
 
 #: Default page size for the bounded chunk reads below — small enough to
 #: keep memory flat regardless of corpus size (a 384-dim float embedding
@@ -127,6 +130,40 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
         after_id = batch[-1]["id"]
 
 
+def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: bool) -> Iterator[List[Dict[str, Any]]]:
+    if not exclude_sharepoint:
+        yield from _iter_chunk_batches(corpus_id, batch_size)
+        return
+    other_ids = {f["id"] for f in _list_files(corpus_id) if f.get("sp_origin") != SHAREPOINT_ORIGIN}
+    for batch in _iter_chunk_batches(corpus_id, batch_size):
+        kept = [ch for ch in batch if ch.get("file_id") in other_ids]
+        if kept:
+            yield kept
+
+
+def sharepoint_excluded_now() -> bool:
+    from src.sharepoint_access.scope import sp_enforced_now
+
+    return sp_enforced_now()
+
+
+def artifact_path(corpus_id: str, sharepoint_excluded: bool = False) -> Path:
+    suffix = SHAREPOINT_EXCLUDED_SUFFIX if sharepoint_excluded else ".duckdb"
+    return artifacts_dir() / f"{corpus_id}{suffix}"
+
+
+def _unlink_artifacts(corpus_id: str) -> None:
+    for excluded in (False, True):
+        artifact_path(corpus_id, excluded).unlink(missing_ok=True)
+
+
+def servable(entry: Dict[str, Any]) -> bool:
+    excluded = sharepoint_excluded_now()
+    if bool(entry.get(SHAREPOINT_EXCLUDED_KEY)) != excluded:
+        return False
+    return not excluded or int(entry.get("chunks") or 0) > 0
+
+
 def _list_files(corpus_id: str) -> List[Dict[str, Any]]:
     from src.repositories import corpus_files_repo
 
@@ -142,7 +179,11 @@ def _list_corpora() -> List[Dict[str, Any]]:
 def _count_chunks(corpus_id: str) -> int:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().count_for_corpora([corpus_id])
+    return corpus_chunks_repo().count_for_corpus(corpus_id)
+
+
+def _sharepoint_free_chunk_count(corpus_id: str, batch_size: int) -> int:
+    return sum(len(batch) for batch in _package_chunk_batches(corpus_id, batch_size, True))
 
 
 def max_chunks() -> int:
@@ -180,7 +221,9 @@ def _save_state(state: Dict[str, Any]) -> None:
 # ── fingerprint / build ─────────────────────────────────────────────────────
 
 
-def corpus_fingerprint(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE) -> str:
+def corpus_fingerprint(
+    corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, exclude_sharepoint: bool = False
+) -> str:
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
     Walks the corpus's chunks in bounded, id-ordered pages
@@ -191,7 +234,7 @@ def corpus_fingerprint(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH
     they stream in is equivalent to the old explicit sort-then-hash.
     """
     h = hashlib.md5()
-    for batch in _iter_chunk_batches(corpus_id, batch_size):
+    for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
         for ch in batch:
             h.update(
                 f"{ch.get('id')}|{ch.get('ordinal')}|"
@@ -209,7 +252,9 @@ def _file_md5(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE) -> Dict[str, Any]:
+def build_artifact(
+    corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, exclude_sharepoint: bool = False
+) -> Dict[str, Any]:
     """Build ``<corpus_id>.duckdb`` and promote it atomically.
 
     Chunks are inserted in bounded pages (:func:`_iter_chunk_batches`) —
@@ -229,7 +274,7 @@ def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZ
     """
     d = artifacts_dir()
     d.mkdir(parents=True, exist_ok=True)
-    dest = d / f"{corpus_id}.duckdb"
+    dest = artifact_path(corpus_id, exclude_sharepoint)
     for stale in d.glob(f"{corpus_id}.duckdb.build.*.tmp"):
         stale.unlink(missing_ok=True)
     tmp = d / f"{corpus_id}.duckdb.build.{uuid.uuid4().hex[:12]}.tmp"
@@ -249,7 +294,7 @@ def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZ
             " bbox VARCHAR, metadata VARCHAR)"
         )
         con.execute("CREATE TABLE artifact_meta (key VARCHAR PRIMARY KEY, value VARCHAR)")
-        for batch in _iter_chunk_batches(corpus_id, batch_size):
+        for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
             for ch in batch:
                 emb = ch.get("embedding")
                 con.execute(
@@ -278,18 +323,23 @@ def build_artifact(corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZ
             "chunk_count": str(chunk_count),
             "embed_dim": "384",
         }
+        if exclude_sharepoint:
+            meta[SHAREPOINT_EXCLUDED_KEY] = "true"
         for k, v in meta.items():
             con.execute("INSERT INTO artifact_meta VALUES (?, ?)", [k, v])
     finally:
         con.close()
 
     os.replace(tmp, dest)
-    return {
+    info: Dict[str, Any] = {
         "md5": _file_md5(dest),
         "size_bytes": dest.stat().st_size,
         "chunks": chunk_count,
         "built_at": built_at,
     }
+    if exclude_sharepoint:
+        info[SHAREPOINT_EXCLUDED_KEY] = True
+    return info
 
 
 def _withdraw_oversized(
@@ -300,8 +350,9 @@ def _withdraw_oversized(
     size_bytes: Optional[int] = None,
     chunk_cap: Optional[int] = None,
     fingerprint: Optional[str] = None,
+    sharepoint_excluded: bool = False,
 ) -> None:
-    (artifacts_dir() / f"{corpus_id}.duckdb").unlink(missing_ok=True)
+    _unlink_artifacts(corpus_id)
     entry: Dict[str, Any] = {
         "skipped_reason": "too_large",
         "chunks": chunks,
@@ -314,6 +365,8 @@ def _withdraw_oversized(
         entry["max_artifact_bytes"] = _MAX_ARTIFACT_BYTES
     if fingerprint is not None:
         entry["fingerprint"] = fingerprint
+    if sharepoint_excluded:
+        entry[SHAREPOINT_EXCLUDED_KEY] = True
     state[corpus_id] = entry
     _save_state(state)
     logger.warning(
@@ -372,6 +425,7 @@ def run_packaging_pass(
     corpora = _list_corpora()
     interrupted = False
     cap = max_chunks()
+    exclude = sharepoint_excluded_now()
     for corpus in corpora:
         if deadline is not None and time.monotonic() >= deadline:
             interrupted = True
@@ -386,14 +440,16 @@ def run_packaging_pass(
         live_ids.add(cid)
         try:
             chunk_count = _count_chunks(cid)
+            if chunk_count > cap and exclude:
+                chunk_count = _sharepoint_free_chunk_count(cid, batch_size)
             if chunk_count > cap:
                 _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
                 summary["skipped_too_large"].append(cid)
                 continue
-            fp = corpus_fingerprint(cid, batch_size=batch_size)
+            fp = corpus_fingerprint(cid, batch_size=batch_size, exclude_sharepoint=exclude)
             prior = state.get(cid) or {}
-            artifact = artifacts_dir() / f"{cid}.duckdb"
-            if prior.get("fingerprint") == fp:
+            artifact = artifact_path(cid, exclude)
+            if prior.get("fingerprint") == fp and bool(prior.get(SHAREPOINT_EXCLUDED_KEY)) == exclude:
                 if prior.get("skipped_reason") == "too_large":
                     summary["skipped_too_large"].append(cid)
                     continue
@@ -401,15 +457,27 @@ def run_packaging_pass(
                     size_bytes = artifact.stat().st_size
                     if size_bytes > _MAX_ARTIFACT_BYTES:
                         _withdraw_oversized(
-                            cid, state, chunks=prior.get("chunks"), size_bytes=size_bytes, fingerprint=fp
+                            cid,
+                            state,
+                            chunks=prior.get("chunks"),
+                            size_bytes=size_bytes,
+                            fingerprint=fp,
+                            sharepoint_excluded=exclude,
                         )
                         summary["skipped_too_large"].append(cid)
                         continue
                     summary["skipped"].append(cid)
                     continue
-            info = build_artifact(cid, batch_size=batch_size)
+            info = build_artifact(cid, batch_size=batch_size, exclude_sharepoint=exclude)
             if info["size_bytes"] > _MAX_ARTIFACT_BYTES:
-                _withdraw_oversized(cid, state, chunks=info["chunks"], size_bytes=info["size_bytes"], fingerprint=fp)
+                _withdraw_oversized(
+                    cid,
+                    state,
+                    chunks=info["chunks"],
+                    size_bytes=info["size_bytes"],
+                    fingerprint=fp,
+                    sharepoint_excluded=exclude,
+                )
                 summary["skipped_too_large"].append(cid)
                 continue
             state[cid] = dict(info, fingerprint=fp)
@@ -420,7 +488,7 @@ def run_packaging_pass(
             summary["errors"].append({"corpus_id": cid, "error": str(exc)})
     if not interrupted:
         for cid in sorted(set(state) - live_ids):
-            (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
+            _unlink_artifacts(cid)
             state.pop(cid, None)
             summary["pruned"].append(cid)
         _save_state(state)

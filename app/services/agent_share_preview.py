@@ -7,8 +7,7 @@ agent, what is inside them, which of them the group already holds, and which
 act with the owner's own login or can change data.
 
 Sharing semantics this projection follows (see ``src/agent_scope_intersection``):
-a grantee uses the agent with the OWNER's access intersected with the agent's
-scope. Per area (data, skills, connections, memory) the scope is either
+per area (data, skills, connections, memory) the scope is either
 ``all`` (everything the owner can reach in that area TODAY) or ``selected``
 (only what the owner attached). Row policies apply to the caller, and a
 connection whose sign-in mode is ``each_person`` uses the caller's own login;
@@ -445,7 +444,8 @@ def _describe(item_type: str, item_id: str, lk: _Lookups) -> tuple[str, str | No
         return str(row.get("name") or item_id), _short(row.get("description")), f"/catalog/t/{item_id}"
     if item_type == "collection":
         row = lk.collections.get(item_id) or {}
-        return str(row.get("name") or item_id), _short(row.get("description")), None
+        slug = row.get("slug")
+        return str(row.get("name") or item_id), _short(row.get("description")), f"/library/{slug}" if slug else None
     if item_type == "memory_domain":
         row = lk.domains.get(item_id) or {}
         slug = row.get("slug")
@@ -498,7 +498,13 @@ def _store_in_scope(row: dict[str, Any], scoped: set[str]) -> bool:
 
 
 def build_share_preview(
-    agent: dict[str, Any], group_id: str, group_name: str, is_everyone: bool, show_all: bool = False
+    agent: dict[str, Any],
+    group_id: str,
+    group_name: str,
+    is_everyone: bool,
+    show_all: bool = False,
+    *,
+    attached_connections: bool = False,
 ) -> dict[str, Any]:
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
     from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
@@ -585,7 +591,7 @@ def build_share_preview(
         owner_groups = list(_user_group_ids(owner_id)) if owner_id else []
         for tool in _visible_passthrough_tools(caller):
             tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
-            if tool.get("mutating") and _may_call(tool, is_admin=False, group_ids=owner_groups):
+            if tool.get("mutating") and _may_call(tool, caller, owner_groups):
                 mutating_sources.add(str(tool["source_id"]))
                 mutating_tools.setdefault(str(tool["source_id"]), []).append(
                     str(tool.get("original_name") or tool.get("exposed_name") or "")
@@ -596,7 +602,7 @@ def build_share_preview(
         unresolved.add("connections")
     if modes["connections"] == "all":
         candidates = sorted(tools_by_source)
-    elif tools_known:
+    elif tools_known and not attached_connections:
         candidates = sorted(c for c in set(scope_ids["connection"]) if c in tools_by_source)
     else:
         candidates = sorted(scope_ids["connection"])

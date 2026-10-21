@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Any
 
-from src.corporate_memory.improvement_prompt import DEFAULT_POLICY
+from src.corporate_memory.improvement_prompt import DEFAULT_POLICY, SUPERSEDED_DEFAULT_POLICY_SHA256
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +15,11 @@ MEMORY_IMPROVEMENT_AGENT_DESCRIPTION = (
     "Editable policy for the corporate-memory improvement agent: how memory signals become proposals "
     "for review. Config only; no chat runtime spawns from this profile."
 )
+
+
+def _is_superseded_default(text: str | None) -> bool:
+    digest = hashlib.sha256((text or "").strip().encode()).hexdigest()
+    return digest in SUPERSEDED_DEFAULT_POLICY_SHA256
 
 
 def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
@@ -54,9 +60,12 @@ def get_memory_improvement_policy_text() -> str:
         if owner:
             agent = agents_repo().get_by_slug(owner["id"], MEMORY_IMPROVEMENT_AGENT_SLUG)
             if agent:
-                text = (resolve_agent_prompt(agent) or agent.get("system_prompt") or "").strip()
-                if text:
-                    return text
+                bound = (resolve_agent_prompt(agent) or "").strip()
+                if bound:
+                    return bound
+                stored = (agent.get("system_prompt") or "").strip()
+                if stored and not _is_superseded_default(stored):
+                    return stored
     except Exception:
         logger.warning("memory-improvement policy lookup failed; using built-in default", exc_info=True)
     return DEFAULT_POLICY

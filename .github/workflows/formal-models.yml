@@ -38,7 +38,31 @@ on:
       - "src/repositories/source_*"
       - "app/api/sync.py"
       - "cli/lib/pull.py"
-  merge_group:
+      - "src/personal_agent/**"
+      - "src/artifacts/follows.py"
+      - "src/artifacts/events.py"
+      - "src/artifacts/feed.py"
+      - "src/repositories/personal_agent_*_pg.py"
+      - "src/repositories/personal_agents_pg.py"
+      - "src/repositories/artifact_events_pg.py"
+      - "app/api/artifact_follows.py"
+      - "app/worker/kinds_artifact_mentions.py"
+      - "app/switches.py"
+      - "app/api/sharing.py"
+      - "src/artifacts/share_notify.py"
+      - "src/repositories/artifact_comments_pg.py"
+      - "src/repositories/agent_conversations_pg.py"
+      - "src/repositories/chat_sessions_pg.py"
+      - "app/chat/agent_posting.py"
+      - "app/chat/agent_conversations.py"
+      - "app/api/agent_topics.py"
+      - "app/api/agent_conversations.py"
+      - "app/api/chat.py"
+      - "app/chat/session_status.py"
+      - "src/repositories/chat_messages_pg.py"
+      - "src/repositories/agent_runs_pg.py"
+      - "src/repositories/agents_pg.py"
+      - "src/voice/instructions.py"
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -47,9 +71,29 @@ permissions:
   contents: read
 
 jobs:
-  tlc:
+  specs:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      dirs: ${{ steps.list.outputs.dirs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: List the spec dirs
+        id: list
+        run: |
+          dirs="$(find formal -mindepth 2 -maxdepth 2 -name '*.cfg' -printf '%h\n' | sort -u | jq -R . | jq -sc .)"
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+          echo "$dirs"
+
+  tlc:
+    name: tlc (${{ matrix.spec }})
+    needs: specs
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'schedule' && 300 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        spec: ${{ fromJSON(needs.specs.outputs.dirs) }}
     env:
       # Pinned TLA+ tools release; bump both together.
       TLA_VERSION: "1.7.4"
@@ -70,10 +114,12 @@ jobs:
             "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_VERSION}/tla2tools.jar"
           echo "${TLA_SHA256}  ${TLA_JAR}" | sha256sum -c -
 
-      - name: Model-check every spec dir
+      - name: Model-check ${{ matrix.spec }}
         env:
           FORMAL_SLOW: ${{ github.event_name == 'schedule' && '1' || '' }}
-        run: formal/run_tlc.sh
+          FORMAL_CFG_TIMEOUT: ${{ github.event_name != 'schedule' && '600' || '' }}
+          SPEC_DIR: ${{ matrix.spec }}
+        run: formal/run_tlc.sh "$SPEC_DIR"
 
   lean:
     runs-on: ubuntu-latest

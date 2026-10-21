@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -341,3 +343,16 @@ def test_chunk_leg_success_is_unaffected_by_degradation_wiring(seeded_app):
     body = resp.json()
     assert "degraded" not in body
     assert any(h["type"] == "chunk" for h in body["results"])
+
+
+@pytest.mark.parametrize("route", ["/api/collections/search", "/api/knowledge/search"])
+@pytest.mark.parametrize("length,status", [(2000, 200), (2001, 422)])
+def test_sr_m23_search_query_character_boundary(seeded_app, route, length, status):
+    response = seeded_app["client"].get(
+        route,
+        params={"q": "é" * length},
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert response.status_code == status, response.text
+    if status == 422:
+        assert any(error["loc"] == ["query", "q"] for error in response.json()["detail"])

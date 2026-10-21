@@ -401,3 +401,29 @@ agnes_compose_file_missing() {
     done
     printf '%s' "$_acf_missing" | sed 's/^ //'
 }
+
+agnes_release_config_files() {
+    cat <<'LIST'
+docker-compose.yml
+docker-compose.prod.yml
+docker-compose.host-mount.yml
+docker-compose.postgres.yml
+docker-compose.postgres-host-mount.yml
+docker-compose.tls.yml
+Caddyfile
+static/maintenance.html
+scripts/ops/agnes-compose-file.sh
+scripts/ops/agnes-chat-runtime-reconcile.py
+LIST
+}
+
+agnes_config_hash() {
+    _ach_dir=$1
+    shift
+    (
+        cd "$_ach_dir" || exit 1
+        for _ach_f in $(agnes_release_config_files) "$@"; do
+            sha256sum "$_ach_f" 2>/dev/null || printf 'missing %s\n' "$_ach_f"
+        done
+    ) | sort | sha256sum | awk '{print $1}'
+}

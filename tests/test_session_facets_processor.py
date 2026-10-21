@@ -20,7 +20,6 @@ _LLM_PAYLOAD = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -92,6 +91,9 @@ def test_record_from_turns_filters_non_conversational_events():
         {"type": "summary"},
         {"type": "file-history-snapshot"},
         {"type": "queue-operation"},
+        {"type": "attachment", "timestamp": "2026-09-01T10:02:00Z", "attachment": {"type": "file"}},
+        {"type": "last-prompt", "lastPrompt": "hi"},
+        {"type": "cost-state", "message": {"content": "state"}},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.message_count == 2
@@ -180,6 +182,26 @@ def test_record_from_turns_counts_mixed_tool_result_and_text_as_user_turn():
     assert rec.messages[-1].content == "also, what about last month?"
 
 
+def test_a_transcript_with_only_bookkeeping_lines_is_not_sent_to_the_llm(tmp_path):
+    lines = [
+        {"type": "summary", "summary": "Earlier work", "leafUuid": "u1"},
+        {"type": "file-history-snapshot", "messageId": "m1", "snapshot": {}},
+        {"type": "last-prompt", "sessionId": "s1", "timestamp": "2026-09-01T10:00:00Z"},
+        {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": [{"type": "image"}]}},
+    ]
+    path = tmp_path / "s1.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    result = proc.process_session(path, "alice", "alice/s1.jsonl", conn=None)
+
+    assert result.items_count == 0
+    assert extractor.calls == 0
+    assert repo.rows == {}
+
+
 def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):
     """Outside a budgeted runner tick (TICK_DEADLINE unset: the one-shot
     path) the analyst driver passes a fixed per-call cap — matching
@@ -209,19 +231,19 @@ def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(tmp_path, mon
     assert calls == []
 
 
-def test_a_capture_failure_still_returns_the_session_as_processed(tmp_path, monkeypatch):
+def test_a_capture_that_cannot_be_recorded_leaves_the_session_for_the_next_tick(tmp_path, monkeypatch):
     import services.session_processors.facets as mod
 
     repo = FakeRepo()
     extractor = FakeExtractor()
 
     def _boom(*a, **kw):
-        raise RuntimeError("capture blew up")
+        raise RuntimeError("capture ledger unreachable")
 
     monkeypatch.setattr(mod, "capture_memory_signals", _boom)
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    result = proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
-    assert result == ProcessorResult(items_count=1)
+    with pytest.raises(mod.MemoryCaptureIncomplete):
+        proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
 
 
 def test_builder_carries_the_configured_per_run_cap(monkeypatch):
@@ -360,11 +382,24 @@ def test_legacy_top_level_tool_results_are_tagged_and_counted():
     """
     turns = [
         {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": "run it"}},
+        {
+            "type": "assistant",
+            "sessionId": "s1",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "tu_1", "name": "run_query", "input": {}},
+                    {"type": "tool_use", "id": "tu_2", "name": "search", "input": {}},
+                ],
+            },
+        },
         {"type": "tool_use_result", "sessionId": "s1", "tool_use_id": "tu_1", "is_error": True},
+        {"type": "tool_use_result", "sessionId": "s1", "toolUseId": "tu_1", "is_error": True},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.messages[-1].role == "tool"
-    assert rec.tool_error_count == 1
+    assert rec.tool_error_count == 2
+    assert rec.tool_error_count_by_name == {"run_query": 2}
 
     from src.session_analysis.deterministic import compute_deterministic
 

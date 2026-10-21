@@ -411,7 +411,7 @@ _ASSUMPTION = {
     ],
 )
 def test_every_origin_in_the_vocabulary_has_reader_facing_copy(origin, label):
-    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})[1:]
+    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
     (chip,) = _chips(row)
     badge = next(c for c in chip["children"] if "msg-source-origin" in c["cls"])
     assert badge["text"] == label
@@ -506,7 +506,7 @@ def test_the_client_knows_every_kind_the_server_can_send():
     assumption origins."""
     import re as _re
 
-    from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
+    from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, RECORD_KINDS, VERIFIABLE_KINDS
 
     js = _read(CHAT_JS)
     label = _re.search(r"const _CLAIM_LABEL = \{(.*?)\};", js, _re.DOTALL)
@@ -517,7 +517,7 @@ def test_the_client_knows_every_kind_the_server_can_send():
     # deliberately have none.
     icon = _re.search(r"const _CLAIM_ICON = \{(.*?)\};", js, _re.DOTALL)
     assert icon
-    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS | DERIVED_KINDS)
+    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS | DERIVED_KINDS | RECORD_KINDS)
 
 
 # ── the assumptions row opens closed ───────────────────────────────────────
@@ -800,3 +800,9 @@ def test_the_strip_says_which_window_it_covers():
     label = re.search(r'<span class="cloud-chat-artifacts-label"[^>]*title="([^"]+)"', html)
     assert label, "the strip label carries a tooltip"
     assert f"most recent {ARTIFACTS_WINDOW} messages" in label.group(1)
+
+
+def test_a_text_answer_with_no_source_shows_no_sources_row():
+    rows = _render({"declared": True, "claims": [_ASSUMPTION]})
+    assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
+    assert not _find({"children": rows}, "is-none")

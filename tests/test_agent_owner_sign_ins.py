@@ -103,7 +103,7 @@ def _forward(seed: dict, caller):
                 tool_id=seed["tool_id"],
             )
         )
-    return text, upstream
+    return text.content[0].text, upstream
 
 
 def _listed(caller) -> set[str]:
@@ -164,7 +164,7 @@ def test_only_me_keeps_the_tools_from_a_colleague(seeded_app, monkeypatch):
 
 
 def test_my_sign_in_lends_the_owners_login_for_that_connection_only(seeded_app, monkeypatch):
-    seed = _seed("per_user")
+    seed = _seed("per_user", colleague_granted=True)
     kept = _second_personal_source(seed)
     _modes(monkeypatch, {seed["source_id"]: "owner", kept["source_id"]: "owner_only"})
     principal = _principal(seed, driven_by="caller_id")
@@ -179,7 +179,7 @@ def test_my_sign_in_lends_the_owners_login_for_that_connection_only(seeded_app, 
 
 
 def test_a_shared_login_source_still_works_for_a_colleague(seeded_app):
-    seed = _seed("shared")
+    seed = _seed("shared", colleague_granted=True)
     principal = _principal(seed, driven_by="caller_id")
 
     assert seed["exposed"] in _listed(principal)
@@ -199,7 +199,7 @@ def test_the_owner_driving_their_own_agent_keeps_their_sign_in(seeded_app, monke
 
 
 def test_the_agents_own_credential_is_not_the_owners_sign_in(seeded_app, monkeypatch):
-    seed = _seed("per_user")
+    seed = _seed("per_user", colleague_granted=True)
     _modes(monkeypatch, {seed["source_id"]: "owner_only"})
     principal = _principal(seed, driven_by="caller_id")
     monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent_id, source_id: "agent-token")

@@ -61,7 +61,10 @@ test.describe('gates: a page must still be itself when it is measured', () => {
     // The shell exactly as the server sends it, with no bundle behind it: 200, the right path,
     // and neither notice element — the state a manifest entry pointing at a missing script
     // leaves behind. Two identical screenshots and zero axe findings, and both gates green.
-    await stub(page, '<!doctype html><title>probe</title><div id="agnes-spa"></div>')
+    await stub(
+      page,
+      '<!doctype html><title>probe</title><div id="agnes-spa"><div data-page-skeleton></div></div>',
+    )
 
     let message = ''
     try {

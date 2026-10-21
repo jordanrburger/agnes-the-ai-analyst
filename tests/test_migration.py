@@ -10,7 +10,6 @@ def migration_env(tmp_path, monkeypatch):
     """Create temp dir with sample JSON files mimicking production layout."""
     data_dir = tmp_path / "data"
     (data_dir / "notifications").mkdir(parents=True)
-    (data_dir / "corporate-memory").mkdir(parents=True)
     (data_dir / "auth").mkdir(parents=True)
     (data_dir / "src_data" / "metadata").mkdir(parents=True)
 
@@ -21,12 +20,6 @@ def migration_env(tmp_path, monkeypatch):
             "customers": {"rows": 500, "file_size_bytes": 2000, "hash": "def"},
         }
     }))
-
-    # knowledge.json
-    (data_dir / "corporate-memory" / "knowledge.json").write_text(json.dumps([
-        {"id": "k1", "title": "MRR", "content": "Monthly...", "category": "metrics", "status": "approved"},
-        {"id": "k2", "title": "Churn", "content": "Rate of...", "category": "metrics", "status": "pending"},
-    ]))
 
     # telegram_users.json
     (data_dir / "notifications" / "telegram_users.json").write_text(json.dumps({
@@ -60,7 +53,6 @@ def test_migration_runs(migration_env):
     from scripts.migrate_json_to_duckdb import migrate_all
     stats = migrate_all(migration_env)
     assert stats["sync_state"] == 2
-    assert stats["knowledge"] == 2
     assert stats["telegram"] == 1
     assert stats["users"] == 1
     assert stats["table_registry"] == 1
@@ -72,7 +64,6 @@ def test_migration_idempotent(migration_env):
     stats1 = migrate_all(migration_env)
     stats2 = migrate_all(migration_env)
     # Second run should find existing items and skip them
-    assert stats2["knowledge"] == 0  # already existed
     assert stats2["users"] == 0
     assert stats2["table_registry"] == 0
     # sync_state uses UPSERT so count stays same
@@ -87,5 +78,4 @@ def test_migration_with_missing_files(tmp_path, monkeypatch):
     from scripts.migrate_json_to_duckdb import migrate_all
     stats = migrate_all(str(data_dir))
     assert stats["sync_state"] == 0
-    assert stats["knowledge"] == 0
     assert stats["telegram"] == 0

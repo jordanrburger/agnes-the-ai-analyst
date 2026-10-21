@@ -68,6 +68,7 @@ def test_artifact_tools_registered():
         "artifact_link_remove",
         "artifact_webhook_add",
         "artifact_webhook_test",
+        "artifact_starter_get",
         "design_system_list",
         "design_system_get",
         "content_system_list",

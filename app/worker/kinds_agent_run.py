@@ -200,7 +200,15 @@ def _dispatch(
         expect_run = getattr(manager, "expect_run", None)
         if run_id and expect_run is not None:
             _on_loop(loop, _expect_run(expect_run, chat_id, turn_id, run_id))
-        _on_loop(loop, manager.send_user_message(chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id))
+        output_kwargs = (
+            {"response_format": payload["response_format"]} if payload.get("response_format") is not None else {}
+        )
+        _on_loop(
+            loop,
+            manager.send_user_message(
+                chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id, **output_kwargs
+            ),
+        )
     except RunDispatchRefused as exc:
         _fail_unsent(
             repo,
@@ -228,9 +236,21 @@ def _dispatch(
             str(exc) or "the session was gone before the prompt was sent",
         )
         return False
-    except Exception:
-        logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
-        agent_jobs.settle_from_outcome(claim.job_id, generation)
+    except Exception as exc:
+        if str(exc) == "message_too_long":
+            _fail_unsent(
+                repo,
+                claim,
+                chat_id,
+                turn_id,
+                generation,
+                "message_too_long",
+                "message exceeds the current character limit",
+            )
+            _kill_quietly(manager, loop, chat_id)
+        else:
+            logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
+            agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     finally:
         _detach_quietly(manager, loop, chat_id, sink)

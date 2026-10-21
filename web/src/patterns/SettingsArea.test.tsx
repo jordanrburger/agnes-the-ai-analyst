@@ -82,7 +82,7 @@ describe('SettingsArea', () => {
 
   it('marks the area current in the sidebar', async () => {
     renderArea(props('look'))
-    const nav = await screen.findByRole('navigation', { name: 'Server config areas' })
+    const nav = await screen.findByRole('navigation', { name: 'Instance settings areas' })
     expect(within(nav).getByRole('link', { name: /Look & feel/ })).toHaveAttribute(
       'aria-current',
       'page',

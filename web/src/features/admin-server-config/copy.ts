@@ -1,4 +1,9 @@
-import type { SettingsChange, SettingsView, SettingValue } from '../../patterns/settingsParts'
+import type {
+  SettingsChange,
+  SettingsView,
+  SettingValue,
+  UploadRule,
+} from '../../patterns/settingsParts'
 
 const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : '')
 const empty = (v: SettingValue): boolean =>
@@ -23,6 +28,25 @@ export const OPTION_LABELS: Record<string, string> = {
 export const DOMAIN = {
   test: (v: string) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(v.replace(/^@/, '')),
   example: 'yourcompany.com',
+}
+
+const PNG = { 'image/png': ['.png'] }
+const SVG = { 'image/svg+xml': ['.svg'] }
+
+export const UPLOADS: Record<string, UploadRule> = {
+  'instance.favicon': {
+    accept: { ...PNG, 'image/x-icon': ['.ico'], 'image/vnd.microsoft.icon': ['.ico'], ...SVG },
+    types: 'PNG, ICO or SVG',
+    maxBytes: 50 * 1024,
+    store: 'href',
+    link: true,
+  },
+  'instance.logo_mark_svg': {
+    accept: { ...PNG, ...SVG },
+    types: 'PNG or SVG',
+    maxBytes: 100 * 1024,
+    store: 'markup',
+  },
 }
 
 const QUESTIONS: [RegExp, string[]][] = [
@@ -123,6 +147,11 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
     title: 'Group sync',
     about: 'Brings in groups from Okta so access follows your company directory.',
   },
+  'entra-group-source-section': {
+    title: 'Entra group sync',
+    about:
+      'Reads groups from Microsoft Entra in the background so access follows your company directory.',
+  },
   'artifact-summaries-section': {
     title: 'Artifact summaries',
     about: 'Writes short summaries for artifacts that have none.',
@@ -196,8 +225,11 @@ export function inUse(key: string, view: SettingsView): string | undefined {
     case 'artifacts.code_review.model':
       return `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
     case 'extraction.facts.model':
-    case 'corporate_memory.extraction.model':
       return BUILT_IN_MODEL
+    case 'corporate_memory_v2.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':

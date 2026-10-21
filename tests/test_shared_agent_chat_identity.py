@@ -199,25 +199,6 @@ def _run_node(script: str) -> dict:
 
 
 class TestDeepLinkRefusal:
-    def _refusal_script(self, err: dict) -> dict:
-        src = CHAT_JS.read_text(encoding="utf-8")
-        script = "\n".join(
-            [
-                "const host = { textContent: 'stale', hidden: true, children: [], appendChild(c) { this.children.push(c); } };",
-                "const $ = (id) => (id === 'chat-agent-refusal' ? host : null);",
-                "const window = {};",
-                _slice(src, "const AGENT_REFUSAL_TEXT", "\n"),
-                _slice(src, "function _isAgentRefusal(err)"),
-                _slice(src, "function _setAgentRefusal(on)"),
-                f"const refused = _isAgentRefusal({json.dumps(err)});",
-                "if (refused) _setAgentRefusal(true);",
-                "const shown = { refused, hidden: host.hidden, text: host.textContent };",
-                "_setAgentRefusal(false);",
-                "console.log(JSON.stringify({ shown, cleared: { hidden: host.hidden, text: host.textContent } }));",
-            ]
-        )
-        return _run_node(script)
-
     def _late_catch(self, current_chat_id: str | None) -> dict:
         src = CHAT_JS.read_text(encoding="utf-8")
         block = _slice(src, "  const _agentSlug = _takeAgentSlugFromUrl();", "\n  }\n")
@@ -233,6 +214,7 @@ class TestDeepLinkRefusal:
                 f"let currentChatId = {json.dumps(current_chat_id)}; const _artifactId = null;",
                 "const handleExpiredSession = () => false; const showCapabilities = () => {};",
                 "const _syncAgentIdentity = () => {}; const requestErrorTone = () => 'error';",
+                "const _endAgentLoad = () => {};",
                 _slice(src, "const AGENT_REFUSAL_TEXT", "\n"),
                 _slice(src, "function _isAgentRefusal(err)"),
                 _slice(src, "function _setAgentRefusal(on)"),

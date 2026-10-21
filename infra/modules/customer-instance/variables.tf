@@ -35,6 +35,19 @@ variable "prod_instance" {
     them. Existing VMs are unaffected by this constraint — the module
     sets `lifecycle { ignore_changes = [metadata_startup_script] }` so
     the new script only runs on freshly-created VMs.
+
+    `capacity_reservation = true` keeps a standing GCE reservation of one VM
+    of this `machine_type` in `zone`, which only this VM consumes (specific
+    affinity). The capacity stays held while the VM is replaced, so a
+    same-shape replacement cannot fail on a zone stockout. It costs nothing
+    while the VM runs and is billed as a running VM while the VM is stopped
+    or absent. Turning it on, and changing `machine_type` while it is on,
+    replace the VM, because the provider treats `reservation_affinity` as
+    ForceNew. Turning it off needs `-replace` of the VM in the same apply;
+    without it the apply stops when it tries to delete the reservation the VM
+    still consumes. Run `scripts/capacity-guard.sh` around any apply that
+    creates, replaces or resizes a VM (docs/DEPLOYMENT.md). Same field on
+    `dev_instances`.
   EOT
   type = object({
     name         = string
@@ -52,7 +65,8 @@ variable "prod_instance" {
     # band with gcloud, without this field, gets the flag reverted on the next
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
     # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
     image_tag    = optional(string, "stable")
@@ -514,7 +528,8 @@ variable "dev_instances" {
     # setting it against an object type that does not declare it would be
     # discarded without an error, which is the failure mode this file keeps
     # calling out.
-    deletion_protection = optional(bool, false)
+    deletion_protection  = optional(bool, false)
+    capacity_reservation = optional(bool, false)
     # Legacy hostname to 308 onto `domain` during a domain migration. Same
     # semantics as prod_instance.domain_alias — see there. MUST be declared on
     # this object type: Terraform silently drops attributes absent from the
@@ -548,9 +563,7 @@ variable "dev_instances" {
     # Per-VM app origin base — see prod_instance for the DNS/TLS prerequisites
     # and the session-cookie widening this value drives.
     data_apps_subdomain_base = optional(string, "")
-    # Per-VM Artifacts reader host — see prod_instance. A dev VM does NOT
-    # inherit the module-wide `artifacts_host`; empty = Artifacts off here.
-    artifacts_host = optional(string, "")
+    artifacts_host           = optional(string, "")
     # Per-VM embedded kai-agent turn engine — see prod_instance for the
     # rationale. Same "must be on the type" rule as the fields above.
     kai_agent_enabled = optional(bool, false)
@@ -1043,13 +1056,13 @@ variable "notification_channel_ids" {
 }
 
 variable "runtime_secrets" {
-  description = "Names of existing Secret Manager secrets the VM needs to read at runtime (e.g. Keboola Storage token). VM SA gets scoped secretAccessor on each. Use this for secrets the startup script handles explicitly (KEBOOLA_STORAGE_TOKEN, GOOGLE_CLIENT_ID/SECRET — names are hardcoded in startup-script.sh.tpl). For new app-level secrets (ANTHROPIC_API_KEY, SLACK_*), prefer `runtime_secret_env` below."
+  description = "Names of existing Secret Manager secrets the VM needs to read at runtime (e.g. Keboola Storage token). VM SA gets scoped secretAccessor on each. Use this for secrets the startup script handles explicitly (KEBOOLA_STORAGE_TOKEN, GOOGLE_CLIENT_ID/SECRET — names are hardcoded in startup-script.sh.tpl). For new app-level secrets (ANTHROPIC_API_KEY), prefer `runtime_secret_env` below. Slack bot tokens are not read from the environment; set them in /admin/server-config."
   type        = list(string)
   default     = ["keboola-storage-token"]
 }
 
 variable "runtime_secret_env" {
-  description = "Map of Secret Manager secret name to env var name to inject into /opt/agnes/.env. Module auto-grants secretAccessor and the startup script fetches each via gcloud secrets versions access latest --secret=<key> and writes a line <env_var>=<fetched> to .env. Missing/403 -> empty string (silent), so production deploys can roll out a secret name before the value lands. Example map: anthropic-api-key -> ANTHROPIC_API_KEY, slack-bot-token -> SLACK_BOT_TOKEN. Values are written double-quoted with shell escaping, so a single-line value may safely contain spaces, quotes, `$` or backticks. Single-line values ONLY — the startup script refuses a multiline value (a PEM certificate, an SA key JSON) with a boot-log warning and writes an empty string, because raw it would corrupt the .env for both of its consumers (the startup script's own bash source and compose's dotenv parser); map those through `runtime_secret_env_multiline` instead."
+  description = "Map of Secret Manager secret name to env var name to inject into /opt/agnes/.env. Module auto-grants secretAccessor and the startup script fetches each via gcloud secrets versions access latest --secret=<key> and writes a line <env_var>=<fetched> to .env. Missing/403 -> empty string (silent), so production deploys can roll out a secret name before the value lands. Example map: anthropic-api-key -> ANTHROPIC_API_KEY. Values are written double-quoted with shell escaping, so a single-line value may safely contain spaces, quotes, `$` or backticks. Single-line values ONLY — the startup script refuses a multiline value (a PEM certificate, an SA key JSON) with a boot-log warning and writes an empty string, because raw it would corrupt the .env for both of its consumers (the startup script's own bash source and compose's dotenv parser); map those through `runtime_secret_env_multiline` instead."
   type        = map(string)
   default     = {}
 }
@@ -1076,16 +1089,21 @@ variable "artifacts_enabled" {
     not include it; scripts/bootstrap-gcp.sh grants it). Without it the
     apply fails with `Error 403: ... storage.hmacKeys.create access`.
 
-    On every VM that resolves a reader host (prod: `artifacts_host` below
-    or its own `prod_instance.artifacts_host`; a dev VM: only its own
-    `artifacts_host`) the startup script also turns the feature on:
+    On every VM that resolves a reader host (see `artifacts_host` below:
+    prod gets an explicit host, else `artifacts.<prod domain>`; a dev VM
+    only its own explicit `artifacts_host`) the startup script also turns
+    the feature on:
     AGNES_ARTIFACTS_ENABLED, AGNES_ARTIFACTS_HOST (read by the app AND by
-    the shipped Caddyfile's reader-host site block, which then gets its own
-    Let's Encrypt certificate) and the object-store settings, with a
+    the shipped Caddyfile's reader-host site block, which with
+    tls_mode = "caddy" and a non-empty VM `domain` gets its own public
+    ACME certificate through Caddy's automatic HTTPS, and in
+    corporate-PKI cert-file mode needs the reader host on the loaded
+    certificate) and the object-store settings, with a
     per-VM prefix `agnes/artifacts/<vm name>` so instances sharing this
     bucket never share object keys. No instance.yaml edit is needed. What
     stays manual: a DNS record for each reader host pointing at that VM's
-    IP (this module manages no DNS; see docs/artifacts.md). The startup
+    IP (this module manages no DNS; see docs/artifacts.md) — the
+    `artifacts_hosts` output lists them, derived ones included. The startup
     script is ignore_changes on existing VMs — see the `-replace` note on
     google_compute_instance.vm.
 
@@ -1142,8 +1160,20 @@ variable "artifacts_host" {
     Module-wide by position only: it applies to prod, never to a dev VM
     (two VMs claiming one hostname cannot both be reached) — a dev VM sets
     its own `dev_instances[].artifacts_host`. A non-empty
-    `prod_instance.artifacts_host` wins over this. When
-    `artifacts_enabled = true`, at least one VM must resolve a host.
+    `prod_instance.artifacts_host` wins over this.
+
+    Optional: with `artifacts_enabled = true` and neither this variable nor
+    `prod_instance.artifacts_host` set, the prod VM gets
+    `artifacts.<prod_instance.domain>`; with an empty `domain` it derives
+    nothing. Set a host explicitly only when prod's reader host is not
+    `artifacts.<domain>`. Nothing is derived for a dev VM: it serves
+    Artifacts only with its own `dev_instances[].artifacts_host`, so turning
+    the feature on never replaces a dev VM that did not ask for it. At
+    least one VM must resolve a host. Serving it needs DNS for the name and
+    TLS on that VM: `tls_mode = "caddy"` with a non-empty VM `domain` (an
+    explicit reader host does not stand in for it), or corporate-PKI
+    cert-file mode
+    (`tls_mode = "none"` with certificate files covering the reader host).
   EOT
   type        = string
   default     = ""
@@ -1420,6 +1450,41 @@ variable "kai_sandbox_image" {
   default     = ""
 }
 
+variable "kai_agent_model" {
+  description = <<-EOT
+    Model id the kai-agent turn engine runs chat turns on, written to the
+    engine's env file as LLM_MODEL_NAME before kai_agent_env is appended. The
+    engine falls back to a schema default of its own when the variable is
+    unset, and that default lags the current Claude generation, so the module
+    always writes one. Keep the default equal to the first entry of
+    connectors/llm/factory.py::CURRENT_CLAUDE_MODELS; /admin/server-config
+    warns when the last chat turn ran on a model outside that list.
+    Per-deployment override: set LLM_MODEL_NAME in kai_agent_env.
+  EOT
+  type        = string
+  default     = "claude-opus-5-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_model) != "" && !strcontains(var.kai_agent_model, "\n")
+    error_message = "kai_agent_model must be a single-line, non-empty model id: it becomes the engine's LLM_MODEL_NAME line, and an empty value hands the choice back to the engine's own, older default."
+  }
+}
+
+variable "kai_agent_utility_model" {
+  description = <<-EOT
+    Cheap-tier model id for the engine's side tasks, written as
+    TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME (chat titles and follow-up
+    suggestions). Same override rule as kai_agent_model.
+  EOT
+  type        = string
+  default     = "claude-haiku-4-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")
+    error_message = "kai_agent_utility_model must be a single-line, non-empty model id: it becomes the engine's TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME lines."
+  }
+}
+
 variable "kai_agent_env" {
   description = <<-EOT
     Extra environment for the engine container, written verbatim into its env
@@ -1442,7 +1507,9 @@ variable "kai_agent_env" {
         engine's env validation even though the jwt host path never reads
         them (all LLM traffic transits the Agnes broker); placeholders are
         fine and expected.
-    Optional extras: LLM_MODEL_NAME, LOG_LEVEL, ...
+    Optional extras: LOG_LEVEL, ... An LLM_MODEL_NAME / TITLE_MODEL_NAME /
+    SUGGESTIONS_MODEL_NAME entry here overrides the module's kai_agent_model /
+    kai_agent_utility_model for this deployment.
 
     HOST_BROKER_MCP_URL is normally NOT set here: the per-VM
     kai_agent_broker_mcp_enabled flag derives it from this instance's own

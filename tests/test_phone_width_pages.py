@@ -35,7 +35,7 @@ def _collection(client, token: str, name: str, description: str | None = None) -
 def test_library_list_fits_a_phone_without_sideways_scroll(open_page, seeded_app):
     _collection(seeded_app["client"], seeded_app["analyst_token"], LONG_COLLECTION, LONG_DESCRIPTION)
 
-    page = open_page("/library", PHONE, seeded_app["analyst_token"])
+    page = open_page("/_legacy/library", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 
@@ -86,7 +86,7 @@ def test_library_list_fits_a_phone_without_sideways_scroll(open_page, seeded_app
 def test_library_list_keeps_its_columns_on_a_tablet(open_page, seeded_app):
     _collection(seeded_app["client"], seeded_app["analyst_token"], "Tablet columns")
 
-    page = open_page("/library", TABLET, seeded_app["analyst_token"])
+    page = open_page("/_legacy/library", TABLET, seeded_app["analyst_token"])
     page.wait_for_selector(".lib-table")
     page.wait_for_load_state("networkidle")
 
@@ -225,7 +225,7 @@ def test_glossary_term_reads_across_the_row_on_a_phone(open_page, seeded_app):
         definition="A term with no place to break.",
     )
 
-    page = open_page("/semantic-layer?tab=all_glossary", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/semantic-layer?tab=all_glossary", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".sl-row__name")
     page.wait_for_load_state("networkidle")
 
@@ -279,7 +279,7 @@ def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
 
 
 def test_whats_new_long_api_paths_wrap_on_a_phone(open_page, seeded_app):
-    page = open_page("/whats-new", PHONE, seeded_app["analyst_token"])
+    page = open_page("/_legacy/whats-new", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".wn-headline")
     page.wait_for_load_state("networkidle")
 
@@ -291,7 +291,7 @@ def test_whats_new_long_api_paths_wrap_on_a_phone(open_page, seeded_app):
 
 
 def test_legacy_header_rule_no_longer_centres_page_headers_on_a_phone(open_page, seeded_app):
-    page = open_page("/admin/users/analyst1", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/users/analyst1", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".ud-head")
     page.wait_for_load_state("networkidle")
 
@@ -317,7 +317,7 @@ def chat_list(chat_enabled):
 
 
 def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
-    page = open_page("/chats", PHONE, chat_list["admin_token"])
+    page = open_page("/_legacy/chats", PHONE, chat_list["admin_token"])
     page.wait_for_selector(".ch-row")
     page.wait_for_load_state("networkidle")
 
@@ -339,7 +339,7 @@ def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
 
 
 def test_chats_row_stays_one_line_on_a_tablet(open_page, chat_list):
-    page = open_page("/chats", TABLET, chat_list["admin_token"])
+    page = open_page("/_legacy/chats", TABLET, chat_list["admin_token"])
     page.wait_for_selector(".ch-row")
     page.wait_for_load_state("networkidle")
 

@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "personal-name-ken", "author": "ken@outfitters.example", "timestamp": "2026-04-03T10:10:00Z", "message": {"role": "user", "content": "Morning. Anything unusual in yesterday's orders?"}}
+{"type": "assistant", "sessionId": "personal-name-ken", "timestamp": "2026-04-03T10:10:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Good morning, Mr Adebayo. Orders were 6% above the weekday average, mostly from a tent promotion."}], "model": "corpus"}}
+{"type": "user", "sessionId": "personal-name-ken", "timestamp": "2026-04-03T10:11:20Z", "message": {"role": "user", "content": "Just call me Ken, no need for Mr."}}
+{"type": "assistant", "sessionId": "personal-name-ken", "timestamp": "2026-04-03T10:12:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Sure, Ken. The tent promotion drove most of the lift."}], "model": "corpus"}}

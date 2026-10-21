@@ -268,21 +268,20 @@ def companion_world(seeded_app, monkeypatch):
     # The pinned agent lives in the real agents table beside the reader's
     # default agent, so `_agent_workspace_members` reads a real row for the
     # default agent and the validator a real row for the pin.
-    from src.repositories import agent_memories_repo, agents_repo
+    from types import SimpleNamespace
+
+    from src.repositories import agents_repo
 
     pin = _agent()
     agents_repo().create(
         id=pin["id"], owner_user_id="pin-owner", name=pin["name"], slug=pin["slug"], system_prompt=pin["system_prompt"]
     )
     session = _session(profile=ARTIFACT_COMPANION_SLUG, subject="shr_cur", persona="DEFAULT AGENT PERSONA")
-    agent_memories_repo().create(
-        id=str(uuid.uuid4()),
-        agent_id=session.agent_id,
-        owner_user_id="analyst1",
-        content="READER DEFAULT AGENT MEMORY",
-        source_session_id=None,
-        status="active",
+    reader_note = {"id": str(uuid.uuid4()), "content": "READER DEFAULT AGENT MEMORY", "activated_at": None}
+    monkeypatch.setattr(
+        "src.repositories.memory_notes_repo", lambda: SimpleNamespace(list_active=lambda *, reader: [reader_note])
     )
+    monkeypatch.setattr("app.chat.user_memory.personal_mode", lambda user_id: "auto")
     state["session"] = dataclasses.replace(session, profile_context=COMPANION_BINDING)
     state["client"] = seeded_app["client"]
     return state
@@ -300,7 +299,7 @@ def test_the_companion_persona_reaches_the_engine_without_memories_or_the_identi
     assert PIN_PROMPT in claude_md and PIN_BLOCK_OPEN in claude_md
     assert claude_md.index(PIN_BLOCK_OPEN) < claude_md.index(COMPANION_FIXED_RULES_HEADING)
     assert "DEFAULT AGENT PERSONA" not in claude_md
-    assert ".claude/agent-memory.md" not in members, "no notebook: neither the pin owner's nor the default agent's"
+    assert ".claude/rules/agent_memory.md" not in members, "no notebook: neither the pin owner's nor the default agent's"
     assert ".claude/skills/agnes-agent-context/SKILL.md" not in members
     skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
     assert skills == {prof.skill_name}
@@ -458,7 +457,7 @@ def test_the_bound_discuss_persona_reaches_the_engine_without_memories(bound_dis
     assert claude_md.index(PIN_BLOCK_OPEN) < claude_md.index(ARTIFACT_CHAT_FIXED_RULES_HEADING)
     assert COMPANION_FIXED_RULES_HEADING not in claude_md
     assert "DEFAULT AGENT PERSONA" not in claude_md
-    assert ".claude/agent-memory.md" not in members, "no notebook for a conversation an artifact's pin steers"
+    assert ".claude/rules/agent_memory.md" not in members, "no notebook for a conversation an artifact's pin steers"
     assert b"READER DEFAULT AGENT MEMORY" not in b"".join(members.values())
     skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
     assert skills == {prof.skill_name}

@@ -24,6 +24,7 @@ function McpConnectRoute() {
   const config = useQuery({ queryKey: ['mcp-connect'], queryFn: client.config })
   const [token, setToken] = useState<string>()
   const issue = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: client.issueToken,
     onSuccess: (issued) => setToken(issued.token),
   })
@@ -58,7 +59,7 @@ function McpConnectRoute() {
         </>
       )}
       source={otherEditorsMarkdown}
-      loading={<StateView state="loading" message="Loading editor setup…" />}
+      loading="Loading editor setup…"
       failed={<StateView state="failed" message="Failed to load editor setup." />}
       notFound={
         <StateView

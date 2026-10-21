@@ -63,6 +63,7 @@ from app.api.broker_vertex import (
     vertex_upstream_base,
 )
 from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
@@ -75,6 +76,7 @@ from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
+from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -559,6 +561,17 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     row = ticket_repo().resolve(token)
     if row is None:
         raise HTTPException(status_code=401, detail="invalid_or_expired_ticket")
+    from app.chat import channel_turns
+
+    refusal = channel_turns.gate_broker_ticket(row)
+    if refusal is not None:
+        raise HTTPException(status_code=401, detail=refusal)
+    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, session_agent_is_paused, session_run_is_yielded
+
+    if session_agent_is_paused(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=AGENT_PAUSED)
+    if session_run_is_yielded(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=TASK_YIELDED)
     return row
 
 
@@ -592,6 +605,11 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
             # Audit logging must never break the deny path itself.
             pass
         raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
+
+
+_ACTION_MODE_PATH = re.compile(
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+)
 
 
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
@@ -629,6 +647,13 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        seat_token = channel_turns.mint_seat_identity_jwt(session_id)
+        if seat_token is None:
+            raise HTTPException(status_code=401, detail="channel_turn_not_running")
+        return seat_token
     if getattr(session, "is_co_session", False):
         return mint_co_session_jwt(session_id)
     agent_id = getattr(session, "agent_id", None)
@@ -640,7 +665,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
@@ -703,6 +728,18 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # The gate decides on the SAME canonical path the dispatch will use
     # (``target.path`` is exactly ``request.url.path`` at replay time).
     match_path = target.path
+
+    session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if is_action_mode_session(session_row) and not (
+        row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
+    ):
+        log_safe(
+            action="broker_action_mode_path_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -836,6 +873,11 @@ def _agent_and_caller_for_ticket(
         # None`). Return before the user lookup so an agent-less session
         # costs exactly what it did before this feature existed.
         return None, None
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        actor = channel_turns.running_turn_actor(session_id)
+        return agent_row, (actor["id"] if actor else None)
     caller = users_repo().get_by_email(session.user_email)
     caller_user_id = caller["id"] if caller else None
     return agent_row, caller_user_id
@@ -869,12 +911,14 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     ``require_admin`` route closed to it.
     """
     _require_scope(row, "foundation_mcp")
+    if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
-    from app.api import kai as kai_host
+    from app.api import sandbox_foundation
 
-    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
-    return await kai_host._forward_mcp_request(request, token)
+    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await sandbox_foundation._forward_mcp_request(request, token)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
@@ -971,7 +1015,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"]:
+    if not (app_row.get("owner_user_id") == user["id"] or is_data_app_collaborator(user["id"], app_row)):
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",
@@ -1218,7 +1262,7 @@ def _completion_context(
     """
     return LlmCallContext(
         workload=turn.workload if turn else "chat",
-        purpose="completion",
+        purpose=turn.purpose if turn and turn.purpose else "completion",
         session_id=row.get("session_id"),
         turn_id=turn.turn_id if turn else None,
         user_id=caller_user_id or (turn.user_id if turn else None),

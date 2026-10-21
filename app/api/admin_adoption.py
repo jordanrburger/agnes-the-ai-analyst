@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.api.activity import _should_audit
 from app.services import usage_stats
 
+from src import connector_activity
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -44,6 +46,144 @@ _WINDOW_DELTAS = {
 }
 _TREND_DAYS = 30
 
+AdoptionWindow = Literal["24h", "7d", "30d"]
+
+
+class AdoptionKpisResponse(BaseModel):
+    window: AdoptionWindow
+    cost_usd: float | None
+    active_users: int
+    active_seconds: int
+    wall_seconds: int
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    skill_invocations: int
+    distinct_skills: int
+    tokens: int
+    tool_calls: int
+    tool_errors: int
+    connector_calls: int
+    connector_users: int
+
+
+class AdoptionDay(BaseModel):
+    day: str
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    skill_invocations: int
+    active_users: int
+    connector_calls: int
+
+
+class AdoptionSeriesResponse(BaseModel):
+    start_date: str
+    days: list[AdoptionDay]
+
+
+class AdoptionTopUserRow(BaseModel):
+    user_id: str | None
+    username: str | None
+    name: str | None
+    email: str | None
+    registered: bool
+    active_seconds: int
+    active_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    connector_calls: int
+    last_active: str | None
+    cost_usd: float | None
+
+
+class AdoptionTopUsersResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionTopUserRow]
+
+
+class AdoptionTopSkillRow(BaseModel):
+    skill_name: str
+    invocations: int
+    distinct_users: int
+
+
+class AdoptionTopSkillsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionTopSkillRow]
+
+
+class AdoptionModelCount(BaseModel):
+    model: str
+    count: int
+
+
+class AdoptionUserKpisResponse(BaseModel):
+    window: AdoptionWindow
+    user_id: str
+    username: str
+    email: str | None
+    active_seconds: int
+    wall_seconds: int
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    tool_calls: int
+    tool_errors: int
+    connector_calls: int
+    last_active: str | None
+    distinct_tools: int
+    distinct_skills: int
+    active_days: int
+    models: list[AdoptionModelCount]
+    cost_usd: float | None
+    cost_unpriced_sessions: int
+    cost_unpriced_tokens: int
+
+
+class AdoptionUserDay(BaseModel):
+    day: str
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    skill_invocations: int
+    tool_calls: int
+    connector_calls: int
+
+
+class AdoptionUserSeriesResponse(BaseModel):
+    start_date: str
+    days: list[AdoptionUserDay]
+
+
+class AdoptionUserSkillRow(BaseModel):
+    skill_name: str
+    invocations: int
+
+
+class AdoptionUserTopSkillsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionUserSkillRow]
+
+
+class AdoptionUserToolRow(BaseModel):
+    tool_name: str
+    invocations: int
+
+
+class AdoptionUserTopToolsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionUserToolRow]
+
+
 
 def _cutoff(window: str) -> datetime:
     delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
@@ -60,6 +200,70 @@ def _since_days(window: str) -> int:
     (24h == 1), so this is exact rather than a rounding."""
     delta = _WINDOW_DELTAS.get(window) or _WINDOW_DELTAS["7d"]
     return max(1, int(delta.total_seconds() // 86400))
+
+
+def _connector_calls(since: datetime) -> list[dict]:
+    groups = audit_repo().mcp_tool_call_groups(since)
+    return connector_activity.connector_calls(groups)
+
+
+def _connector_by_user(calls: list[dict]) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for row in calls:
+        totals[row["user_id"]] = totals.get(row["user_id"], 0) + row["calls"]
+    return totals
+
+
+def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[date, int]:
+    totals: dict[date, int] = {}
+    for row in calls:
+        if user_id is None or row["user_id"] == user_id:
+            totals[row["day"]] = totals.get(row["day"], 0) + row["calls"]
+    return totals
+
+
+_ALL_ROWS = 2**62
+
+
+def _attribute_connector_calls(rows: list[dict], by_user: dict[str, int]) -> set[str]:
+    consumed: set[str] = set()
+    for r in sorted(rows, key=lambda row: row.get("user_id") is None):
+        uid = r.get("user_id") or r.get("resolved_user_id")
+        calls = by_user.get(uid, 0) if uid and uid not in consumed else 0
+        r["connector_calls"] = calls
+        if calls:
+            consumed.add(uid)
+    return consumed
+
+
+def _connector_only_users(by_user: dict[str, int], consumed: set[str], last_seen: dict[str, datetime]) -> list[dict]:
+    known = {u["id"]: u for u in users_repo().list_all() if u.get("id")}
+    out = []
+    for uid, calls in by_user.items():
+        if uid in consumed:
+            continue
+        user = known.get(uid)
+        out.append(
+            {
+                "user_id": uid,
+                "username": _username_for_user(user) if user else None,
+                "name": user.get("name") if user else None,
+                "email": user.get("email") if user else None,
+                "registered": user is not None,
+                "calls": calls,
+                "last_at": last_seen.get(uid),
+            }
+        )
+    return out
+
+
+def _connector_last_seen(calls: list[dict]) -> dict[str, datetime]:
+    seen: dict[str, datetime] = {}
+    for row in calls:
+        at = row.get("last_at")
+        if at is not None and (row["user_id"] not in seen or at > seen[row["user_id"]]):
+            seen[row["user_id"]] = at
+    return seen
 
 
 def _hours(seconds: int) -> float:
@@ -109,6 +313,7 @@ def _enrich_with_users(rows: list[dict]) -> list[dict]:
             by_local[lp] = None if lp in by_local else u
     for r in rows:
         match = by_id.get(r.get("user_id")) or by_local.get(r.get("username") or "")
+        r["resolved_user_id"] = match.get("id") if match else None
         r["name"] = match.get("name") if match else None
         r["email"] = match.get("email") if match else None
         r["registered"] = match is not None
@@ -137,7 +342,14 @@ def _trend_start() -> date:
     return datetime.now(timezone.utc).date() - timedelta(days=_TREND_DAYS - 1)
 
 
-def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user: bool = False) -> list[dict]:
+def _build_series(
+    sessions_map: dict,
+    events_map: dict,
+    start: date,
+    connector_map: dict[date, int],
+    *,
+    per_user: bool = False,
+) -> list[dict]:
     """Zero-filled daily rows over the 30-day window. Missing days surface
     as zeros rather than gaps so the chart x-axis is continuous."""
     out = []
@@ -153,6 +365,7 @@ def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user
             "prompts": s.get("prompts", 0),
             "tokens": s.get("tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
+            "connector_calls": connector_map.get(d, 0),
         }
         if per_user:
             row["tool_calls"] = s.get("tool_calls", 0)
@@ -167,7 +380,7 @@ def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user
 # ===========================================================================
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=AdoptionKpisResponse)
 def adoption_kpis(
     window: str = Query("7d"),
     user: dict = Depends(require_admin),
@@ -181,12 +394,20 @@ def adoption_kpis(
     ``usage_turns`` table, and a DuckDB-backed instance has no equivalent.
     """
     window = _norm_window(window)
-    k = usage_repo().adoption_kpis(_cutoff(window))
+    cutoff = _cutoff(window)
+    k = usage_repo().adoption_kpis(cutoff)
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    session_rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(session_rows, by_user)
+    connector_only = [uid for uid in by_user if uid not in consumed]
     _audit(user, "adoption.kpis", {"window": window})
     return {
         "window": window,
         "cost_usd": usage_stats.cost_usd_for_user(None, _since_days(window)),
-        "active_users": k["active_users"],
+        "active_users": k["active_users"] + len(connector_only),
+        "connector_calls": sum(by_user.values()),
+        "connector_users": len(by_user),
         "active_seconds": k["active_seconds"],
         "wall_seconds": k["wall_seconds"],
         "active_hours": _hours(k["active_seconds"]),
@@ -201,7 +422,7 @@ def adoption_kpis(
     }
 
 
-@router.get("/series")
+@router.get("/series", response_model=AdoptionSeriesResponse)
 def adoption_series(_user: dict = Depends(require_admin)):
     """Daily trend over the last 30 days (independent of the KPI window)."""
     start = _trend_start()
@@ -210,11 +431,12 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_sessions_series(start),
         repo.adoption_events_series(start),
         start,
+        _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc))),
     )
     return {"start_date": start.isoformat(), "days": days}
 
 
-@router.get("/top-users")
+@router.get("/top-users", response_model=AdoptionTopUsersResponse)
 def adoption_top_users(
     window: str = Query("7d"),
     q: Optional[str] = None,
@@ -247,8 +469,35 @@ def adoption_top_users(
     would put the two figures back out of step."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
-    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
-    rows = _enrich_with_users(rows)
+    connector_rows = _connector_calls(cutoff)
+    by_user = _connector_by_user(connector_rows)
+    rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    consumed = _attribute_connector_calls(rows, by_user)
+    for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
+        rows.append(
+            {
+                "user_id": extra["user_id"],
+                "username": extra["username"],
+                "name": extra["name"],
+                "email": extra["email"],
+                "registered": extra["registered"],
+                "active_seconds": 0,
+                "sessions": 0,
+                "prompts": 0,
+                "tokens": 0,
+                "connector_calls": extra["calls"],
+                "last_active": extra["last_at"].isoformat() if extra["last_at"] else None,
+            }
+        )
+    needle = (q or "").lower()
+    if needle:
+        rows = [
+            r
+            for r in rows
+            if any(needle in str(r.get(field) or "").lower() for field in ("username", "user_id", "email"))
+        ]
+    rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
+    rows = rows[:limit]
     # ONE priced read for the whole page. Per-row pricing meant three reads per
     # row — one of them a fold over that user's entire session list — so a
     # `limit=100` page issued hundreds of sequential queries (Devin Review on
@@ -266,7 +515,7 @@ def adoption_top_users(
     return {"window": window, "rows": rows}
 
 
-@router.get("/top-skills")
+@router.get("/top-skills", response_model=AdoptionTopSkillsResponse)
 def adoption_top_skills(
     window: str = Query("7d"),
     limit: int = Query(10, ge=1, le=100),
@@ -289,7 +538,7 @@ def _resolve(user_id: str) -> dict:
     return target
 
 
-@router.get("/users/{user_id}/kpis")
+@router.get("/users/{user_id}/kpis", response_model=AdoptionUserKpisResponse)
 def adoption_user_kpis(
     user_id: str,
     window: str = Query("7d"),
@@ -325,6 +574,7 @@ def adoption_user_kpis(
     # `username=""` cannot match a stored username, so this is the same read
     # restricted to rows that carry a user_id — exactly what pricing covers.
     id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
+    connector_calls = sum(row["calls"] for row in _connector_calls(cutoff) if row["user_id"] == user_id)
     unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
     # A count alone cannot tell a trivial legacy session from an expensive one,
     # so the card would warn identically about $0.001 and $40 (Devin Review on
@@ -339,13 +589,14 @@ def adoption_user_kpis(
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
+        "connector_calls": connector_calls,
         "cost_unpriced_sessions": unpriced,
         "cost_unpriced_tokens": unpriced_tokens,
         **k,
     }
 
 
-@router.get("/users/{user_id}/series")
+@router.get("/users/{user_id}/series", response_model=AdoptionUserSeriesResponse)
 def adoption_user_series(
     user_id: str,
     _user: dict = Depends(require_admin),
@@ -358,12 +609,16 @@ def adoption_user_series(
         repo.adoption_user_sessions_series(start, user_id, username),
         repo.adoption_user_events_series(start, user_id, username),
         start,
+        _connector_by_day(
+            _connector_calls(datetime.combine(start, datetime.min.time(), timezone.utc)),
+            user_id,
+        ),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}
 
 
-@router.get("/users/{user_id}/top-skills")
+@router.get("/users/{user_id}/top-skills", response_model=AdoptionUserTopSkillsResponse)
 def adoption_user_top_skills(
     user_id: str,
     window: str = Query("7d"),
@@ -377,7 +632,7 @@ def adoption_user_top_skills(
     return {"window": window, "rows": rows}
 
 
-@router.get("/users/{user_id}/top-tools")
+@router.get("/users/{user_id}/top-tools", response_model=AdoptionUserTopToolsResponse)
 def adoption_user_top_tools(
     user_id: str,
     window: str = Query("7d"),

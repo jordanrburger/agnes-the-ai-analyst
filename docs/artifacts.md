@@ -113,22 +113,46 @@ and backups, is in the on-prem runbook:
   **per-VM prefix** `agnes/artifacts/<vm name>`, so instances sharing the
   one bucket never share object keys).
 
-Which VM gets a reader host: the module-wide `artifacts_host` applies to
-the **prod VM only** (a module call's variables reach every VM, and two VMs
-cannot both answer one hostname). A dev VM opts in with its own
-`artifacts_host`; `prod_instance.artifacts_host` overrides the module-wide
-value. Plan fails when Artifacts is enabled with no host anywhere, when two
-VMs resolve the same host, or when a VM's host equals its `domain` /
-`domain_alias`.
+Which VM gets a reader host, first match wins:
+
+1. the VM's own `artifacts_host` (`prod_instance.artifacts_host`,
+   `dev_instances[].artifacts_host`);
+2. on the **prod VM only**, the module-wide `artifacts_host` (a module
+   call's variables reach every VM, and two VMs cannot both answer one
+   hostname);
+3. on the **prod VM only**, `artifacts.<prod_instance.domain>`;
+4. nothing: a dev VM without its own `artifacts_host`, or a prod VM with an
+   empty `domain` and no explicit host, serves no Artifacts.
+
+So an instance whose prod reader host is `artifacts.<domain>` needs only
+`artifacts_enabled = true` in Terraform; set a host explicitly when it is
+anything else. A dev VM stays opt-in: nothing is derived for it, so turning
+Artifacts on never replaces a dev VM that did not ask for it. Serving a host
+still needs a DNS record for it and TLS on that VM: `tls_mode = "caddy"`
+with a non-empty VM `domain` (the reader-host site block has no `tls`
+directive, so Caddy's automatic HTTPS gets it a public ACME certificate
+whatever the primary site's issuer is; an explicit reader host does not stand
+in for the domain), or corporate-PKI cert-file mode (`tls_mode = "none"` with
+certificate files that `agnes-tls-rotate.sh` keeps on disk and that cover the
+reader host). A dev VM defaults to `tls_mode = "none"` without certificates,
+which starts no Caddy.
+Plan fails when Artifacts is enabled with no host anywhere, when two VMs
+resolve the same host, or when a reader host equals any VM's `domain` /
+`domain_alias` (names compare case-insensitively, ignoring a trailing dot).
 
 ```hcl
 module "customer" {
   # ...
-  artifacts_enabled = true
-  artifacts_host    = "hub.agnes.example.com"      # prod
+  artifacts_enabled = true                         # prod: artifacts.agnes.example.com
+  prod_instance = {
+    name   = "agnes-prod"
+    domain = "agnes.example.com"
+  }
   dev_instances = [{
     name           = "agnes-dev"
-    artifacts_host = "hub.dev.agnes.example.com"   # optional, dev opt-in
+    tls_mode       = "caddy"
+    domain         = "dev.agnes.example.com"
+    artifacts_host = "hub.dev.agnes.example.com"   # dev opt-in; nothing is derived for a dev VM
   }]
 }
 ```
@@ -146,7 +170,8 @@ serves Artifacts, and the same apply deletes the HMAC key and both secrets;
 the bucket and its objects are untouched, so rolling back is setting `s3`
 again.
 
-The `artifacts_hosts` output lists the resolved host per VM (`""` = off).
+The `artifacts_hosts` output lists the resolved host per VM, derived ones
+included (`""` = off); each needs a DNS record pointing at its VM.
 The module does **not** manage DNS for any hostname (not even the primary
 `domain`); DNS is operator-managed the same way the main domain already is.
 
@@ -641,8 +666,15 @@ to 50 queries per bundle, SQL capped at 20 000 chars. Validation
 `ATTACH`/`DETACH`/`INSTALL`/`LOAD`/`COPY`/`EXPORT DATABASE`/`IMPORT
 DATABASE`/`read_*()`/`glob()`/`parquet_scan()`/any `s3://`-style URL, so a
 future relaxation of the query route's own list can never quietly widen
-what an artifact may execute. `max_rows` defaults to 5000 and is hard-capped
-at 50 000 regardless of what the bundle asks; a `query_mode='remote'` table
+what an artifact may execute. `max_rows` is optional and hard-capped at
+50 000 regardless of what the bundle asks. An omitted `max_rows` is stored
+omitted and resolved at run time to the instance's `max_rows_per_query`, so
+it follows that setting when an admin changes it. Bundles published before
+this rule were stored with `"max_rows": 5000` written in (the old default
+was materialised into the canonical `queries.json`); they keep 5000 until
+republished without it, because rewriting them would change their
+`queries_hash` and with it the code-review binding, the data token's `qh`
+and every snapshot and cache keyed on the manifest hash. A `query_mode='remote'` table
 is refused unless the artifact's `remote_allowed` is set (a remote query
 costs money on somebody else's warehouse and a document can re-run it on
 every reader's visit). Re-validated at every run, never trusted from
@@ -792,12 +824,100 @@ on a `shared`-mode artifact behind a `public` link with no password (and
 external access allowed), an anonymous reader's document gets the
 helper with no token, and `GET /p/{s}/data` and `GET /p/{s}/data/{name}`
 answer it — without an `Authorization` header — with the stored snapshot,
-read-only (`can_refresh: false`; refresh and job status still need a
+read-only (`can_refresh: false` and `next_allowed_at: null`, since
+this reader can never refresh; refresh and job status still need a
 token), subject to the same audience rule and trash/rotation cut-offs. A
 request that carries a bad token is refused, never downgraded to this path.
 
+**Reader-filtered runs of verified-metric entries.** A metric entry in
+`queries.json` can opt in with `"reader_filters": ["region", ...]` and
+`"reader_time_range": true`; publishing validates the names against the
+approved contract's dimensions. Opting in is only half of it: the metric
+owner's live policy (`metric_execution_policies.filterable_dimensions` and
+`reader_time_range`, set with `PUT /api/metric-approvals/{id}/policy`, `agnes
+admin metrics policy` or the metric page) decides what readers may actually
+filter, so the effective set is entry opt-in, intersected with the live policy,
+intersected with the contract's dimensions. The policy is checked at admission,
+by the worker at execution, and on every cache serve.
+
+A reader (or an agent) then runs the entry with `POST
+/p/{share}/data/{name}/runs` on the reader host, `POST
+/api/artifacts/{id}/data/{name}/runs` for authenticated callers, `agnes
+artifact query <id> <name> --filter region=EMEA --filter region=US --from
+2026-01-01 --to 2026-04-01`, or `artifact_query(filters=..., time_range=...)`.
+Values are typed (strings, integers, floats, booleans,
+`{"date": "YYYY-MM-DD"}`; the CLI takes `int:`, `float:`, `bool:` and `date:`
+prefixes) and never coerced; the request is refused for a null, a mix of
+types in one key, a repeated value, more than 100 values in a key, more than 8
+keys, or more than 4 KiB encoded. Reader filters intersect the entry's own
+filters and the contract's required predicates, never replace them; an empty
+intersection returns zero rows. A reader time range is resolved once, in UTC,
+half-open, and must lie within the entry's own `time_range`.
+
+`shared` mode queues an `artifacts-filtered-run` worker job under the
+artifact's data identity (`202 {run_key, result_url}`, poll `GET
+.../runs/{run_key}`); `viewer` mode runs inline as the reader and is verified like any other run
+(`verified_narrowed` when the reader's access narrowed it); a remote table
+stays `remote_table`. The result
+is cached for the artifact's refresh interval under a key made of the
+instance, artifact, query, manifest hash, approval, compiler version, data
+generation, effective principal and the canonical typed filters with resolved
+dates; there is one in-flight execution per key (a coordination lease), and
+the run is reserved against the hourly budgets and the daily refresh cap
+before it is enqueued. A failed run is charged; a cache hit or a waiter on an
+in-flight run is not. Before each cache serve Agnes re-checks the approval,
+the live policy, the viewer security hold and the identity's current table
+grants and access-policy revisions. A shared filtered result carries fresh
+evidence bound to its effective filters and its own `result_id`;
+`GET /p/{share}/numbers?result=<result_id>` inspects it for as long as it is
+cached and says so once it expired, never substituting the unfiltered
+snapshot.
+
+**Viewer evidence.** Every successful `viewer` query is kept as one result
+record in that reader's cache entry, the same record the data response is cut
+from, so rows are stored once. The record has a random `result_id` (also
+returned in the data response and the snapshot), the bounded rows under the
+usual `max_rows_per_query` and `max_result_bytes` limits, the evidence a
+`shared` run builds for a metric or certified entry (compiled SQL and
+consumed table versions; never sent in the data response), the execution
+scope, and the bindings it was produced under: artifact, query and manifest
+hash, effective principal (reader and `share_generation`), credential scope,
+data generation and the access-policy revision of each table. Its retention
+(`expires_at`, two refresh cadences) is not verification freshness, which
+stays in the evidence (`data_as_of`, `expires_at`).
+
+The **execution scope** says whether Agnes narrowed what the run could see:
+`{"scoped": true, "tables": [...]}` when an access policy filtered or masked a
+table it read (a full-surface admin bypass applies none) or an internal table
+was read through its per-user row filter. It is conservative: an applied
+policy counts as scoped whether or not it removed a row, and an empty scope
+says nothing about restrictions upstream of Agnes, such as a per-person
+BigQuery grant. `POST /api/query` and the internal-table path return the same
+`row_scope` envelope this is derived from. Shared runs record the scope in
+their evidence; a shared result stored before this field existed has none,
+which means unknown, not unscoped.
+
+Each record is also kept under its own `result_id` for the whole retention
+(bounded by the per-query result cap and the cache TTL), so an earlier id stays
+inspectable after a newer refresh replaces the current cache slot.
+`LiveDataService.get_viewer_result(artifact, result_id, user, rendered_version=...)`
+re-authorizes every read: the reader and credential-type binding, the manifest,
+settings and data generation, the reader's current table grants and access-policy revisions,
+and the viewer-release gates (approved author, passed security check) for the
+version the page was rendered from as well as the head. A
+result id that belongs to another reader or credential, or that does not
+exist, raises the same `result_unavailable` (404), so ids cannot be probed.
+For the rightful reader the answer is `state: "ready"` with the record,
+`"withheld"` with a reason when access, policy or release changed, or
+`"expired"` once past retention. An expired or withheld result is never
+recomputed; a new number needs a new refresh.
+
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
-[Limits and usage](#limits-and-usage) for where they are set):
+[Limits and usage](#limits-and-usage) for where they are set and which are
+editable in `/admin/server-config`). A query's effective row cap is
+`max_rows_per_query` when it declares no `max_rows`, and the lower of the two
+when it does (a declared `max_rows` is at most 50000), so raising the
+instance limit lifts every query that names no limit of its own:
 
 | Limit | Default |
 |---|---|
@@ -805,8 +925,40 @@ request that carries a bad token is refused, never downgraded to this path.
 | query timeout (`query_timeout_s`) | 60s |
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
+| filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
+| per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
+| queries one reader's refresh runs at once (`viewer_query_concurrency_per_reader`, 1 to 16) | 4 |
+| queries all readers' refreshes run at once in one server process (`viewer_query_concurrency_total`, 1 to 64) | 8 |
+| filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
+| filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
 | cadence when the artifact sets none (`default_refresh_interval_s`) | 3600s |
+
+**Parallel per-reader refresh.** A per-reader (`viewer` mode) refresh runs
+its queries in parallel, under two caps. `viewer_query_concurrency_per_reader`
+bounds one reader across everything they refresh at once (two reports open
+side by side share it), and never exceeds one fewer than the per-user
+concurrent-scan limit the running process enforces
+(`api.scan.max_concurrent_per_user`, read when the process starts), so a
+reader's own scans keep a slot. With that limit at 1 there is no slot to
+spare: a refresh then runs one query at a time and uses the reader's only
+slot. A query waiting for a slot re-checks both caps at least once a second,
+so a raised cap lets it run without waiting for another query to finish.
+`viewer_query_concurrency_total` bounds every reader together in one server
+process, so ten readers opening a 16-query report run at most that many
+queries, not 40. A query that finds no free slot waits; if none frees up
+within `query_timeout_s` it does not run, and that query alone reports the
+server as busy, keeping its last good rows the way any transient failure
+does. Neither cap covers shared-mode refreshes or filtered runs.
+
+Both are editable in `/admin/server-config` (Integrations, advanced) or with
+`agnes admin config apply`, and are read on every refresh: a save applies to
+the next query that asks for a slot, with no restart. Raising them trades
+memory and CPU for speed: each running query holds its result, and a
+BigQuery or DuckDB scan its working set, in the one server process, so raise
+`viewer_query_concurrency_total` together with the machine's memory and
+cores, and lower it if the server stalls or runs out of memory under many
+readers.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
@@ -852,6 +1004,10 @@ bundle) compiles the SQL:
  "time_range": {"last_days": 30}, "grain": "month", "max_rows": 100}
 ```
 
+An entry may also carry `"reader_filters": ["country"]` and
+`"reader_time_range": true` to let readers run it with their own filters; see
+"Reader-filtered runs of verified-metric entries" under the live-data limits.
+
 - **Publish.** The metric must have a current approval
   ([Approved Metric](../GLOSSARY.md)), else `422 metric_not_approved`. Agnes
   compiles once, with the current clock, only to validate (SELECT-only guard,
@@ -874,8 +1030,10 @@ bundle) compiles the SQL:
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only
@@ -893,15 +1051,32 @@ bundle) compiles the SQL:
   the refresh commit therefore turns the entry into a lapsed one instead of a
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
-  `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
-  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
   object of a result that is missing, or whose `result_id` differs from the
   row's, is not verified. The projection is `{status, reason, kind, metric_id,
   metric_name, approved_by_email, data_as_of, expires_at, checked_at,
-  result_id}`; raw evidence is never returned.
+  result_id, data_mode}`; raw evidence is never returned.
+  Verification follows how a number is computed, not who looks, so `shared`
+  and `viewer` entries run the same evaluator. `verified_narrowed` is set only
+  after every other check passes and the run's recorded `execution_scope` has
+  `scoped: true` (an applied access policy or row filter on a table the query
+  read, recorded conservatively). A result with no recorded scope (stored
+  before it was kept) is `unverified` `scope_unknown` until refreshed, never
+  silently `verified`. Labels: `Verified calculation · your data` (viewer),
+  `Verified calculation · shared data` (shared); a reader-chosen filter keeps
+  its own "Filtered by" note. A viewer entry's evidence lives in the reader's
+  cached result (`result_id`, bounded TTL); `GET /p/{share}/numbers` shows that
+  reader's latest cached results, or exactly the result named by `?result=`
+  (expired → explained, never recomputed; another reader's id answers like an
+  unknown one), never executes anything, and lists entries that never ran as
+  pending. The `GET /p/{share}/data` manifest carries `numbers`, the one
+  capability that gates both the reader menu's Check numbers and the
+  `<agnes-provenance>` link (switch, shared or viewer mode, verifiable entries,
+  signed-in reader).
 - **Who sees the SQL.** The compiled SQL, parameters and dependency tables
   (`verification_detail`) appear only on the inspection page and in
   authenticated `GET /api/artifacts/{id}/data[/{name}]`, the CLI and MCP
@@ -917,10 +1092,62 @@ bundle) compiles the SQL:
   metric in the main origin's metric catalog, the approver, *data as of*, when
   it expires, the result id and a bounded sample of values; SQL and
   dependencies only for a reader who can read every dependency table.
+- **Refresh on open.** A metric's owner can switch on a live policy
+  (`metric_execution_policies.refresh_on_open`, see `docs/semantic-layer.md`).
+  On load the helper calls `POST /p/{share_id}/data/auto-refresh` (data token,
+  signed-in reader, `shared` mode) once when the manifest reports an entry with
+  `auto_refresh_due`. The server selects ONLY metric entries of the head whose
+  pinned approval is current, whose metric's policy is on and whose own
+  snapshot (latest success or attempt) is older than the artifact's
+  `refresh_min_interval_s`; SQL entries and ineligible metric entries are
+  never touched. It queues one `artifacts-refresh` job per artifact
+  (`idempotency_key=artifacts-refresh:auto:{id}`, payload `auto` and `only`)
+  and answers `202 {enqueued, job_id, generation, max_wait_s}`, or `200
+  {enqueued: false}` when nothing is due. The worker passes `only` and `auto`
+  to `refresh_shared`, which recomputes eligibility and the policy, runs just
+  those entries under the usual fence, evidence and per-entry `result_id`
+  rules, leaves the other entries' snapshots as they are and charges one run
+  of the daily refresh cap per entry. A policy switched off between admission
+  and execution makes the worker skip the run. The helper follows the job and
+  fires `onData` when the new snapshots land; `Agnes.refresh()` is unchanged.
 - **Usage.** `artifact_metric_usage(artifact_id, query_name, metric_id,
   approval_id)` lists the metric entries of the HEAD version of every
   artifact that is not in the bin. It is rewritten in the same transaction as
   every head move, trash and restore; a purge removes it with the artifact.
+- **Certified query entries.** A `queries.json` entry may name a certified
+  query instead of SQL or a metric: `{"name", "certified_query": "<slug>",
+  "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
+  `certified_query`). Publishing needs a current certification (not revoked,
+  its definition hash and reference owner equal to the query's now), else
+  `422 certified_query_not_certified`; the stored entry pins
+  `certification_id`, `definition_hash`, the reference owner and the tables
+  read, and carries the parameters resolved against the declared ones (typed,
+  allowed values, min/max) so a refresh binds exactly those values with the
+  certified-query binder. With `metric_governance` off, publishing such an
+  entry answers `422 feature_disabled` and existing entries are served
+  `unverified` `feature_disabled` (revoked or changed ones still withhold their
+  rows). The entry runs under the artifact's data identity.
+  It is `verified` only when all of these hold, on top of the provenance,
+  freshness, `result_id` and truncation checks above: the pinned
+  certification is current (revoked → `lapsed` `certification_revoked`; the
+  query or its owner changed → `lapsed` `definition_changed`; a newer
+  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
+  is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
+  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
+  execution identity is no longer compared with the certification's reference
+  owner: a different account is not a verification failure, and a run whose
+  access narrowed it is `verified_narrowed`. The ownership integrity checks
+  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
+  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
+  26 hours after its `data_as_of` (no certification carries its own max age, so
+  the check's overdue window is used; a table synced less often than daily will
+  show it). The projection adds `certified_query_slug`,
+  `certified_query_title`, `certified_by_email` (signed-in readers only),
+  `check_health` and `last_check_at`; REST, CLI and MCP return the same object
+  and the inspection page shows it. `artifact_certified_query_usage` lists the
+  certified entries of the HEAD version of every artifact outside the bin,
+  rewritten in the same transaction as `artifact_metric_usage`, and the first
+  publish enqueues the certification's first daily check.
 
 ### Report components
 
@@ -966,16 +1193,43 @@ allowlist with no author callbacks.
   `<agnes-provenance>` links to (`target="_top"`).
 - **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
   `_top` link is blocked, so the *Check numbers* link posts `{type:
-  "open-numbers"}` to the parent instead. The dock ignores any payload,
-  checks the sender frame and origin like every other message, and opens
-  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  "open-numbers"}` to the parent instead. The dock ignores any payload
+  except a well-formed `result` id, checks the sender frame and origin like
+  every other message, and opens the current target's own `/numbers` URL in a new tab with `noopener`; the
   sandbox is unchanged. A standalone reader follows the plain link.
 - **Metric column names.** A `metric` query's aggregate is always the column
   `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
   shows the first 200 rows and says when the result is truncated.
-- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
-  action stay static author markup.
+- **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
+  `options` or from an `options-query` entry, at most 200 distinct values,
+  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  on the listed components; each re-requests through `Agnes.run(name,
+  {filters, time_range})`, which admits a filtered run and follows it
+  (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
+  with `{rows, columns, verification, result_id, filters_echo}`. The
+  contract stays version 1 (additive elements). A component keys its request
+  by query plus canonical selection, ignores a response for an older
+  selection, shows a pending card while the run is out (never new selection
+  over old rows), and prints the selection echoed by the result. A query
+  that does not allow the dimension names why in the card: the manifest entry
+  carries `reader_filter_reasons` (dimension to `owner_disallowed`,
+  `not_a_contract_dimension` or `entry_not_opted_in`) and
+  `reader_time_range_reason`, derived next to `FilteredRuns._policy()`, and the
+  server still refuses what the policy does not allow; a KPI
+  target that does not follow the selection says so. The chip and the
+  *Check numbers* link bind to the filtered result's `result_id`
+  (`/numbers?result=<id>`; the docked frame passes the id in the
+  `open-numbers` message and the dock validates it). An options entry is an
+  ordinary entry under the same data identity; there is no unrestricted
+  dimension enumeration.
+  The reader manifest (`GET /p/{share}/data`) lists per entry the
+  effective `reader_filters` (entry, contract and live policy intersected)
+  and `reader_time_range`, so components pre-check applicability and
+  `<agnes-time-filter>` hides when no target allows a range; the server
+  refusal stays the authority.
+- **Not in v1.** Tabs, a previous-period comparison. Cause and action stay
+  static author markup.
 
 The artifact-publisher skill documents the contract in
 `references/components.md` and a complete worked report in
@@ -983,6 +1237,20 @@ The artifact-publisher skill documents the contract in
 through `GET /skill`.
 
 ### Viewer data: approved authors and a security check per version
+
+**Activation.** Creation sets no data mode (`none`), so a report starter has
+no data until `artifact_data_settings` selects one; the starter and the
+publisher skill recommend `viewer` and `shared` only with an explicitly chosen
+audience-covering service account. `viewer` runs on the reader's first data
+request: `GET /data/{name}` answers `409 refresh_required`, the helper follows
+it with `POST /data/refresh`. While the version's security check is pending
+the same request answers `409 code_review_pending`; the helper then polls
+`GET /data` (5 s, backing off, at most five minutes) and re-announces its
+data when the hold lifts, so panels load without a page reload. `shared`
+enqueues one deduplicated refresh (`LiveDataService.enqueue_initial_run`) when
+a published head carries queries or the mode is switched to `shared`, only if
+the audience rule holds and some query has no current snapshot; an unchanged
+manifest keeps its snapshot, a changed one is run again.
 
 In `viewer` mode each query runs as the reader and **the reader's own rows
 are handed to the author's JavaScript**. The document is sandboxed (opaque
@@ -1172,6 +1440,16 @@ so an ownership transfer or the owner leaving the covered group stops the
 data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
+
+**The account must read the queried tables.** Switching an artifact to
+`shared` (`PUT …/data-settings`), and publishing a version of an artifact
+that is already `shared`, also checks that the backing account can read
+every table the queries use (`can_access_table` as the account, the same
+check the refresh makes). Otherwise the write is refused with `409
+identity_cannot_read` and `tables` naming what the account cannot read,
+instead of being accepted and every refresh then failing on access. The
+fix is an admin's: grant the account a data package carrying those tables
+through one of its groups.
 
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
@@ -1687,7 +1965,7 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `agnes` — the bell icon (top right) and the agent's conversation history
     (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
     until Agnes can push to you there they are disabled with the next step —
-    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    *Connect Telegram in your profile* (`/settings/notifications`), *Connect
     Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
     the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
@@ -1778,6 +2056,324 @@ and `agnes artifact watch add|list|remove`, and the MCP tools
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
+
+## Follows and the event feed
+
+A **follow** is a person's own interest in an artifact. It is separate from a
+**watch**, which is a delivery subscription (a channel plus the changes routed
+into it): a follow decides which events concern a person, a watch decides where
+a delivery goes. Both belong to the person; an owner never sees who follows.
+Off by default behind the `personal_artifact_agent` switch (`docs/feature-flags.md`):
+with it off no event is recorded, no follow is created and every follow route
+answers `409 personal_artifact_agent_disabled`. Postgres only (`501` on a
+DuckDB-backed instance).
+
+**Events.** Every version published, status change, comment, reply, mention and
+named share writes a row to `artifact_events` in the same transaction as the
+change, so a change that rolls back leaves no event. The row's `position` (the
+reader's cursor) is stamped after commit by the `artifact-event-sequence` job
+(also queued every minute by the scheduler), in commit order, so a transaction
+that commits late always gets a later position than one a reader already passed.
+A `version` event is recorded for every live version published, whether or not
+the head moved (`detail.head_moved`, with `from_version` and `to_version` when it
+did), and for a head change on its own. A `status` event is recorded only for a
+real move between `draft` and `final`: trashing, restoring and expiry are not
+status events for followers, and the feed hides an artifact the reader can no
+longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
+and `share` have the `recipient` audience and reach only the person named.
+`artifact-follow-maintenance` (hourly) deletes events older than
+`artifacts.follows.events_retention_days` (90), except events positioned after
+the checkpoint of a personal agent that still has an open batch (claimed,
+running or deferred) or is paused on an active account, so work still waiting
+for an agent is not lost. An idle agent protects nothing, and every event older
+than 365 days is deleted regardless. The job also requeues backfills stuck in
+`running` for over an hour.
+
+**How a follow is made.** Creating or publishing an artifact, commenting or
+replying on it, being mentioned in a comment, being named in a share and opening
+it in a browser each follow it for the person, strongest source first:
+`manual`, `created`, `published`, `share`, `mention`, `comment`, `reply`,
+`open`. Only `open` expires (`artifacts.follows.open_expiry_days`, 14); any other
+source on the same artifact clears the expiry. Opening is recorded only on the
+head document fetch of a signed-in human: a browser navigation
+(`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), no prefetch or
+`Origin` header, not an admin view-as, and only when the person can read the
+artifact through their own access (a public-link-only reader does not follow).
+An agent credential (`AgentPrincipal`, an actor carrying `agent_id` or
+`principal`, an `agent_pat` token) never creates a follow and is refused on every
+follow route with `403 follow_requires_user_credential`.
+
+**States.** `active`; `suppressed` after an unfollow, which no automatic
+interaction clears and only a manual follow does; `skipped_limit` when an
+automatic follow was refused at `artifacts.follows.max_per_user` (500) and kept
+so the person can see it. At the cap a new automatic follow is skipped, an old
+one is never evicted. A person can turn automatic following off in
+`/api/me/personal-agent/settings` (`auto_follow`).
+
+**Backfill.** The first automatic follow of a person queues
+`artifact-follow-backfill`: it follows, newest first and up to the cap,
+artifacts they created, commented or replied on, were mentioned in or were
+shared in the last `artifacts.follows.backfill_days` (30), skipping what they
+cannot read, trashed artifacts, suppressed ones and artifacts made by an agent.
+Historical comments do not record whether an agent wrote them, so they are taken
+as the human author's. The job is idempotent: a retry after a crash repeats
+without adding anything.
+
+**The feed.** `GET /api/me/artifact-events?after=&limit=` (`agnes artifact
+events`, MCP `artifact_events`) returns events after a cursor, built by
+`src/artifacts/feed.py::authorized_feed`, the only place access is applied.
+It scans at most `artifacts.follows.feed_scan_limit` (1000) candidates in
+position order, and drops a caller's own actions, events on an artifact they can
+no longer read, and `comment` and `mention` events whose thread they cannot read
+or which was deleted. `next_after` advances to the last scanned position even
+when everything was dropped. A follow only delivers events committed after it
+began and, once expired, before it expired; an unfollow cancels the `mention` and `share` events
+sent to the person before it; a mention or share addressed to them afterwards is
+still delivered.
+
+Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
+/api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,
+`GET|PATCH /api/me/personal-agent/settings`; CLI `agnes artifact follow
+list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list`,
+`artifact_follow_add`, `artifact_follow_remove`, `artifact_events`,
+`personal_agent_settings` (read only, no approval in chat) and
+`personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
+`artifact.follow.remove`, `personal_agent.settings.update`.
+
+## Personal artifact agent
+
+Each person who follows an artifact gets a **personal agent**, an ordinary agent
+profile they own (`My artifact agent`, memory writes off, never shareable:
+`409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
+job the first time a follow is made. It watches the person's event feed and tells
+them in Agnes when something matters. Its profile carries short standing
+instructions (`AGENT_INSTRUCTIONS` in `src/personal_agent/provisioning.py`) so a
+chat with it can change the digest time, time zone, pause and automatic
+following through `personal_agent_settings_update` and read them through
+`personal_agent_settings`; every `personal-agent-sweep` fills them into a
+personal agent whose instructions are empty or still an earlier version of the
+shipped text (`PREVIOUS_AGENT_INSTRUCTIONS`), and never overwrites instructions
+the owner wrote. Same switch as follows
+(`personal_artifact_agent`); decision record
+[ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
+
+**Who gets it.** The switch turns the feature on for the instance; a service
+account never gets a personal agent (reason `service_account`); three
+`personal_agent` settings narrow it to members of some groups, read live on
+every call (`src/personal_agent/audience.py`): `include_groups` (group names,
+empty = everyone), `exclude_groups` (empty = nobody) and `group_precedence` (the
+`personal_agent_group_precedence` switch: `exclude`, the default, keeps a person
+in both lists out; `include` lets membership of an include group override the
+exclusion; an empty include list never neutralises an exclusion). Names match
+case-insensitively; a name with no group is ignored and logged once. There is no
+implicit Admin bypass. A person it is not offered to gets `409
+personal_artifact_agent_not_available` (`reason: "audience"`) on every
+`/api/me/artifact-follows`, `/api/me/artifact-events` and
+`/api/me/personal-agent*` route, so on the CLI and MCP tools too, and no new
+follow, backfill, provisioning, wake, delivery, digest or rule change; the
+navigation entry and `/me/personal-agent` page are hidden for them. Messages and
+digests not yet delivered to them are dropped, as for a user pause. Their own
+actions still record events for other followers. Their follows, checkpoint,
+rules and agent profile are kept and their ordinary chat with the agent still
+works; nothing is written to the binding, so once it is offered to them again
+the agent resumes from its checkpoint, unless they had paused it themselves.
+
+**A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
+minute) claims, for each person whose agent is active, one durable batch of the
+feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),
+at once for a mention or a share. At most one batch is open per person, at most
+`max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
+The batch records its exact event positions; a filtered position is covered too,
+so the checkpoint never stalls on an event the person cannot see. The
+`personal-agent-wake` job then runs a bounded Messages loop with the
+`personal_agent.model` setting (default `claude-haiku-5-5`, SDK retries off): no
+session, no workspace, no sandbox. The agent profile is provisioned without a
+model pin, so a chat with it uses the instance default; a model the owner pins
+later applies to chat only and never blocks a wake. At most `max_model_calls`
+model calls, `max_tool_calls` tool calls and `wake_deadline_seconds` seconds;
+what is left over is `unfinished` and the batch is deferred with a `retry_at`.
+A wake that defers this way without deciding any further member is undecided
+(`undecided_wakes`, reset by a wake that decides something); the second
+consecutive undecided wake records what is still `unfinished` as `unimportant`
+and closes the batch, so one batch the model cannot decide never blocks newer
+events, and the person sees those changes counted in the digest, where a missed
+one can be reported. The prompt also lists the agent's own messages to the owner
+from the last seven days (at most ten, newest first: artifact title, text, event
+ids, sent time), fenced as untrusted, each kept only while its dependencies are
+still readable by the owner (the notes rule), and trimmed oldest first to half
+the input bound, so the agent mentions only what is new.
+
+**What the agent can do.** Its tools are server functions, all evaluated as the
+owner with the admin flag removed and re-checked on every call: `artifact_get`,
+`artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions`
+(`src/personal_agent/owner_reads.py`, the same `effective_level` and
+`user_can_read_thread` rules as the reader host) and three that only stage
+intents, `note`, `digest_add` and `message_owner`. An unknown tool name is
+refused. An event wake has no path to write an artifact, a rule or a setting, so
+text in a comment cannot make it change anything; the only effect outward is a
+message to the owner. Titles, comments, notes and content are fenced as
+untrusted. The final model text is never relayed: silence is a recorded
+disposition, not an inference.
+
+**Atomic finish.** `finalize` is one transaction: dispositions for every member
+event (`messaged`, `digest`, `unimportant`, `inaccessible`, `unfinished`), staged
+intents to `final` or `dropped` (a dependency on an artifact or thread the owner
+can no longer read drops it), the outbox, digest and note rows, the agent run
+(`trigger_kind` `event`, shown with cost under the agent's runs) and the
+checkpoint, which advances only when no member is `unfinished`. A retry of a
+crashed wake takes over with its new lease and drops every intent an earlier wake
+of the batch staged, so their events are judged again; a re-staged intent reuses
+its semantic key (message: the artifact and sorted event ids; note: the artifact;
+digest: the event), so it never duplicates a message. Within one wake, a message
+intent that names an event an earlier message intent of the batch already covers
+is dropped and its other events stay `unfinished` for the next wake, so an event
+is messaged at most once. Notes whose artifact is no longer readable leave later
+prompts.
+
+**Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
+dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
+for `importance: high` and only when linked; the gate runs again immediately
+before each of those sends, each destination is tracked on its own and an
+unconfirmed send is `uncertain`, never resent. A link in the message that does
+not point at this instance's own hosts is replaced by `[link removed]` before a
+Slack or Telegram send. There is no per-person message cap: each destination is
+claimed once, and the person controls volume through their standing rules (the
+`max_wakes_per_day` cap on wakes still applies).
+
+**One notification per mention or share.** A mention or a share reaches the
+person in the Agnes inbox and chat never twice as a standard notice and never
+not at all; an agent message that also covers other changes may repeat a
+mention. The email goes as before. When the mention or share event is written, the same
+transaction writes a `personal_agent_notices` row (recipient, the event's
+`evt_*` id) only if the recipient's agent is active at that moment: switch on,
+in the audience, provisioned, not paused, budget not exhausted
+(`src/personal_agent/notices.py::open_notice`; mentions in
+`artifact_comments_pg._write_events`, shares in `events.record_share_events`,
+which returns recipient → event id and the recipients whose notice it wrote, so
+the share notifier knows from the committed write itself, for a sharing write
+and an approved access request alike; the mention job reads the row and, when
+that read fails, raises so the job retries instead of sending).
+Without a row the standard notification owns the occurrence for good: the
+mention job and the share notifier send it as before and the agent never sees
+the event, even after a resume or a budget raise. With a row, the standard paths
+send only the email, and the notice is claimed once: by the agent message that
+covers the event (its inbox row, the outbox state and the claim commit in one
+transaction), or by the fallback the `personal-agent-sweep` runs before its
+switch guard, whatever the agent's state, five minutes after the event, or at
+the next sweep once a wake records any disposition but `messaged` for it. The
+fallback sends the standard inbox notice (and, for a share, the Slack or
+Telegram text) after rechecking the recipient's access itself, naming the level
+they hold now (a share lowered meanwhile is announced at its current level);
+only without any access is the notice `cancelled`. A claim committed with its inbox row is never
+released; a message dropped before that commit leaves the notice open for the
+fallback. An agent message is skipped (`dropped: notified_elsewhere`) only when
+every event it covers was already notified or belongs to the standard path; one
+that also covers other events is sent, claims the open notices among them and
+may repeat a mention, because skipping it would lose the other events.
+
+**Money.** `personal_agent_spend` reserves the upper bound of every model call
+(settled this month + outstanding reservations + the call's cap in tokens at model
+price, cache writes included) under a per-person lock before the call and
+settles it with the real usage. A call whose outcome is unknown keeps its
+reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
+Before a wake starts, the sweep admits the batch only when one more call at the
+token caps fits (settled + outstanding + the call's upper bound within
+`autonomous_budget_usd`, 2 per calendar month, the same calculation as the
+reservation). A refused batch, new or retried, stays `deferred` with reason
+`budget` and `retry_at` 15 minutes later: no wake start is counted and no job
+runs, so a raised budget takes effect at the next retry and the new month frees
+it on its own. A reservation refused inside a wake defers the batch the same way;
+that wake counts. A deferred batch keeps its frozen events; newer events wait
+for the next batch. The page and settings show `pause_reason: budget` from the
+same calculation, and the first refusal in a UTC month, before or inside a
+wake, leaves one inbox notification (`personal_agent_budget`). The month it was
+sent for is kept on `personal_agents.budget_notice_period`, so deleting the
+notification does not bring it back that month. A budget deferral made before
+this rule, waiting for the 1st, is pulled in to the 15-minute retry by the next
+sweep. The daily digest and messages already staged are delivered regardless of budget.
+
+**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+{"paused": true}`: no further model calls, staged messages are dropped, the batch
+is deferred without a `retry_at` and resumes when they resume. Standing rules are
+proposed by chatting with the personal agent and applied only by the person: the
+MCP tools `personal_agent_rule_set` and `personal_agent_rule_remove` need
+interactive approval, show the rule text, and the server accepts them only for a
+chat session of the caller's own personal agent, on a web or chat surface, with
+an open turn of that person and no schedule, trigger, delegation or API run
+behind it. Even then they only create a pending change (`state: proposed`, at
+most 20 at a time); the rule or removal takes effect when the person confirms it
+with `POST /api/me/personal-agent/rules/{rule_id}/confirmation` (`agnes personal-agent
+rules confirm ID`) or drops it with `.../reject`. Both are refused
+(`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
+session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
+an agent cannot approve its own proposal. A confirm re-checks the target rule and
+the length limit. The rule's `source_message_id` is the executing turn's human
+message, taken from the turn record, never from the arguments. Rules are
+versioned (a replacement supersedes the old one) and limited to
+`personal_agent.rules_max_chars` (4000) in total. Only active rules reach a wake's
+prompt.
+
+Settings (`/admin/server-config`, section `personal_agent`): `model`,
+`autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
+`max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
+`wake_deadline_seconds`, `instance_concurrency`, `rules_max_chars`,
+`default_digest_time` (`08:00`) and `default_timezone` (`UTC`).
+
+**Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
+in `timezone`; a field that is NULL follows `personal_agent.default_digest_time`
+and `personal_agent.default_timezone` live, and an invalid default falls back to
+`08:00` and `UTC`) the sweep enqueues a `personal-agent-digest` job per person
+whose agent is active and not paused. The upgrade to this behaviour turned
+every stored `08:00` (the old built-in default) into NULL; other stored times
+stay personal. The job recomputes the effective time and
+zone when it runs and does nothing if the local date moved or the time is not
+reached yet. The job claims, in one
+transaction under a per-person lock, the digest items in state `pending` and the
+rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
+the `personal_agent_digests` row (unique `(user_id, local_date)`, with its
+`timezone` and `cutoff_at`) and stages one outbox row. Nothing to report writes a
+row in state `empty` and sends nothing. A nonexistent local time (spring forward)
+is due at the first valid time after it, the repeated hour (fall back) produces
+no second digest, and after downtime only today's digest is made. Pausing stops
+digests; a digest staged before the pause is released back to `pending` and the
+next one covers it. The digest takes no model call and no budget, and is turned off with the `personal_agent_digest`
+switch. Items become `delivered` only after the inbox insert, which is idempotent
+on the outbox event key, so a retry after a crash reuses the row and sends one
+notification. An inbox destination left `uncertain` by a crash is reconciled by
+that key on the next delivery and each destination resumes on its own.
+
+**Reading a digest.** The page `/me/personal-agent` and `GET
+/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+(artifact and comment threads) as the person, admin flag removed, on every read;
+an item that fails is shown only as "N items no longer available". Changes the
+agent judged unimportant are listed with a "Report a missed change" action: `POST
+/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+own dispositions (`404 event_not_found` otherwise), one report per event, counted
+as `missed_reports` in `GET /api/me/personal-agent`.
+
+**Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
+to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
+agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+the inbox item's link. It carries no artifact or session parameter; opening it
+prefills the composer and runs nothing until the person sends it, under the usual
+interactive authorization and approval policy (ADR 0013 §8).
+
+Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+wakes with their disposition counts, parked items waiting and missed reports),
+`GET|POST /api/me/personal-agent/rules`, `DELETE
+/api/me/personal-agent/rules/{rule_id}` (`202` and `204`; the proposal appears in `GET`),
+`POST /api/me/personal-agent/rules/{rule_id}/confirmation|rejection`, `GET
+/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
+/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
+personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+follow settings --pause|--resume`; MCP `personal_agent_status`,
+`personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
+`personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
+`personal_agent.rule.set`, `personal_agent.rule.remove`,
+`personal_agent.rule.confirm`, `personal_agent.rule.reject`,
+`personal_agent.missed.report`, `personal_agent.settings.update`; the four
+`personal-agent-*` job kinds that run unattended (`provision`, `wake`, `sweep`,
+`deliver`) and `personal-agent-digest` write `job.run`.
 
 ## Comments
 
@@ -2021,12 +2617,48 @@ so each person sees only their own and Editors see all.
 **The helper.** When the switch is on, the document's script gets two calls on
 `window.Agnes`: `Agnes.formResponses()` (true when it is on) and
 `Agnes.respond({title, body})`. `respond` must be called from a click
-handler after `DOMContentLoaded`: it opens the confirmation window with
+handler or a form's bridged `submit` handler (below) after
+`DOMContentLoaded`: it opens the confirmation window with
 `window.open`, which a browser allows only for a user gesture. It resolves
 `{opened: true}` and rejects with `error.code` `popup_blocked`, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
 (missing or blank `body`). The document learns nothing else: it never
 sees whether the reader pressed Save.
+
+**A `<form>` with a submit button works too.** The sandbox has no
+`allow-forms`, and a browser refuses a sandboxed form submission *before* it
+fires the `submit` event, so on its own a `submit` listener would never run.
+With the switch on, the helper bridges it. It notes every click on an
+enabled submit control inside a form in the capture phase (found along
+`composedPath()`, so a form inside an open shadow root, or an icon component
+inside the button, counts too; a closed shadow root hides its form from the
+helper, so a form there sends with a `type="button"` click handler instead),
+so a handler that
+stops propagation does not hide the click, and leaves the click itself alone:
+the document's click handlers run as usual, and the browser still tries its
+own submission, which the sandbox refuses with the console message `Blocked
+form submission ... 'allow-forms' permission is not set` (expected, and
+harmless). Once every click handler has run, in a zero-delay timer, the
+helper reads the click's own cancellation state: a click the document
+cancelled (`event.preventDefault()`, `event.returnValue = false`, or an
+inline or `onclick` handler returning `false`; a listener added with
+`addEventListener` must call `preventDefault()`, its return value is ignored)
+sends nothing. Otherwise it checks the control again (still
+connected, still an enabled submit control of a form), runs the form's
+constraint validation (unless `novalidate`/`formnovalidate`) and dispatches a
+synthetic, cancelable `SubmitEvent` with that `submitter` on the form. A
+submit control clicked from inside that form's own `submit` listener sends
+nothing, as in a normal form. `respond` called directly from the `submit`
+listener opens its window only while the click's transient user activation
+still holds: browsers keep it for timers this short (Chromium and Firefox for
+a few seconds, Safari for timers up to one second), but `respond` after an
+`await` or a slow request may be blocked as a pop-up.
+Only the button sends: Enter in a form field submits nothing (the helper
+cancels it), because a questionnaire with several fields must not be sent
+half filled by a reader pressing Enter in the first one. A synthetic event
+has no default action, so the bridge never makes a real submission,
+navigation or POST possible. A `type="button"` with a `click` listener needs
+no bridge and behaves the same.
 
 With the switch on, `window.Agnes` exists even in a document without live
 data, so a document must never test `window.Agnes` to detect live data: it
@@ -2034,18 +2666,28 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
-`respond.js` (a static file, not author code) renders it as plain text in a
-page the author does not control, showing the reader who they are signed in
-as and the exact text. Nothing is stored until the reader presses Save, which
-`POST`s to `/p/{share_id}/responses` from that same page with the reader's own
-session and CSRF token. An anonymous reader of an instance-shared artifact is
+`respond.js` (a static file, not author code) renders it, as Markdown through
+the shared sanitizer (`AgnesMarkdown.render`), in a page the author does not
+control, showing the reader who they are signed in as and the exact text.
+Nothing is stored until the reader presses Save, which `POST`s to
+`/p/{share_id}/responses` from that same page with the reader's own session.
+A cookie-authenticated write must carry the reader host's own `Origin`
+(`require_own_origin`); a PAT caller without a reader cookie may omit
+`Origin`, but one it sends must still be the reader host's. An anonymous reader of an instance-shared artifact is
 sent to sign in first; the fragment does not survive the redirect, so they press
 Save again from the document afterwards. Answers: `201` with the comment
-thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
-as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
-`413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
+thread; `403 sign_in_required`; `403 view_as_read_only` (an Editor previewing
+as another reader); `409 form_responses_disabled`; `422 form_response_empty`;
+`422 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
 hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
@@ -2148,11 +2790,14 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* the bundled e2e stack serves the reader host through Caddy
-  with `tls internal` (a self-signed certificate — see
-  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
-  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
-  once and accept the certificate.
+  *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
+  scheme and port from `server.public_url` (`artifacts_origin()` in
+  `app/instance_config.py`), so with `server.public_url:
+  http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
+  link use `http://<host>:9100`. Any other host is always `https://<host>`
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
@@ -2513,11 +3158,43 @@ The ten starter design systems (see below) all reference it. An `href` under
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
 
-The `/artifacts/design-systems` page lists them as a card gallery, each
+The Artifacts page's Systems tab (`/artifacts?view=systems`) lists them as cards under Design systems, each
 card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
 endpoints an agent or an artifact's own page template consumes.
+
+### Artifact starter: New report
+
+An Artifact starter is what a new artifact begins from. The one kind today is
+`report`: a decision-report skeleton (decision, recommendation, key numbers,
+evidence, options, risks, provenance) built from the report components
+(`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, `<agnes-provenance>` from
+`/_static/agnes-components.js`). It carries no queries and no sample numbers:
+every binding reads "not configured" until the agent adds queries.
+
+An admin recommends a design system and a document type in
+`/admin/server-config` under `artifacts.reports`:
+`recommended_design_system` (`<slug or id>@<version>`) and
+`recommended_content_system` (`agnes/<slug>@<n>` or `<store item id>@<version>`,
+a document type; a writing style is refused on save). Empty design system means
+none; empty content system means `agnes/decision-report@1`. Both are read on
+every call, so a save applies at once.
+
+One resolver (`src/artifacts/report_starter.py::resolve_artifact_starter`)
+serves every surface: `GET /api/artifact-starters/report` (any signed-in
+person; `agnes artifact starter report`, MCP `artifact_starter_get`) previews
+the result, and `POST /api/artifacts` with `"starter": "report"` (CLI
+`agnes artifact create --starter report`, MCP `artifact_create(starter="report")`)
+creates from it. Precedence: what the caller sends explicitly (including
+`design_system: null`, CLI `--no-design-system`) > the recommendation if the
+caller can use it > the built-in document type with no design system. An
+unavailable recommendation never blocks creation, never grants access and
+comes back as a `notes` entry. Versions are pinned at creation, so changing the
+recommendation never restyles an existing artifact. The viewer-author approval
+and data-release gates are unchanged: starting a report is open to everyone,
+releasing viewer data is not. The `/artifacts` page has a **New report** action
+that opens a chat asking the agent to build one from the starter.
 
 ### Starter systems
 
@@ -2530,8 +3207,8 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: `/artifacts/design-systems`
-shows an **Import the starter design systems** button whenever some of them
+An Admin installs the whole set in one click: the Systems tab's
+**Add examples** menu offers **Add N starter design systems** whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug and reports `{imported, skipped, upgraded,
 conflicts}`. A slug whose head already carries the current starter is
@@ -2598,10 +3275,10 @@ field.
   publishes the HTML example of each document type and the writing-style
   showcase as instance-visible artifacts owned by the admin. Which artifact an
   example became is recorded in `content_system_example_imports`
-  (`src/repositories/content_system_example_imports_pg.py`); the Content systems
-  gallery and a type's page link "Open the example artifact" when the viewer
-  may open it, a style's page links the showcase at `#style=<slug>`, and an
-  admin sees an **Import worked examples** button while any are missing. A
+  (`src/repositories/content_system_example_imports_pg.py`); a type's page
+  links "Open the example artifact" when the viewer may open it, a style's
+  page links the showcase at `#style=<slug>`, and an admin imports them with
+  **Add examples › Add worked examples** on the Artifacts page's Systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
@@ -3065,7 +3742,7 @@ both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's
 `queries.json` (read through the service's store as the same principal), a
 same-named query over every field `_shape` publishes — SQL, description,
-`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+`max_rows` (normalised as stored: SQL stripped, an omitted limit left omitted) — with
 what changed said per query ("changes revenue (row limit 10 → 50,000)",
 "SQL changed", "description changed"), so a version that only raises a limit
 never reads as unchanged — "adds the query x; removes y; changes z (SQL
@@ -3925,6 +4602,7 @@ agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact list --made-by-agents          # also --agent <id>, --watching
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # {data, total, limit, offset, view, source}; plain --json stays the bare array
 agnes artifact facets [--json]             # sidebar counts under the same filters
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags
@@ -4007,7 +4685,7 @@ assistant can work out what it is holding and how to get in.
 - **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
-  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `<main origin>/settings/api`; the Agnes MCP `artifact_*` tools; the
   `agnes artifact` CLI), the three roles, [comments](#comments) (how a
   reviewer's assistant posts one document comment, and that only Editors
   publish versions) and live data (signed-in readers only). They link each other. Neither
@@ -4119,7 +4797,9 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+(`sandbox` without `allow-forms`, `form-action 'none'`; the form-responses
+helper's submit bridge only dispatches a synthetic `submit` event, which
+submits nothing) or `fetch` the main
 origin (`connect-src`), so the only request it can cause there is a GET
 navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
@@ -4136,8 +4816,9 @@ document no way to write: `connect-src 'none'`, `form-action 'none'` and no
 `allow-forms` stay as they are. `Agnes.respond` only opens a reader-host page
 and puts the proposed text in its URL fragment, which is never sent to a
 server, never logged and never in a `Referer`; the page is a static script
-that shows the text as plain text and writes only after the reader presses
-Save, with their own session and CSRF token. That page needs the opener
+that shows the text through the shared Markdown sanitizer and writes only
+after the reader presses Save, with their own session, from the reader host's
+own origin. That page needs the opener
 severed (`Cross-Origin-Opener-Policy` against a sandboxed opener, see the
 popup paragraph below), so the document cannot observe the outcome. A
 document can therefore make a reader's browser *offer* a comment, never post
@@ -4461,8 +5142,24 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 All limits live under `artifacts.limits.*` (and
 `artifacts.design_systems.*`) in `instance.yaml` (the `artifacts:`
-section). They are NOT editable in
-`/admin/server-config`. Edit `instance.yaml` and restart:
+section). Nine of them are also editable in `/admin/server-config` (or
+`agnes admin config apply`) and are read on every call, so a save applies
+without a restart: `form_response_max_bytes` (1024 to 204800),
+`max_rows_per_query` (1 to 50000, the code ceiling on a query's own
+`max_rows`), `max_result_bytes` (65536 to 33554432),
+`viewer_results_per_query` (1 to 50),
+`viewer_query_concurrency_per_reader` (1 to 16),
+`viewer_query_concurrency_total` (1 to 64; see
+[Parallel per-reader refresh](#live-data)) and the three `max_filtered_*`
+caps (0 disables). `max_result_bytes` stops at 32 MiB because every read
+parses a result whole in server memory (about four to five times its
+size) and a per-reader result is also held in the coordination cache,
+once for the latest run and once per retained result. 32 MiB fits
+50,000 rows of about 50 typical columns, and it equals the default
+`max_filtered_cache_bytes_per_artifact`, so a result of the largest size
+can still be cached as a filtered run. The rest, including everything in
+the table below except the form response cap, are set in
+`instance.yaml` only:
 
 | Limit | Default |
 |---|---|
@@ -4533,3 +5230,18 @@ The scheduler triggers all three together, daily at 05:45
 artifacts/gc`). Trigger the same sweep on demand with `agnes admin
 artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.
+
+
+### Requesting certification from a report
+
+The trusted `/p/{share_id}/numbers` page explains why a number is not verified
+and, when certification would help (an author's own SQL, a withdrawn approval,
+a changed definition, or data Agnes cannot trace), links to
+`{main origin}/metric-catalog/requests/new?artifact=&version=&query=&result=`.
+The query string is only hints: `GET /api/certification-requests/prefill`
+re-authorizes the artifact for the signed-in caller and returns the version,
+query, result id and bound metric or certified query only when they exist and
+the result belongs to that caller. The form runs suggestions, makes the reader
+confirm the target, and files through `POST /api/certification-requests` with
+the occurrence, so a duplicate becomes a vote that keeps it. The reader menu
+stays navigation-only; sandbox and CSP are unchanged.

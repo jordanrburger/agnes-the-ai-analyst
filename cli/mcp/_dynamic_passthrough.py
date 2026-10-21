@@ -27,10 +27,11 @@ import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ToolAnnotations
 
 from cli.v2_client import V2ClientError, api_get_json, api_post_json
 from src.mcp_tool_shape import transport_schema_code
+from src.mcp_tooling import passthrough_tool_result
 
 logger = logging.getLogger(__name__)
 
@@ -78,19 +79,19 @@ def _make_rest_passthrough_callable(
     safe_props = [name for name in props if _safe_ident(name)]
     fallback_kwargs = len(safe_props) != len(props)
 
-    def _forward(args: Dict[str, Any]) -> str:
+    def _forward(args: Dict[str, Any]) -> CallToolResult:
         payload = {"arguments": {k: v for k, v in args.items() if v is not None}}
         resp = api_post_json(f"/api/mcp/passthrough/tools/{tool_id}/call", payload)
         if resp.get("is_error"):
             raise RuntimeError(f"upstream error: {str(resp.get('text', ''))[:300]}")
-        return resp.get("text", "")
+        return passthrough_tool_result(resp.get("text", ""), resp.get("data"))
 
     # Empty schema (no props) must fall through to the synthesized
     # parameterless ``def _passthrough():`` below — only genuine
     # non-identifier prop names take the **kwargs wrapper. (FastMCP renders
     # **kwargs as a required field, which breaks no-arg calls.)
     if fallback_kwargs:
-        def _wrap(**kwargs: Any) -> str:
+        def _wrap(**kwargs: Any) -> CallToolResult:
             return _forward(kwargs)
 
         _wrap.__name__ = tool_id.replace(".", "_")

@@ -28,6 +28,8 @@ belongs in the edit loop instead:
 * a NEW boolean scope flag in a CLI command (command-UX standard)
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
+* a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
+* a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::
@@ -56,6 +58,18 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+try:
+    from scripts.syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+except ImportError:
+    from syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+
+try:
+    from scripts.dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from scripts.dev.desktop_parity import ledger_problems
+except ImportError:
+    from dev.desktop_parity import LEDGER_PATH as DESKTOP_PARITY_LEDGER
+    from dev.desktop_parity import ledger_problems
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -73,6 +87,7 @@ FRAGMENTS_DIR = "changelog.d"
 # tree is built for the first time (#2863 → #2789).
 OPENAPI_SNAPSHOT_PATH = "tests/snapshots/openapi.json"
 SPA_API_TYPES_PATH = "web/src/api/schema.d.ts"
+PRODUCT_EVENT_SCHEMA_PATH = "src/product_events/schema.py"
 
 # Trees whose change is user-visible for CHANGELOG purposes. `tests/`, `docs/`,
 # `scripts/`, `.claude/` and any Markdown are deliberately outside.
@@ -553,6 +568,89 @@ def _option_flag_literals(default: ast.expr) -> set[str]:
     }
 
 
+def _literal_attr_keys(schema_source: str) -> frozenset[str] | None:
+    tree = _parse(schema_source)
+    if tree is None:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            name, value = node.target.id, node.value
+        else:
+            continue
+        if name != "ATTR_KEYS":
+            continue
+        if isinstance(value, ast.Call) and _call_name(value) == "frozenset" and len(value.args) == 1:
+            value = value.args[0]
+        if isinstance(value, (ast.Set, ast.List, ast.Tuple)) and all(
+            isinstance(e, ast.Constant) and isinstance(e.value, str) for e in value.elts
+        ):
+            return frozenset(e.value for e in value.elts)
+        return None
+    return None
+
+
+def check_product_event_attrs(
+    added: dict[str, list[tuple[int, str]]], sources: dict[str, str], schema_source: str
+) -> list[Finding]:
+    findings: list[Finding] = []
+    allowed: frozenset[str] | None = None
+    allowed_loaded = False
+
+    for path, lines in added.items():
+        if not path.endswith(".py") or path.startswith("tests/"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _call_name(node) != "record":
+                continue
+            for keyword in node.keywords:
+                if keyword.arg != "attrs" or not isinstance(keyword.value, ast.Dict):
+                    continue
+                for key in keyword.value.keys:
+                    if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                        continue
+                    if key.lineno not in added_linenos:
+                        continue
+                    if not allowed_loaded:
+                        allowed, allowed_loaded = _literal_attr_keys(schema_source), True
+                    if allowed is None:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`{PRODUCT_EVENT_SCHEMA_PATH}` no longer defines `ATTR_KEYS` as a literal "
+                                    f"set of string constants, so the keys of this `record(...)` call cannot be checked."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+                    elif key.value not in allowed:
+                        findings.append(
+                            Finding(
+                                file=path,
+                                line=key.lineno,
+                                severity=BLOCKING,
+                                rule="Product events → closed attrs vocabulary",
+                                message=(
+                                    f"`attrs` key `{key.value}` is not in `ATTR_KEYS`. Product-event attributes are a "
+                                    f"closed list so no free text can leave the instance; add the key to `ATTR_KEYS` "
+                                    f"and to the event's `EventSpec` in the same change, or drop it."
+                                ),
+                                mirror=PRODUCT_EVENT_SCHEMA_PATH,
+                            )
+                        )
+
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # check: query_mode='remote' ⇒ _remote_attach
 # ---------------------------------------------------------------------------
@@ -681,6 +779,74 @@ def check_entity_scoped_authz(added: dict[str, list[tuple[int, str]]], sources: 
                     )
                 )
 
+    return findings
+
+
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _local_helpers(route: ast.AsyncFunctionDef) -> dict[str, ast.FunctionDef]:
+    return {n.name: n for n in ast.walk(route) if isinstance(n, ast.FunctionDef)}
+
+
+def _repo_calls_on_loop(
+    node: ast.AST, helpers: dict[str, ast.FunctionDef], entered: frozenset[str] = frozenset()
+) -> list[ast.Call]:
+    found: list[ast.Call] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(child, ast.Call):
+            name = _call_name(child)
+            if name.endswith("_repo"):
+                found.append(child)
+            elif isinstance(child.func, ast.Name) and name in helpers and name not in entered:
+                found.extend(_repo_calls_on_loop(helpers[name], helpers, entered | {name}))
+        found.extend(_repo_calls_on_loop(child, helpers, entered))
+    return found
+
+
+def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith("app/") or not path.endswith(".py"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if not any(_route_path(d) is not None for d in node.decorator_list):
+                continue
+            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
+            if not signature_lines & added_linenos:
+                continue
+            calls = _repo_calls_on_loop(node, _local_helpers(node))
+            if not calls:
+                continue
+            findings.append(
+                Finding(
+                    file=path,
+                    line=node.lineno,
+                    severity=BLOCKING,
+                    rule="New async route → no blocking repository call on the event loop",
+                    message=(
+                        f"`async def {node.name}` calls `{_call_name(calls[0])}()` on the event loop, which "
+                        f"stalls every other request in the process. Declare the route with `def` (FastAPI "
+                        f"runs it in the threadpool), or move the repository work into "
+                        f"`await run_in_threadpool(...)`."
+                    ),
+                    mirror="starlette.concurrency.run_in_threadpool",
+                )
+            )
     return findings
 
 
@@ -927,6 +1093,65 @@ def check_cloud_provider_dependencies(
     return findings
 
 
+MARKITDOWN_IMPORT_HELPER = "src/ingest/markitdown_import.py"
+_DOTENV_LOADING_MODULES = frozenset({"markitdown", "magika"})
+_DYNAMIC_IMPORTERS = {"import_module", "__import__", "importorskip"}
+_DYNAMIC_IMPORT_NAME_KEYWORDS = {"name", "modname"}
+
+
+def _dotenv_loading_module(name: str) -> bool:
+    return name.split(".")[0] in _DOTENV_LOADING_MODULES
+
+
+def _dotenv_loading_imports_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+    if isinstance(node, ast.Import):
+        return [(a.name, a.lineno, a.end_lineno) for a in node.names if _dotenv_loading_module(a.name)]
+    if isinstance(node, ast.ImportFrom) and node.module and not node.level and _dotenv_loading_module(node.module):
+        return [(node.module, node.lineno, node.end_lineno)]
+    if not isinstance(node, ast.Call) or _call_name(node) not in _DYNAMIC_IMPORTERS:
+        return []
+    named = (kw.value for kw in node.keywords if kw.arg in _DYNAMIC_IMPORT_NAME_KEYWORDS)
+    target = node.args[0] if node.args else next(named, None)
+    if isinstance(target, ast.Constant) and isinstance(target.value, str) and _dotenv_loading_module(target.value):
+        return [(target.value, node.lineno, node.end_lineno)]
+    return []
+
+
+def check_markitdown_imports(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.endswith(".py") or path == MARKITDOWN_IMPORT_HELPER:
+            continue
+        source = sources.get(path) or ""
+        if not any(module in source for module in _DOTENV_LOADING_MODULES):
+            continue
+        tree = _parse(source)
+        if tree is None:
+            continue
+        added_linenos = {n for n, _ in lines}
+        for node in ast.walk(tree):
+            for module, start, end in _dotenv_loading_imports_of(node):
+                lineno = _first_added_line(start, end, added_linenos)
+                if lineno is None:
+                    continue
+                findings.append(
+                    Finding(
+                        file=path,
+                        line=lineno,
+                        severity=BLOCKING,
+                        rule="markitdown is imported only through import_markitdown()",
+                        message=(
+                            f"`{module}` is imported directly. magika, a markitdown dependency, loads the nearest "
+                            f"`.env` into `os.environ` at import, so every import goes through "
+                            f"`src.ingest.markitdown_import.import_markitdown()`, which switches dotenv loading off "
+                            f"for the import only."
+                        ),
+                        mirror=MARKITDOWN_IMPORT_HELPER,
+                    )
+                )
+    return findings
+
+
 @dataclass(frozen=True)
 class _OsBindings:
     os: frozenset[str]
@@ -1081,6 +1306,221 @@ def check_new_env_reads(
 # ---------------------------------------------------------------------------
 
 
+SHIPPED_MARKER_PREFIX = "migrations/shipped/"
+SHIPPED_MARKER_README = "README"
+RENUMBERED_REPAIR_PREFIX = "migrations/renumbered/"
+
+
+def check_shipped_markers(name_status: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or parts[0][:1] not in {"D", "R"}:
+            continue
+        old = parts[1]
+        if old.startswith(RENUMBERED_REPAIR_PREFIX) and old.endswith(".json"):
+            findings.append(
+                Finding(
+                    file=old,
+                    line=1,
+                    severity=BLOCKING,
+                    rule="renumbered-revision-repair-append-only",
+                    message=(
+                        f"boot repair {old!r} was {'deleted' if parts[0] == 'D' else 'renamed'}. A database may "
+                        "still be stamped at its key; repairs are only ever added or updated (issue #2086)."
+                    ),
+                    mirror="docs/migrations.md",
+                )
+            )
+            continue
+        name = old[len(SHIPPED_MARKER_PREFIX) :]
+        if not old.startswith(SHIPPED_MARKER_PREFIX) or "/" in name or name == SHIPPED_MARKER_README:
+            continue
+        verb = "deleted" if parts[0] == "D" else "renamed"
+        findings.append(
+            Finding(
+                file=old,
+                line=1,
+                severity=BLOCKING,
+                rule="shipped-revision-marker-append-only",
+                message=(
+                    f"shipped revision marker {name!r} was {verb}. A shipped Alembic revision id is a promise "
+                    "that some database may be stamped with it; markers are only ever added (issue #2086)."
+                ),
+                mirror="docs/migrations.md",
+            )
+        )
+    return findings
+
+
+LABELS_PATH = ".github/backlog/labels.yml"
+_PREFIX_LINE = re.compile(r"^\s*- prefix:\s*(?P<prefix>.*?)\s*$")
+_PREDATES_LINE = re.compile(r"^\s*predates_pattern:\s*(?P<value>.*)$")
+_PATTERN_LINE = re.compile(r"^\s*(?:name_pattern|label_description_pattern):")
+
+
+@dataclass
+class _PrefixEntry:
+    has_pattern: bool = False
+    exemptions: dict[str, str] | None = None
+    exemptions_line: int = 0
+
+
+def _unquote(value: str) -> str | None:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    if value and not any(ch in value for ch in "\"'#{}[],"):
+        return value
+    return None
+
+
+def _label_prefix_entries(text: str) -> tuple[dict[str, _PrefixEntry], list[int]]:
+    entries: dict[str, _PrefixEntry] = {}
+    unreadable: list[int] = []
+    current: _PrefixEntry | None = None
+    in_prefixes = False
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if line and not line[0].isspace() and not line.startswith("#"):
+            in_prefixes = line.rstrip() == "prefixes:"
+            current = None
+            continue
+        if not in_prefixes:
+            continue
+        prefix_match = _PREFIX_LINE.match(line)
+        if prefix_match:
+            prefix = _unquote(prefix_match.group("prefix"))
+            if prefix is None:
+                unreadable.append(lineno)
+                current = None
+                continue
+            current = entries.setdefault(prefix, _PrefixEntry())
+            continue
+        if _PATTERN_LINE.match(line) and current is not None:
+            current.has_pattern = True
+            continue
+        predates_match = _PREDATES_LINE.match(line)
+        if not predates_match:
+            continue
+        try:
+            value = json.loads(predates_match.group("value"))
+        except json.JSONDecodeError:
+            value = None
+        readable = isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+        if current is None or not readable:
+            unreadable.append(lineno)
+            continue
+        current.exemptions = value
+        current.exemptions_line = lineno
+    return entries, unreadable
+
+
+def _exemption_finding(lineno: int, message: str) -> Finding:
+    return Finding(
+        file=LABELS_PATH,
+        line=lineno,
+        severity=BLOCKING,
+        rule="label-pattern-exemptions-only-shrink",
+        message=message,
+        mirror=LABELS_PATH,
+    )
+
+
+def check_label_exemptions(base_text: str, head_text: str) -> list[Finding]:
+    if not head_text:
+        return []
+    head, unreadable = _label_prefix_entries(head_text)
+    base, _ = _label_prefix_entries(base_text)
+    findings = [
+        _exemption_finding(
+            lineno,
+            "a prefix or predates_pattern line this check cannot read; keep '- prefix: \"<prefix>\"' and "
+            "predates_pattern as a one-line JSON mapping of label name to description digest under its prefix.",
+        )
+        for lineno in unreadable
+    ]
+    for prefix, entry in head.items():
+        if not entry.exemptions:
+            continue
+        before = base.get(prefix, _PrefixEntry())
+        if before.exemptions is None and not before.has_pattern:
+            continue
+        allowed = before.exemptions or {}
+        grown = sorted(name for name, digest in entry.exemptions.items() if allowed.get(name) != digest)
+        if grown:
+            findings.append(
+                _exemption_finding(
+                    entry.exemptions_line,
+                    f"{prefix}* exemptions added or changed: {grown}. Exemptions are set only in the change that "
+                    "introduces the prefix's patterns; afterwards an exempt label keeps its description and the "
+                    "list only shrinks.",
+                )
+            )
+    return findings
+
+
+MIGRATION_VERSIONS_PREFIX = "migrations/versions/"
+MIGRATION_HEAD_PATH = "migrations/HEAD"
+
+
+def check_desktop_parity_ledger(changed_paths: list[str], *, repo_root: Path = REPO_ROOT) -> list[Finding]:
+    problems = ledger_problems(repo_root)
+    if problems is None:
+        return []
+    invalid, dangling = problems
+    edited = DESKTOP_PARITY_LEDGER in changed_paths
+    mirror = "python3 scripts/dev/desktop_parity.py validate"
+    findings = [Finding(DESKTOP_PARITY_LEDGER, 1, BLOCKING, "desktop-parity-ledger", m, mirror) for m in invalid]
+    severity = BLOCKING if edited else WARN
+    findings += [
+        Finding(
+            DESKTOP_PARITY_LEDGER,
+            1,
+            severity,
+            "desktop-parity-ledger",
+            m if edited else f"{m} (not blocking: this change does not edit the ledger, the next parity review does)",
+            mirror,
+        )
+        for m in dangling
+    ]
+    return findings
+
+
+def check_migration_head(name_status: str) -> list[Finding]:
+    added: list[str] = []
+    head_changed = False
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        path = parts[-1]
+        head_changed = head_changed or MIGRATION_HEAD_PATH in parts[1:]
+        if (
+            parts[0][:1] in {"A", "R", "C"}
+            and path.startswith(MIGRATION_VERSIONS_PREFIX)
+            and path.endswith(".py")
+            and not path.endswith("/__init__.py")
+        ):
+            added.append(path)
+    if not added or head_changed:
+        return []
+    return [
+        Finding(
+            file=path,
+            line=1,
+            severity=BLOCKING,
+            rule="migration-head-file",
+            message=(
+                f"new Alembic revision without a rewritten {MIGRATION_HEAD_PATH}. Every migration PR rewrites "
+                "that one line to its own revision id, so two PRs on the same parent conflict in git as soon "
+                "as one lands instead of failing in the merge queue. Run "
+                "`python3 scripts/dev/renumber_migration.py`."
+            ),
+            mirror="docs/migrations.md",
+        )
+        for path in added
+    ]
+
+
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args],
@@ -1170,6 +1610,18 @@ def _env_name_exists_at(base: str) -> Callable[[str], bool]:
     return exists
 
 
+def check_sharepoint_read_guards(
+    added: dict[str, list[tuple[int, str]]],
+    sources: dict[str, str],
+    numstat: str,
+    sp_models_source: str | None,
+) -> list[Finding]:
+    return [
+        Finding(path, line, BLOCKING, rule, message, mirror)
+        for path, line, rule, message, mirror in check_read_guards(added, sources, numstat, sp_models_source)
+    ]
+
+
 def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Finding]:
     """Run every check against the working tree as of ``base``."""
     changed = [p for p in _git_or_empty("diff", "--name-only", base).splitlines() if p.strip()]
@@ -1190,6 +1642,8 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_code_comments(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
+        *check_async_route_blocking_repo(added, sources),
+        *check_markitdown_imports(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
@@ -1219,9 +1673,24 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
         _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
     )
+    name_status = _git_or_empty("diff", "--name-status", "-M", base)
+    findings += check_shipped_markers(name_status)
+    findings += check_migration_head(name_status)
+    findings += check_desktop_parity_ledger(changed_paths)
+    findings += check_label_exemptions(
+        _git_or_empty("show", f"{base}:{LABELS_PATH}"),
+        _read_or_empty(REPO_ROOT / LABELS_PATH),
+    )
     findings += check_scope_flags(added, sources)
+    findings += check_product_event_attrs(added, sources, _read_or_empty(REPO_ROOT / PRODUCT_EVENT_SCHEMA_PATH))
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
+    findings += check_sharepoint_read_guards(
+        added,
+        sources,
+        _git_or_empty("diff", "--numstat", base),
+        _read_or_empty(REPO_ROOT / SP_MODELS_PATH),
+    )
     findings += agent_rule_findings
 
     return sorted(findings, key=lambda f: (order[f.severity], f.file, f.line))

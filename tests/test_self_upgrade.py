@@ -425,6 +425,59 @@ def test_python_is_uv_tool_install_uv_tool_dir_nonzero_exit(monkeypatch):
     assert su._python_is_uv_tool_install() is False
 
 
+_WIN_PROFILE = "C:\\Users\\analyst\\AppData"
+_WIN_UV_TOOL_ROOT = _WIN_PROFILE + "\\Roaming\\uv\\tools"
+_WIN_PACKAGED_ROAMING = _WIN_PROFILE + "\\Local\\Packages\\Claude_1a2b3c4d5e6f7\\LocalCache\\Roaming"
+
+
+def _as_windows_with_uv_tool_root(monkeypatch, prefix: str) -> None:
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", _WIN_PROFILE + "\\Roaming")
+    monkeypatch.setenv("LOCALAPPDATA", _WIN_PROFILE + "\\Local")
+    monkeypatch.setattr(
+        "cli.commands.self_upgrade.shutil.which", lambda name: "C:\\uv\\uv.exe" if name == "uv" else None
+    )
+    monkeypatch.setattr(
+        "cli.commands.self_upgrade.subprocess.run",
+        lambda *a, **kw: MagicMock(returncode=0, stdout=f"{_WIN_UV_TOOL_ROOT}\n"),
+    )
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", prefix)
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.base_prefix", "C:\\Python312")
+    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: False)
+    monkeypatch.setattr("cli.commands.self_upgrade._in_pipx_venv", lambda: False)
+
+
+@pytest.mark.no_routing_override
+def test_windows_packaged_app_redirected_uv_tool_venv_is_uv_tool(monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst")
+    assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+def test_windows_literal_uv_tool_prefix_is_uv_tool_when_realpath_follows_the_redirect(monkeypatch):
+    from cli.commands import self_upgrade as su
+
+    literal = _WIN_UV_TOOL_ROOT + "\\agnes-the-ai-analyst"
+    _as_windows_with_uv_tool_root(monkeypatch, literal)
+    redirected = {literal: _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst"}
+    monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda p: redirected.get(p, p))
+    assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize(
+    "prefix",
+    ["C:\\work\\project\\.venv", _WIN_PACKAGED_ROAMING + "\\project\\.venv"],
+)
+def test_windows_venv_outside_uv_tool_root_stays_venv(monkeypatch, prefix):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, prefix)
+    assert su._classify_install_method() == ("venv", {})
+
+
 # ---------------------------------------------------------------------------
 # _classify_install_method — routing + refuse (FIX 2)
 # ---------------------------------------------------------------------------
@@ -437,6 +490,67 @@ def test_classify_editable_wins(monkeypatch):
 
     monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: True)
     assert su._classify_install_method() == ("editable", {})
+
+
+def _as_app_bundle(monkeypatch, tmp_path):
+    prefix = tmp_path / "bundle"
+    prefix.mkdir()
+    (prefix / "agnes-app-bundle.json").write_text("{}")
+    monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", str(prefix))
+
+
+@pytest.mark.no_routing_override
+def test_app_bundle_marker_wins_the_classification(monkeypatch, tmp_path):
+    from cli.commands import self_upgrade as su
+
+    monkeypatch.setattr("cli.commands.self_upgrade._is_editable_install", lambda: True)
+    _as_app_bundle(monkeypatch, tmp_path)
+    assert su._classify_install_method() == ("app-bundle", {})
+
+
+@pytest.mark.parametrize("flags", [[], ["--force"], ["--quiet"]])
+def test_app_bundle_is_never_upgraded_by_self_upgrade(monkeypatch, tmp_path, flags):
+    _as_app_bundle(monkeypatch, tmp_path)
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
+        patch("cli.commands.self_upgrade._install_with_uv") as mock_uv,
+        patch("cli.commands.self_upgrade._install_with_pip") as mock_pip,
+    ):
+        result = runner.invoke(app, ["self-upgrade", *flags])
+    assert result.exit_code == 0, result.output
+    mock_run.assert_not_called()
+    mock_uv.assert_not_called()
+    mock_pip.assert_not_called()
+    if "--quiet" not in flags:
+        assert "update the app" in result.output
+
+
+def test_app_bundle_check_only_still_reports_an_outdated_cli(monkeypatch, tmp_path):
+    _as_app_bundle(monkeypatch, tmp_path)
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=_outdated_info()),
+        patch("cli.commands.self_upgrade.subprocess.run") as mock_run,
+    ):
+        result = runner.invoke(app, ["self-upgrade", "--check-only"])
+    assert result.exit_code == 1, result.output
+    mock_run.assert_not_called()
+
+
+def test_app_bundle_install_boundary_reports_a_typed_skip(monkeypatch, tmp_path):
+    from cli.commands import self_upgrade as su
+    from cli.commands.update import _step_cli
+
+    _as_app_bundle(monkeypatch, tmp_path)
+    assert su._do_install_with_smoke_and_rollback(_outdated_info(), quiet=True, force=True) == su._INSTALL_APP_BUNDLE
+
+    report = []
+    with patch("cli.commands.self_upgrade.check", return_value=_outdated_info()):
+        _step_cli(quiet=True, report=report)
+    assert len(report) == 1
+    assert report[0]["stage"] == "cli"
+    assert report[0]["status"] == "skipped"
+    assert report[0]["reason"] == "app_bundle"
 
 
 def test_self_upgrade_refuses_editable(monkeypatch):

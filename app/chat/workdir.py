@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -21,6 +23,7 @@ from src.initial_workspace import (
     initialize_workspace_from_template,
     read_sentinel_server_url,
 )
+from src.memory_rules import AGENT_NOTES_FILENAME
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +33,6 @@ logger = logging.getLogger(__name__)
 #: ``app/api/chat_uploads.py`` imports the name so the writer and the linker
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
-
-AGENT_MEMORY_FILENAME = "agent-memory.md"
 
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
@@ -514,11 +515,14 @@ class WorkdirManager:
         get_template_status: Callable[[], TemplateStatus | None],
         fetch_template_zip: Callable[[], bytes] | None = None,
         render_workspace_prompt: Callable[[str], str | None] | None = None,
-        export_marketplace: Callable[[str, Path], list[str]] | None = None,
+        export_marketplace: Callable[[object, Path], list[str]] | None = None,
+        marketplace_fingerprint: Callable[[object], str] | None = None,
         materialize_memory_rules: Callable[[str, Path], int] | None = None,
         marketplace_sha_debounce_seconds: int = 0,
+        native_session_context: bool = True,
     ) -> None:
         self._data_dir = data_dir
+        self._native_session_context = native_session_context
         self._repo = repo
         self._bundled_template_dir = bundled_template_dir
         self._server_url = server_url
@@ -544,6 +548,7 @@ class WorkdirManager:
         # is skipped entirely, leaving whatever is on disk alone rather than
         # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
+        self._marketplace_fingerprint = marketplace_fingerprint
         # Optional ``(user_email, workspace) -> file count`` hook: writes the
         # caller's granted corporate memory into ``<workspace>/.claude/rules/
         # km_*.md`` — the channel Claude Code loads as project rules, and the
@@ -597,6 +602,13 @@ class WorkdirManager:
         """
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
+
+    def render_workspace_prompt_without_graph(self, user_email: str) -> str | None:
+        if self._template_override_active():
+            return None
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        return render_sandbox_workspace_prompt(user_email, server_url=self._server_url, graph_enabled=False)
 
     def needs_reinit(self, user_email: str) -> bool:
         row = self._repo.get_workdir(user_email)
@@ -696,15 +708,22 @@ class WorkdirManager:
         A failure must never deny someone their chat session — they lose their
         corporate memory for this spawn, not the session.
         """
+        from app.chat.turn_record import mark_user_delivery_pending, record_user_delivery, record_user_delivery_failed
+
         materialize = self._materialize_memory_rules
         if materialize is None:
+            record_user_delivery_failed(user_email)
             return
+        mark_user_delivery_pending(user_email)
         try:
             written = materialize(user_email, ws)
             if written:
                 logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
         except Exception:
             logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
+            record_user_delivery_failed(user_email)
+            return
+        record_user_delivery(user_email)
 
     def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
@@ -778,6 +797,7 @@ class WorkdirManager:
         include_personal_override: bool = True,
         profile: ChatProfile | None = None,
         previously_profiled: bool = False,
+        claude_md_override: str | None = None,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -801,6 +821,8 @@ class WorkdirManager:
         sessions_root.mkdir(parents=True, exist_ok=True)
         sdir = sessions_root / chat_id
         sdir.mkdir(parents=True, exist_ok=True)
+        session = self._repo.get_session(chat_id) if self._native_session_context else None
+        managed_marketplace = session is not None and self._export_marketplace is not None
         # Symlink shared workspace state into the session dir so
         # claude-agent-sdk resolves .claude/{skills,plugins,agents,commands,hooks}
         # against the per-user workspace.
@@ -810,13 +832,15 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
-        (ws / ".claude" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
+        (ws / ".claude" / "rules" / AGENT_NOTES_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
+        if managed_marketplace:
+            profile_owned.add(".claude")
         if profile is None:
             # The session dir is REUSED across respawns (resume, reconnect,
             # or a Discuss session whose reader lost access mid-conversation
@@ -828,6 +852,9 @@ class WorkdirManager:
             # skill would keep answering after access was revoked. No-op on
             # a session that was never profiled (nothing to remove).
             self._clear_profile_materialization(sdir, previously_profiled=previously_profiled)
+        self._apply_claude_md_override(sdir, None if profile is not None else claude_md_override)
+        if profile is None and claude_md_override is not None:
+            profile_owned.add("CLAUDE.md")
         for entry in entries:
             if entry in profile_owned:
                 continue
@@ -854,9 +881,99 @@ class WorkdirManager:
             if not link.exists():
                 link.symlink_to(target)
         if profile is not None:
-            self._materialize_profile(sdir, ws, profile)
+            self._materialize_profile(sdir, ws, profile, exclude_marketplace=managed_marketplace)
         (sdir / "work").mkdir(exist_ok=True)
+        if session is not None:
+            from app.chat.session_context import materialize_session_context
+
+            materialize_session_context(
+                session, sdir, workspace=ws, conn=self._repo._conn, exclude_marketplace=managed_marketplace
+            )
+            self.refresh_session_marketplace(session, sdir)
         return sdir
+
+    def _session_marketplace_identity(self, session):
+        from app.chat.session_identity import content_principal
+        from src.repositories import users_repo
+
+        if not session.agent_id and not session.is_co_session:
+            return session.user_email
+        owner = users_repo().get_by_email(session.user_email)
+        return content_principal(session, owner)
+
+    def refresh_session_marketplace(self, session, session_dir: Path) -> str | None:
+        import tempfile
+
+        from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
+        from app.chat.session_context import refresh_session_marketplace
+
+        if self._export_marketplace is None:
+            return None
+        try:
+            identity = self._session_marketplace_identity(session)
+        except Exception:
+            logger.exception("session marketplace identity resolution failed")
+            identity = None
+        with tempfile.TemporaryDirectory(prefix=".marketplace-", dir=session_dir.parent) as temporary:
+            staging = Path(temporary)
+            (staging / ".claude").mkdir()
+            names = (
+                self._export_marketplace(identity, staging / MARKETPLACE_TREE_SUBDIR) if identity is not None else []
+            )
+            fingerprint = None
+            if self._marketplace_fingerprint is not None:
+                fingerprint = ""
+                if names:
+                    manifest = staging / MARKETPLACE_TREE_SUBDIR / ".claude-plugin/marketplace.json"
+                    fingerprint = json.loads(manifest.read_text())["metadata"]["version"]
+                    if not isinstance(fingerprint, str) or not fingerprint:
+                        raise ValueError("invalid delivered marketplace fingerprint")
+            _enable_stack_plugins(staging, names)
+            refresh_session_marketplace(session_dir, staging)
+            return fingerprint
+
+    def save_session_marketplace_snapshot(self, chat_id: str, sandbox_id: str, fingerprint: str) -> None:
+        validate_chat_session_id(chat_id)
+        if not isinstance(sandbox_id, str) or not sandbox_id:
+            raise ValueError("missing sandbox identity")
+        root = self._data_dir / "native_runtime"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        temporary = f".{chat_id}-{uuid4().hex}.json"
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+            with os.fdopen(fd, "w") as stream:
+                json.dump({"session_id": chat_id, "sandbox_id": sandbox_id, "fingerprint": fingerprint}, stream)
+            os.replace(temporary, f"{chat_id}.json", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+            os.close(parent_fd)
+
+    def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
+        if self._marketplace_fingerprint is None:
+            return
+        validate_chat_session_id(session.id)
+        parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(f"{session.id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            with os.fdopen(fd, "r") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                    raise ValueError("invalid marketplace launch snapshot")
+                snapshot = json.loads(stream.read(65537))
+        finally:
+            os.close(parent_fd)
+        if snapshot.get("session_id") != session.id or snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise ValueError("marketplace launch identity mismatch")
+        identity = self._session_marketplace_identity(session)
+        if identity is None:
+            raise ValueError("session marketplace identity unavailable")
+        current = self._marketplace_fingerprint(identity)
+        if not isinstance(current, str) or snapshot.get("fingerprint") != current:
+            raise ValueError("session marketplace changed")
 
     #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
     #: copy it creates (content: the profile slug). A real ``.claude`` copy is
@@ -903,6 +1020,23 @@ class WorkdirManager:
             claude_md = sdir / "CLAUDE.md"
             if claude_md.exists() and not claude_md.is_symlink():
                 claude_md.unlink()
+
+    CLAUDE_MD_OVERRIDE_MARKER = ".agnes-claude-md-override"
+
+    @classmethod
+    def _apply_claude_md_override(cls, sdir: Path, claude_md: str | None) -> None:
+        claude_md_path = sdir / "CLAUDE.md"
+        marker = sdir / cls.CLAUDE_MD_OVERRIDE_MARKER
+        if claude_md is None:
+            if marker.is_file():
+                if not claude_md_path.is_symlink():
+                    claude_md_path.unlink(missing_ok=True)
+                marker.unlink()
+            return
+        if claude_md_path.is_symlink():
+            claude_md_path.unlink()
+        claude_md_path.write_text(claude_md, encoding="utf-8")
+        marker.write_text("", encoding="utf-8")
 
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:
@@ -987,7 +1121,9 @@ class WorkdirManager:
         (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @classmethod
-    def _materialize_profile(cls, sdir: Path, ws: Path, profile: ChatProfile) -> None:
+    def _materialize_profile(
+        cls, sdir: Path, ws: Path, profile: ChatProfile, *, exclude_marketplace: bool = False
+    ) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
         persona + knowledge skill, without mutating the shared workspace.
 
@@ -1017,12 +1153,19 @@ class WorkdirManager:
             # Only the top-level `skills/` is dropped — settings, hooks and the
             # session's memory rules are configuration, not a competing voice.
             def _skip_workspace_skills(src: str, names: list[str]) -> set[str]:
-                return {"skills"} if Path(src) == claude_src else set()
+                return (
+                    ({"skills", "agnes-marketplace"} if exclude_marketplace else {"skills"})
+                    if Path(src) == claude_src
+                    else set()
+                )
 
             shutil.copytree(claude_src, claude_dst, ignore=_skip_workspace_skills)
         else:
             claude_dst.mkdir(parents=True, exist_ok=True)
-        (sdir / "CLAUDE.md").write_text(profile.claude_md, encoding="utf-8")
+        claude_md_path = sdir / "CLAUDE.md"
+        if claude_md_path.is_symlink():
+            claude_md_path.unlink()
+        claude_md_path.write_text(profile.claude_md, encoding="utf-8")
         skill_dir = claude_dst / "skills" / profile.skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
@@ -1147,6 +1290,8 @@ class WorkdirManager:
         chat_id: str,
         participant_emails: list[str],
         intersection: dict[str, frozenset[str]],
+        *,
+        reuse: bool = False,
     ) -> Path:
         """Fresh co-session workspace. NO symlinks to any personal workspace,
         NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.
@@ -1155,6 +1300,13 @@ class WorkdirManager:
 
         _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
         root = self._data_dir / "ephemeral_sessions" / chat_id
+        if reuse and root.is_dir() and not root.is_symlink():
+            from app.chat.session_context import refresh_ephemeral_session_context
+
+            refresh_ephemeral_session_context(
+                root, self._bundled_template_dir, intersection.get("marketplace_plugin", frozenset())
+            )
+            return root
         if root.exists():
             shutil.rmtree(root)
         (root / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
@@ -1188,6 +1340,86 @@ class WorkdirManager:
                 if src.exists():
                     shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
         return root
+
+    def existing_action_session_dir(self, chat_id: str) -> Path | None:
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        base = self._data_dir / "action_sessions"
+        root = base / chat_id
+        if root.is_symlink() or not root.is_dir():
+            return None
+        real_base = base.resolve()
+        if root.resolve().parent != real_base:
+            return None
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            for name in dirnames + filenames:
+                entry = Path(dirpath) / name
+                if entry.is_symlink():
+                    return None
+                if entry.is_file() and entry.stat().st_nlink > 1:
+                    return None
+        return root
+
+    def prepare_action_session_dir(self, chat_id: str, claude_md: str) -> Path:
+        import shutil
+
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        root = self._data_dir / "action_sessions" / chat_id
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():
+                root.unlink()
+            else:
+                shutil.rmtree(root)
+        (root / ".claude").mkdir(parents=True)
+        (root / "work").mkdir()
+        (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
+        return root
+
+    def prepare_channel_session_dir(self, chat_id: str, claude_md: str, *, reuse: bool = False) -> Path:
+        import shutil
+
+        _contained_session_dir(self._data_dir / "channel_sessions", chat_id)
+        root = self._data_dir / "channel_sessions" / chat_id
+        if reuse and root.is_dir() and not root.is_symlink():
+            parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            temporary = f".instructions-{uuid4().hex}"
+            try:
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent_fd)
+                with os.fdopen(fd, "w") as stream:
+                    stream.write(claude_md)
+                os.replace(temporary, "CLAUDE.md", src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+            finally:
+                try:
+                    os.unlink(temporary, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+                os.close(parent_fd)
+            return root
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():
+                root.unlink()
+            else:
+                shutil.rmtree(root)
+        (root / ".claude").mkdir(parents=True)
+        (root / "work").mkdir()
+        (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
+        return root
+
+    def channel_session_ids(self) -> list[str]:
+        root = self._data_dir / "channel_sessions"
+        if not root.is_dir():
+            return []
+        return sorted(entry.name for entry in root.iterdir())
+
+    def purge_channel_session_dir(self, chat_id: str) -> None:
+        import shutil
+
+        root = self._data_dir / "channel_sessions"
+        target = _contained_session_dir(root, chat_id)
+        entry = root / chat_id
+        if entry.is_symlink():
+            entry.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
 
     def purge_user(self, user_email: str) -> int:
         """GDPR hard-delete. Returns file count removed."""

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -11,6 +11,8 @@ const PAGE = '/metric-catalog/revenue/mrr'
 const DETAIL = 'GET /api/metrics/revenue%2Fmrr'
 const PREVIEW = 'GET /api/metric-approvals/revenue%2Fmrr/preview'
 const APPROVE = 'PUT /api/metric-approvals/revenue%2Fmrr'
+const WAITING = 'GET /api/metric-catalog/revenue%2Fmrr/waiting'
+const RESOLUTION = 'POST /api/semantic-feedback/fb1/resolution'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -74,6 +76,23 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+function withReference(reference: Record<string, unknown>) {
+  return {
+    ...ROW,
+    approval: {
+      ...ROW.approval,
+      state: 'approved',
+      reference: {
+        certified_query_id: 'q1',
+        certified_query_slug: 'monthly-revenue',
+        reference_request: null,
+        last_compared_at: null,
+        ...reference,
+      },
+    },
+  }
+}
+
 function mount() {
   handlers.set(DETAIL, () => json(ROW))
   const queryClient = new QueryClient({
@@ -105,6 +124,23 @@ async function reviewAndAcknowledge() {
 }
 
 describe('Metric detail', () => {
+  it('shows how many time values cannot be converted once a cast is chosen', async () => {
+    handlers.set(PREVIEW, (req) =>
+      json({
+        ...previewBody('metric-hash-1', 'SELECT 1'),
+        invalid_time_count: new URL(req.url).searchParams.get('time_column_cast') ? 7 : null,
+      }),
+    )
+    mount()
+    await screen.findByRole('button', { name: 'Approve' })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await userEvent.click(screen.getByRole('combobox', { name: 'Convert text to date' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Text to date' }))
+
+    expect((await screen.findByRole('status')).textContent).toContain('7')
+  })
+
   it('approves an edited contract against the reviewed metric hash', async () => {
     handlers.set(PREVIEW, () => json(previewBody('metric-hash-1', 'SELECT 1')))
     handlers.set(APPROVE, () => json({ ...ROW.approval, state: 'approved', approval_id: 'a1' }))
@@ -183,5 +219,53 @@ describe('Metric detail', () => {
     expect(await screen.findByText(/reloading it failed/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('links a live reference and warns when it lapsed', async () => {
+    mount()
+    handlers.set(DETAIL, () =>
+      json(withReference({ state: 'lapsed', reason: 'certification_revoked' })),
+    )
+    expect(await screen.findByRole('link', { name: 'monthly-revenue' })).toBeVisible()
+    expect(screen.getByRole('alert')).toBeVisible()
+  })
+
+  it('shows a deleted reference as plain text without a link or a stale link target', async () => {
+    mount()
+    handlers.set(DETAIL, () =>
+      json(withReference({ state: 'lapsed', reason: 'query_deleted', certified_query_slug: null })),
+    )
+    expect(await screen.findByText('q1')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'q1' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'monthly-revenue' })).toBeNull()
+  })
+
+  it('lists what waits on the owner and resolves a report with a note', async () => {
+    handlers.set(WAITING, () =>
+      json({
+        metric_id: 'revenue/mrr',
+        owner_user_id: 'u1',
+        findings: [{ id: 'p1', title: 'Refunds excluded', address: null, created_at: null }],
+        reports: [{ id: 'fb1', question: 'Why zero?', comment: null, created_at: null }],
+      }),
+    )
+    handlers.set(RESOLUTION, () => json({ id: 'fb1', status: 'resolved', resolved_by: 'u1' }))
+    mount()
+
+    expect(await screen.findByRole('link', { name: /Refunds excluded/ })).toBeVisible()
+    const row = screen
+      .getAllByRole('button', { name: 'Resolve' })
+      .find((b) => !b.closest('[role="dialog"]'))
+    if (!row) throw new Error('no Resolve button on the report row')
+    await userEvent.click(row)
+    const dialog = await screen.findByRole('dialog', { name: /Resolve this report/ })
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Fixed the filter')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Resolve' }))
+
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+        resolution_note: 'Fixed the filter',
+      }),
+    )
   })
 })

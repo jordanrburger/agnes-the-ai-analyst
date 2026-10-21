@@ -253,7 +253,7 @@ def test_remove_points_at_manual_revocation_when_offline(iso, monkeypatch):
     monkeypatch.setattr("cli.commands.profile._unregister_marketplace", lambda name: False)
     result = CliRunner().invoke(app, ["profile", "remove", "acme", "--yes"])
     assert result.exit_code == 0, result.output
-    assert f"{ACME}/me/profile" in result.output
+    assert f"{ACME}/settings/api" in result.output
 
 
 def test_pull_with_explicit_workspace_checks_the_binding(iso, monkeypatch):

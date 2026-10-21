@@ -8,6 +8,7 @@ import {
   IndexBody,
   PageHeader,
   Note,
+  SideNav,
   StateView,
   type Column,
   type DetailSection,
@@ -24,6 +25,12 @@ import {
   type PackageDetail,
   type PackageTable,
 } from './fixtures/archetypes'
+
+const SIBLINGS = [
+  { id: 'overview', label: 'Overview', href: '#' },
+  { id: 'tables', label: 'Tables', href: '#' },
+  { id: 'access', label: 'Access', href: '#', separated: true },
+]
 
 const TABLE_COLUMNS: Column<PackageTable>[] = [
   { id: 'name', header: 'Table', cell: (t) => <code>{t.name}</code> },
@@ -48,7 +55,7 @@ function tablesSection(pkg: PackageDetail, onAddTable: () => void): DetailSectio
     ),
     meta: 'Every table a member of a granted group can pull.',
     actions: (
-      <Button type="button" size="small" variant="outline" onClick={onAddTable}>
+      <Button type="button" size="small" variant="secondary" onClick={onAddTable}>
         Add table
       </Button>
     ),
@@ -100,6 +107,7 @@ interface PackageDetailPageProps {
   factsOnly?: boolean
   withProse?: boolean
   framedAside?: boolean
+  inSideNav?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -109,11 +117,13 @@ function PackageDetailPage({
   factsOnly = false,
   withProse = false,
   framedAside = false,
+  inSideNav = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
   return (
     <DetailPage<PackageDetail>
+      nav={inSideNav ? <SideNav title="Package" items={SIBLINGS} current="overview" /> : undefined}
       query={query}
       header={(pkg) => ({
         eyebrow: 'Data package',
@@ -127,7 +137,7 @@ function PackageDetailPage({
           { label: 'Owner', value: pkg.owner },
         ],
         secondaryAction: (
-          <Button asChild variant="outline">
+          <Button asChild variant="secondary">
             <a href="#">Open analyst page</a>
           </Button>
         ),
@@ -179,7 +189,7 @@ function PackageDetailPage({
           state="failed"
           message="Could not load this data package."
           action={
-            <Button type="button" variant="outline">
+            <Button type="button" variant="secondary">
               Retry
             </Button>
           }
@@ -190,7 +200,7 @@ function PackageDetailPage({
           state="not_found"
           message="This data package does not exist or was deleted."
           action={
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <a href="#">Back to data packages</a>
             </Button>
           }
@@ -311,7 +321,7 @@ function DetailPageRules() {
         kind="data"
         status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
         subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
-        secondaryAction={<Button variant="outline">Ask Agnes</Button>}
+        secondaryAction={<Button variant="secondary">Ask Agnes</Button>}
         primaryAction={<Button>Download locally</Button>}
         menu={[
           { label: 'Manage in Admin', href: '#manage' },
@@ -372,6 +382,10 @@ export const FramedAside: Story = {
 
 export const SingleColumn: Story = {
   args: { factsOnly: true },
+}
+
+export const InSideNav: Story = {
+  args: { inSideNav: true },
 }
 
 export const Loading: Story = {

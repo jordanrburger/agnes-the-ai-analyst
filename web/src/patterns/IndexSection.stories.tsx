@@ -37,7 +37,7 @@ function Controlled({
         placeholder: 'Search datasets…',
         value: term,
         onChange: setTerm,
-        matches: (d, t) => d.name.toLowerCase().includes(t.toLowerCase()),
+        searchText: (d) => [d.name, d.owner],
       }}
       facets={{
         label: 'Filter datasets',
@@ -92,6 +92,28 @@ export const WithMetaAndActions: Story = {
   },
 }
 
+export const CustomResultsBody: Story = {
+  args: {
+    body: {
+      results: (rows: Dataset[]) => (
+        <ul>
+          {rows.map((d) => (
+            <li key={d.id}>
+              <a href={`#${d.id}`}>{d.name}</a> — {d.owner}
+            </li>
+          ))}
+        </ul>
+      ),
+      messages: {
+        loading: 'Loading datasets…',
+        empty: 'No datasets registered yet.',
+        nothingFound: 'No datasets match these filters.',
+        failed: 'Could not load datasets.',
+      },
+    },
+  },
+}
+
 export const Filtered: Story = {
   render: (args) => (
     <Controlled {...args} initialSelection={{ domain: ['Marketing'], mode: ['remote'] }} />
@@ -103,7 +125,7 @@ export const NothingFoundInTable: Story = {
 }
 
 export const NothingFoundBelowTable: Story = {
-  args: { nothingFound: <p className="muted">No datasets match these filters.</p> },
+  args: { nothingFound: 'No datasets match these filters.' },
   render: (args) => <Controlled {...args} initialTerm="payroll" />,
 }
 
@@ -144,6 +166,7 @@ function ServerNarrowed(args: SectionArgs) {
         placeholder: 'Search datasets…',
         value: term,
         onChange: setTerm,
+        server: true,
       }}
       filter={{
         control: (

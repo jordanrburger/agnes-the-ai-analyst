@@ -62,6 +62,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from app.chat.types import ChatMessage, validate_chat_session_id
@@ -470,6 +471,14 @@ def messages_to_turns(chat_id: str, messages: list[ChatMessage]) -> list[dict]:
     return turns
 
 
+def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
+    if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
+        return False
+    if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
+        return False
+    return not transcript_expired(session.last_message_at, get_session_transcripts_retention_days())
+
+
 def export_chat_session_jsonl(chat_id: str) -> Path | None:
     """Write ``chat_id``'s messages to
     ``${SESSION_DATA_DIR}/<users.id>/chat-<chat_id>.jsonl`` (atomically —
@@ -521,6 +530,8 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
     try:
         session = chat_session_repo().get_session(chat_id)
         if session is None:
+            return None
+        if getattr(session, "channel_thread_id", None):
             return None
         owner = users_repo().get_by_email(session.user_email)
         if not owner:
@@ -836,6 +847,8 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
     # flag cannot change, and answering `export_disabled` for it would hand
     # the admin a remedy -- "turn it on" -- that does nothing. The lookup is
     # a read; nothing below writes until both gates have passed.
+    if getattr(session, "channel_thread_id", None):
+        return freshness
     try:
         owner = users_repo().get_by_email(session.user_email)
     except Exception:

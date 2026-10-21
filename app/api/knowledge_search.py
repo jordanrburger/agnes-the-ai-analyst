@@ -1,16 +1,10 @@
 """Unified knowledge search endpoint (K2, #797).
 
 REST surface for ``src.search.unified.unified_search``: resolves the caller's
-grant sets fail-closed (collection grants, memory-domain grants + audience
-groups, ``can_access_table``) and fans the query out over Collections chunks,
-knowledge items, and table catalog cards. See the module docstring in
+grant sets fail-closed (collection grants, the corporate memory audience,
+``can_access_table``) and fans the query out over Collections chunks, memory
+items, and table catalog cards. See the module docstring in
 ``src/search/unified.py`` for merge semantics.
-
-Grant resolution goes through the repository factories (``is_user_admin``,
-``user_group_members_repo``, ``resource_grants_repo``) rather than
-``app.api.memory``'s raw-conn helpers, so the endpoint filters correctly on
-the Postgres backend too — the raw ``Depends(_get_db)`` connection reads
-empty state tables there (the backend-split bug class).
 """
 
 from __future__ import annotations
@@ -33,12 +27,14 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.read_scope import get_read_scope
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
+from src.corporate_memory.usage import ANALYST_SOURCE, CHAT_SOURCE
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
 from src.repositories import (
@@ -46,9 +42,11 @@ from src.repositories import (
     file_corpora_repo,
     resource_grants_repo,
     table_registry_repo,
-    user_group_members_repo,
 )
 from src.search.unified import unified_search
+from src.sharepoint_access import turn_marks
+from src.sharepoint_access.dependencies import SubjectKind
+from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
 #: collections_search's own dedicated 503/422 — a normal multi-source query
@@ -68,6 +66,16 @@ _CHUNK_LEG_DEGRADED_NOTE = (
 _MEMORY_LEG_DEGRADED_NOTE = (
     "Corporate Memory search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly."
+)
+
+_DECISION_LEG_DEGRADED_NOTE = (
+    "Company decision search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
+)
+
+_NOTE_LEG_DEGRADED_NOTE = (
+    "Search of saved notes is temporarily unavailable for this query; other results below are unaffected. "
+    "Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -128,7 +136,14 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
     if result_type == "glossary":
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
+        if result.get("origin") == "personal":
+            return "/settings/memory"
+        if result.get("origin") == "agent":
+            agent_id = result.get("agent_id")
+            return f"/agents/{quote(str(agent_id), safe='')}" if agent_id else "/agents"
         return "/corporate-memory"
+    if result_type == "decision":
+        return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
     if result_type == "chunk":
         # A document passage's own Library file page (spec §5.9 example),
         # via the ONE shared path builder (`app.library_model`) — never a
@@ -177,32 +192,6 @@ def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dic
         library_kind = _SEARCH_KIND_TO_LIBRARY_KIND[result_type]
         return {"native": {"destination": "library", "key": f"{library_kind}:{item_id}"}}
     return {"path": _result_web_path(result, corpus_slugs)}
-
-
-def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
-    """(user_groups, granted_domains) for the knowledge source, factory-routed.
-
-    Semantics mirror ``app.api.memory._effective_groups`` /
-    ``_caller_granted_memory_domains``: ``None``/``None`` for privileged
-    viewers (no filter), ``group:<name>`` audience tokens + granted
-    ``memory_domains.id`` values otherwise, ``[]``/``[]`` fail-closed for a
-    caller with no memberships. A restricted principal (co-session or
-    agent-session) never gets admin god-mode — its domain set comes from the
-    live intersection.
-    """
-    if isinstance(user, PRINCIPAL_TYPES):
-        return [], list(user.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset()))
-    user_id = user.get("id")
-    if not user_id:
-        return [], []
-    if is_user_admin(user_id):
-        return None, None
-    memberships = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    groups = [f"group:{m['name']}" for m in memberships]
-    group_ids = [m["group_id"] for m in memberships]
-    grants = resource_grants_repo().list_for_groups(group_ids, resource_type="memory_domain") if group_ids else []
-    domains = sorted({g["resource_id"] for g in grants})
-    return groups, domains
 
 
 def _accessible_plugins(user) -> list[dict[str, Any]]:
@@ -306,14 +295,24 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 @router.get("/search")
 async def knowledge_search(
     request: Request,
-    q: str = Query(..., min_length=1, description="Search query"),
+    q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
+    client_session_id: str | None = Query(
+        None,
+        pattern=r"^[A-Za-z0-9_\-]{1,150}$",
+        description=(
+            "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are "
+            "recorded as retrieved by that session, so they count toward its uploaded conversation's attribution."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
-    Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+    Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+    binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
     pivot hint (query via SQL) instead of rows. Everything is filtered to the
     caller's grants, fail-closed per source.
 
@@ -344,6 +343,7 @@ async def knowledge_search(
     from app.api.collections import _accessible_corpus_ids
 
     corpus_ids = _accessible_corpus_ids(user)
+    scope = scope.narrowed(corpus_ids)
 
     # #2151: resolve the chunk leg OURSELVES (rather than letting
     # unified_search fetch it internally) so a chunk-engine failure can
@@ -358,7 +358,7 @@ async def knowledge_search(
     chunk_degraded_note = _CHUNK_LEG_DEGRADED_NOTE
     if corpus_ids:
         try:
-            chunk_meta = await asyncio.to_thread(search_with_meta, corpus_ids, q, k=k)
+            chunk_meta = await asyncio.to_thread(search_with_meta, scope, q, k=k)
             # Carry the "bounded scan filled its cap" signal along as
             # `SearchResults.capped` (a list subclass — unified_search reads
             # it off whatever chunk list it is handed and re-emits it on its
@@ -388,7 +388,6 @@ async def knowledge_search(
             logger.warning("knowledge search: chunk leg unavailable, degrading to empty: %s", exc)
             chunk_degraded = True
 
-    groups, domains = _resolve_knowledge_grants(user)
     # Resolve the caller's accessible table-id set ONCE per request instead of
     # calling `can_access_table` per row (FAI-132 N+1 collapse: ~115 stack
     # resolutions -> 1). `None` means admin/all, mirroring `can_access_table`.
@@ -427,39 +426,108 @@ async def knowledge_search(
     # surface, grants notwithstanding — the same post-filter /library applies.
     plugins = _accessible_plugins(user)
 
+    from src.corporate_memory.check_sessions import check_delivery_for_session, is_check_runner
     from src.corporate_memory.delivery import audience_for, delivery_enabled
     from src.corporate_memory.search import search_items
+
+    chat_session_id = request_chat_session_id(request, user)
+    caller_email = user.get("email") if isinstance(user, dict) else None
+    check_runner = is_check_runner(caller_email)
+    check = None
+    if check_runner:
+        try:
+            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+        except Exception:
+            logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
+
+    def _memory_search() -> list[dict[str, Any]]:
+        if check is not None:
+            return search_items(check.audience, q, k=k, overlay=check.overlay)
+        return search_items(audience_for(user), q, k=k)
 
     memory_hits: list[dict[str, Any]] | None = None
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = await asyncio.to_thread(lambda: search_items(audience_for(user), q, k=k))
+            memory_hits = await asyncio.to_thread(_memory_search)
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
             memory_degraded = True
 
+    def _note_search() -> list[dict[str, Any]]:
+        from app.chat.session_memory import NOTE_ORIGIN_LABELS, own_credential, searchable_notes
+        from src.corporate_memory.search import rank_notes
+
+        found = searchable_notes(user, chat_session_id=chat_session_id, own=own_credential(request, user))
+        return [
+            hit
+            for origin, notes in found.items()
+            for hit in rank_notes(notes, q, k=k, origin=origin, label=NOTE_ORIGIN_LABELS[origin])
+        ]
+
+    note_hits: list[dict[str, Any]] = []
+    note_degraded = False
+    if not check_runner:
+        try:
+            note_hits = await asyncio.to_thread(_note_search)
+        except Exception:
+            logger.exception("knowledge search: note leg unavailable, degrading to empty")
+            note_degraded = True
+    if note_hits:
+        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))
+
+    decision_hits: list[dict[str, Any]] | None = None
+    decision_degraded = False
+    if not check_runner:
+        from src.company_decisions.delivery import delivery_active
+        from src.company_decisions.search import search_decisions
+
+        if delivery_active():
+            try:
+                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+            except Exception:
+                logger.exception("knowledge search: decision leg unavailable, degrading to empty")
+                decision_hits = []
+                decision_degraded = True
+
     results = unified_search(
         q,
-        corpus_ids=corpus_ids,
-        user_groups=groups,
-        granted_domains=domains,
+        scope=scope,
         tables=tables,
         metrics=metrics,
         plugins=plugins,
         chunk_hits=chunk_hits,
         glossary_visible=glossary_term_filter(user),
         knowledge_hits=memory_hits,
+        decision_hits=decision_hits,
         k=k,
     )
-    chat_session_id = request_chat_session_id(request, user)
-    if memory_hits and chat_session_id:
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    analyst_thread = client_session_id if bearer else None
+    usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
+    if memory_hits and usage_thread[1] and not check_runner:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 
         caller_id, _email = identity_for_audit(user)
-        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
+        source, thread_id = usage_thread
+        await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+    decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
+    if decision_ids:
+        from src.audit_helpers import identity_for_audit
+        from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
+        from src.repositories.company_decision_usage_pg import SOURCE_API
+
+        decision_user_id, _decision_email = identity_for_audit(user)
+        decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
+        await asyncio.to_thread(
+            record_decisions_retrieved,
+            decision_ids,
+            user_id=decision_user_id,
+            source=decision_source,
+            thread_id=decision_thread,
+        )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -473,6 +541,15 @@ async def knowledge_search(
     corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
+    turn_marks.note_search_hits(results)
+    turn_marks.note_subjects(
+        SubjectKind.AGENT_MEMORY,
+        (
+            str(hit["id"])
+            for hit in results
+            if hit.get("type") == "knowledge" and hit.get("origin") in ("personal", "agent")
+        ),
+    )
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -490,6 +567,12 @@ async def knowledge_search(
     if memory_degraded:
         degraded["memory"] = "search_unavailable"
         degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if decision_degraded:
+        degraded["decision"] = "search_unavailable"
+        degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
+    if note_degraded:
+        degraded["notes"] = "search_unavailable"
+        degraded_notes.append(_NOTE_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
@@ -512,7 +595,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
-    from src.knowledge_packaging import artifacts_dir
+    from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
     # Grants are not revoked when a collection is soft-deleted (a Library
@@ -523,9 +606,18 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    path = artifacts_dir() / f"{corpus_id}.duckdb"
-    if not path.exists():
+    excluded = sharepoint_excluded_now()
+    path = artifact_path(corpus_id, excluded)
+    if not excluded and not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not built yet")
+    if excluded and not (path.exists() and servable(load_state().get(corpus_id) or {})):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "sharepoint_package_withdrawn",
+                "message": "This package was built with SharePoint content and is withdrawn; run agnes pull again later.",
+            },
+        )
 
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns}"'
@@ -601,13 +693,15 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     "status_reason", "generated_at"}]}``, sorted by slug.
     """
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
-        if not (d.get("output_md") or "").strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
+    for d in readable_digests(user, granted):
         generated_at = d.get("generated_at")
         out.append(
             {
@@ -644,9 +738,10 @@ async def get_knowledge_digest_content(
     visible banner — never a silent stale digest.
     """
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
     d = knowledge_digests_repo().get(digest_id)
-    if d is None or not (d.get("output_md") or "").strip():
+    if d is None or not (d.get("output_md") or "").strip() or not readable_digests(user, [d]):
         raise HTTPException(status_code=404, detail="Digest not found")
 
     try:
@@ -661,6 +756,7 @@ async def get_knowledge_digest_content(
     except Exception:
         logger.exception("audit_log write failed for knowledge.digest_download; continuing")
 
+    turn_marks.note_digests([d])
     generated_at = d.get("generated_at")
     return {
         "id": d["id"],

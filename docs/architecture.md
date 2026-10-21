@@ -58,7 +58,7 @@ system.duckdb       analytics.duckdb
 ```
 
 **Deployment:** Docker Compose. The `app` service runs Uvicorn. The `scheduler` sidecar triggers
-sync jobs and the LLM pipeline (corporate-memory, verification-detector, session-collector) via
+sync jobs and the LLM pipeline (session-collector, session analysis, the corporate-memory improvement agent) via
 the app's REST API on offset cadences. Optional `full` profile adds telegram-bot.
 
 ```bash
@@ -535,10 +535,10 @@ Current schema version: **124** (auto-migrated from any earlier version on start
 | `chat_sessions` | Cloud-chat sessions (v68): per-user transcript sessions (surface, slack ids, title, message_count); dual-backend (DuckDB + Postgres via `src/models/chat.py`) |
 | `chat_messages` | Cloud-chat messages (v68): role, content, tool_calls, token/model accounting, FK → `chat_sessions` |
 | `user_workdirs` | Cloud-chat per-user workspace markers (v68): last init, marketplace/template SHA, agnes version at init |
-| `knowledge_items` | Corporate memory knowledge entries (`confidence`, `entities`, `source_type`, `source_ref`, `valid_from`/`valid_until`, `supersedes`, `sensitivity`, `is_personal`, `is_required` — v49 dropped the scalar `domain` column; relations live in `knowledge_item_domains`) |
-| `knowledge_votes` | Up/down votes on knowledge items |
-| `knowledge_contradictions` | Pairs of items the LLM judge flagged as contradictory; carries `severity` and `suggested_resolution` (JSON-encoded structured action — see ADR Decision 4) |
-| `verification_evidence` | One row per detected verification — persists `user_quote`, `detection_type`, and `source_ref` so future Bayesian re-calibration has raw signal (ADR Decision 3) |
+| `knowledge_items` | Unused since M7 part B (#3838): the legacy corporate memory store, still created by the frozen DuckDB ladder but read by nothing; the Postgres backend dropped it. Was: knowledge entries (`confidence`, `entities`, `source_type`, `source_ref`, `valid_from`/`valid_until`, `supersedes`, `sensitivity`, `is_personal`, `is_required` — v49 dropped the scalar `domain` column; relations live in `knowledge_item_domains`) |
+| `knowledge_votes` | Unused since M7 part B (#3838), like `knowledge_items`. Was: up/down votes on knowledge items |
+| `knowledge_contradictions` | Unused since M7 part B (#3838), like `knowledge_items`. Was: pairs of items the LLM judge flagged as contradictory; carries `severity` and `suggested_resolution` (JSON-encoded structured action — see ADR Decision 4) |
+| `verification_evidence` | Unused since M7 part B (#3838), like `knowledge_items`. Was: one row per detected verification — persists `user_quote`, `detection_type`, and `source_ref` so future Bayesian re-calibration has raw signal (ADR Decision 3) |
 | `session_extraction_state` | Tracks which `/data/user_sessions/*.jsonl` files have been processed by the verification detector |
 | `audit_log` | API action log: user, action, resource, duration |
 | `telegram_links` | Telegram chat_id linked to user_id |
@@ -547,7 +547,7 @@ Current schema version: **124** (auto-migrated from any earlier version on start
 | `data_packages` | Admin-curated bundles of tables (id, slug, name, icon, color). Distributed as a single "stack" unit; tables M:N via `data_package_tables`. |
 | `data_package_tables` | M:N junction between `data_packages` and `table_registry`. |
 | `memory_domains` | First-class memory domain rows (id, slug, name, icon, color). Replaces the scalar `knowledge_items.domain` column dropped in v49. |
-| `knowledge_item_domains` | M:N junction between `knowledge_items` and `memory_domains`. One item can live in multiple domains. |
+| `knowledge_item_domains` | Unused since M7 part B (#3838), like `knowledge_items`. Was: the M:N junction between `knowledge_items` and `memory_domains`. |
 | `user_stack_subscriptions` | Per-user LOCAL DOWNLOAD opt-in for available-tier Data Packages + Memory Domains (`(user_id, resource_type, resource_id)`) — auto-membership means both tiers are already in the stack/authorized without a row here; a row only additionally flags "keep a local copy" (`agnes pull` fetches it). Marketplace plugins keep their legacy `user_plugin_optouts` table. |
 
 Connections: `get_system_db()` returns a cursor on a **single shared connection** per
@@ -615,7 +615,7 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 | `users` | `/api/users` | User CRUD (admin), self-service profile |
 | `scripts` | `/api/scripts` | Deploy, list, run, delete Python notification scripts |
 | `settings` | `/api/settings` | Instance and user settings |
-| `memory` | `/api/memory` | Corporate memory CRUD and voting |
+| `memory` | `/api/memory` | Corporate memory: the domain catalog, the delivery bundle and the detection-run ledger (`app/api/memory.py`); signals, proposals and items are separate routers under the same prefix |
 | `upload` | `/api/upload` | File upload (CSV, parquet) |
 | `telegram` | `/api/telegram` | Telegram account link/unlink |
 | `jira_webhooks` | `/webhooks` | `POST /jira` — Jira webhook receiver (HMAC-SHA256 verified), `GET /jira/health` |
@@ -682,7 +682,7 @@ Docker Compose service.
 
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
-| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
+| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
@@ -692,7 +692,7 @@ Docker Compose service.
 | `teams_bot` | library only | — | Bot Framework request-signature verification (`services/teams_bot/sigverify.py`); no Teams route is wired in `app/` yet. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
-**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
+**Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis`.
 
 **Multi-replica chat HA** (wave-2F): `ChatManager` state — previously a
 single process's in-memory dicts — is now coordination-backed so chat can
@@ -718,13 +718,12 @@ condition, and why N single-worker replicas beat `UVICORN_WORKERS > 1` on
 a gateway — lives in [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Multi-process →
 Multi-replica chat HA*.
 
-**Suggested actions ↔ corporate memory.** The `next_actions` chips the web
-chat draws under an answer are measured — sending one records a
-`chat.next_action.accept` usage event, read back at `GET
-/api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
-knowledge item's *follow-ups* (typed catalog refs, `app/chat/
-next_actions_memory.py`) become a third, badged chip under an answer whose
-`sources` block cites one of them. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+**Suggested actions.** The `next_actions` chips the web chat draws under an
+answer are the model's own suggestions. They are measured: sending one
+records a `chat.next_action.accept` usage event, read back at `GET
+/api/admin/telemetry/next-actions`. The memory-sourced chips (a legacy
+knowledge item's follow-ups) were removed with the legacy store in M7 part B
+(#3838).
 
 ### Per-user session status stream
 
@@ -760,15 +759,15 @@ not watching: what state each of them is in.
   socket's own event loop, because the redis backend's listener runs on
   its own thread.
 
-### Corporate-memory privacy boundary
+### Corporate-memory access
 
-`is_personal` on `knowledge_items` is enforced as an authorization rule at every read site, not a UI hint:
-
-- `GET /api/memory` and `GET /api/memory?search=…` silently coerce `exclude_personal=True` for any caller whose role is below `km_admin`.
-- `GET /api/memory/{id}/provenance` and `POST /api/memory/{id}/vote` use the shared `_can_view_item(user, item)` helper (`not is_personal OR contributor OR km_admin/admin`) and return **404** (not 403) on denial to avoid existence-leak.
-- Contributors reach their own personal items via `/api/memory/my-contributions`.
-
-See [ADR Decision 1](ADR-corporate-memory-v1.md) for the full reasoning.
+The legacy `knowledge_items` store and its personal-item privacy boundary
+were removed in M7 part B (#3838); the decision record is archived at
+[`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
+Who receives a memory item now is decided in one place,
+`src/corporate_memory/delivery.py`: an active item reaches a caller whose
+groups match its audience and who is granted one of its memory domains. See
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*.
 
 ---
 
@@ -853,7 +852,7 @@ today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
 `AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
-or MCP `data_app_set_data_identity`. Full rationale:
+or MCP `data_app_set_data_identity`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
@@ -1101,7 +1100,7 @@ be brought under `tables_max_parts_per_table` even after that fails the
 append with `429 too_fragmented` rather than growing without bound between
 nightly sweeps.
 
-**Access:** only the app's owner and an Admin can read a table's declaration,
+**Access:** only the app's owner, its collaborators and an Admin can read a table's declaration,
 stats, or rows (`GET`/`PUT`/`POST rows`) — a `resource_grants` DATA_APP grant
 that lets someone open the app does **not** also let them read what other
 people submitted to it. Wider sharing goes through the normal path: an admin
@@ -1143,6 +1142,137 @@ own namespace, so nothing else is affected). Deleting the app itself does
 (`DELETE /api/data-apps/{slug}/tables/{table}`), and an admin can also purge
 an orphaned declaration (the app row already gone) once there is no owner
 left to authorize against.
+
+### App-owned files
+
+A hosted app can also store files - the images of a content app, an attached
+PDF - through `PUT/GET/DELETE /api/data-apps/{slug}/files[/{path}]` (CLI
+`agnes app files ls|put|rm`, MCP `data_app_files_list`/`data_app_file_put`/
+`data_app_file_delete`). Bytes live in an S3-compatible bucket reached through
+`src/object_store.py::S3ObjectStore`, at
+`<prefix>data-apps/<app_id>/files/<path>`; metadata (`path`, `content_type`,
+`size_bytes`, `sha256`, `uploaded_by`, timestamps) lives in the Postgres-only
+`data_app_files` table (migration `0254_data_app_files_deployments`,
+`src/repositories/data_app_files_pg.py`, no DuckDB sibling - A3 ratchet), keyed
+`(app_id, path)`. Keys use the app's id, not its slug, so a reused slug never
+inherits a deleted app's files.
+
+**The bucket is the apps' own.** `data_apps.object_store.{bucket,prefix,
+endpoint_url,region}` in `instance.yaml` (editable in `/admin/server-config`,
+read on every call) and the key pair in the vault rows
+`data_apps/object_store_access_key` and `data_apps/object_store_secret_key`
+(`/api/admin/data-app-files-secrets`, `agnes admin data-app-files-secret`).
+Nothing falls back to `artifacts.object_store` or `distribution.object_store`,
+so the three can be provisioned, rotated and torn down independently, and none
+needs a cloud provider's own service. `src/data_apps/files_store.py` caches the
+built store and rebuilds it when the config or credentials differ from the ones
+it was built with. With no bucket (or only half a key pair, an undecryptable
+vault row, or no `boto3`) every route answers `503
+data_app_files_unavailable` with a `reason` - never a 500. With neither key
+stored the client uses the host's ambient S3 credentials.
+
+**Untrusted input.** The path is validated, never normalised into validity
+(`src/data_apps/files.py::normalize_path`): relative, at most 16 segments of
+`[A-Za-z0-9._-]` not starting with a dot, so there is no `..`, no empty or
+absolute path and no character that means anything to S3 or a filesystem. The
+type must be on a closed list, the extension must belong to that type, and the
+bytes must match it (magic bytes for the binary types, UTF-8 for the text ones,
+a parse for JSON, an `<svg` root for SVG). HTML and JavaScript are not on the
+list. The stored type is what is served; the request's header is only ever an
+input to that decision.
+
+**Writes** run the upload in a single order: validate, reserve the metadata row
+under a per-app advisory lock that also enforces the count and byte quotas
+(`files_quota_exceeded`), then write the object. A failed object write removes
+the new row, or restores the previous one on an overwrite, so the table never
+describes bytes the bucket does not hold. A delete removes the object first and
+the row second: a failure in between leaves a row whose object is gone, which
+serves 404 and can be deleted again. Authorization is the app-owned-tables
+rule (owner, Admin, or the app's own `data-app:<slug>` service token; a viewer
+principal is refused; a service token cannot delete).
+
+**Serving** is the ingress proxy's job (`app/api/data_apps_proxy.py`):
+`GET /apps/<slug>/_files/<path>` (or `/_files/<path>` on a subdomain) is
+answered before the request would be forwarded to the container, after the
+same sign-in, `can_view` and same-origin checks as the app itself, and without
+waking or touching the container. The object is streamed through
+`open_stream` a chunk per thread hop. Every response has `nosniff` and
+`Content-Security-Policy: sandbox`; raster images are inline, everything else
+is `Content-Disposition: attachment`; `ETag` is the stored SHA-256, so a
+revalidation is answered `304` from the metadata row alone.
+
+**Lifecycle.** Deleting an app (or a draft) deletes its objects and rows
+best-effort; whatever the bucket refused stays as rows whose app no longer
+exists, and the nightly `POST /api/data-apps/compact-tables` sweep removes
+them (`orphan_files` in its answer). This is the opposite of app-owned tables,
+which deliberately survive an app delete because other people may query them.
+
+### Deployment history
+
+Before this, only the current `deployed_sha` was known. Every deploy now writes
+a row to the Postgres-only `data_app_deployments` table (migration
+`0254_data_app_files_deployments`, `src/repositories/data_app_deployments_pg.py`, no
+DuckDB sibling - A3 ratchet; routes answer the typed `501` on a DuckDB
+instance): sha, mode (`prod`/`dev`), ref, trigger (`manual`, `rollback`,
+`wake-redeploy`), who, start/finish, state (`deploying` -> `succeeded` |
+`failed`, later `superseded`), a short error, a capped `deploy_check` summary
+and the runner's log tail (64 KiB) fetched through the same `RunnerClient.logs`
+call `GET /{slug}/logs` uses.
+
+One code path records them. `run_recorded_deploy` (`app/api/data_apps.py`) wraps
+the whole body of `POST /{slug}/deploy`, so a refusal (empty repo, a
+`block`-mode deploy check, a runner failure) leaves a `failed` row;
+`POST /{slug}/deployments/{id}/rollback` calls the same function with the old
+sha, `trigger=rollback` and `rollback_of`, so it gets the same lease, deploy
+check, tables apply and runner hand-off as a normal deploy. The wake path
+records through `recorded_deployment` inside `_run_wake_fn`. Recording is
+best-effort by construction: `_begin_deployment`/`_finish_deployment` swallow
+and log any error, so a bookkeeping failure never fails or changes a deploy.
+History is pruned to `data_apps.deployments_keep` (default 50, read on each
+insert) in the same transaction as the insert, and removed with the app.
+
+### Secrets and runtime settings
+
+A hosted app's secrets live in the one Fernet-encrypted `data_apps.secrets_enc`
+blob. Its shape is a JSON object `{NAME: value}`; once a per-key route has
+written it, a sibling `"@meta"` object (`{NAME: iso timestamp}`, never a valid
+env name) records each key's `updated_at` without a new column.
+`src/data_apps/secret_blob.py` is the only reader and writer, and
+`_decrypt_secrets` strips the meta before the values reach `config.json`. The
+whole-set `PUT /secrets` still writes the plain dict, so a key last written
+that way reports `updated_at: null`. The per-key routes
+(`app/api/data_apps_secrets.py`) read-modify-write under the per-slug op lease,
+so two concurrent sets cannot lose each other; names are validated by
+`src/data_apps/runtime_settings.py::check_var_name` (an env-var-name pattern,
+`AGNES_*` refused), values capped at 8 KiB and the set at 64 names. Nothing
+returns a value: the list route answers names and timestamps, and no MCP tool
+sets one.
+
+`PATCH /{slug}` carries the post-create settings, planned by
+`_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
+read live by the reaper and the wake path; `files_cache_ttl_s` is read live by
+the app's own `/_files/*` route (`src/data_apps/files.py::serving_headers`)
+to set `Cache-Control` and is Postgres-only (A3, revision `0336`) like `size`
+below, so a DuckDB app-state backend refuses the write typed `501` and a row
+on that backend always serves files `private, no-cache`; `env` (stored as JSON in the
+existing `env` column) and `size` are baked in by `build_container_spec`, so
+the answer reports `redeploy_required` while the app is in a reachable state,
+and the redeploy stays an explicit deploy. Nobody picks raw memory or CPU: an
+app has a size class (`xsmall`, `small`, `medium`, `large`), a fixed ordered
+table in `src/data_apps/sizes.py`, resolved by `sizes.resolve` as stored class,
+else the legacy `mem_limit`/`cpu_limit` pair (reported as `custom`), else the
+instance defaults `data_apps.default_mem_limit`/`default_cpus` read on every
+call (1 GiB / 1 CPU, the `small` class, unless an admin changed them; reported
+as the class they equal, or `custom`). Only an Admin sets
+it, because it spends instance resources; the column `data_apps.size` is
+Postgres-only (A3, revision `0193`), so on a DuckDB app-state backend the write
+answers the typed `501` and every row reads as the default. The class sits next
+to the single-VM reality: a class is one container's share of the host, so the
+largest class is deliberately small next to a cloud data-app backend. `env` is
+returned to the owner and Admins only (`_serialize(include_env=...)` is
+default-deny), and the audit row records env key names and a digest, never
+values. `tests/test_data_apps_surface_parity.py` holds the capability matrix
+that keeps REST, CLI and MCP one-to-one for every `/api/data-apps` route.
 
 ---
 
@@ -1195,7 +1325,7 @@ env-var convention, including failing loudly on an unknown token.
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
 `app/worker/registry.py`): `data-refresh` and
 `jira-refresh` (heavy lane), `marketplaces-sync`, `session-collector`,
-and `corporate-memory` (light lane), among others. Each handler is a thin adapter over
+and `corporate-memory-improve` (light lane), among others. Each handler is a thin adapter over
 the function already backing the equivalent HTTP endpoint — no logic is
 duplicated between the queued and HTTP-triggered call sites.
 
@@ -1537,7 +1667,7 @@ Jinja pages use the design-system page shell (see **Web UI** above):
    render-check the route (status 200; the hero renders exactly once; the canonical
    `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
 
-Reference adopters: `profile.html` (on `base_page`) and `corporate_memory.html` (on
+Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
 `base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
-pages still carry are intentional *content* widths inside the 1280px `.container`, not a
+pages still carry are intentional *content* widths inside the page-width `.container` (`--width-page`, 1400px), not a
 pattern to copy for new pages.

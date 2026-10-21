@@ -124,3 +124,40 @@ def test_env_extra_reaches_worker(tmp_path):
         cwd=tmp_path,
     )
     assert result == {"saw_token": "shh-secret"}
+
+
+class _HungProc:
+    pid = 77
+    returncode = None
+
+    def __init__(self):
+        self.communicate_calls = 0
+
+    def communicate(self, input=None, timeout=None):
+        self.communicate_calls += 1
+        if self.communicate_calls < 3:
+            raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
+        return "", ""
+
+
+def test_windows_timeout_uses_process_group_helpers_not_killpg(monkeypatch):
+    from src import _subprocess_runner as runner
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delattr(os, "killpg", raising=False)
+    seen = {}
+    proc = _HungProc()
+
+    def fake_popen(cmd, **kwargs):
+        seen.update(kwargs)
+        return proc
+
+    events = []
+    monkeypatch.setattr(runner.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(runner, "terminate_group", lambda p: events.append("terminate"))
+    monkeypatch.setattr(runner, "kill_group", lambda p: events.append("kill"))
+    with pytest.raises(SubprocessJobError, match="timed out"):
+        run_subprocess_job("any.module", {}, timeout_sec=1)
+    assert seen["creationflags"] == 0x00000200
+    assert "start_new_session" not in seen
+    assert events == ["terminate", "kill"]

@@ -22,7 +22,7 @@ The practical consequences:
 - **Grants are deterministic and flat.** No nesting, no inheritance, no negative grants. A user's access is the union over their groups — there is no way to express "everything in this package except one table". Split the package instead.
 - **Grants are table-level.** A group either can or cannot see a whole registered table — there is no row- or column-grain grant in this model. The internal `agnes_sessions` / `agnes_telemetry` / `agnes_audit` tables additionally carry a hard-coded per-row filter, applied at query time on top of whatever the grant said (`connectors/internal/access.py`); that mechanism is specific to those tables, not a general primitive. Reaching those tables at all is an ordinary Data-Package grant — see [Internal usage tables](#internal-usage-tables-the-agnes-usage-package).
 
-To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
+To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, and additionally ∩ the caller's own grants when someone other than the owner runs it, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
 
 ### Table grants: agent-scope and co-session ceilings
 
@@ -43,12 +43,27 @@ true with the one-agent-model change (`docs/superpowers/plans/
 2026-08-26-one-agent-model.md`), and the claim outlived it.
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
-identity's data packages` (`src/agent_scope_intersection.py`
-`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
-declared `data_package` scope row stands for its member tables and is
-expanded LIVE per request, so a package edit reaches every agent scoped to
-it without a re-save. The `/agents` builder only ever declares packages,
-memory domains and collections — never bare table ids.
+identity's data packages ∪ tables derived from the collections the identity
+holds ∪ tables owned by the data apps the identity owns`
+(`src/agent_scope_intersection.py::identity_ids_for_type`). The last two are
+the same two extra paths `src/rbac.py::can_access_table` opens for a person
+reading directly: a collection-derived table (`source_type='collection'`) for
+anyone who holds its collection through a group grant or as its creator, and
+an app-owned table (`source_type='data_app'`) for the app's owner only. Like
+the rest of the axis they are god-mode-free: an admin identity contributes the
+collections and apps it holds, never every one. The same reach measures the
+agent's owner, each `granted_by` granter, a non-owner caller
+(`resolve_caller_authority`) and both sides of a data-app viewer
+(`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
+a table through an agent or an app that they could not read directly.
+
+A declared `data_package` scope row stands for its member tables, and a
+declared `collection` row stands for the tables derived from it, both expanded
+LIVE per request, so a package edit or a new upload reaches every agent scoped
+to it without a re-save. A declared row only counts when the agent resolves it
+(its granter holds it, or an admin granted it). The `/agents` builder only ever
+declares packages, memory domains and collections — never bare table ids — so
+an app-owned table reaches a `'selected'` agent only through a package.
 
 Practical consequence, restated: putting a table in a Data Package the
 owner holds is normally sufficient for a scoped agent to reach it. A direct
@@ -288,12 +303,32 @@ the app still requires the same `resource_grants(data_app, …)` row as
 always. Postgres-backed instances only (A3 ratchet); see
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+### App collaborators: who may change a hosted or linked app
+
+Besides the owner, an app can name **collaborators**: users or groups
+(`data_app_collaborators`, PG-only, set with `PUT /api/data-apps/{slug}/collaborators`,
+`agnes app collaborators`, MCP `data_app_collaborator_*`). A collaborator
+can open the app and do everything the owner can except delete it, which stays
+owner/Admin; they can also change who it is shared with (the `data_app` grants)
+and manage other collaborators. Changing the app's data identity stays
+owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+`app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
+member of a collaborator group), used by `_require_app_editor` on every
+control-plane route and by the git surface for pushes; `_require_owner_or_admin`
+remains for the owner/Admin-only actions. The collaborator's own identity signs
+the git credential, never the owner's. A service account is never a
+collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
+in `owner` data identity adding a collaborator needs
+`confirm_owner_data_access` because their code runs with the owner's data
+access (audited as `data_app.collaborator_add`). A collaborator also reads the
+app's own tables, below.
+
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
 A hosted app can declare tables and append rows to them (see
 [`architecture.md`](architecture.md#hosted-data-apps) → *App-owned tables*).
 Reading those tables' declarations, stats, or rows is deliberately **not**
-part of the `data_app` grant above: only the app's owner and an Admin can
+part of the `data_app` grant above: only the app's owner, its collaborators and an Admin can
 reach `GET`/`PUT`/`POST rows` on `/api/data-apps/{slug}/tables*`, so granting
 someone (or `Everyone`) access to *open* an app does not also hand them every
 respondent's raw submissions the way it hands them the app's rendered output.
@@ -346,6 +381,44 @@ async def get_plugin(
 The `path_template` argument is a Python format string resolved against the request's `path_params` at gate time — `"{slug}/{name}"` becomes the `resource_id` for the grant lookup.
 
 Admin short-circuits both helpers — admins never need explicit grants.
+
+### Content exemption: personal Memory Notes
+
+The first content exemption from the Admin short-circuit, and a deliberate
+one: an admin does **not** read a person's own Memory Notes (scope
+`user:<id>`) or the notes a caller's runs wrote in an agent
+(`agent:<id>/user:<caller>`). The notebook routes answer an admin exactly as
+they answer any other non-owner (`404 agent_not_found` on someone's default
+agent). An admin sees counts and can erase one person's personal memory
+(`GET /api/admin/users/{user_id}/memory/summary`,
+`DELETE /api/admin/users/{user_id}/memory`, `agnes admin user memory
+summary|erase`), both audited. An admin still reads an agent's shared notes
+(`agent:<id>`), which every caller of the agent receives, for governance.
+Do not restore the short-circuit for these notes: the reads go through a
+`MemoryReader` that admits only the owner, and the memory isolation sweep
+(`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
+repository read returns one to anyone else.
+
+### Content exemption: Personal Knowledge Repositories
+
+The second content exemption from the Admin short-circuit. A person's
+Personal Knowledge Repository (the git copy of their Scout vault Agnes hosts
+for them, `/knowledge-repository.git`, `/api/me/knowledge-repository`) is read
+only by its owner. Every route resolves the caller's own repository from the
+caller's own identity, and none names a user, so another person, an admin or a
+paused admin reaches only their own repository, never someone else's; an admin
+under view-as, an agent token, a chat-sandbox or connector token and a service
+account get `404`. There is no `ResourceType` for it, so there
+is nothing to grant and nothing for god-mode to match. An admin sees counts
+and sizes (`GET /api/admin/knowledge-repositories`, `agnes admin
+knowledge-repo list`) and can erase one person's repository without reading it
+(`DELETE /api/admin/users/{user_id}/knowledge-repository`, `agnes admin user
+knowledge-repo erase`), both audited, and neither returns a path. Do not add an
+admin read: repository data is read through a `RepositoryReader`
+(`src/knowledge_repository/reader.py`) that has an owner reader and a
+counts-only reader and no admin reader, and the isolation sweep
+(`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
+returns repository content to anyone but its owner.
 
 ### Admin elevation consent gate
 
@@ -442,10 +515,11 @@ No DB migration, no startup hook, no second wiring step in `access-overview` —
 
 ## Group membership sources
 
-Members are added to groups by four sources, distinguished by the `source` column:
+Members are added to groups by five sources, distinguished by the `source` column:
 
 - **`google_sync`** — written by the OAuth callback on every login. The previous Google-sync set is wholesale replaced (DELETE + INSERT) so a removed Workspace membership disappears immediately.
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
+- **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows.
 - **`system_seed`** — written at deploy time (the `SEED_ADMIN_EMAIL` → Admin-group binding) **and** at every new-user creation (the Everyone auto-grant, issue #748 — every creation path: OAuth first sign-in (any provider), `POST /auth/bootstrap`, admin `POST /api/users`, marketplace import stubs). Unconditional since `0098`: `AGNES_GROUP_EVERYONE_EMAIL` used to suppress it, and that mapping is now an ordinary group. The Everyone grant fires once, at creation time, and is never re-asserted afterward. Note that no admin path can undo it — `remove_member` takes `require_source='admin'`, so a `system_seed` row is not deletable through the UI/CLI/REST.
 
@@ -488,11 +562,18 @@ collection, since consolidation unions grants onto the target and that
 would silently turn a secure-folder's grant into a whole-site one.
 
 `PATCH …/connections/{id}/scopes/bulk` (`agnes admin sharepoint scope
-set-mode <id> --all|--scope <source_scope_id> --mode manual|mirrored`)
-flips `access_mode` on many already-confirmed scopes in one call — the fast
-path for turning mirroring on across a large site split into hundreds of
-bulk-added scopes; switching a scope to `manual` deletes the sync's own
-sentinel-owned grants for its collection.
+set-mode <id> --all|--scope <source_scope_id> --mode manual`)
+flips `access_mode` on many already-confirmed scopes in one call; switching
+a scope to `manual` deletes the sync's own sentinel-owned grants for its
+collection.
+
+**Mirrored mode is retired for new scopes** (#4176): switching a scope to it
+removed the scope's documents. `POST …/scopes`, `POST …/scopes/bulk` and
+`PATCH …/scopes/bulk` answer `409 mirrored_mode_retired` when they would make
+a scope mirrored that is not mirrored already; scopes already mirrored keep
+their grant sync until the document access model replaces it. The subtree
+sweep that excluded and purged files is retired with it (`409
+subtree_sweep_retired`).
 
 Full connector setup: [`sharepoint-extraction.md`](sharepoint-extraction.md).
 
@@ -564,6 +645,7 @@ agnes admin grant create Engineering marketplace_plugin foundry-ai/metrics-plugi
 agnes admin grant list --type marketplace_plugin
 agnes admin grant list --group Engineering
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json   # several creates and deletes, all or nothing
 ```
 
 All subcommands authenticate via PAT and exit non-zero on API errors.
@@ -578,6 +660,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
 | `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
+| `/api/admin/grants:batch` | POST | create and delete several grants in one all-or-nothing request; a refused batch writes nothing and lists each refused item |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 
 Every mutation writes an audit log entry (`user_group.created`, `resource_grant.deleted`, …).
@@ -621,7 +704,7 @@ without re-authenticating constantly:
 
 Option 2 ships: it needs no new server-side grant type, no new secret class
 to protect, and no new revocation surface — the existing PAT list/revoke
-API (`agnes auth token list` / `revoke`, `/me/profile`) already covers it.
+API (`agnes auth token list` / `revoke`, `/settings/api`) already covers it.
 The tradeoff is a small UX cost (an occasional re-login) in exchange for
 not introducing a longer-lived secret than the 90-day PAT already is.
 
@@ -739,11 +822,13 @@ Schema v49 (unified Browse + My Stack for Data Packages and Memory):
 - `resource_grants` gains a `requirement VARCHAR DEFAULT 'available'` column. Enum: `'available'` | `'required'`. Applies to `data_package`, `memory_domain`, and `memory_item` grants. Per-group decision: same resource can be Required for Sales but Available for Engineering without duplicating the resource itself.
 - New resource types in `app.resource_types.ResourceType`:
   - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: agent-scope and co-session ceilings](#table-grants-agent-scope-and-co-session-ceilings) for what a direct `TABLE` grant is still for.
-  - `MEMORY_ITEM` — per-group item-level Required override. Default for an item comes from `knowledge_items.is_required` flag; a `MEMORY_ITEM` grant flips that for the specified group.
+  - `MEMORY_ITEM` — a per-group grant on a single memory item (since M7 part B, #3838, it references `memory_items`; its picker lists the active items). It was introduced as the per-group override of the legacy `knowledge_items.is_required` flag; that flag and the store are gone, and corporate memory delivery (`src/corporate_memory/delivery.py`) does not read `MEMORY_ITEM` grants — an item reaches a person through its audience and its memory domains only.
 - `MEMORY_DOMAIN` grants migrated from slug strings to `memory_domains.id` references. Orphan grants (pointing at non-existent domains) preserved for admin cleanup.
 - Marketplace plugins: v49 originally left them out (`marketplace_plugins.is_system` was the only mandatory path), but the tier now applies to `marketplace_plugin` grants too — `resolve_user_marketplace` serves `granted ∩ (subscribed ∪ required)`, so a required grant puts the plugin in every group member's served set without a subscription row (unsubscribe/uninstall return 409). There is no longer a second mandatory path: `marketplace_plugins.is_system` was the *global* (all-users) flag beside this *group-scoped* tier, and since `0098` "all users" is the same tier at `scope='everyone'`. The column survives, dead and unread, until the contract half of the expand/contract pair drops it in a later release.
 
 **Memory domain curation** (`memory_domain_curation`, one grant per domain id): lets a group decide corporate-memory proposals and retire items in that domain without being an admin (rebuild spec §5.5, decision 3). It also exposes content: the holder reads every proposal and item that touches the domain, including other users' verbatim conversation quotes and their user and thread ids in proposal evidence, and items whose audience is a group the holder is not in — grant it only to people trusted with that. A curator rejects a proposal only when every domain on it is one they curate, and approves it only when they also curate every domain an edit sets and every current domain of each item the approval changes or retires; a proposal or item with no domain is admins-only. It is one of the withheld types (`SCOPE_WITHHELD_TYPES`) — it cannot be granted to everyone, only to a group.
+
+**Decision rights** (`decision_domain`, one grant per memory domain id): lets a group record, confirm, supersede and retire company decisions in that domain without being an admin. Curating a domain does not grant it, and with no grant only admins decide. It is one of the withheld types (`SCOPE_WITHHELD_TYPES`) — it cannot be granted to everyone, only to a group.
 
 Effective Required = OR across grants. Any grant with `requirement='required'` wins for the user.
 

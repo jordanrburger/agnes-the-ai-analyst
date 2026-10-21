@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0319_session_probe_and_fit_mode",
+    "0320_session_facets_user_agent"
+  ],
+  "stamp": "0322_personal_agent_wake_starts"
+}

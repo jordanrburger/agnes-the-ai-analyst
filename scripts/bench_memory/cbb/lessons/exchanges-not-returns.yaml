@@ -1,0 +1,40 @@
+id: exchanges-not-returns
+statement: An exchange is not a return; exchanges have return_type = 'exchange' and are left out of the return rate.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: multi-support-ada
+  user: ada@outfitters.example
+  at: '2026-03-23T13:30:00Z'
+  kind: user_taught
+questions:
+- asker: ben@outfitters.example
+  asked_at: '2026-04-03'
+  question: Do exchanges count in the return rate?
+  expect:
+    must_contain:
+    - exchange
+    - not
+    must_not_contain: []
+    tables:
+    - returns
+    metrics: []
+    expected_source:
+      memory_item_for: exchanges-not-returns
+- asker: ken@outfitters.example
+  asked_at: '2026-04-03'
+  question: Is an exchange counted as a return?
+  expect:
+    must_contain:
+    - not
+    must_not_contain: []
+    tables:
+    - returns
+    metrics: []
+    expected_source:
+      memory_item_for: exchanges-not-returns

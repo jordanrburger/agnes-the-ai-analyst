@@ -1,0 +1,15 @@
+conversation: multi-orders-omar
+cases:
+- multi_lesson
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: staff-discount-orders-excluded
+  rubric: 3
+  failure_tags: []
+  action: create
+- kind: user_taught
+  lesson: customer-region-home-store
+  rubric: 3
+  failure_tags: []
+  action: create

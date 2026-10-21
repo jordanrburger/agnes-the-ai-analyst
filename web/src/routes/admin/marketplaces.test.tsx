@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -49,6 +49,9 @@ const MP = {
   token_env: null,
   token_set_by: null,
   token_set_at: null,
+  token_expires_at: null,
+  token_expires_in_days: null,
+  token_expiry_status: null,
   plugin_count: 2,
   last_synced_at: null,
   last_error: null,
@@ -281,6 +284,35 @@ describe('MarketplacesPage', () => {
     expect(patch?.body).toMatchObject({ branch: '', ref: '' })
   })
 
+  it('prefills the recorded expiry in the Edit sheet and sends the changed value', async () => {
+    mount({
+      'GET /api/marketplaces': () =>
+        json([
+          {
+            ...MP,
+            has_token: true,
+            token_env: 'AGNES_MARKETPLACE_ACME_TOKEN',
+            token_set_by: 'ops@example.com',
+            token_set_at: '2026-10-01T10:00:00+00:00',
+            token_expires_at: '2026-10-14T00:00:00+00:00',
+            token_expires_in_days: 3,
+            token_expiry_status: 'expiring',
+          },
+        ]),
+      'PATCH /api/marketplaces/acme': () => json(MP),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
+    const expiry = screen.getByLabelText('Token expires on')
+    expect(expiry).toHaveValue('2026-10-14')
+    await userEvent.clear(expiry)
+    await userEvent.type(expiry, '2027-10-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Marketplace updated')
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/marketplaces/acme')
+    expect(patch?.body).toMatchObject({ token_expires_at: '2027-10-01' })
+  })
+
   it('shows the next scheduled run under the Edit schedule field', async () => {
     mount()
     await screen.findByText('Acme Marketplace')
@@ -310,12 +342,9 @@ describe('MarketplacesPage', () => {
     expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
-  it('drops a pending plugin toggle when the details sheet closes', async () => {
-    const BETA = { ...MP, id: 'beta', name: 'Beta Marketplace' }
+  it('asks before disabling a plugin and changes nothing on cancel', async () => {
     mount({
-      'GET /api/marketplaces': () => json([MP, BETA]),
       'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
-      'GET /api/marketplaces/beta/plugins': () => json([PLUGIN]),
     })
     await screen.findByText('Acme Marketplace')
     await userEvent.click(
@@ -323,13 +352,11 @@ describe('MarketplacesPage', () => {
     )
     await screen.findByText('my-plugin')
     await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
-    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).toHaveClass('is-open')
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
-    await userEvent.click(
-      within(rowOf('Beta Marketplace')).getByRole('button', { name: 'Details' }),
+    const dialog = screen.getByRole('dialog', { name: 'Disable plugin?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Disable plugin?' })).toBeNull(),
     )
-    await screen.findByText('my-plugin')
-    expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
   })
 

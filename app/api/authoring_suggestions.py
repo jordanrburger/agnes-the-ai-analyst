@@ -87,30 +87,11 @@ def _replay_data_package(payload: dict, by: str, submitted_by: Optional[str] = N
 
 
 def _replay_corporate_memory(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:
-    """Create the domain AND the knowledge the author wrote.
-
-    Copying only name/slug/description silently dropped the whole point of a
-    corporate-memory submission: the author filled in the knowledge, saw
-    "Submitted for approval", and approval produced an empty domain. The
-    seeding is shared with the admin endpoint so the two creation paths cannot
-    diverge again. (Devin Review on #1263.)
-    """
-    from app.api.memory_domains import seed_domain_item
-
-    # Normalize ONCE, and use the same values for both writes: the domain was
-    # being created with the slug exactly as submitted while the item was
-    # filed under a trimmed copy, so a submission whose slug carried a stray
-    # space failed every approval attempt — the seeding raises on a slug it
-    # cannot resolve, which rolls the whole approval back, forever.
-    # (Devin Review on #1263.)
     name = (payload["name"] or "").strip()
     slug = (payload["slug"] or "").strip()
     if not name or not slug:
-        # Present-but-empty is as unusable as absent, and the caller maps a
-        # KeyError to 400 invalid_payload — creating a nameless, slugless
-        # domain instead would be the worst of both. (Devin Review on #1263.)
         raise KeyError("name" if not name else "slug")
-    domain_id = memory_domains_repo().create(
+    return memory_domains_repo().create(
         name=name,
         slug=slug,
         description=payload.get("description"),
@@ -118,37 +99,6 @@ def _replay_corporate_memory(payload: dict, by: str, submitted_by: Optional[str]
         color=None,
         created_by=by,
     )
-    try:
-        seed_domain_item(
-            slug=slug,
-            name=name,
-            content=payload.get("content"),
-            content_title=payload.get("content_title"),
-            # The SUBMITTER, not the approver — `by` is the admin who approved,
-            # and attributing someone else's knowledge to them would be wrong in
-            # the one field corporate memory uses to say who knows this.
-            source_user=submitted_by or by,
-        )
-    except Exception:
-        # The caller reopens the suggestion on failure so the admin can retry —
-        # but the domain is already created, and a retry then dies on the
-        # duplicate slug, leaving the submission impossible to approve and an
-        # empty domain nobody asked for. Undo our own half before letting the
-        # error out. (Devin Review on #1263.)
-        try:
-            # HARD delete: the soft one only stamps `deleted_at`, and the slug
-            # stays unique-constrained — a retry would still collide, which is
-            # the whole failure being undone. Nothing was ever published under
-            # this domain; it was created moments ago in this same request.
-            memory_domains_repo().hard_delete(domain_id)
-        except Exception:
-            logger.exception(
-                "authoring: seeding failed for domain %s and the rollback failed too — "
-                "the domain must be deleted by hand before this suggestion can be approved",
-                domain_id,
-            )
-        raise
-    return domain_id
 
 
 def _replay_mcp(payload: dict, by: str, submitted_by: Optional[str] = None) -> str:

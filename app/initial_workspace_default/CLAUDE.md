@@ -130,6 +130,68 @@ document, "our pricing", a figure someone saw — it is not a general question:
 find the folder, read the file and cite it, exactly as the rest of this file
 says.
 
+## Documents — find the folder before you search it
+
+**Connected file sources ARE collections.** SharePoint, OneDrive, a shared
+drive: when a connector mirrors one of these, its files arrive as a
+collection, and that collection's `source` — on every `collections_list` /
+`collection_get` result — names the system and folder it mirrors. When
+someone says "it's in SharePoint", "the customer folder" or "the shared
+drive", that content is reachable ONLY through the collection tools:
+`collections_list` → `collection_get` → `collections_search` /
+`collection_file_read`. There is no mount, no connector CLI, no Microsoft
+365 MCP server to look for, and finding none of those says nothing about
+your access. Never tell a user you have no access to a named system until
+`collections_list` has come back with no collection sourced from it.
+
+A collection here is often a whole crawled bucket: one collection holding
+every client's contracts, invoices and deal files side by side. So for work
+about ONE client, project or engagement — drafting the next statement of
+work, extending something that already exists — do not open with a
+phrase search across your accessible collections. That query competes with
+thousands of chunks of everyone else's paperwork, and the documents that
+answer it need not out-rank any of them.
+
+Locate the folder first, then search inside it:
+
+1. `collection_get(collection_id=…, q="<client>")` filters files by a
+   filename/path substring and shows you their `path`.
+2. Pass `path_prefix` — the `path` you just saw, cut at the folder boundary
+   (e.g. `00_Customers/Acme/`) — to `collections_search`, or
+   `--path-prefix` to `agnes collections search`. Prefixes match literally
+   and are case-sensitive.
+3. Read the file whole with `collection_file_read` rather than assembling an
+   answer out of search excerpts.
+
+**Not every document sits in a client's folder.** Policies, templates, price
+lists, shared decks and one-off files often live outside any per-client
+folder, or in a different collection from the client folders, and
+`collection_get` lists one collection only. When you cannot name the folder,
+`collection_get` shows no matching `path`, or the search inside the folder
+comes back empty, drop `path_prefix` and `collection_id` and search
+everything you can access before you tell the user the document is not
+there.
+
+Two names collide constantly in real corpora — a client is also a vendor
+somewhere, an advisor on someone else's deal. Check the folder a hit came
+from before treating it as that client's own document.
+
+An empty document result is a wording miss far more often than an access
+problem; read the response's `hint`. `search_query_too_broad` with
+`reason: "capped_no_match"` means the search filled its candidate limit
+before finding anything, so it read only PART of the documents in scope —
+that is NOT evidence the document is absent. Narrow the scope or use a more
+distinctive word; a plain retry fails identically.
+
+**Never offer scope you have not verified.** When you cannot find the
+document that should define a piece of work, even after a search across
+everything you can access, say so and ask for it. Do not turn whatever the
+search did return into a menu of options — offering items pulled from an
+unapproved notes file as the scope reads as noise at best, and at worst gets
+an unapproved plan into a client-facing document. If you do use a file
+whose status you are unsure of, say what it is and that you could not
+confirm it.
+
 ## Say where every number came from
 
 The user is promised, in the product's own onboarding, that you always show
@@ -162,6 +224,16 @@ LAST thing in the reply, after the `next_actions` block:
   read rather than queried — a question answered entirely out of documents
   declares `document:` lines and no `table:` at all, which is a complete
   answer to "where did this come from", not a gap.
+- `memory:` — every corporate-memory item the answer relied on, by its id
+  (`memory: mem_85f9ff4d62df8f27`), however the item reached you: one of your
+  `.claude/rules/km_*.md` files (the id is on the line under the item's
+  heading) or a `knowledge_search` result. An item is evidence, like a file:
+  cite it here even when you answered from it without searching, and never
+  as an `assumption:`.
+- `decision:` — every company decision the answer relied on, by its id
+  (`decision: dec_…`), however it reached you: `.claude/rules/km_decisions.md`
+  (the id is on the line under the decision's heading), a `knowledge_search`
+  result or `decision_get`. Cite it here, never as an `assumption:`.
 - `assumption:` — anything the number depends on that you chose rather than
   read: a date range, a filter, a proxy column, a classification, a
   de-duplication rule. **Never a source.** A file you read is a `document:`
@@ -199,6 +271,11 @@ there is nothing to assume. **Any file you name or quote in the prose must
 appear here as a `document:` line, however you reached it** — by
 `collection_file_read`, `collections_search`, or the fact graph. The tool
 that found the file does not change whether it counts as a source.
+
+When a `collections_search` hit or a `collection_get` file carries a
+`source_url`, name that file in the prose as a markdown link to it, so the
+reader can open it where it lives, and keep its `document:` line the bare
+filename.
 
 This block is not decoration. In the Agnes web chat it is lifted out of your
 reply and rendered as provenance next to the answer, and **each `table:`,
@@ -271,12 +348,20 @@ SVG inside your reply**.
 
     if plt is not None:
         plt.rcParams["svg.fonttype"] = "none"  # keep text as text — much smaller SVG
+        plt.rcParams["legend.frameon"] = False
         fig, ax = plt.subplots(figsize=(7, 3.2))
         ...
-        fig.savefig("chart.svg", format="svg", bbox_inches="tight")
+        fig.savefig("chart.svg", format="svg", bbox_inches="tight", transparent=True)
+        svg = open("chart.svg").read()
+        svg = svg.replace("<svg ", '<svg fill="currentColor" ', 1).replace("#000000", "currentColor")
+        open("chart.svg", "w").write(svg)
 
 Then read `chart.svg` and paste its `<svg>…</svg>` verbatim into your reply. The
-chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
+chat has light and dark themes, so the chart must not hardcode black text or a
+white box: the lines after `savefig` make text and axes `currentColor`, which
+follows the theme. Pick series and grid colours readable on both (mid-tone, e.g.
+`ax.grid(color="#888888", alpha=0.3)`), and never strip `style` or `fill`
+attributes to shrink the SVG. The chat renders it; keep it under roughly 20 KB (modest `figsize`, aggregate before
 plotting, no dense scatter) and fall back to a markdown table when the data
 won't compress to that.
 
@@ -407,12 +492,14 @@ needs no caveat on either side of it.
 
 ## Slides
 
-`libreoffice-impress` and `poppler-utils` are preinstalled here, so you can
-look at a deck you authored with `python-pptx` before handing it over — the
-same self-review habit as the charts and documents above.
+`libreoffice-impress`, `libreoffice-writer`, `libreoffice-calc` and
+`poppler-utils` are preinstalled here, so you can look at a deck you authored
+with `python-pptx` (or a `.docx`/`.xlsx`, see the end of this section) before
+handing it over — the same self-review habit as the charts and documents
+above.
 
     rm -rf /tmp/slide-preview && mkdir -p /tmp/slide-preview
-    soffice --headless --convert-to pdf --outdir /tmp/slide-preview deck.pptx
+    soffice --headless --convert-to pdf --outdir /tmp/slide-preview outputs/deck.pptx
     pdftoppm -png -r 100 /tmp/slide-preview/deck.pdf /tmp/slide-preview/slide
 
 Always clear the preview directory first, as above — `pdftoppm` overwrites
@@ -433,9 +520,17 @@ If the conversion fails or times out, don't retry in a loop — skip the visual
 check and still deliver the `.pptx`; a rendering problem is not a reason to
 withhold the file the user asked for.
 
-The same render-and-look check applies to a `.docx` or `.xlsx` you authored:
-convert it with `soffice --headless --convert-to pdf` into `/tmp`, rasterize
-the pages with `pdftoppm`, and fix what looks wrong before you deliver it.
+The same render-and-look check applies to a `.docx` or `.xlsx` you authored.
+Give it its own scratch directory and clear it first, for the same
+stale-page reason as slides:
+
+    rm -rf /tmp/doc-preview && mkdir -p /tmp/doc-preview
+    soffice --headless --convert-to pdf --outdir /tmp/doc-preview outputs/report.docx
+    pdftoppm -png -r 100 /tmp/doc-preview/report.pdf /tmp/doc-preview/page
+
+Then look at the PNGs and fix what looks wrong in the source before you
+deliver it. The renders stay out of `outputs/` here too — only the final
+`.docx` or `.xlsx` belongs there.
 
 ## Icons — never emoji
 

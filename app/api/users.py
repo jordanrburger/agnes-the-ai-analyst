@@ -14,8 +14,9 @@ from app.api._display_name import normalize_display_name
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.token_hash import hash_token
-from src.audit_helpers import log_safe
+from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
@@ -290,10 +291,11 @@ def _set_admin_membership(
 
 
 @router.get("", response_model=list[UserResponse])
-async def list_users(
+def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
+    active: bool | None = Query(default=None, description="Only active (true) or only deactivated (false) accounts"),
     user: dict = Depends(require_admin),
 ):
     """The most recently registered users (``created_at`` DESC), bounded by
@@ -304,14 +306,14 @@ async def list_users(
     ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
     list-users`` CLI, the setup health check) keep their prior reach; only
     the ordering changed (recency-first instead of email-sorted)."""
-    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id)
+    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants) for u in rows]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
-async def users_summary(user: dict = Depends(require_admin)):
+def users_summary(user: dict = Depends(require_admin)):
     """Headline numbers for the /admin/users page: total accounts, the
     sign-in domains the instance allows, and how many groups the Google
     Workspace sync owns."""
@@ -405,7 +407,18 @@ async def create_user(
             "ensure_everyone_membership failed for new user %s",
             email,
         )
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user_id)
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
+    product_events.record(
+        "user.created",
+        actor=email,
+        object_id=product_events.person_id_for(email),
+        client_kind=client_kind_from_user(user),
+        source_ref=("user", user_id),
+        attrs={"source": "admin"},
+    )
 
     invite_url: str | None = None
     invite_email_sent: bool | None = None
@@ -421,6 +434,14 @@ async def create_user(
         invite_url = build_setup_url(request, email, token)
         invite_email_sent = send_setup_email(request, email, token)
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
+        product_events.record(
+            "user.invited",
+            actor=email,
+            object_id=product_events.person_id_for(email),
+            client_kind=client_kind_from_user(user),
+            source_ref=("user", user_id),
+            attrs={"email_sent": bool(invite_email_sent)},
+        )
 
     created = repo.get_by_id(user_id)
     return _to_response(
@@ -465,8 +486,19 @@ async def update_user(
 
     if updates:
         repo.update(id=user_id, **updates)
-        _audit(conn, user["id"], "user.update", user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
+        audit_action = "user.update"
+        if "active" in updates:
+            audit_action = "user.activate" if updates["active"] else "user.deactivate"
+        _audit(conn, user["id"], audit_action, user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
         if updates.get("active") is False:
+            product_events.record(
+                "user.deactivated",
+                actor=target,
+                object_id=product_events.person_id_for(target["email"]),
+                client_kind=client_kind_from_user(user),
+                source_ref=("user", user_id),
+                attrs={"by_admin": True},
+            )
             _reconcile_requester_notices(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
@@ -775,3 +807,32 @@ async def activate_user(
         user=user,
         conn=conn,
     )
+
+
+class IdentityRelinkResponse(BaseModel):
+    user_id: str
+    identity_removed: bool
+    snapshot_dropped: bool
+
+
+@router.post("/{user_id}/identity-relink", response_model=IdentityRelinkResponse)
+def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
+    """Remove the user's linked SSO identity and their SharePoint membership snapshot.
+
+    The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
+    when a sign-in is refused with `sso_identity_conflict`."""
+    from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
+
+    if users_repo().get_by_id(user_id) is None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    removed = bool(user_external_identities_repo().unlink(user_id))
+    dropped = bool(sharepoint_memberships_repo().drop_user_snapshot(user_id))
+    publish_invalidation()
+    log_safe(
+        user_id=user["id"],
+        action="user.identity_relink",
+        resource=f"user:{user_id}",
+        params={"identity_removed": removed, "snapshot_dropped": dropped},
+    )
+    return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)

@@ -1,0 +1,111 @@
+import { Badge } from '@keboola/design'
+import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { DomainCell } from './DomainCell'
+import {
+  ACTION_LABELS,
+  CheckBadge,
+  checkState,
+  domainLabel,
+  label,
+  NextStepCell,
+  proposalChange,
+  TARGET_LABELS,
+  whyText,
+} from './format'
+import { proposalPath } from './paths'
+import { ReachCell } from './ReachCell'
+import type { Domain, ProposalSummary } from './types'
+
+export type ProposalView = 'waiting' | 'applied' | 'rejected'
+
+export const PROPOSAL_VIEWS: readonly { id: ProposalView; label: string }[] = [
+  { id: 'waiting', label: 'Waiting' },
+  { id: 'applied', label: 'Applied' },
+  { id: 'rejected', label: 'Rejected' },
+]
+
+export function proposalTitle(row: ProposalSummary): string {
+  return row.semantic ? row.semantic.address || row.title : row.title
+}
+
+export function proposalStatement(row: ProposalSummary): string {
+  return row.semantic ? row.semantic.new_text : row.statement
+}
+
+export function proposalSearchText(row: ProposalSummary): string[] {
+  return [row.title, row.statement, row.subject, row.semantic?.new_text ?? '']
+}
+
+export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<ProposalSummary>[] {
+  const facets: Facet<ProposalSummary>[] = [
+    {
+      key: 'action',
+      label: 'Action',
+      values: (row) => [label(ACTION_LABELS, row.action)],
+    },
+    {
+      key: 'check',
+      label: 'Check',
+      values: (row) => [checkState(row).label],
+    },
+    {
+      key: 'domain',
+      label: 'Domain',
+      multi: true,
+      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
+    },
+  ]
+  if (showTarget)
+    facets.unshift({
+      key: 'target',
+      label: 'Target',
+      values: (row) => [label(TARGET_LABELS, row.target_kind)],
+    })
+  return facets
+}
+
+export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<ProposalSummary>[] {
+  return [
+    {
+      id: 'title',
+      header: 'Proposal',
+      cell: (row) => (
+        <TitleCell
+          href={proposalPath(row.id)}
+          title={proposalTitle(row)}
+          badge={
+            <Badge variant="pill" color="blue">
+              {proposalChange(row, showTarget)}
+            </Badge>
+          }
+          description={proposalStatement(row)}
+        />
+      ),
+    },
+    { id: 'why', header: 'Why', cell: (row) => whyText(row) },
+    {
+      id: 'reaches',
+      header: 'Reaches',
+      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} />,
+    },
+    {
+      id: 'domain',
+      header: 'Domain',
+      compact: 'hide',
+      cell: (row) => (
+        <DomainCell
+          domainIds={row.domain_ids}
+          unsharedIds={row.shared_with.unshared_domains}
+          domains={domains}
+        />
+      ),
+    },
+    { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },
+    {
+      id: 'next',
+      header: 'Next step',
+      cell: (row) => <NextStepCell proposal={row} domains={domains} />,
+    },
+    { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
+  ]
+}

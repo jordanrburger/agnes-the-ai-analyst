@@ -83,7 +83,7 @@ class TestLoginPageDefaultOffering:
 
     def test_unset_offers_google_and_password_not_email(self, make_client):
         client = make_client(None, google_configured=True)
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Google" in html
         assert "Sign in with Email & Password" in html or "Sign in with Email &amp; Password" in html
         assert "Sign in with Email Link" not in html
@@ -101,14 +101,14 @@ class TestLoginPageDefaultOffering:
         users_repo().create(
             id="pw-holder-1", email="holder@test.com", name="Holder", password_hash=PasswordHasher().hash("x" * 12)
         )
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Google" not in html
         assert "Sign in with Email & Password" in html or "Sign in with Email &amp; Password" in html
         assert "Sign in with Email Link" not in html
 
     def test_explicit_email_in_providers_offers_magic_link(self, make_client):
         client = make_client("email,password")
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Email Link" in html
 
 
@@ -233,5 +233,5 @@ class TestZeroDoorEmailRescueEndToEnd:
 
     def test_magic_link_only_instance_keeps_its_door(self, make_client):
         client = make_client(None, google_configured=False)
-        html = client.get("/login").text
+        html = client.get("/_legacy/login").text
         assert "Sign in with Email Link" in html

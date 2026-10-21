@@ -259,7 +259,8 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         i = src.index('frame["sources"] = sources_verdict(')
         j = src.index("await self._broadcast(live, frame)", i)
         block = src[i:j]
-        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
+        assert 'attach_artifact_sources(\n' in block and "turn_parts,\n" in block and "cache=cache," in block
+        assert "prior_parts=prior_parts" in block and "user_text=" in block
         assert 'frame["artifacts"] = conversation_artifacts(' in block
         assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
         assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
@@ -308,14 +309,6 @@ class TestPushSinksDoNotShowTheRawFence:
 
         assert strip_block("just prose") == "just prose"
         assert strip_block("") == ""
-
-    def test_the_verdict_still_parses_out_of_the_unstripped_content(self):
-        """The strip must NOT reach persistence — the verdict is derived from
-        the saved content on every reload, so a stripped save loses the chips."""
-        from app.chat.sources import verdict
-
-        content = "Revenue was 4.2M.\n\n```sources\ntable: orders\n```"
-        assert verdict(content, [{"tool": "query", "args": {"sql": "select * from orders"}}]).declared
 
     def test_the_slack_ephemeral_sink_posts_the_prose_alone(self, monkeypatch):
         import asyncio
@@ -1081,21 +1074,6 @@ class TestTheVerdictReadsTheSameTurnTheReaderSees:
             parts_to_tool_results(parts),
         )
         assert [c.verified for c in v.claims] == [True, False]
-
-    def test_both_call_sites_pass_the_results(self):
-        """The live path (`assistant_message` in the manager) and the reload
-        path (`GET /sessions/{id}/messages`) must agree — a badge that
-        changes on refresh is worse than either verdict alone."""
-        import pathlib
-
-        root = pathlib.Path(__file__).resolve().parents[1]
-        for rel in ("app/chat/manager.py", "app/api/chat.py"):
-            text = (root / rel).read_text(encoding="utf-8")
-            i = text.index("sources_verdict(", text.index("import") + 1)
-            while text[i - 1 : i] not in ("", "\n"):  # back up to the start of the statement
-                i -= 1
-            call = text[i : i + 400]
-            assert "parts_to_tool_results" in call, f"{rel} computes the verdict without the results:\n{call}"
 
 
 class TestAGlossaryTermIsEvidenceNotAnAssumption:

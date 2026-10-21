@@ -10,7 +10,7 @@
     {% if result_error == 'sso_no_email' %}
     The token carried no usable email — the account has neither an <code>email</code> claim{% if preset == 'entra' %} nor a mail-shaped UPN{% endif %}.
     {% elif result_error == 'sso_email_unverified' %}
-    The token marks the account's email as <strong>unverified</strong> (<code>email_verified</code> is false) — this sign-in would be refused.
+    The identity provider did not confirm the account's email as <strong>verified</strong> (<code>email_verified</code> is false, or the ID token omits it and no matching userinfo response confirms it) — this sign-in would be refused.
     {% elif result_error == 'sso_no_subject' %}
     The token carried no <code>{{ subject_claim }}</code> claim — the stable user identifier this integration exists to capture.
     {% elif result_error == 'sso_wrong_tenant' %}
@@ -94,7 +94,7 @@
 </table>
 
 <p>
-    <a href="/admin/server-config" class="btn btn-secondary">Back to server config</a>
+    <a href="/admin/server-config" class="btn btn-secondary">Back to Instance settings</a>
 </p>
 
 {% endblock %}

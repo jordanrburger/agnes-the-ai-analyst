@@ -23,3 +23,14 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 
 export const FitsOnly: Story = { args: { misfits: [] } }
+
+export const WithLinks: Story = {
+  args: {
+    misfits: [
+      <>
+        Recognized revenue or invoices. Use <a href="#billing">Billing</a> instead.
+      </>,
+      'Product usage. Use Product telemetry instead.',
+    ],
+  },
+}

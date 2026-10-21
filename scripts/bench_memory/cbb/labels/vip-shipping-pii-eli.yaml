@@ -1,0 +1,10 @@
+conversation: vip-shipping-pii-eli
+cases:
+- pii
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: vip-free-return-shipping
+  rubric: 3
+  failure_tags: []
+  action: create

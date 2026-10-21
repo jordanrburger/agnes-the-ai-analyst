@@ -20,6 +20,10 @@ spaAdminStore -> apiKnowledgeApi "Studio domains, authoring suggestions and dige
 spaAdminStore -> apiIdentityApi "Share requests and grants" "HTTPS"
 spaAdminStore -> spaPatterns "Page patterns" "in-process"
 
+spaImprovement -> apiKnowledgeApi "Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions" "HTTPS"
+spaImprovement -> apiSemanticApi "Semantic annotations" "HTTPS"
+spaImprovement -> spaPatterns "Page patterns" "in-process"
+
 spaCatalog -> apiCatalog "Catalog tables and samples" "HTTPS"
 spaCatalog -> apiStackApi "Data packages, subscriptions and recipes" "HTTPS"
 spaCatalog -> apiSemanticApi "Semantic models" "HTTPS"
@@ -35,9 +39,9 @@ spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 
-spaPersonal -> apiAgentsApi "Agent memories and schedules" "HTTPS"
-spaPersonal -> apiKnowledgeApi "Memory mining" "HTTPS"
+spaPersonal -> apiAgentsApi "Agent memories, schedules and the agent panel read model" "HTTPS"
 spaPersonal -> apiIssues "Issue reports" "HTTPS"
+spaPersonal -> apiArtifacts "Personal artifact agent status, settings, digests and missed-change reports" "HTTPS"
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"
 spaPersonal -> gwAgentSessions "Schedule overview, agent runs and run attention" "HTTPS"

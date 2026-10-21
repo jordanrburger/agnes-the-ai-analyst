@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "1.5.1"
+version = "2026.43.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -8,10 +8,7 @@ readme = "README.md"
 
 dependencies = [
     # Core database
-    # 1.5.2 fixes a FK-dependency regression that affected ALTER TABLE on
-    # tables referenced by other tables — broke the test_db migration
-    # ladder replay on 1.5.1. CI runs 1.5.2; local devs need it too.
-    "duckdb>=1.5.2",
+    "duckdb>=1.5.6",
     # DuckDB RUNTIME dependency, not a first-party import: duckdb's Python
     # timezone path (ICU casts, `ducklake_snapshots()`, tz-aware timestamp
     # ops) imports `pytz` by NAME at query time, so no static grep of our
@@ -204,7 +201,7 @@ server = [
     # google-auth, declared explicitly here because we depend on it directly).
     "cachetools>=5.3.0",
     # Claude agent SDK for in-process chat sessions
-    "claude-agent-sdk>=0.2.140,<0.3.0",
+    "claude-agent-sdk>=0.2.163,<0.3.0",
     # Per-IP rate limiting on auth endpoints (#45). In-process counters by
     # default — fine for single-replica deploys. Multi-replica rollouts
     # (`coordination.backend=redis`) automatically point slowapi's
@@ -281,6 +278,7 @@ embeddings = [
     # dependency EDGE and no new package to uv.lock — but depending on
     # another project's dependency list not changing is not a policy.
     "scikit-learn>=1.5",
+    "torch>=2.6",
 ]
 session-analysis = [
     # Language detection for conversation facets (src/session_analysis/
@@ -298,6 +296,7 @@ docling = [
     # markitdown from the `extraction` extra below; a build with neither
     # rejects them with a reason naming both.
     "docling>=2.0",
+    "torchvision>=0.21",
 ]
 slack-socket = [
     # Socket Mode (optional inbound transport). Imported lazily inside
@@ -362,14 +361,11 @@ dev = [
     # --group K`); see the `test-shard` matrix in `.github/workflows/ci.yml`.
     # Balanced by the committed `.test_durations` file.
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    # jsonschema is a core dependency now (see [project].dependencies —
-    # app/chat/structured_output.py needs it in production), so no separate
-    # dev-extra entry here. It also covers the corporate-memory
-    # extraction-tool golden fixtures under tests/test_corporate_memory_v1.py
-    # (extraction.json, correction.json, confidence_calibration.json).
+    "python-hcl2>=8.1.4",
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -436,6 +432,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+exclude = ["src/_builtin_marketplace"]
 
 # `agnes docs api` runs from the installed wheel, which carries no `docs/`
 # directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
@@ -497,10 +494,12 @@ extend-immutable-calls = [
 
 [tool.uv]
 dev-dependencies = [
+    "python-hcl2>=8.1.4",
     "pytest>=9.0.0",
     "pytest-timeout>=2.0.0",
     "pytest-xdist>=3.0.0",
     "pytest-split>=0.9.0",
+    "pytest-rerunfailures>=16.0",
     "faker>=24.0.0",
     "anthropic[vertex]>=0.30.0",
     "openai>=1.30.0",
@@ -525,5 +524,14 @@ dev-dependencies = [
 # dependencies above for the security rationale.
 override-dependencies = ["urllib3>=2.7.0"]
 
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.agnes]
-released_changelog_sha256 = "8835ba5aaf73c3e2633e82d20120ba91145c7c35bb12f698d172f5e4481133e3"
+released_changelog_sha256 = "3bbb54dc6325594b2a6afa0a67d980165a9c350e1fbf6ae278e802c73f1272a8"

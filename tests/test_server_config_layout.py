@@ -110,6 +110,25 @@ def test_settings_returns_every_shown_layout_entry_and_registry_leaf(seeded_app)
     assert _registry_leaf_keys() - hidden <= set(rows)
 
 
+def test_host_memory_reserve_round_trips_settings_and_overlay_export(seeded_app):
+    client = seeded_app["client"]
+    auth = _auth(seeded_app)
+    value = 4 * 1024**3
+    sections = {"data_apps": {"host_memory_reserve_bytes": value}}
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": sections})
+    assert response.status_code == 200, response.text
+    assert response.json()["restart_required"] is False
+    row = _settings(seeded_app)["data_apps.host_memory_reserve_bytes"]
+    assert row["value"] == value
+    assert row["locked"] is False
+    response = client.get("/api/admin/server-config/overlay", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json()["sections"]["data_apps"]["host_memory_reserve_bytes"] == value
+    response = client.post("/api/admin/server-config", headers=auth, json={"sections": response.json()["sections"]})
+    assert response.status_code == 200, response.text
+    assert _settings(seeded_app)["data_apps.host_memory_reserve_bytes"]["value"] == value
+
+
 def test_hidden_settings_say_why_and_never_lead_an_area():
     for key, meta in FIELDS.items():
         if "hidden" in meta:
@@ -132,7 +151,7 @@ def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
     assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
     for card in body["cards"]:
-        assert card["href"].startswith(("/admin/server-config/classic#", "/admin/initial-workspace"))
+        assert card["href"].startswith(("/admin/server-config/", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
     assert "categories" not in body
     for card in body["cards"]:

@@ -26,6 +26,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from src.tool_call_capture import ToolCall
+
 RunSource = Literal["api", "manual"]
 
 
@@ -42,33 +44,7 @@ class Turn:
 
 
 @dataclass(frozen=True)
-class ToolCall:
-    """One tool invocation observed in a run, in the order it happened.
-
-    Lives here rather than in `tool_chain` because it is a RECORD field --
-    what the run captured -- while the chain grading that reads it is one
-    consumer among several (a per-tool frequency table needs the calls and no
-    chain at all). `ordinal` counts across the whole run, not per message: a
-    chain routinely spans several assistant turns.
-
-    `arguments` is the call's raw input dict when the transport exposed it,
-    `None` when it did not. The distinction matters -- a step that can be
-    satisfied by an argument (`include_claims`) must not be graded as absent
-    merely because arguments were never captured.
-    """
-
-    name: str
-    ordinal: int
-    arguments: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
 class TokenCounts:
-    """Whatever token counts are actually known for this run. Every field
-    is optional because visibility differs by arm (README!C24 / Framework!
-    B45:D48, see `tests/fixtures/eval/workbook_v0_2/token_methods.md`) --
-    an absent count must never render as a misleading 0."""
-
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None

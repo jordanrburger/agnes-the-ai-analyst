@@ -21,7 +21,8 @@ logger = logging.getLogger(__name__)
 # Strict DuckDB identifier — letter or underscore start, alphanumeric/underscore body,
 # bounded length. Use for orchestrator-side aliases, extension names, view names —
 # anything we generate or that comes from a tightly-controlled namespace.
-_SAFE_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
+MAX_IDENTIFIER_CHARS = 64
+_SAFE_IDENTIFIER = re.compile(rf"^[a-zA-Z_][a-zA-Z0-9_]{{0,{MAX_IDENTIFIER_CHARS - 1}}}$")
 
 # Relaxed identifier allowing the dotted/dashed forms that real upstreams use
 # — Keboola buckets (`in.c-foo`), BigQuery datasets, etc. Still refuses anything

@@ -50,13 +50,12 @@ DYNAMIC_CHROME_LINKS = {
     # render, so this is an exemption from the TEXTUAL sweep only — the doors
     # themselves stay proven.
     "/agents/schedules",
+    "/agents/build",
 }
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a
 # reason; an entry without one is drift, not a decision.
-KNOWN_UNLINKED = {
-    "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
-}
+KNOWN_UNLINKED: dict[str, str] = {}
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.
 # Kept separate from KNOWN_UNLINKED because these are not "deliberately
@@ -64,11 +63,6 @@ KNOWN_UNLINKED = {
 # this set can never rot into a silent allowlist.
 REDIRECTED_UNDER_RAIL = {
     "/corporate-memory": "/library?section=memory_domain",
-    # Apps landed in the Files band until they got a band of their own; the
-    # redirect kept pointing at Files long after. Harmless while the Library
-    # named no entry, wrong as soon as it does — an Apps caller was told they
-    # were in Files (see tests/test_web_library_entry_signposting.py).
-    "/apps": "/library?section=data_app",
     # /stack was carried here as a KNOWN_UNLINKED entry whose own reason said
     # the open work was to RETIRE it (302 → /library), not to link it. #1088
     # did exactly that, so the exemption moves to the set that proves the

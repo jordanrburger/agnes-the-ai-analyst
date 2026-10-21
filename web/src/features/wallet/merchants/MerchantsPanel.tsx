@@ -21,7 +21,12 @@ import { LimitsForm } from './LimitsForm'
 import { MerchantMenu, type MerchantAction } from './MerchantMenu'
 import { ResetDialog } from './ResetDialog'
 import { MERCHANT_STATUSES, isFiltered, type MerchantSearch } from './search'
-import { STATUS_EXPLANATION, matchesMerchant, merchantControlState, merchantName } from './status'
+import {
+  STATUS_EXPLANATION,
+  merchantControlState,
+  merchantName,
+  merchantSearchText,
+} from './status'
 
 interface Acting {
   merchant: Merchant
@@ -86,6 +91,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
   })
 
   const update = useMutation({
+    meta: { errorShownInline: true },
     mutationFn: ({ merchant, body }: { merchant: Merchant; body: MerchantStatusBody }) =>
       client.setStatus(merchant.id, body),
     onSuccess: (result) => {
@@ -125,7 +131,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
         <Button
           type="button"
           size="small"
-          variant={status ? 'outline' : 'primary'}
+          variant={status ? 'secondary' : 'primary'}
           aria-pressed={!status}
           onClick={() => setStatus(undefined)}
         >
@@ -136,7 +142,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
             key={s}
             type="button"
             size="small"
-            variant={status === s ? 'primary' : 'outline'}
+            variant={status === s ? 'primary' : 'secondary'}
             aria-pressed={status === s}
             onClick={() => setStatus(s)}
           >
@@ -144,7 +150,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
           </Button>
         ))}
         {isFiltered(search) && (
-          <Button type="button" size="small" variant="outline" onClick={() => onSearch({})}>
+          <Button type="button" size="small" variant="secondary" onClick={() => onSearch({})}>
             Clear filters
           </Button>
         )}
@@ -162,7 +168,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
           placeholder: 'Search by name or address…',
           value: search.q ?? '',
           onChange: (q) => onSearch({ ...search, q: q === '' ? undefined : q }),
-          matches: matchesMerchant,
+          searchText: merchantSearchText,
         }}
         count={{ noun: 'merchant' }}
         body={{

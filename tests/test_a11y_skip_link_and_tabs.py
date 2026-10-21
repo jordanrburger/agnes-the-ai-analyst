@@ -78,7 +78,7 @@ def test_skip_link_is_the_first_tab_stop_on_rail_pages(seeded_app, path):
 
 
 def test_skip_link_is_the_first_tab_stop_on_the_password_login_page(seeded_app):
-    r = seeded_app["client"].get("/login/password")
+    r = seeded_app["client"].get("/_legacy/login/password")
     assert r.status_code == 200, r.text[:300]
     _assert_skip_link_leads(_parse(r.text), "/login/password")
 
@@ -113,7 +113,7 @@ def test_skip_link_is_hidden_until_focused_and_never_removed_from_layout():
 
 
 def test_login_password_switch_is_a_tablist(seeded_app):
-    r = seeded_app["client"].get("/login/password")
+    r = seeded_app["client"].get("/_legacy/login/password")
     assert r.status_code == 200, r.text[:300]
     page = _parse(r.text)
     assert len(page.tablists) == 1
@@ -142,4 +142,4 @@ def test_primary_buttons_keep_a_visible_focus_ring():
     assert rule, ".btn-primary:focus-visible rule missing"
     assert "outline: var(--ds-focus-outline)" in rule.group(1)
     assert "outline: none" not in rule.group(1)
-    assert css.index(rule.group(0)) > css.index(".btn:focus-visible { outline: none;")
+    assert ".btn:focus-visible { outline: var(--ds-focus-outline);" in css

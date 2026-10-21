@@ -15,21 +15,11 @@ def test_llm_provider_modules_import_cleanly():
     LLM provider modules without ImportError. This is the actual behavior
     that breaks the scheduler container when anthropic/openai are dev-only.
     """
-    # Just importing here proves the deps resolve in the active env. The
-    # pyproject.toml assertions above keep the contract going forward.
-    # The provider modules defer their SDK imports to first API use, so
-    # importing them alone no longer exercises the SDKs — import the SDKs
-    # explicitly to keep that guarantee.
-    import importlib
+    from connectors.llm import anthropic_provider, factory, openai_compat
 
-    for mod in (
-        "connectors.llm.anthropic_provider",
-        "connectors.llm.openai_compat",
-        "connectors.llm.factory",
-        "anthropic",
-        "openai",
-    ):
-        importlib.import_module(mod)
+    assert callable(factory.create_extractor)
+    assert callable(anthropic_provider.anthropic.Anthropic)
+    assert callable(openai_compat.openai.OpenAI)
 
 
 # ---------------------------------------------------------------------------

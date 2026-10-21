@@ -33,6 +33,7 @@ from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import backdate as _backdate
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import ids as _ids
+from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
 pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
@@ -396,7 +397,7 @@ def test_a_locally_resolved_report_is_never_filed(state_backend, seeded_app_both
     assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
 
 
-def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend, seeded_app_both):
+def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend, seeded_app_both, monkeypatch):
     """Pinned at the QUEUE level, on its own.
 
     `_deliver_report` re-checks this too, so an end-to-end test passes with
@@ -405,6 +406,7 @@ def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend
     """
     _pg_only(state_backend)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     waiting = _file(c, token, expect_screenshot=True)
     ordinary = _file(c, token)
     since = datetime.now(UTC) - timedelta(days=7)
@@ -416,9 +418,10 @@ def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend
     assert waiting["id"] not in queued, "a worker tick would file it without the attachment"
 
 
-def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both):
+def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both, monkeypatch):
     _pg_only(state_backend)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
     _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
     since = datetime.now(UTC) - timedelta(days=7)
@@ -426,6 +429,29 @@ def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both
     queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, screenshot_deadline=None))
 
     assert row["id"] in queued
+
+
+def test_the_filing_grace_holds_a_new_report_and_keeps_a_backoff(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    _file(c, token, title="new")
+    old = _file(c, token, title="old")
+    backed_off = _file(c, token, title="backed off")
+    hour_ago = datetime.now(UTC) - timedelta(hours=1)
+    _backdate(old["id"], hour_ago)
+    _backdate(backed_off["id"], hour_ago)
+    _repo().record_failed_send(backed_off["id"], base_seconds=600, max_seconds=3600)
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, min_age_seconds=120))
+
+    assert queued == [old["id"]], "a report younger than the grace was listed, or the grace overrode a backoff"
+
+    _make_due(backed_off["id"])
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, min_age_seconds=120))
+
+    assert set(queued) == {old["id"], backed_off["id"]}
 
 
 def test_the_backoff_grows_but_never_past_its_cap(state_backend, seeded_app_both):

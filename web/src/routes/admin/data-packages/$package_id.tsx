@@ -61,7 +61,7 @@ function DataPackageDetailRoute() {
       notes={(overview) => packageNotes(overview)}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading package…" />}
+      loading="Loading package…"
       failed={<StateView state="failed" message="Failed to load this package." />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     />

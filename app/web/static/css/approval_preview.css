@@ -63,7 +63,7 @@
 .cloud-chat-approval-preview-card {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--ds-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   color: var(--ds-text-primary);
   max-height: 22rem;
@@ -153,4 +153,11 @@
   align-self: flex-start;
   font-size: var(--text-sm);
   color: var(--ds-primary);
+}
+.cloud-chat-approval-excerpt .cloud-chat-approval-preview-card {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }

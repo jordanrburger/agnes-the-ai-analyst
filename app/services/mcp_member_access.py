@@ -303,6 +303,7 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, so
             input_schema=tool.get("input_schema"),
             description=tool.get("description"),
             mutating=not bool(tool.get("read_only")),
+            read_only_hint=tool.get("read_only") if isinstance(tool.get("read_only"), bool) else None,
             enabled=True,
         )
         registered.append(tool_id)

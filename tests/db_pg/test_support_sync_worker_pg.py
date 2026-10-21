@@ -25,6 +25,7 @@ corruption:
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -33,11 +34,6 @@ from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
-
-
-def _pg_only(state_backend):
-    if state_backend != "pg":
-        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
 
 
 @pytest.fixture
@@ -80,11 +76,11 @@ def _quiet_write_path(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_the_worker_no_ops_when_no_tracker_is_configured(state_backend, seeded_app_both, monkeypatch):
     """An instance that configures nothing must not be doing work for a
     feature it does not have — the scheduler row is omitted too, and this is
     the belt to that braces (a stale manual enqueue)."""
-    _pg_only(state_backend)
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_URL", raising=False)
     monkeypatch.setattr("app.support_config.intake_url", lambda: "")
 
@@ -96,8 +92,8 @@ def test_the_worker_no_ops_when_no_tracker_is_configured(state_backend, seeded_a
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_it_sends_what_the_write_path_could_not(state_backend, seeded_app_both, configured, monkeypatch):
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
@@ -112,10 +108,10 @@ def test_it_sends_what_the_write_path_could_not(state_backend, seeded_app_both, 
     assert _repo().get(row["id"])["external_key"] == "SUP-7"
 
 
+@pytest.mark.pg_only
 def test_reports_are_sent_before_comments(state_backend, seeded_app_both, configured, monkeypatch):
     """A comment cannot land until its report has filed, so comments first
     would spend the whole window on sends refused locally anyway."""
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
@@ -134,6 +130,7 @@ def test_reports_are_sent_before_comments(state_backend, seeded_app_both, config
     assert order == ["file", "comment"], "the comment had nothing to attach to until the report filed"
 
 
+@pytest.mark.pg_only
 def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_both, configured, monkeypatch):
     """Ordering is permanent in the tracker: a failed first comment and a
     delivered second reads backwards for ever.
@@ -145,7 +142,6 @@ def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_b
     tells the two apart: it pins the optimization, while `sent` pins the
     guarantee.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
@@ -183,10 +179,10 @@ def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_b
     assert _repo().list_comments(row["id"])[1]["id"] == second["id"]
 
 
+@pytest.mark.pg_only
 def test_a_stuck_issue_does_not_hold_up_another(state_backend, seeded_app_both, configured, monkeypatch):
     """The other half of the same rule: stopping one thread must not stop
     every other reporter's replies behind it."""
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
@@ -218,6 +214,7 @@ def test_a_stuck_issue_does_not_hold_up_another(state_backend, seeded_app_both, 
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.pg_only
 def test_a_tick_stops_at_its_deadline_instead_of_overrunning(state_backend, seeded_app_both, configured, monkeypatch):
     """Sends are sequential with a 30s timeout each, so an unreachable
     tracker would make one full drain run far past the retry interval and
@@ -227,7 +224,6 @@ def test_a_tick_stops_at_its_deadline_instead_of_overrunning(state_backend, seed
     The queue is durable, so abandoning a batch costs nothing but time: the
     next tick resumes where this one stopped.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker
 
@@ -253,12 +249,12 @@ def test_a_tick_stops_at_its_deadline_instead_of_overrunning(state_backend, seed
     assert result.get("deadline_reached") is True
 
 
+@pytest.mark.pg_only
 def test_what_a_deadline_leaves_behind_is_sent_by_the_next_tick(
     state_backend, seeded_app_both, configured, monkeypatch
 ):
     """Abandoning a batch must lose nothing — the absence of a delivery
     marker IS the queue, so the rest is still queued."""
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker
 
@@ -278,10 +274,10 @@ def test_what_a_deadline_leaves_behind_is_sent_by_the_next_tick(
     assert all(_repo().get(r["id"])["external_key"] == "SUP-7" for r in rows)
 
 
+@pytest.mark.pg_only
 def test_one_exploding_row_does_not_end_the_tick(state_backend, seeded_app_both, configured, monkeypatch):
     """The delivery layer carries its own boundary; this pins that the worker
     benefits from it rather than dying on the first bad row."""
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
@@ -302,6 +298,7 @@ def test_one_exploding_row_does_not_end_the_tick(state_backend, seeded_app_both,
     assert _repo().get(bad["id"])["external_key"] is None, "still queued, not stranded"
 
 
+@pytest.mark.pg_only
 def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_app_both, configured, monkeypatch):
     """The starvation the report JOIN prevents, one level in.
 
@@ -311,7 +308,6 @@ def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_ap
     failed send, N skips, and no useful work for anybody else — indefinitely,
     with nothing in the log to say so.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker_mod
 
@@ -349,13 +345,13 @@ def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_ap
     assert sent == [theirs["id"]], "the stuck thread crowded out the other reporter"
 
 
+@pytest.mark.pg_only
 def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, seeded_app_both, configured, monkeypatch):
     """A tracker can refuse new tickets while still accepting comments on
     existing ones. With one shared deadline the report loop burns the budget
     on refusals every tick and comments never run — starving replies on
     reports that were already filed and perfectly deliverable.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker
 
@@ -439,11 +435,11 @@ def test_the_handler_skips_rather_than_fails_on_a_duckdb_instance(state_backend,
     assert _run() == {"skipped": "requires_postgres_backend"}
 
 
+@pytest.mark.pg_only
 def test_a_url_without_a_secret_reads_as_unconfigured(state_backend, seeded_app_both, monkeypatch):
     """`_post` needs both and is silent without the secret, so a URL-only
     instance would read up to 150 rows a tick, send nothing, and log nothing
     after the boot warning."""
-    _pg_only(state_backend)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_SECRET", raising=False)
@@ -451,13 +447,13 @@ def test_a_url_without_a_secret_reads_as_unconfigured(state_backend, seeded_app_
     assert _run() == {"skipped": "not_configured"}
 
 
+@pytest.mark.pg_only
 def test_a_missing_cutover_skips_the_report_phase_and_says_so(state_backend, seeded_app_both, monkeypatch):
     """#2669: an absent cutover means "mirror no report", so the query that
     could only come back empty is not asked at all.
 
     The tick is NOT skipped, though - see the comment test below.
     """
-    _pg_only(state_backend)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
@@ -473,9 +469,9 @@ def test_a_missing_cutover_skips_the_report_phase_and_says_so(state_backend, see
     assert result["reports_sent"] == 0
 
 
+@pytest.mark.pg_only
 def test_an_unparseable_cutover_skips_the_report_phase_too(state_backend, seeded_app_both, monkeypatch):
     """`cutover_at()` returns None for a typo, and None mirrors nothing."""
-    _pg_only(state_backend)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "last tuesday")
@@ -483,6 +479,7 @@ def test_an_unparseable_cutover_skips_the_report_phase_too(state_backend, seeded
     assert _run()["reports_skipped"] == "no_cutover"
 
 
+@pytest.mark.pg_only
 def test_a_missing_cutover_still_retries_a_comment_on_a_report_that_filed(
     state_backend, seeded_app_both, configured, monkeypatch
 ):
@@ -497,7 +494,6 @@ def test_a_missing_cutover_still_retries_a_comment_on_a_report_that_filed(
     transiently-failed comment would never be retried. Silently, which is
     the exact failure class this change exists to end.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     # File the report and its comment WHILE a cutover is configured.
@@ -517,6 +513,7 @@ def test_a_missing_cutover_still_retries_a_comment_on_a_report_that_filed(
     assert result["comments_sent"] == 1
 
 
+@pytest.mark.pg_only
 def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_both, configured, monkeypatch):
     """The deadline the report phase's own test cannot reach.
 
@@ -528,7 +525,6 @@ def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_b
     which is the overload the per-send timeout exists to prevent arriving by
     another route.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker
 
@@ -576,6 +572,7 @@ def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_b
     assert len(_repo().list_pending_comments()) == 1
 
 
+@pytest.mark.pg_only
 def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app_both, configured, monkeypatch):
     """The starvation the comment phase's per-issue cap prevents, one level up.
 
@@ -585,7 +582,6 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
     prefix and the newest reports — the ones somebody is waiting on — were
     never attempted at all. Silently, because nothing about it is an error.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
     import app.worker.kinds_support_sync as worker
 
@@ -619,6 +615,37 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
         assert stored["external_key"] is None and stored["external_error"] is None, "still queued, never stamped"
 
 
+@pytest.mark.pg_only
+def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, monkeypatch, request):
+    import httpx
+
+    import app.services.support_sender as sender
+
+    filed: list[str] = []
+
+    def _tracker(request: httpx.Request) -> httpx.Response:
+        filed.append(json.loads(request.content)["issue"]["id"])
+        return httpx.Response(200, json={"ok": True, "issue_key": "SUP-7"})
+
+    client = httpx.Client(transport=httpx.MockTransport(_tracker))
+    request.addfinalizer(client.close)
+    monkeypatch.setattr(sender, "_client", lambda: client)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    _run()
+
+    assert filed == [], "the tick filed a report its immediate send may still be filing"
+
+    _make_due(row["id"])
+    _run()
+
+    assert filed == [row["id"]]
+    assert _repo().get(row["id"])["external_key"] == "SUP-7"
+
+
+@pytest.mark.pg_only
 def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
     state_backend, seeded_app_both, configured, monkeypatch
 ):
@@ -631,11 +658,11 @@ def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
     the write path's own wait cannot prevent it because the worker is a
     different process.
     """
-    _pg_only(state_backend)
     import app.services.support_sender as sender
 
     _quiet_write_path(monkeypatch)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
 
     sent: list[str] = []
@@ -654,6 +681,7 @@ def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
     assert sent == [row["id"]]
 
 
+@pytest.mark.pg_only
 def test_the_screenshot_wait_is_bounded(state_backend, seeded_app_both, configured, monkeypatch):
     """A capture that never arrives must cost a delay, not the report.
 
@@ -663,7 +691,6 @@ def test_the_screenshot_wait_is_bounded(state_backend, seeded_app_both, configur
     Past the deadline it files WITHOUT the attachment, because a report nobody
     sees is worse than one missing its screenshot.
     """
-    _pg_only(state_backend)
     import sqlalchemy as sa
 
     import app.services.support_sender as sender
@@ -671,6 +698,7 @@ def test_the_screenshot_wait_is_bounded(state_backend, seeded_app_both, configur
 
     _quiet_write_path(monkeypatch)
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
     row = _file(c, token, expect_screenshot=True)
 
     # Age the report past the give-up window. The upload never came.

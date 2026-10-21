@@ -283,14 +283,15 @@ sed -i '/fts_main_/d' /tmp/snapshot-no-fts/schema.sql /tmp/snapshot-no-fts/load.
 # then IMPORT DATABASE '/tmp/snapshot-no-fts' in place of the recipe above
 ```
 
-Either way — full import or the stripped-copy workaround — both indexes
-rebuild themselves for free the next time the app starts against the
-restored file (`app/main.py`'s boot-time `ensure_knowledge_fts_index` /
-`ensure_glossary_fts_index` call) or the next time either table is written
-through its repository. Until a rebuild completes, `/api/memory?search=` and
-the glossary search box serve unranked `ILIKE` results — the same fallback
-the whole feature already uses whenever the `fts` extension can't load —
-never an error.
+Either way — full import or the stripped-copy workaround — the glossary
+index rebuilds itself for free the next time the app starts against the
+restored file (`app/main.py`'s boot-time `ensure_glossary_fts_index` call)
+or the next time the table is written through its repository. Until a
+rebuild completes, the glossary search box serves unranked `ILIKE` results —
+the same fallback it already uses whenever the `fts` extension can't load —
+never an error. The `knowledge_items` index is not rebuilt: that table
+belongs to the legacy corporate memory removed in M7 part B (#3838), and
+nothing reads it or its index any more.
 
 Then start the app and verify (see §6).
 

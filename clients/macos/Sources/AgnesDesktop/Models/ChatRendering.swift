@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 /// Markdown blocks per (message id, content revision), parsed off the main

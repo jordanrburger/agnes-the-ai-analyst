@@ -57,6 +57,8 @@ _FLAGS = (
 # one page's own `?by=` switch. `items` is the property actually being read here,
 # so select on it directly rather than on a proxy for it.
 _ROWS = [(entry["label"], entry["href"]) for section in ADMIN_NAV_SECTIONS for entry in section.get("items", ())]
+_IMPROVEMENT = next(s for s in ADMIN_NAV_SECTIONS if s["key"] == "improvement")
+_ROWS.append((_IMPROVEMENT["label"], _IMPROVEMENT["href"]))
 
 
 def _auth(token: str) -> dict:
@@ -102,6 +104,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     from app.web import spa
 
     monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
+    monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: True)
 
     real_switch = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))

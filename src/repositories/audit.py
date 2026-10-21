@@ -38,10 +38,6 @@ from src.audit_helpers import (
 #   llm_usage             created_at->timestamp, user_id=owner, action='llm.call',
 #                         resource='agent:<agent_id>', params carries model +
 #                         token counts, client_kind='agent' (source).
-#   agent_scope_snapshots created_at->timestamp, NULL user_id,
-#                         action='agent.spawn.scope', resource='agent:<agent_id>',
-#                         params carries session_id + effective_scope,
-#                         client_kind='agent' (source).
 #
 # ``chat_messages`` is NEVER part of this union — privacy decision (see
 # docs/observability.md), enforced simply by not being one of the four
@@ -88,7 +84,7 @@ _UNIFIED_UNION_SQL = """
 
     UNION ALL
 
-    SELECT id, created_at AS timestamp, CAST(NULL AS VARCHAR) AS user_id,
+    SELECT id, created_at AS timestamp, CASE WHEN json_valid(effective_scope) THEN json_extract_string(effective_scope, '$.caller_user_id') END AS user_id,
            'agent.spawn.scope' AS action,
            'agent:' || agent_id AS resource,
            json_object('session_id', session_id, 'effective_scope', effective_scope) AS params,
@@ -650,6 +646,21 @@ class AuditRepository:
             [since],
         ).fetchone()
         return int(row[0] or 0) if row else 0
+
+    def mcp_tool_call_groups(self, since: datetime) -> "list[dict[str, Any]]":
+        rows = self.conn.execute(
+            """SELECT CAST(timestamp AS DATE) AS day, user_id, client_ip,
+                      json_extract_string(params, '$.client') AS client,
+                      COUNT(*) AS calls, MAX(timestamp) AS last_at
+                 FROM audit_log
+                WHERE action = 'mcp.tool_call'
+                  AND timestamp >= ?
+                  AND user_id IS NOT NULL
+                  AND COALESCE(json_extract_string(params, '$.surface'), '') != 'channel'
+                GROUP BY 1, 2, 3, 4""",
+            [since],
+        ).fetchall()
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline

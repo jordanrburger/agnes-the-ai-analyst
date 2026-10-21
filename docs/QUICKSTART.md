@@ -72,7 +72,22 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-co
     --profile tls up -d
 ```
 
+The production overlay (`docker-compose.prod.yml`) and the Postgres overlay's
+migration services name the published image
+`ghcr.io/keboola/agnes-the-ai-analyst` (`AGNES_IMAGE_REPO`, `AGNES_TAG`). That
+package is being made private: before pulling it, run `docker login ghcr.io`
+with a GitHub account that can read it (a token with `read:packages`), or point
+`AGNES_IMAGE_REPO` at your own mirror. `docker compose up --build` builds the
+Agnes services, the migration services included, from this checkout instead;
+Postgres and Caddy still come from their own public images.
+
 See [DEPLOYMENT.md](DEPLOYMENT.md) for full server setup instructions.
+
+Running the kai-agent chat engine beside the stack? Put
+`LLM_MODEL_NAME=claude-opus-5-5` (and `claude-haiku-4-5` for
+`TITLE_MODEL_NAME` / `SUGGESTIONS_MODEL_NAME`) in the engine's environment;
+unset, the engine falls back to an older model of its own. See
+[DEPLOYMENT.md](DEPLOYMENT.md) → *Cloud-chat host requirements*.
 
 ### Legacy fallback: single-file DuckDB (existing installs)
 

@@ -76,7 +76,12 @@ def is_admin_manageable_system_agent(row: dict[str, Any]) -> bool:
         from app.auth.system_users import MEMORY_CURATOR_USER_EMAIL
         from src.repositories import users_repo
 
-        owner = users_repo().get_by_email(MEMORY_CURATOR_USER_EMAIL)
+        from src.request_memo import memoized
+
+        owner = memoized(
+            ("user_by_email", MEMORY_CURATOR_USER_EMAIL),
+            lambda: users_repo().get_by_email(MEMORY_CURATOR_USER_EMAIL),
+        )
     except Exception:
         return False
     return bool(owner) and owner.get("id") == owner_user_id
@@ -103,7 +108,7 @@ def may_manage_agent(row: dict[str, Any], *, uid: str, is_admin: bool) -> bool:
     return is_admin_manageable_system_agent(row)
 
 
-def shared_via_by_agent(uid: str) -> dict[str, dict[str, Any]]:
+def shared_via_by_agent(uid: str, *, with_writers: bool = True) -> dict[str, dict[str, Any]]:
     """``{agent_id: {"via_groups": [{id, name}], "via_everyone": bool}}`` for
     every AGENT grant that reaches ``uid``, in ONE read.
 
@@ -132,8 +137,9 @@ def shared_via_by_agent(uid: str) -> dict[str, dict[str, Any]]:
             entry["_everyone_writer"] = writer
         elif not any(v["id"] == g["audience"] for v in entry["via_groups"]):
             entry["via_groups"].append({"id": g["audience"], "name": g["audience_name"], "_writer": writer})
-    _attach_approved_requests(out)
-    _name_grant_writers(out)
+    if with_writers:
+        _attach_approved_requests(out)
+        _name_grant_writers(out)
     for entry in out.values():
         entry["via_groups"].sort(key=lambda v: (str(v["name"]).lower(), v["id"]))
     return out
@@ -302,6 +308,7 @@ def sharing_summaries(
     from app.resource_types import ResourceType
     from app.services.library_sharing import (
         pending_share_group_ids_by_resource,
+        recent_decline_notes_by_resource,
         recently_rejected_group_ids_by_resource,
         share_approval_required,
         share_group_ids_by_resource,
@@ -316,6 +323,7 @@ def sharing_summaries(
     granted = share_group_ids_by_resource(agent_type)
     pending = pending_share_group_ids_by_resource(agent_type, agent_ids)
     rejected = recently_rejected_group_ids_by_resource(agent_type, agent_ids, requested_by=owner_id)
+    decline_notes = recent_decline_notes_by_resource(agent_type, agent_ids, requested_by=owner_id)
     try:
         names = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
     except Exception:
@@ -330,11 +338,15 @@ def sharing_summaries(
     out: dict[str, dict[str, Any]] = {}
     for agent_id in agent_ids:
         got = granted.get(agent_id, set())
+        declined = rejected.get(agent_id, set()) - got - pending.get(agent_id, set())
         out[agent_id] = {
             "visibility": visibility_from_group_ids(got),
             "groups": labels(got),
             "pending": labels(pending.get(agent_id, set()) - got),
-            "rejected": labels(rejected.get(agent_id, set()) - got - pending.get(agent_id, set())),
+            "rejected": labels(declined),
+            "rejected_notes": {
+                names.get(gid, gid): note for gid, note in decline_notes.get(agent_id, {}).items() if gid in declined
+            },
             "approval_required": approval_required,
         }
     return out

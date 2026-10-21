@@ -1,0 +1,5 @@
+conversation: capture-inferred-omar
+cases:
+- capture_negative
+seed_items: []
+expected: []

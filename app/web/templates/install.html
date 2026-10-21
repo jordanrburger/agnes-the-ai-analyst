@@ -122,7 +122,7 @@
         .card {
             background: var(--surface);
             border: 1px solid var(--border);
-            border-radius: 12px;
+            border-radius: var(--ds-radius-card);
             box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
             overflow: hidden;
             margin-bottom: 20px;
@@ -311,7 +311,7 @@
             margin-top: 18px;
             background: var(--background, #f6f7f9);
             border: 1px solid var(--border, #e1e4e8);
-            border-radius: 8px;
+            border-radius: var(--ds-radius-card);
             padding: 14px 16px;
         }
         .setup-preview-summary {
@@ -702,6 +702,7 @@
                                 data-copy-target="cmd-oneliner"
                                 aria-label="Copy install command to clipboard">Copy</button>
                     </div>
+                    {% include "_install_profile_variant.html" %}
                     <p class="card-sub" style="margin-top: 10px; margin-bottom: 0;">
                         If <code>agnes</code> is not found in a new shell, add
                         <code>~/.local/bin</code> to your <code>PATH</code>:
@@ -737,6 +738,7 @@
                             data-copy-target="cmd-oneliner"
                             aria-label="Copy install command to clipboard">Copy</button>
                 </div>
+                {% include "_install_profile_variant.html" %}
                 <p class="card-sub" style="margin-top: 14px; margin-bottom: 0;">
                     If <code>agnes</code> is not found in a new shell, add
                     <code>~/.local/bin</code> to your <code>PATH</code>:
@@ -781,8 +783,8 @@
                     click. Mint one by hand here when you want a second token
                     for CI, or a shell-scoped one for the commands below.
                 </p>
-                <a href="/me/profile#tokens" class="btn-cta">
-                    Open /me/profile#tokens
+                <a href="/settings/api" class="btn-cta">
+                    Open Settings › API &amp; CLI
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M5 12h14M13 5l7 7-7 7"/>
                     </svg>
@@ -902,7 +904,7 @@
         <!-- ═══════════════ FOOTER LINK ═══════════════ -->
         <div class="footer-link">
             Running in CI or a headless environment? Skip the browser sign-in:
-            create a personal access token on <a href="/me/profile">your profile</a>,
+            create a personal access token in <a href="/settings/api">Settings › API &amp; CLI</a>,
             then set <code>AGNES_SERVER={{ server_url }}</code> and
             <code>AGNES_TOKEN</code> in the job's environment. On a fresh runner also
             set <code>AGNES_LOCAL_DIR</code> so <code>agnes pull</code> has a workspace

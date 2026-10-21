@@ -23,6 +23,8 @@ from tests.db_pg.test_artifacts_data_settings_api import (  # noqa: F401  (fixtu
     fake_store,
 )
 
+pytestmark = pytest.mark.pg_only
+
 HTML = "<html><body><p id=n></p><script>Agnes.data('q').then(r => { n.textContent = r.rows.length; });</script>"
 
 

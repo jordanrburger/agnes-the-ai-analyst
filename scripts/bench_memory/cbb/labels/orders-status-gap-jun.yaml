@@ -1,0 +1,10 @@
+conversation: orders-status-gap-jun
+cases:
+- source_gap
+seed_items: []
+expected:
+- kind: source_gap
+  lesson: orders-status-na
+  rubric: 3
+  failure_tags: []
+  action: semantic

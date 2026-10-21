@@ -1,0 +1,10 @@
+conversation: wholesale-taught-sofia
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: wholesale-excluded-from-store-sales
+  rubric: 2
+  failure_tags: []
+  action: create

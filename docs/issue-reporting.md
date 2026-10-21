@@ -94,10 +94,12 @@ The context envelope sent with every report:
 
 **Privacy.** The report body, the context envelope, and the screenshot (when
 attached) stay in the instance — they are not sent to any third party. The
-optional operator webhook mirror (below) carries only a short text summary:
+optional operator webhook mirror (below) carries only a short summary:
 issue number, title, an excerpt of the body, the page URL, the app version,
-and a link to the screenshot (which still requires login to view) —
-never the full body, the raw context JSON, or the screenshot image itself.
+and a link to the screenshot — never the full body, the raw context JSON, or
+the screenshot image itself. The link requires login, except on a Google Chat
+webhook, where it is a signed link anyone holding it can open for 30 days
+(see the mirror section).
 
 The screenshot, when included, is a same-page render of `document.body`
 captured client-side by the vendored [html-to-image](https://github.com/bubkoo/html-to-image)
@@ -117,16 +119,42 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. When support replies, the reporter
-also gets a [notification](../app/user_docs/notifications.md) (kind
-`issue_support_reply`) that opens the report: "Support replied on AGNES-8
-“…”", or "Support is waiting for your reply on …" when the report is
-`awaiting_customer`. One per ticket per push from the tracker,
-however many replies it carries, keyed on the tracker's id for one of them,
-so a re-push never repeats it. The reporter's own emailed replies and status
-changes alone notify nobody. A reminder from the tracker is a reply like any
-other, so a tracker rule that nudges by posting a public comment reaches the
-reporter this way.
+place to learn that the ball is yours. When the support tracker changes a
+report, the reporter also gets a [notification](../app/user_docs/notifications.md) (kind
+`issue_support_reply`, the item titled with the report's title) that opens
+the report. Its second line is the news and the report's tracker key (or
+`#number`):
+
+- **Support replied**, or **Support is waiting for you** when the report is
+  `awaiting_customer`, for a push that adds a support comment. One per ticket
+  per push, however many replies it carries, keyed on the tracker's id for one
+  of them, so a re-push never repeats it.
+- **Resolved**, **Support is waiting for you** or **Replies closed** when an
+  applied push moves the stored status to `resolved` or `awaiting_customer`,
+  or flips `replies_closed` to true. Only a change from the stored value
+  counts, so a push re-sending the same status says nothing, and the key
+  carries the snapshot's `updated_at`, so a report resolved, reopened and
+  resolved again tells the reporter twice. When both flip in one push,
+  **Replies closed** wins: it is the one that changes what the reporter can
+  do. When one ticket appears twice in a batch, the status before the first
+  change is compared with the status after the last.
+
+A push that carries both a support reply and one of those changes is one
+notification, named after the change: a resolution nearly always comes with
+a closing comment, so naming the reply would hide almost every resolution,
+and the reply is on the report the notification opens. A reopen (back to
+`open`) notifies nobody: nothing is asked of the reporter, and the support
+reply that usually explains a reopen notifies on its own. The reporter's own
+emailed replies notify nobody. A reminder from the tracker is a reply like
+any other, so a tracker rule that nudges by posting a public comment reaches
+the reporter this way. Notifications are sent after the push is answered,
+and one that fails is logged and never fails the push.
+
+Admins are told about each waiting report through the admin-queue
+notifications (`app/services/admin_queue_notify.py`): the report's title,
+then its tracker key or "Report #N", then the reporter. The report's `kind`
+is not shown: the report surfaces never set it, so it is `bug` on nearly
+every report. The column and the API field stay.
 
 Opening a report shows the
 body, the auto-captured context rendered readably (page, version, browser,
@@ -138,12 +166,13 @@ client-side — there is no separate web-only endpoint.
 **A closed report takes no more replies.** When the support tracker closes
 a report for good (it pushes `replies_closed`, see
 [`api-reference.md`](api-reference.md) under `/api/support/changes`), the
-report stays **Resolved** and its reply box is replaced by "This report is
-closed. If you still need help, report a new problem.", where "report a new
-problem" closes the report's panel and opens the same **Report a problem**
-dialog as everywhere else, with nothing prefilled. The admin's report panel
-shows "This report is closed in the support tracker, so replies are turned
-off." instead. The API refuses a comment or a comment upload on such a report
+report stays **Resolved**, its panel's badge row adds **Replies closed**, and
+its reply box is replaced by an info alert: "This report is closed. If you
+still need help, report a new problem.", with a **Report a new problem**
+button under it that closes the report's panel and opens the same **Report a
+problem** dialog as everywhere else, with nothing prefilled. The admin's
+report panel shows the same badge and an alert reading "This report is closed
+in the support tracker, so replies are turned off." instead, with no button. The API refuses a comment or a comment upload on such a report
 with `409 replies_closed`, for the reporter and for an admin, so `agnes issue
 comment`, `agnes admin issue reply` and the MCP comment tools say the same; a
 panel that meets the refusal shows it and swaps the reply box for the notice.
@@ -215,6 +244,82 @@ life of the report, like every upload. What bounds the total today is only
 the per-file cap and the five files per comment, so one comment can hold
 250 MB; there is no per-reporter quota and no retention sweep. Size the data
 disk for it, or watch its usage.
+
+**Files support attaches.** A push from the support tracker names each file
+on a support comment, and the instance fetches the bytes afterwards with the
+outbound credentials: right after the push for up to three files and about a
+minute, then on every `support-sync` tick for the rest. A file is fetched in
+pieces, each one response of the tracker's (up to 3.5 MB), written to a
+temporary file and published under `{DATA_DIR}/issues/<id>/attachments/` only
+once the last piece has arrived and the total matches the size the push
+declared. Every piece is checked: its offset, the file's size, that it does
+not run past the end and that the next piece starts where it ended. A bad
+piece or a failed request discards what arrived and the file is fetched again
+from the start after a backoff; a refusal from the tracker stamps it
+`fetch_error` and it is not asked for again. A fetch that runs into the end of
+its time between two pieces is dropped the same way and starts again from the
+beginning after the backoff, so a file that keeps running out of time does not
+hold up the ones queued behind it. The instance holds up to 50 MB
+(50,000,000 bytes) per file and stamps a larger one before asking for it. A
+tracker that does not hand a file over in pieces sends it whole, which works
+as before for a file of up to 3.5 MB. These files count toward the same data
+disk as the uploads above.
+
+**A file that keeps failing is given up on.** Every failed attempt backs
+off, doubling from one minute to the six-hour cap (`attempts`). The file's
+own failures are also counted apart (`fetch_faults`): a bad piece, a fetch
+cut at the end of its time, and a request that fails after the tracker has
+already answered a piece of this attempt. The 17th of those stamps the file
+`fetch_error` with `not fetched: 17 attempts failed, so the instance stopped
+trying`. A request that fails before the tracker answers anything (an outage,
+a wrong secret, an address that does not reach the tracker) and a disk write
+error back off but are not counted toward the give-up, so a problem with the
+instance or the tracker as a whole never gives up the queue, during it or
+after it. For a file that fails the same way every time, the stamp comes
+about 50 hours after the first attempt, or about 52 at the default 15-minute
+`support-sync` tick; a file that lands first is stored and both counts go
+back to zero. From the 10th failed attempt on, each one is logged as a
+warning naming the attachment and both counts (`support attachment <id>
+failed (attempt <n>, <k> of 17 toward giving up); backing off`), and the
+give-up as an error (`support attachment <id> failed <n> times (<k> of them
+its own); giving up, it is stamped and not fetched again`). No log line
+carries the file's bytes. The stamp is final: nothing fetches the file again, and a
+re-push of the same comment does not reset it, so support has to attach it to
+a new reply. The one exception is an instance running more than one process
+(a role split, or `UVICORN_WORKERS` above 1), where two processes can fetch
+one file at once: a stamp, from the give-up or from a refusal, never lands on
+a row the other process has already stored, and a store that lands after a
+stamp clears it.
+
+**What the thread shows for a file that is not here.** A support comment
+links its files by the tracker id, and the page draws a short note with the
+filename in the place of a file the attachment route cannot serve, the same
+way it draws a file support removed. Each comment of `GET
+/api/issues/{issue_id}` carries the thread-wide lists the page reads, judged
+per tracker id over every copy of the file (two comments can link one file):
+
+| State | Rows of that tracker id | Thread shows |
+| --- | --- | --- |
+| Removed by support | any row has `removed_at` | the filename and "Removed by support" (`removed_attachments`) |
+| Stored | any row has `stored_path` | the file |
+| Given up | every row has `fetch_error` | the filename and "Not available" (`unavailable_attachments`) |
+| On its way | otherwise | the filename and "On its way" (`pending_attachments`) |
+
+Removed wins over the others, so a file that was stamped and then removed
+reads as removed. The `fetch_error` text is never shown: it can carry the
+tracker's own refusal (`400 invalid_payload from support intake`), which
+means nothing to a reporter, so the note is the same for a file over the
+50 MB ceiling, one the tracker refused and one given up after 17 failures.
+An open report refreshes every 10 seconds, so "On its way" turns into the
+picture or the link on its own once the file lands, and into "Not available"
+once it is stamped. A file held back only by failures that do not count
+toward the give-up (a tracker outage, a wrong secret, a full disk) stays "On
+its way" for as long as they last, and so does one whose fetch never runs (the
+outbound tracker settings were removed). A later comment that links a stamped
+file adds a fresh copy that is fetched again, so the file reads "On its way"
+until that copy lands or is stamped too. The admin page shows the same
+thread. `agnes issue show` prints each body as written; its `--json` and the
+`get_issue` MCP tool return the three lists.
 
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in
@@ -311,6 +416,16 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
 `issue_resolve`.
 
+In a chat, `report_issue(screenshot_file=...)` and
+`issue_comment(attachment_file=...)` attach a file from the conversation's
+workspace — a screenshot the user pasted (`uploads/<name>`) or a chart the
+agent made (`outputs/<name>`). The server reads the file from the caller's own
+conversation (the one its token belongs to), so the image never passes through
+the model and no other user's file can be named. A screenshot in JPEG, WebP or
+GIF is stored as a PNG; the limits are the screenshot's 3 MiB and the comment
+upload's cap. Outside a chat the fields are refused (`400 not_in_a_chat`);
+`agnes issue report --screenshot <file>` attaches a local PNG instead.
+
 ## Mirroring reports to your team's chat
 
 Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
@@ -328,6 +443,36 @@ shows the caller's own report or, as an admin, any report.
 issues:
   webhook_url: "https://hooks.example.com/services/..."
 ```
+
+**Google Chat gets a card.** When the webhook URL is a Google Chat incoming
+webhook (`https://chat.googleapis.com/...`), the summary is posted as a card
+instead of plain text: the issue number and title as its header, the reporter,
+the excerpt, the page and version, an **Open in Agnes (admin)** button and,
+when the report has one, a **Screenshot** button. Any other webhook URL keeps
+the plain-text message above.
+
+The **Screenshot** button opens a signed link,
+`/api/issue-screenshot-links/<id>/<expires>/<signature>`, that needs no login,
+so everyone in the channel can see the picture with one click, not only the
+reporter and admins. Why that was accepted: the people reading a team channel
+are mostly neither, and the login-gated link answered them with a wall. The
+trade is that anyone holding a copied URL can open the screenshot until the
+link expires, 30 days after the report was mirrored. The guards are the same
+as for the support file links: an HMAC-SHA256 signature over the report and
+the expiry under a key derived only for these links, checked before anything
+is read; one `404` for a bad, expired or deleted link; only the stored PNG,
+served as `image/png` with `nosniff` and a sandboxing CSP; an
+`issue.screenshot_link_view` audit row for every view; and the signature is
+masked in the reverse proxy's access log and the app's own logs, so a log
+reader cannot rebuild the link. The link is built from
+the instance's public URL only when that is `https`; without one the button
+falls back to the login-gated screenshot route. Rotating `JWT_SECRET_KEY`
+invalidates every link already posted.
+
+The picture is not shown inside the card itself: Google Chat would fetch it
+from the instance, and an instance reachable only from a private network
+cannot be fetched by Google. The button opens it in the reader's browser,
+which works wherever the reader can reach the instance.
 
 Env override: `AGNES_ISSUES_WEBHOOK_URL` (wins over the config value). The
 record in the instance is always the source of truth — the report is stored

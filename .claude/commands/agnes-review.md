@@ -28,9 +28,11 @@ Map changed paths → in-scope reviewers:
 | `agnes-reviewer-architecture` | `src/orchestrator.py`, `src/db.py`, `src/parquet_publish.py`, `src/ingest/tabular.py`, `src/data_apps/tables_store.py`, `connectors/*/extractor.py`, `connectors/*/extract_init.py`, `connectors/*/*transform*.py`, `connectors/*/*incremental*.py`, `connectors/*/*parquet*.py`, `connectors/*/*partition*.py`, `connectors/jira/organizations.py`, `connectors/keboola/storage_api.py`, new `connectors/**` |
 | `agnes-reviewer-rbac` | `app/api/`, `app/auth/`, `app/resource_types.py` |
 | `agnes-reviewer-parity` | `src/repositories/`, `src/db.py`, `migrations/`, `tests/db_pg/` |
+| `agnes-reviewer-ui` | `web/src/`, `app/web/templates/`, `app/web/static/` |
 
 `agnes-reviewer-rules` always runs. `agnes-reviewer-adversarial` runs its
-deep checks (real test runs, whole-repo greps, CI history) only when the
+deep checks (real test runs, whole-repo greps, CI history, a probe script
+proving the change's safety fact) only when the
 caller opts in with `--adversarial` — it is slow, so it's not part of the
 default fast pass. The remaining reviewers run only if their paths matched.
 

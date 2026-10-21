@@ -2,7 +2,7 @@
 
 A new page is React. Jinja is only for changing a page that has no React head
 yet. Read `web/src/patterns/README.md` (the pattern catalogue) before planning
-either.
+either. For any UI change also follow `ui.md` (the UI work procedure).
 
 ## New page (React, web/)
 
@@ -17,8 +17,20 @@ either.
   `web/src/patterns/archetype-guard.test.ts`).
 - **Fill the slots from the catalogue.** Filters, tables, facts, menus,
   dialogs, notices and empty states each have a pattern; a list's filters are
-  only the shared filter patterns. A missing element is added to the patterns
-  in its own PR with a story, never as a one-off component next to the route.
+  only the shared filter patterns. A missing element follows the ladder in
+  `.claude/rules/frontend-patterns.md` → *When nothing fits* (use, compose,
+  extend, then ask), never a one-off component next to the route.
+- **A new list page is one `IndexPage` in single-list mode** with `viewsModel`
+  (tabs, places, saved views), a structured `display` (layout, grouping,
+  ordering, fields), quiet `rowActions` `{ quick, menu }`, and an `aside` for
+  the details panel. Kinds that share columns are one table grouped by kind,
+  not one section each. A feature never builds its own frame, toolbar, drawer,
+  dialog chrome or name cell, and never imports `Modal`, `Sheet`,
+  `AlertModal` or `FullScreenModal` from `@keboola/design`; a need the pattern
+  lacks extends the pattern in the same PR (D31 in
+  `.claude/rules/frontend-decisions.md`, guarded by
+  `patterns/index-exceptions-guard.test.ts` and
+  `patterns/modal-imports-guard.test.ts`).
 - **Route record.** `web/pages/<page>.json` with `"spa": true`,
   `"legacy": false` (no twin, no mirror entry) and no page stylesheet
   (decision D17). App pages sit on the white sheet by default (decision D18).
@@ -102,7 +114,7 @@ async def my_page(request: Request, user: dict = Depends(require_admin),
     return templates.TemplateResponse(request, "my_page.html", ctx)
 ```
 
-Real pattern: `app/web/router.py` `admin_users_page` (~`:11649`).
+Real pattern: `app/web/router.py` `admin_users_page`.
 
 ### Visual standard
 
@@ -113,6 +125,10 @@ and the accent vocabularies (brand vs kind vs assistant vs status) are
 binding for all UI work.
 
 ### CSS rules (enforced by `tests/test_design_system_contract.py`)
+
+Buttons follow decision D23: `ds.button` `variant='primary'` for the one
+main action, `'secondary'` for other visible actions, `'ghost'` for Cancel
+and quiet controls, `'danger'` for a button that deletes or revokes.
 
 Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 `.empty-state`, …). **Banned:** `var(--primary)` → use `var(--ds-primary)`; raw
@@ -143,7 +159,7 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 
 ### Anchors
 
-- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html:33`
+- bases: `app/web/templates/base_ds.html` (the `ds` import), `app/web/templates/base_page.html`
 - real page: `app/web/templates/admin_users.html:1`
 - route: `app/web/router.py::admin_users_page`
 - contract: `tests/test_design_system_contract.py`

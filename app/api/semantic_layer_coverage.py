@@ -33,11 +33,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from src.models.semantic_health_mutes import MUTE_SCOPE_FORMS, parse_mute_scope
@@ -73,15 +73,259 @@ def _mutes_repo() -> Any:
     return semantic_health_mutes_repo()
 
 
+class CoverageAction(BaseModel):
+    label: str
+    href: str
+
+
+class CoverageDomainCell(BaseModel):
+    status: str
+    detail: str
+    action: CoverageAction | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class CoverageSourceRow(BaseModel):
+    source_id: str
+    source_type: str
+    name: str
+    domains: dict[str, CoverageDomainCell]
+
+
+class CrossDomainCoverageResponse(BaseModel):
+    sources: list[CoverageSourceRow]
+
+
+class SemanticHealthSyncRow(BaseModel):
+    source_id: str
+    name: str
+    last_sync_status: str | None = None
+    last_sync_at: Any = None
+    last_sync_error: str | None = None
+    owned_model_count: int | None = None
+    scan_scope: Any = None
+
+
+class SemanticHealthOrphanedModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model_id: str
+    slug: str | None = None
+    source: str | None = None
+    source_ref: str | None = None
+
+
+class SemanticHealthTableBinding(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    binding: str
+    metric_id: str | None = None
+    name: str | None = None
+    missing_tables: list[str] = Field(default_factory=list)
+    table_id: str | None = None
+    column_count: int | None = None
+
+
+class SemanticHealthInvalidModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model_id: str
+    slug: str | None = None
+    validation_errors: Any = None
+
+
+class SemanticHealthMetricRef(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    metric_id: str
+    name: str | None = None
+
+
+class SemanticHealthDuplicateMetric(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    sources: list[str | None] = Field(default_factory=list)
+    expressions: list[str] = Field(default_factory=list)
+
+
+class SemanticHealthFailingMetric(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    metric_id: str
+    name: str | None = None
+    error: str
+
+
+class SemanticHealthMissingRelationship(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model_id: str
+    metric_name: str | None = None
+    datasets: list[str] = Field(default_factory=list)
+
+
+class SemanticHealthCoverageSummary(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    missing_count: int = 0
+    partial_count: int = 0
+
+
+class SemanticHealthMute(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    scope: str
+    reason: str | None = None
+    muted_by: str
+    muted_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class SemanticHealthResponse(BaseModel):
+    sources: list[SemanticHealthSyncRow]
+    orphaned_models: list[SemanticHealthOrphanedModel]
+    orphaned_table_bindings: list[SemanticHealthTableBinding]
+    invalid_models: list[SemanticHealthInvalidModel]
+    metrics_missing_description: list[SemanticHealthMetricRef]
+    duplicate_metric_names: list[SemanticHealthDuplicateMetric]
+    metrics_fail_to_execute: list[SemanticHealthFailingMetric]
+    metrics_missing_relationships: list[SemanticHealthMissingRelationship]
+    coverage_summary: SemanticHealthCoverageSummary
+    mutes: list[SemanticHealthMute]
+
+
+class SemanticMutesResponse(BaseModel):
+    items: list[SemanticHealthMute]
+    count: int
+
+
+class CoverageTag(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    resource_type: str
+    resource_id: str
+    source_id: str
+    tagged_by: str | None = None
+    tagged_at: datetime | None = None
+
+
+class SemanticLayerOption(BaseModel):
+    key: str
+    label: str
+
+
+class SemanticLayerTagResource(BaseModel):
+    resource_id: str
+    label: str
+
+
+class SemanticLayerTagType(BaseModel):
+    key: str
+    label: str
+    id_format: str
+    resources: list[SemanticLayerTagResource]
+
+
+class SemanticLayerSource(BaseModel):
+    id: str
+    name: str
+    source_type: str
+
+
+class SemanticLayerMuteSource(BaseModel):
+    id: str
+    label: str
+
+
+class SemanticLayerSyncSummary(BaseModel):
+    last_status: str | None = None
+    last_completed_at: str | None = None
+    last_result: Any = None
+    fallback_last_sync_at: str | None = None
+    fallback_synced_count: int = 0
+    fallback_source_count: int = 0
+    fallback_unavailable: bool = False
+
+
+class SemanticLayerPageContext(BaseModel):
+    domains: list[SemanticLayerOption]
+    feedback_statuses: list[str]
+    tag_types: list[SemanticLayerTagType]
+    sources: list[SemanticLayerSource]
+    mute_sources: list[SemanticLayerMuteSource]
+    sync: SemanticLayerSyncSummary
+
+
+COVERAGE_DOMAIN_LABELS = {
+    "semantic": "Semantic",
+    "metrics": "Metrics",
+    "glossary": "Glossary",
+    "skill": "Skill",
+    "agent": "Agent",
+    "knowledge_base": "Knowledge base",
+}
+
+
+def semantic_layer_page_context() -> dict[str, Any]:
+    from app.api.semantic_sources_refresh import get_sync_status_summary
+    from app.resource_types import RESOURCE_TYPES, ResourceType
+    from src.models.semantic_feedback import FEEDBACK_STATUSES
+    from src.repositories import source_connections_repo
+    from src.semantic.coverage import DOMAINS, LOCAL_BUCKET_NAME, TAG_RESOURCE_TYPE_BY_DOMAIN
+
+    tag_types = []
+    for domain in ("skill", "agent", "knowledge_base"):
+        resource_type = TAG_RESOURCE_TYPE_BY_DOMAIN[domain]
+        spec = RESOURCE_TYPES[ResourceType(resource_type)]
+        resources = [
+            {
+                "resource_id": item.get("resource_id"),
+                "label": f"{block.get('name')} · {item.get('name')}" if block.get("name") else item.get("name"),
+            }
+            for block in spec.list_blocks()
+            for item in block.get("items") or []
+        ]
+        tag_types.append(
+            {"key": resource_type, "label": spec.display_name, "id_format": spec.id_format, "resources": resources}
+        )
+    sources = [
+        {"id": c["id"], "name": c.get("name") or c["id"], "source_type": c.get("source_type") or ""}
+        for c in source_connections_repo().list()
+    ]
+    mute_sources = [{"id": LOCAL_BUCKET_ID, "label": LOCAL_BUCKET_NAME}] + [
+        {"id": source["id"], "label": source["name"] + (f" ({source['source_type']})" if source["source_type"] else "")}
+        for source in sources
+    ]
+    return {
+        "domains": [{"key": key, "label": COVERAGE_DOMAIN_LABELS[key]} for key in DOMAINS],
+        "feedback_statuses": list(FEEDBACK_STATUSES),
+        "tag_types": tag_types,
+        "sources": sources,
+        "mute_sources": mute_sources,
+        "sync": get_sync_status_summary(),
+    }
+
+
+@router.get("/api/admin/semantic-layer/page-context", response_model=SemanticLayerPageContext)
+async def get_semantic_layer_page_context(user: dict = Depends(require_admin)):
+    """The vocabulary /admin/semantic-layer renders around its four reports: the
+    coverage domains, the feedback statuses, what can be tagged to a source,
+    the sources a check can be muted for, and the semantic sync status."""
+    return await asyncio.to_thread(semantic_layer_page_context)
+
+
 class CoverageTagCreate(BaseModel):
     resource_type: str
     resource_id: str
     source_id: str
 
 
-@router.get("/api/admin/semantic-model/coverage")
+@router.get("/api/admin/semantic-model/coverage", response_model=CrossDomainCoverageResponse)
 async def get_cross_domain_coverage(
-    source: Optional[str] = None,
+    source: str | None = None,
     user: dict = Depends(require_admin),
     tags_repo: Any = Depends(_tags_repo),
 ):
@@ -106,7 +350,7 @@ async def get_cross_domain_coverage(
     return await asyncio.to_thread(compute_cross_domain_coverage, source)
 
 
-@router.get("/api/admin/semantic-layer/health")
+@router.get("/api/admin/semantic-layer/health", response_model=SemanticHealthResponse)
 async def get_semantic_layer_health(
     user: dict = Depends(require_admin),
     mutes_repo: Any = Depends(_mutes_repo),
@@ -130,8 +374,8 @@ async def get_semantic_layer_health(
     return await asyncio.to_thread(compute_semantic_layer_health)
 
 
-@router.post("/api/admin/semantic-model/coverage/tags", status_code=201)
-async def create_coverage_tag(
+@router.post("/api/admin/semantic-model/coverage/tags", status_code=201, response_model=CoverageTag)
+def create_coverage_tag(
     body: CoverageTagCreate,
     user: dict = Depends(require_admin),
     tags_repo: Any = Depends(_tags_repo),
@@ -225,12 +469,12 @@ class MuteCreate(BaseModel):
     """
 
     scope: str = Field(max_length=200)
-    reason: Optional[str] = Field(default=None, max_length=2000)
+    reason: str | None = Field(default=None, max_length=2000)
     # Parsed by pydantic from ISO-8601. `None` = permanent until unmuted.
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
 
 
-def _parsed_scope(raw: str) -> tuple[str, Optional[str]]:
+def _parsed_scope(raw: str) -> tuple[str, str | None]:
     """Normalize + validate a scope, returning ``(scope, source_id)``, or raise
     the typed 400.
 
@@ -259,7 +503,7 @@ def _parsed_scope(raw: str) -> tuple[str, Optional[str]]:
     return scope, source_id
 
 
-def _future_expiry(value: Optional[datetime]) -> Optional[datetime]:
+def _future_expiry(value: datetime | None) -> datetime | None:
     """Reject an expiry that has already passed; treat a naive one as UTC.
 
     A mute expired at the moment it is written silences nothing but is
@@ -269,8 +513,8 @@ def _future_expiry(value: Optional[datetime]) -> Optional[datetime]:
     """
     if value is None:
         return None
-    expires_at = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-    if expires_at <= datetime.now(timezone.utc):
+    expires_at = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if expires_at <= datetime.now(UTC):
         raise HTTPException(
             status_code=400,
             detail={
@@ -281,8 +525,8 @@ def _future_expiry(value: Optional[datetime]) -> Optional[datetime]:
     return expires_at
 
 
-@router.post("/api/admin/semantic-layer/mutes", status_code=201)
-async def create_mute(
+@router.post("/api/admin/semantic-layer/mutes", status_code=201, response_model=SemanticHealthMute)
+def create_mute(
     body: MuteCreate,
     user: dict = Depends(require_admin),
     mutes_repo: Any = Depends(_mutes_repo),
@@ -347,7 +591,7 @@ async def create_mute(
     return row
 
 
-@router.get("/api/admin/semantic-layer/mutes")
+@router.get("/api/admin/semantic-layer/mutes", response_model=SemanticMutesResponse)
 async def list_mutes(
     include_expired: bool = False,
     user: dict = Depends(require_admin),

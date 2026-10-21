@@ -56,6 +56,7 @@ from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from src.metric_urls import metric_link, metrics_browse_path
+from src.source_links import source_urls_for_files
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def _blank(kind: str, ref: str) -> dict[str, Any]:
         "candidates": [],
         "href": None,
         "href_label": _DOOR_LABEL[kind],
+        "source_url": None,
         "preview": None,
     }
 
@@ -497,10 +499,12 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     tool call) is a separate change, deliberately left out of this fix.
     """
     from app.chat.document_links import resolve_document_matches
+    from src.sharepoint_access.scope import read_scope_for_request
 
     out = _blank("document", ref)
 
-    matches = resolve_document_matches(ref, user)
+    scope = read_scope_for_request(user)
+    matches = resolve_document_matches(ref, user, scope)
     if not matches:
         out["status"] = "missing"
         out["detail"] = "No file you can open matches this citation — nothing here is named that."
@@ -527,6 +531,8 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     out["title"] = row.get("filename") or ref
     out["subtitle"] = row.get("path") or None
     out["href"] = hit["url"]
+    url_scope = scope if scope.can_read_corpus(corpus["id"]) else scope.widened_by_file_grant(corpus["id"])
+    out["source_url"] = source_urls_for_files(url_scope, [row["id"]]).get(row["id"])
     out["facts"] = _facts(
         ("Collection", corpus.get("name") or corpus.get("slug")),
         ("Type", (row.get("file_type") or "").lstrip(".").upper() or None),

@@ -49,7 +49,7 @@ def test_codex_only_needs_no_claude_and_runs_init_and_global_enable(harness):
     assert result.exit_code == 0, result.output
     assert len(harness["init_kwargs"]) == 1
     assert harness["init_kwargs"][0]["client"] == ["codex"]
-    assert ["global", "enable", "--client", "codex"] in harness["cli_calls"]
+    assert ["global", "enable", "--client", "codex", "--json"] in harness["cli_calls"]
     report = json.loads(result.output)
     steps = {r["step"]: r for r in report["steps"]}
     assert steps["preflight"]["status"] == "ok"
@@ -80,7 +80,7 @@ def test_both_clients_are_passed_through_in_order(harness):
     )
     assert result.exit_code == 0, result.output
     assert harness["init_kwargs"][0]["client"] == ["claude-code", "codex"]
-    assert ["global", "enable", "--client", "claude-code", "--client", "codex"] in harness["cli_calls"]
+    assert ["global", "enable", "--client", "claude-code", "--client", "codex", "--json"] in harness["cli_calls"]
     report = json.loads(result.output)
     assert "claude" in report["next"] and "/hooks" in report["next"]
 

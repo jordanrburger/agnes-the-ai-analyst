@@ -237,17 +237,23 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
     }
 
 
+_INSERT_EVENT_SQL = sa.text(
+    f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) "
+    f"VALUES ({','.join(f':{c}' for c in _EVENT_COLS)}) ON CONFLICT (id) DO NOTHING"
+)
+
+
 def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
     if not rows:
         return
-    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    params = []
     for r in rows:
-        params = {c: r.get(c) for c in _EVENT_COLS}
-        if params.get("is_error") is None:
-            params["is_error"] = False
-        params["processor_version"] = processor_version
-        conn.execute(sa.text(sql), params)
+        row = {c: r.get(c) for c in _EVENT_COLS}
+        if row.get("is_error") is None:
+            row["is_error"] = False
+        row["processor_version"] = processor_version
+        params.append(row)
+    conn.execute(_INSERT_EVENT_SQL, params)
 
 
 class UsagePgRepository:
@@ -361,11 +367,12 @@ class UsagePgRepository:
                             COUNT(*) AS sessions,
                             COALESCE(SUM(user_messages), 0) AS prompts,
                             SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                            COALESCE(SUM(distinct_tools), 0) AS tools_used
+                            COALESCE(SUM(distinct_tools), 0) AS tools_used,
+                            COALESCE(SUM({self._TOKEN_SUM}), 0) AS tokens
                         FROM usage_session_summary
                         WHERE {" AND ".join(where)}
                         GROUP BY user_id
-                        ORDER BY active_days DESC, sessions DESC"""
+                        ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC"""
                 ),
                 params,
             ).fetchall()
@@ -377,6 +384,7 @@ class UsagePgRepository:
                 "prompts": int(r[3] or 0),
                 "prompted_sessions": int(r[4] or 0),
                 "tools_used": int(r[5] or 0),
+                "tokens": int(r[6] or 0),
             }
             for r in rows
         ]
@@ -979,7 +987,7 @@ class UsagePgRepository:
                 sa.text(
                     f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
                        FROM usage_session_summary WHERE {where_sql}
-                       ORDER BY {col} {direction}
+                       ORDER BY {col} {direction} NULLS LAST, session_file
                        LIMIT :lim OFFSET :off"""
                 ),
                 params,
@@ -1317,7 +1325,7 @@ class UsagePgRepository:
                 sa.text(
                     "SELECT username, COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since AND username IS NOT NULL "
-                    "GROUP BY username ORDER BY n DESC LIMIT 50"
+                    "GROUP BY username ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()
@@ -1325,7 +1333,7 @@ class UsagePgRepository:
                 sa.text(
                     "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since AND primary_model IS NOT NULL "
-                    "GROUP BY primary_model ORDER BY n DESC LIMIT 30"
+                    "GROUP BY primary_model ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()

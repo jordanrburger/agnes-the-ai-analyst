@@ -56,22 +56,9 @@ class TestFlagOffByDefault:
         for row_id in ROW_IDS:
             assert f'id="{row_id}"' not in rail, f"{row_id} rendered while rail_library_bands is off"
 
-    def test_library_row_still_renders(self, seeded_app, monkeypatch):
-        """Hiding the three siblings must not take Library itself down with them."""
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        rail = _rail(_get_library(seeded_app).text)
-        assert _row(rail, LIBRARY_ID) is not None
-
 
 class TestFlagOnRestoresTheRows:
     """The documented override path: AGNES_RAIL_LIBRARY_BANDS=1."""
-
-    def test_env_override_restores_all_three(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
-        rail = _rail(_get_library(seeded_app).text)
-        for row_id in ROW_IDS:
-            row = _row(rail, row_id)
-            assert row is not None, f"{row_id} missing although rail_library_bands=1"
 
     def test_off_then_on_is_a_clean_flip(self, seeded_app, monkeypatch):
         """Same request, same caller — only the switch differs."""

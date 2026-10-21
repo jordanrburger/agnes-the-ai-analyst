@@ -1,0 +1,89 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { ResourcePicker, type PickerKind } from './ResourcePicker'
+
+const KINDS: PickerKind[] = [
+  {
+    key: 'table',
+    label: 'Tables',
+    glyph: 'table',
+    items: [
+      { id: 'orders', kind: 'table', name: 'Orders' },
+      { id: 'leads', kind: 'table', name: 'Leads' },
+    ],
+  },
+  {
+    key: 'skill',
+    label: 'Skills',
+    glyph: 'skill',
+    items: [{ id: 'sql', kind: 'skill', name: 'SQL helper' }],
+  },
+  {
+    key: 'corpus_file',
+    label: 'Files',
+    glyph: 'doc',
+    search: async (term) =>
+      term.includes('plan') ? [{ id: 'f1', kind: 'corpus_file', name: 'Plan.pdf' }] : [],
+  },
+]
+
+function picker(props: Partial<Parameters<typeof ResourcePicker>[0]> = {}) {
+  const onSubmit = vi.fn()
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ResourcePicker
+        open
+        title="Grant access"
+        kinds={KINDS}
+        submitLabel={(n) => `Grant ${n}`}
+        onSubmit={onSubmit}
+        onDismiss={() => {}}
+        {...props}
+      />
+    </QueryClientProvider>,
+  )
+  return { onSubmit }
+}
+
+describe('ResourcePicker', () => {
+  it('collects items across kinds and submits them together', async () => {
+    const user = userEvent.setup()
+    const { onSubmit } = picker()
+    await user.click(screen.getByRole('checkbox', { name: /Orders/ }))
+    await user.click(screen.getByRole('checkbox', { name: /SQL helper/ }))
+    expect(screen.getByRole('group', { name: 'Chosen' })).toHaveTextContent('OrdersSQL helper')
+    await user.click(screen.getByRole('button', { name: 'Grant 2' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'orders' }),
+      expect.objectContaining({ id: 'sql' }),
+    ])
+  })
+
+  it('refuses an unavailable item and names why', () => {
+    picker({ unavailable: (item) => (item.id === 'leads' ? 'Already granted' : null) })
+    expect(screen.getByRole('checkbox', { name: /Leads/ })).toBeDisabled()
+  })
+
+  it('searches a server-only kind once two letters are typed and keeps the dialog on a failed save', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockRejectedValue(new Error('Grant refused'))
+    picker({ onSubmit })
+    await user.click(screen.getByRole('radio', { name: /Files/ }))
+    await user.type(screen.getByRole('searchbox'), 'plan')
+    await user.click(await screen.findByRole('checkbox', { name: /Plan\.pdf/ }))
+    await user.click(screen.getByRole('button', { name: 'Grant 1' }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Grant 1' })).toBeEnabled()
+  })
+
+  it('finds a server-only kind from All once two letters are typed', async () => {
+    const user = userEvent.setup()
+    picker()
+    await user.type(screen.getByRole('searchbox'), 'plan')
+    expect(await screen.findByRole('checkbox', { name: /Plan\.pdf/ })).toBeInTheDocument()
+  })
+})

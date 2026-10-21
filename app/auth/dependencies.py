@@ -13,7 +13,7 @@ from typing import Any, Optional
 import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
 
-from app.auth.jwt import verify_token
+from app.auth.jwt import verify_token, verify_token_allow_expired
 from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
 from src.db import get_system_db
 
@@ -329,7 +329,11 @@ def get_current_user(
             # returns None unless the ticket is in force for this exact
             # caller, so nothing changes when no ticket is active.
             user = _maybe_view_as(user, conn) or user
+            user.setdefault("credential_surface", "all")
             _attach_admin_flag(user, conn)
+            from app.auth.pat_resolver import _stash_payload
+
+            _stash_payload(request, {"typ": "session"})
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.
@@ -518,7 +522,7 @@ def _attach_admin_flag(user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
     ``is_admin_paused`` carries the difference — in the Admin group, but
     paused — so chrome can say *why* the admin surfaces are gone and link to
-    the switch (on /me/profile, deliberately outside admin-gated UI, so a
+    the switch (on /settings/profile, deliberately outside admin-gated UI, so a
     paused admin is never stranded). Enforcement paths keep calling
     ``is_user_admin`` / ``require_admin`` directly; this pair is for
     rendering.
@@ -562,6 +566,15 @@ def get_optional_user(
 _CHAT_SESSION_TOKEN_TYPES = frozenset({"co_session", "agent_session"})
 
 
+def _request_credential(request: Request) -> tuple[str | None, dict]:
+    token = bearer_token(request.headers.get("authorization", ""))
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        return None, {}
+    return token, verify_token_allow_expired(token) or {}
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 
@@ -589,9 +602,7 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
     nothing about whether the token is valid, live, or authorized. Callers
     must still authenticate the request separately.
     """
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token and request:
-        token = request.cookies.get("access_token")
+    token, payload = _request_credential(request)
     if not token and request.headers.get("x-storageapi-token"):
         # A request authenticated by the X-StorageApi-Token header is a
         # non-interactive service credential (get_current_user resolved it) —
@@ -605,10 +616,8 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
 
         if is_scheduler_token(token):
             return "a service token"
-        from app.auth.jwt import verify_token
         from app.auth.pat_resolver import _PAT_LIKE_TYPES
 
-        payload = verify_token(token) or {}
         if payload.get("typ") in _PAT_LIKE_TYPES:
             return "a PAT"
         if payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat":
@@ -658,29 +667,24 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     authenticate the request separately — in practice this runs behind
     ``get_current_user``, which has already done so.
     """
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token:
-        token = request.cookies.get("access_token")
-    if not token:
-        return None
+    _token, payload = _request_credential(request)
     from app.auth.pat_resolver import _PAT_LIKE_TYPES
 
-    payload = verify_token(token) or {}
     if payload.get("typ") not in _PAT_LIKE_TYPES:
         return None
     return payload.get("jti") or None
 
 
 def is_chat_session_credential(request: Request) -> bool:
-    token = bearer_token(request.headers.get("authorization", ""))
-    if not token:
-        token = request.cookies.get("access_token")
-    if not token:
-        return False
-    from app.auth.jwt import verify_token
-
-    payload = verify_token(token) or {}
+    _token, payload = _request_credential(request)
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
+
+
+def is_mcp_connector_credential(request: Request) -> bool:
+    _token, payload = _request_credential(request)
+    return bool(
+        payload.get("typ") == "session" and payload.get("scope") == "mcp-oauth" and "chat_session_id" not in payload
+    )
 
 
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
@@ -912,7 +916,7 @@ def require_human_credential(request: Request, user: dict = Depends(get_current_
 _PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
 
 
-def _is_person_token_payload(payload: dict | None) -> bool:
+def is_person_token_payload(payload: dict | None) -> bool:
     if not payload:
         return False
     scope = payload.get("scope")
@@ -928,7 +932,7 @@ def require_person_credential(request: Request, user: dict = Depends(get_current
     from src.service_accounts import is_person
 
     payload = getattr(request.state, "token_payload", None)
-    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not _is_person_token_payload(payload):
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not is_person_token_payload(payload):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint requires a signed-in person's session or their own personal access token",

@@ -310,13 +310,31 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "src/ingest/collection_lock.py::master_view_error": (
+        "runs a SELECT 1 ... LIMIT 0 existence probe against the master view of a table the ingest worker has "
+        "just written and returns only None or a fixed status code; no row, column or value reaches any caller, "
+        "and it has no principal to filter by"
+    ),
+    "src/semantic/metric_approval.py::table_column_types": (
+        "reads only the parquet column names and types (DESCRIBE) of a registered table for the metric approval "
+        "check; it returns no row, value or masked column content"
+    ),
     "src/source_access/refusals.py::tables_visible_to": (
         "decides whether a source-access refusal may name tables by comparing registry ids and names against "
         "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
     ),
+    "src/source_access/catalog_names.py::readable_catalog_names": (
+        "maps warehouse paths in a refused statement to the catalog names of registered tables the caller is "
+        "granted, by comparing registry locations against the caller's grants; it returns names only and reads "
+        "or returns no row, column or value"
+    ),
     "app/api/metric_approvals.py::_authorize": (
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
         "compares registry table names against the caller's grants and reads or returns no row, column or value"
+    ),
+    "app/api/certified_queries.py::__init__": (
+        "resolves the caller's accessible table ids to decide which certified queries are visible; it returns "
+        "ids only and reads or returns no row, column or value"
     ),
     "app/api/metric_catalog.py::_allowed_tables": (
         "turns the caller's accessible table ids into the set that gates which metrics the catalog lists; it "
@@ -329,6 +347,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
     "app/services/agent_recipient_reach.py::_visibility": (
         "decides whether an attached item's name may be shown to the caller by comparing item ids against the "
         "caller's own grants; it returns a predicate and reads or returns no row, column or value"
+    ),
+    "src/rbac.py::unsubscribed_package_hint": (
+        "names the data packages already granted to the caller that carry a table they cannot read yet, by "
+        "comparing registry ids against the caller's grants and stack; it returns a table id and package ids "
+        "and names only and reads or returns no row, column or value"
     ),
 }
 
@@ -589,7 +612,7 @@ EXEMPT: frozenset[str] = frozenset(
         # into /semantic-layer; that route is a 308 and reads nothing).
         # The gate resolves table IDS and filters metric DEFINITIONS by them;
         # it never reads a table's rows.
-        "app/web/router.py::semantic_layer_list",
+        "app/services/semantic_layer_list.py::build_semantic_layer_context",
         # #1707's metric deep link -- returns a URL STRING and nothing else
         # (`/semantic-layer?tab=all_metrics&q=<metric name>`), never a row, a
         # column list or even the metric's SQL. Its `get_accessible_tables`
@@ -719,11 +742,6 @@ EXEMPT: frozenset[str] = frozenset(
         # root's detector fires, so no access policy could possibly be
         # attached to it.
         "src/ingest/tabular.py::ingest_tabular",
-        # `master_view_answers` runs a `SELECT 1 ... LIMIT 0` existence probe
-        # against the master view of a table the ingest worker has just
-        # written, and returns only a bool -- no row, column or value reaches
-        # any caller, and it has no principal to filter by.
-        "src/ingest/collection_lock.py::master_view_answers",
         # `SyncOrchestrator._attach_and_create_views` -- ATTACHes each
         # source's `extract.duckdb` and creates the RAW master views
         # themselves: the exact `SELECT * FROM <name>` base view every
@@ -762,6 +780,18 @@ EXEMPT: frozenset[str] = frozenset(
         # catalog_table_detail, fixed in this task -- applies its own
         # effective_schema post-filter after calling it. ────────────────
         "app/api/v2_schema.py::build_schema_uncached",
+        # app/services/library_app_tables.py::visible_app_tables -- lists
+        # app-owned tables (#3463) for the unified Library: view/table name,
+        # description, column NAMES, row_count and size_bytes counters, and
+        # the owning app/user. Its `get_accessible_tables` hit is the same
+        # RBAC visibility gate `/api/v2/schema` applies, narrowing which
+        # declared views the caller may even see -- not a data read. It
+        # never returns a row, a parquet, or a stored profile's
+        # min/max/sample_values/top_values; a policy on one of these tables
+        # constrains what its SQL may read when actually queried through
+        # `/api/query` (policy-wired), the same reasoning as `_metric`
+        # above.
+        "app/services/library_app_tables.py::visible_app_tables",
     }
 )
 

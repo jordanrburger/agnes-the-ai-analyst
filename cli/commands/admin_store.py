@@ -26,10 +26,10 @@ from cli.v2_client import (
     api_post_multipart,
 )
 
-admin_store_app = typer.Typer(help="Admin: bulk Store ops (pull / push / info)")
+admin_store_app = typer.Typer(help="Pull, push, inspect and review the whole Store.")
 
 
-submissions_app = typer.Typer(help="Review queue: list, retry and override store submissions")
+submissions_app = typer.Typer(help="Review Store submissions: list, retry and override them.")
 admin_store_app.add_typer(submissions_app, name="submissions")
 
 _OVERRIDE_REASON_MIN = 4

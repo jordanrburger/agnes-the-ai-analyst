@@ -1,0 +1,17 @@
+{
+  "path": "/admin/improvement/items/{item_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Memory item",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": false,
+    "access": "memory_reviewer",
+    "entity": "memory_item",
+    "section_tabs": true
+  }
+}

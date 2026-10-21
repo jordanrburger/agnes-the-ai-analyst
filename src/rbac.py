@@ -32,7 +32,9 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
-def table_not_in_stack_message(table_id: str) -> str:
+def table_not_in_stack_message(
+    table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None, lookup: Optional[str] = None
+) -> str:
     """Standardized 403 detail string for table-access denial.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
@@ -74,11 +76,63 @@ def table_not_in_stack_message(table_id: str) -> str:
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop."
         )
+    addable = addable_packages_of_table(user, lookup or table_id, conn) if user is not None else []
+    if addable:
+        names = ", ".join(f"'{p['name']}'" for p in addable)
+        return (
+            f"Table '{table_id}' is not in your stack, but it is in a Data Package you can add: {names}. "
+            f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`."
+        )
     return (
         f"Table '{table_id}' is not in your stack. Ask an admin to add it "
         f"to a Data Package you have access to (Required or in your stack), "
         f"then run `agnes pull` to refresh."
     )
+
+
+def _registry_row_of(table_ref: str) -> dict | None:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    return repo.get(table_ref) or next(
+        (r for r in repo.list_all() if str(r.get("name") or "").lower() == table_ref.lower()), None
+    )
+
+
+def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
+    if not isinstance(user, dict) or not user.get("id"):
+        return []
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
+    from src.repositories import data_packages_repo
+
+    try:
+        row = _registry_row_of(table_ref)
+        if not row:
+            return []
+        entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
+        addable = {e.id: e for e in entries if not e.in_stack and e.status not in UNDELIVERABLE_STATUSES}
+        if not addable:
+            return []
+        packages = data_packages_repo().list_packages_of_table(str(row["id"]))
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"id": p["id"], "name": addable[p["id"]].name} for p in packages if p["id"] in addable]
+
+
+def unsubscribed_package_hint(user, table_ref: str, conn: duckdb.DuckDBPyConnection | None = None) -> dict | None:
+    if not isinstance(user, dict) or not user.get("id"):
+        return None
+    try:
+        row = _registry_row_of(table_ref)
+        if not row:
+            return None
+        packages = addable_packages_of_table(user, str(row["id"]), conn)
+        if not packages or can_access_table(user, str(row["id"]), conn):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return {"table_id": str(row["id"]), "available_in": packages}
 
 
 def require_table_access(
@@ -93,7 +147,7 @@ def require_table_access(
     if not can_access_table(user, table_id, conn):
         raise HTTPException(
             status_code=403,
-            detail=table_not_in_stack_message(table_id),
+            detail=table_not_in_stack_message(table_id, user, conn),
         )
 
 
@@ -240,6 +294,18 @@ def can_access_table(
             conn.close()
 
 
+def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    out: set[str] = set()
+    for source_type, owners in (("collection", collection_ids), ("data_app", data_app_ids)):
+        if not owners:
+            continue
+        out.update(r["id"] for r in repo.list_by_source(source_type) if r.get("id") and r.get("bucket") in owners)
+    return frozenset(out)
+
+
 def get_accessible_ids(
     user,  # dict | Principal
     resource_type: str,
@@ -375,12 +441,6 @@ def get_accessible_tables(
         # SQL-queryable tables are visible to the owner + anyone the owning
         # collection is shared with — not via the data-package stack. Access
         # tracks accessible_collection_ids (owner ∪ group grants).
-        #
-        # App-owned tables (#E): a hosted data app's declared tables are
-        # visible to the OWNING app's owner only (see can_access_table) —
-        # never via a (data_app, <slug>) grant, which only means "may open
-        # the app". Both memberships are folded into the SAME list_all()
-        # scan below rather than a second full table scan.
         from app.auth.access import accessible_collection_ids as _acc_cols
         from app.auth.access import owned_data_app_ids as _owned_apps
 
@@ -390,20 +450,11 @@ def get_accessible_tables(
         # (`admin_sees_all=False`), or the sentinel would collapse to "no
         # owned apps" and hide their own apps' tables.
         owned_apps = _owned_apps(user, conn, admin_sees_all=False)
-        corpora = set(allowed_corpora) if allowed_corpora else set()
-        apps = set(owned_apps) if owned_apps else set()
-        if corpora or apps:
-            from src.repositories import table_registry_repo as _tr_repo
-
-            for r in _tr_repo().list_all():
-                source_type = r.get("source_type") or ""
-                matched = (source_type == "collection" and r.get("bucket") in corpora) or (
-                    source_type == "data_app" and r.get("bucket") in apps
-                )
-                if matched:
-                    rid = r.get("id")
-                    if rid and rid not in result:
-                        result.append(rid)
+        derived = tables_derived_from(
+            frozenset(allowed_corpora or ()),
+            frozenset(owned_apps or ()),
+        )
+        result.extend(rid for rid in sorted(derived) if rid not in result)
         # NO internal-table append here on purpose: since the seeded
         # `agnes-usage` package they are ordinary package members, so
         # `list_member_table_ids` above already returns them to a caller who

@@ -47,16 +47,31 @@ labels each member with its source:
   about every 15 minutes while the person is active, either per person or,
   when Okta only allows reading groups, per group whose name starts with a
   chosen prefix (new matching groups appear on their own); an admin connects
-  Okta on [Server configuration](/admin/server-config). Synced groups are
+  Okta on [Instance settings](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
   description, and search finds it by either. Microsoft group sync is off
-  unless your instance turns it on.
+  unless your instance turns it on. It has two separate switches on
+  [Instance settings](/admin/server-config): one for Microsoft sign-in,
+  one for external SSO sign-in with Microsoft Entra ID. Both put a person
+  into the same groups. Microsoft Entra groups can also be read in the
+  background, with an app registration an admin connects on
+  [Instance settings](/admin/server-config); then a change in Entra
+  reaches {{ brand }} within about 15 minutes whichever way the person
+  signs in.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
 To make someone an admin, add them to the **Admin** group.
+
+An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
+as the admin group on [Instance settings](/admin/server-config). Everyone in
+that group is then in **Admin** too, labelled as synced from that directory,
+and leaves it when they leave the group, within about 15 minutes. Access will
+not remove that membership; change the group in the directory instead. Keep at
+least one admin added by hand, who does not depend on a directory, as a way
+back in.
 
 ## Grants
 
@@ -67,7 +82,10 @@ reaches and what it can use, and add or remove grants there.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
-package.
+package. Two kinds of table also reach people without a package: a table made
+from a file uploaded to a collection reaches whoever can open that collection,
+and a table a hosted data app keeps reaches the app's owner. The same holds for
+those people's agents.
 
 ### Required or available: Automatic and Optional
 
@@ -81,10 +99,11 @@ When you share a data package with a group, you pick a tier:
 
 On most instances, members can query a package either way as soon as it is
 granted, and the tier only decides the laptop copy. If your instance runs
-the older "subscribe to add" mode (a setting on [Server
-config](/admin/server-config)), an Optional package can't be used until the
+the older "subscribe to add" mode (a setting on [Instance
+settings](/admin/server-config)), an Optional package can't be used until the
 person adds it from their Library. That mode explains most "I was granted
-it but I get *not in your stack*" reports.
+it but I get *not in your stack*" reports; the refusal then names the
+granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.
@@ -110,8 +129,8 @@ or none of it. When people who can reach a table should see different
 **rows** (only their region) or shouldn't see some **columns** (a national
 ID or an email), attach an access policy to the table.
 
-- **Off by default.** Turn on `access_policies.enabled` in [Server
-  config](/admin/server-config) first.
+- **Off by default.** Turn on `access_policies.enabled` in [Instance
+  settings](/admin/server-config) first.
 - **Only for tables that stay on the server.** A table must be live
   (`remote`) or server-only before it can take a policy, because a copy on a
   laptop can't be filtered. {{ brand }} refuses to attach a policy to a
@@ -158,11 +177,23 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
@@ -185,7 +216,7 @@ only through the grants of your other groups.
   on their own.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
-  [Profile](/me/profile) to avoid using admin powers by accident.
+  [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
 - **Simulate before you promise.** Run [Simulate a
   person](/admin/access?lens=simulate) before you tell anyone they have
   access, and again when they report that something is missing.

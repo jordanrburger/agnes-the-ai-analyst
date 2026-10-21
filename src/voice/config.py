@@ -56,6 +56,10 @@ def _str(key: str, default: str) -> str:
     return text or default
 
 
+def conversation_context_limits() -> tuple[int, int]:
+    return _int("context_turns", 12), _int("context_max_chars", 6000)
+
+
 def voice_config() -> VoiceConfig:
     return VoiceConfig(
         enabled=coerce_flag_value(get_value("voice", "enabled", default=False), False),

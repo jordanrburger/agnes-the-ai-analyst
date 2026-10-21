@@ -1,3 +1,0 @@
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "So forecasted churn is computed monthly by summing projected cancellations across active subscriptions, divided by the total active subscriptions at the start of the period — is that right?"}]}}
-{"type": "user", "message": {"role": "user", "content": "That's right, forecasted churn is computed monthly by summing projected cancellations across active subscriptions, divided by the total active subscriptions at the start of the period."}}
-{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Great, thanks for confirming."}]}}

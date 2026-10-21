@@ -29,7 +29,7 @@ function StoreExamplesRoute() {
       source={examplesMarkdown}
       toc={false}
       footer={() => <a href="/store/new">← Back to upload</a>}
-      loading={<StateView state="loading" message="Loading submission examples…" />}
+      loading="Loading submission examples…"
       failed={<StateView state="failed" message="Failed to load the submission limits." />}
       notFound={<StateView state="not_found" message="Submission examples not found." />}
     />

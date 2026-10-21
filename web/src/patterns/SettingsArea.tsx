@@ -6,6 +6,7 @@ import { openConnectionEvent } from './ConnectionCard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
+import { StateView } from './StateView'
 import { SectionCard } from './SectionCard'
 import {
   currentValue,
@@ -27,6 +28,7 @@ import {
   useOpenTopResult,
   SettingRow,
   SettingsFrame,
+  SettingsPending,
   settingAnchor,
   SettingsConfirmationRequired,
   slug,
@@ -273,7 +275,7 @@ function SettingsAreaBody<T>({
               <>
                 {actions?.(data)}
                 {historyHref && (
-                  <Button variant="outline" size="small" asChild>
+                  <Button variant="secondary" size="small" asChild>
                     <AppLink href={historyHref}>Change history</AppLink>
                   </Button>
                 )}
@@ -349,7 +351,7 @@ function SettingsAreaBody<T>({
                                 <p className="settings__fold-line">
                                   <span>{foldLine(held)}</span>
                                   <Button
-                                    variant="outline"
+                                    variant="secondary"
                                     size="small"
                                     aria-expanded={shown}
                                     onClick={() => setUnfolded((u) => ({ ...u, [id]: !shown }))}
@@ -372,7 +374,7 @@ function SettingsAreaBody<T>({
             <div className="settings__savebar">
               <p className="settings__savebar-inner" role="status">
                 {saved}
-                <Button variant="outline" size="small" onClick={() => setSaved(null)}>
+                <Button variant="secondary" size="small" onClick={() => setSaved(null)}>
                   Dismiss
                 </Button>
               </p>
@@ -387,7 +389,7 @@ function SettingsAreaBody<T>({
                   {restartCount > 0 &&
                     ` · ${restartCount} need${restartCount === 1 ? 's' : ''} a restart`}
                 </span>
-                <Button variant="outline" size="small" onClick={() => setDraft({})}>
+                <Button variant="secondary" size="small" onClick={() => setDraft({})}>
                   Discard
                 </Button>
                 <Button
@@ -448,8 +450,12 @@ function SettingsAreaBody<T>({
 }
 
 export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAreaProps<T>) {
-  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isPending) return <SettingsPending label={loading} />
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
+    return (
+      <SettingsFrame nav={null}>
+        {failed ?? <StateView state="failed" message="Couldn't load these settings." />}
+      </SettingsFrame>
+    )
   return <SettingsAreaBody data={query.data} {...rest} />
 }

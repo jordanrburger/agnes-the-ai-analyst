@@ -5,7 +5,7 @@ from typing import Any
 
 from src.repositories import chat_session_repo, users_repo
 
-STARTERLESS_KINDS = frozenset({"schedule", "webhook"})
+STARTERLESS_KINDS = frozenset({"schedule", "webhook", "task"})
 
 BASIS_STARTER = "starter"
 BASIS_OWNER = "owner"

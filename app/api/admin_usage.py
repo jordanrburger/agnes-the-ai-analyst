@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from connectors.llm.anthropic_provider import AnthropicExtractor
@@ -571,6 +572,10 @@ def chat_cost(
 
 _LLM_COST_GROUPS = ("workload", "agent", "user", "model", "purpose")
 
+PERSONAL_CALLS_NOTE = (
+    "Calls made for a person's own memory are listed only to that person; llm-cost totals include them."
+)
+
 
 def _llm_calls_repo() -> Any:
     """Resolve the Postgres-only ledger repository AS A DEPENDENCY.
@@ -716,7 +721,15 @@ def next_actions(
     )
 
 
-@router.get("/llm-cost")
+class LlmCostResponse(BaseModel):
+    window: str
+    by: str
+    groups: list[dict[str, Any]]
+    totals: dict[str, Any]
+    notes: list[str]
+
+
+@router.get("/llm-cost", response_model=LlmCostResponse)
 def llm_cost(
     window: str = Query("7d", description="1d|7d|30d|all"),
     by: str = Query("workload", description="workload|agent|user|model|purpose"),
@@ -799,6 +812,9 @@ def llm_calls(
     fetch the next older page via the composite keyset — rows sharing the
     exact boundary timestamp are never skipped between pages. ``before``
     alone still works (single-column cursor, kept for compatibility).
+
+    Calls made for a person's own memory are listed only to that person;
+    ``llm-cost`` totals include them.
     """
     if not any([session_id, turn_id, job_id, user_id]):
         raise HTTPException(status_code=400, detail="one of session_id, turn_id, job_id, user_id is required")
@@ -817,11 +833,12 @@ def llm_calls(
         limit=limit,
         before=before_dt,
         before_id=before_id,
+        viewer_user_id=admin.get("id"),
     )
     next_before = rows[-1]["created_at"] if rows else None
     next_before_id = rows[-1]["id"] if rows else None
 
-    notes = []
+    notes = [PERSONAL_CALLS_NOTE]
     if not rows:
         notes.append("No LLM calls recorded for that id — is this instance Postgres-backed? See docs/observability.md.")
 

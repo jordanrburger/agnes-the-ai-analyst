@@ -1,6 +1,8 @@
 import { Badge } from '@keboola/design'
+import { OutcomeView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { activityAt, relativeTime } from '../format'
+import { activityAt } from '../format'
+import { KindTile } from '../KindTile'
 import { PageLink } from '../PageLink'
 import { isHandled } from '../state'
 import { summaryFor } from './summaryFor'
@@ -17,30 +19,19 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
   const handled = isHandled(item)
   const at = activityAt(item)
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4" style={{ padding: '20px 24px' }}>
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {view.headline}
-        </h2>
-        <p className="tw:text-sm tw:text-muted-foreground">
+    <OutcomeView
+      mark={
+        <KindTile kind={item.kind} targetType={item.target_type} size={64} glyph={28} radius={16} />
+      }
+      title={view.headline}
+      description={
+        <>
           {view.detail && `${view.detail} · `}
-          <time dateTime={at} title={new Date(at).toLocaleString()}>
-            {relativeTime(at, now)}
-          </time>
-        </p>
-      </div>
-      {handled && (
-        <div>
-          <Badge variant="pill" color="green-inverse">
-            {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
-          </Badge>
-        </div>
-      )}
-      {view.action && (
-        <div>
+          <Timestamp value={at} now={now} />
+        </>
+      }
+      actions={
+        view.action ? (
           <PageLink
             item={item}
             href={view.action.href}
@@ -50,9 +41,17 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
           >
             {view.action.label}
           </PageLink>
+        ) : null
+      }
+      footnote={item.reason}
+    >
+      {handled ? (
+        <div className="tw:flex tw:justify-center">
+          <Badge variant="pill" color="green-inverse">
+            {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
+          </Badge>
         </div>
-      )}
-      {item.reason && <p className="tw:text-xs tw:text-muted-foreground">{item.reason}</p>}
-    </div>
+      ) : null}
+    </OutcomeView>
   )
 }

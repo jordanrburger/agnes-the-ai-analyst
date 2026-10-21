@@ -38,6 +38,24 @@ def test_an_edited_policy_is_used_and_survives_reseeding(env):
     assert get_memory_improvement_policy_text() == "Only propose metric definitions."
 
 
+def test_an_unedited_superseded_default_reads_as_the_current_default(env, monkeypatch):
+    import hashlib
+
+    from app.services import memory_improvement_profile
+    from src.corporate_memory.improvement_prompt import DEFAULT_POLICY
+    from src.repositories import agents_repo
+
+    profile = memory_improvement_profile.ensure_memory_improvement_agent_profile()
+    agents_repo().update(profile["id"], system_prompt="An older built-in policy.")
+    monkeypatch.setattr(
+        memory_improvement_profile,
+        "SUPERSEDED_DEFAULT_POLICY_SHA256",
+        frozenset({hashlib.sha256(b"An older built-in policy.").hexdigest()}),
+    )
+    assert memory_improvement_profile.get_memory_improvement_policy_text() == DEFAULT_POLICY
+    assert agents_repo().get_by_id(profile["id"])["system_prompt"] == "An older built-in policy."
+
+
 def test_a_missing_profile_falls_back_to_the_default(env):
     from app.services.memory_improvement_profile import get_memory_improvement_policy_text
     from src.corporate_memory.improvement_prompt import DEFAULT_POLICY

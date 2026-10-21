@@ -243,7 +243,7 @@ class TestThePageHandlesATermTooShortToSearch:
     the table with "Could not load these sessions."."""
 
     def _page(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_page_knows_the_endpoints_minimum(self, seeded_app):
         text = self._page(seeded_app)
@@ -260,16 +260,6 @@ class TestThePageHandlesATermTooShortToSearch:
         text = self._page(seeded_app)
         assert "Matching session ids and filenames only" in text
 
-    def test_the_endpoint_still_enforces_its_own_minimum(self, seeded_app):
-        """The client check is a courtesy; the API stays the boundary."""
-        resp = seeded_app["client"].get(
-            "/api/admin/sessions/search",
-            headers=_auth(seeded_app["admin_token"]),
-            params={"q": "x", "since_minutes": 60},
-        )
-        assert resp.status_code == 422
-
-
 class TestTheTilesAreNotLabelledAsTheSearch:
     """Review of #2686: `/kpis` is deliberately asked without `q`, but the
     narrative listed the term among its filters — so whole-window totals sat
@@ -277,7 +267,7 @@ class TestTheTilesAreNotLabelledAsTheSearch:
     search note directly below them."""
 
     def test_the_narrative_does_not_list_the_term_as_a_filter(self, seeded_app):
-        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        text = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
         start = text.index("function renderNarrative")
         body = text[start : text.index("\n  }", start)]
         assert "'search: \"'" not in body

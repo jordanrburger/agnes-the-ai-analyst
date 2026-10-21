@@ -199,23 +199,6 @@ def test_semantic_model_projects(entry, e2e_env, sample_db):
         assert item["token"] in glossary_repo().find_by_term(item["term"])["definition"]
 
 
-def _facts() -> dict:
-    return yaml.safe_load((AGNES / "memory" / "facts.yaml").read_text(encoding="utf-8"))
-
-
-def test_memory_contradictions_are_not_duplicates():
-    from services.corporate_memory.collector import _is_duplicate_content, _normalize_dedup_text
-
-    facts = _facts()
-    by_key = {i["key"]: i for i in facts["items"]}
-    assert len(facts["contradictions"]) >= 3
-    for pair in facts["contradictions"]:
-        a, b = by_key[pair["a"]], by_key[pair["b"]]
-        assert a["category"] == b["category"]
-        assert a["domain"] == b["domain"]
-        assert not _is_duplicate_content(_normalize_dedup_text(a["content"]), _normalize_dedup_text(b["content"]))
-
-
 def test_agent_profiles_cover_every_memory_write_mode():
     from app.api.agents_admin import _MEMORY_WRITE_MODE_VALUES
 

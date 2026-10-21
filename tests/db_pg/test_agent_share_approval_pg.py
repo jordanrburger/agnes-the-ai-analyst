@@ -13,6 +13,7 @@ the pre-C6 instant grant rather than a 501.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -534,6 +535,7 @@ def test_owner_agent_list_carries_sharing_summary_grantee_list_does_not(tmp_path
         "groups": [],
         "pending": [],
         "rejected": [],
+        "rejected_notes": {},
         "approval_required": True,
     }
 
@@ -555,6 +557,7 @@ def test_owner_agent_list_carries_sharing_summary_grantee_list_does_not(tmp_path
         "groups": ["c6-group"],
         "pending": [],
         "rejected": [],
+        "rejected_notes": {},
         "approval_required": True,
     }
 
@@ -573,13 +576,18 @@ def test_owner_card_names_a_rejected_share_until_it_is_requested_again(tmp_path,
     request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
         "id"
     ]
-    client.patch(f"/api/admin/share-requests/{request_id}", json={"decision": "reject"}, headers=_auth(admin_token))
+    client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "reject", "note": "Too broad for this group"},
+        headers=_auth(admin_token),
+    )
 
     def owner_sharing():
         rows = client.get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"]
         return next(r for r in rows if r["id"] == agent_id)["card"]["sharing"]
 
     assert owner_sharing()["rejected"] == ["c6-group"]
+    assert owner_sharing()["rejected_notes"] == {"c6-group": "Too broad for this group"}
     assert owner_sharing()["pending"] == []
 
     again = client.put(
@@ -642,7 +650,7 @@ def test_deleting_an_agent_withdraws_its_pending_shares(tmp_path, monkeypatch, p
 
 def test_decline_reason_reaches_the_owner_once_and_clears_when_seen(tmp_path, monkeypatch, pg_engine):
     sent: list[tuple[str, str]] = []
-    monkeypatch.setattr("app.services.agent_share_notify.threading.Thread", _InlineThread)
+    monkeypatch.setattr("app.services.agent_share_notify.threading", SimpleNamespace(Thread=_InlineThread))
     monkeypatch.setattr(
         "src.artifacts.share_notify.send_user_email", lambda user, subject, text, html: sent.append(("email", text))
     )
@@ -920,17 +928,26 @@ def test_admin_actor_sharing_an_agent_is_instant_no_queue(tmp_path, monkeypatch,
 
 def test_unsharing_an_agent_by_a_non_admin_owner_stays_instant(tmp_path, monkeypatch, pg_engine):
     """Revoking access only narrows reach — never gated, even for a
-    non-admin owner."""
+    non-admin owner. The grant answers the owner's own request, so it is
+    the owner's to remove; a group an admin added directly is locked
+    (tests/test_agent_admin_added_shares.py)."""
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"])
 
-    # Admin grants directly first (bypassing the queue, the instant path).
-    client.put(
+    queued = client.put(
         f"/api/sharing/agent/{agent_id}",
         json={"group_ids": [env["group_id"]]},
-        headers=_auth(admin_token),
+        headers=_auth(env["owner_token"]),
     )
+    assert queued.status_code == 202, queued.text
+    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
+        "id"
+    ]
+    approved = client.patch(
+        f"/api/admin/share-requests/{request_id}", json={"decision": "approve"}, headers=_auth(admin_token)
+    )
+    assert approved.status_code == 200, approved.text
 
     # The (non-admin) owner un-shares — instant removal, no queue involved.
     r = client.put(
@@ -1061,6 +1078,7 @@ def test_duckdb_backend_non_admin_agent_share_falls_back_to_instant_grant(tmp_pa
         "groups": ["c6-duckdb-group"],
         "pending": [],
         "rejected": [],
+        "rejected_notes": {},
         "approval_required": False,
     }
     inventory = client.get("/api/admin/agents", headers=_auth(admin_token)).json()
@@ -1492,3 +1510,59 @@ def test_an_approved_request_credits_the_owner_until_an_admin_regrants_later(tmp
     row = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(env["grantee_token"])).json()
     [via] = row["card"]["ownership"]["via_groups"]
     assert via["added_by"] is not None
+
+
+def test_admin_saving_a_legacy_draft_leaves_its_waiting_request_pending(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import agents_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+    queued = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"]]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert queued.status_code == 202, queued.text
+    agents_repo().update(agent_id, status="draft")
+
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"]]},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert r.json()["pending_group_ids"] == [env["group_id"]]
+
+
+def test_approving_everyone_for_an_agent_closes_its_group_requests(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": [env["group_id"], "everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    rows = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"]
+    everyone = next(row for row in rows if row["is_everyone"])
+
+    assert _approve(client, admin_token, everyone["id"]).status_code == 200
+
+    assert client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"] == []
+    state = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"])).json()
+    assert state["pending_group_ids"] == [] and state["group_ids"] == ["everyone"]
+
+    from app.services.admin_agents_inventory import build_share_history
+    from app.services.admin_queue_notify import _OUTCOMES, outcome_text
+    from src.repositories import admin_queue_items_repo
+
+    [closed] = [e for e in build_share_history(agent_id)["events"] if e["kind"] == "withdrawn"]
+    assert closed["via"] == "covered_by_everyone"
+    assert not closed.get("actor")
+    group_request = next(row for row in rows if not row["is_everyone"])
+    state = admin_queue_items_repo().states("agent_share_requests", [group_request["id"]])[group_request["id"]]
+    assert state["state"] == "covered"
+    assert outcome_text("agent_share_requests", state) == _OUTCOMES["agent_share_requests"]["covered"](None)

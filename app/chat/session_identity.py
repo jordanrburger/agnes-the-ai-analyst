@@ -81,13 +81,15 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
         return owner
     try:
         from app.auth.session_principal import AgentPrincipal
-        from src.agent_scope_intersection import agent_is_passthrough, resolve_agent_authority
+        from src.agent_action_policy import is_action_mode_session
+        from src.agent_scope_intersection import agent_is_passthrough, resolve_caller_authority
         from src.repositories import agents_repo, users_repo
 
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             return None
-        if agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
+        action_mode = is_action_mode_session(session)
+        if not action_mode and agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
             return owner
         agent_owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
         if agent_owner is None:
@@ -97,9 +99,10 @@ def content_principal(session: Any, owner: dict[str, Any] | None) -> Any:
             agent_id=agent_id,
             owner_user_id=agent_owner["id"],
             owner_email=agent_owner["email"],
-            intersection=resolve_agent_authority(agent_id),
+            intersection=resolve_caller_authority(agent_id, owner.get("id")),
             caller_user_id=owner.get("id"),
             caller_email=owner.get("email"),
+            action_mode=action_mode,
         )
     except Exception:
         logger.warning("session identity: agent narrowing failed — resolving to nothing", exc_info=True)

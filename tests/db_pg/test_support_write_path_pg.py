@@ -31,6 +31,8 @@ from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

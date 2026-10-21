@@ -7,8 +7,6 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from tests.metric_governance_helpers import enable_metric_governance
 import sqlalchemy as sa
 
 import app.api.metric_approvals  # noqa: F401
@@ -17,6 +15,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import InvalidQueries
 from tests.artifacts import reader_fixtures as _fx
 from tests.artifacts.test_live_data import (  # noqa: F401
+    VIEWER,
     FakeAccess,
     FakeAudience,
     FakeCache,
@@ -34,6 +33,7 @@ from tests.artifacts.test_live_data import (  # noqa: F401
     store,
     svc,
 )
+from tests.metric_governance_helpers import enable_metric_governance
 
 artifact = _fx.artifact
 artifacts_on = _fx.artifacts_on
@@ -114,6 +114,7 @@ def sync_states(monkeypatch, tmp_path):
 @pytest.fixture
 def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     from src.repositories.metric_approvals_pg import MetricApprovalsPgRepository
+    from src.repositories.metric_execution_policies_pg import MetricExecutionPoliciesPgRepository
     from src.repositories.metrics_pg import MetricPgRepository
     from src.semantic.metric_contract import (
         definition_hash,
@@ -124,6 +125,8 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
 
     metric_repo = MetricPgRepository(pg_engine)
     approvals = MetricApprovalsPgRepository(pg_engine)
+    policies = MetricExecutionPoliciesPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.metric_execution_policies_repo", lambda: policies, raising=False)
     metric = metric_repo.create(
         id=METRIC_ID,
         name="mrr",
@@ -141,23 +144,28 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     monkeypatch.setattr("src.repositories.metric_repo", lambda: metric_repo, raising=False)
     monkeypatch.setattr("src.repositories.metric_approvals_repo", lambda: approvals, raising=False)
     monkeypatch.setattr("src.semantic.metric_approval.metric_approvals_repo", lambda: approvals)
+    monkeypatch.setattr("src.semantic.metric_approval.metric_execution_policies_repo", lambda: policies)
     monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
     monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
 
-    def approve(max_age_s: int = 3600) -> dict:
+    def approve(max_age_s: int = 3600, time_column_cast: str | None = None) -> dict:
+        approved = (
+            normalize_contract({**contract, "time_column_cast": time_column_cast}) if time_column_cast else contract
+        )
         return approvals.create(
             metric_id=METRIC_ID,
-            definition_hash=definition_hash(metric, contract),
-            definition=definition_snapshot(metric, contract),
-            contract=contract,
+            definition_hash=definition_hash(metric, approved),
+            definition=definition_snapshot(metric, approved),
+            contract=approved,
             owner_user_id=None,
             approved_by="u1",
             admin_override=False,
             max_age_s=max_age_s,
         )
 
-    yield {"metric_repo": metric_repo, "approvals": approvals, "approve": approve}
+    yield {"metric_repo": metric_repo, "approvals": approvals, "policies": policies, "approve": approve}
     with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM metric_execution_policies WHERE metric_id = :m"), {"m": METRIC_ID})
         conn.execute(sa.text("DELETE FROM metric_approvals WHERE metric_id = :m"), {"m": METRIC_ID})
         conn.execute(sa.text("DELETE FROM metric_definitions WHERE id = :m"), {"m": METRIC_ID})
 
@@ -253,6 +261,136 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
     assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}, verification["result_id"]) is None
 
 
+def test_a_viewer_run_of_a_metric_entry_records_the_same_evidence_as_shared_mode(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    live._viewer_gate = lambda artifact, version: None
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+
+    found = live.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "ready"
+    assert found["evidence"]["kind"] == "metric"
+    assert found["evidence"]["metric_id"] == METRIC_ID
+    assert found["evidence"]["compiled_sql"].startswith("SELECT")
+    assert found["evidence"]["execution_scope"] == {"scoped": False, "tables": []}
+
+
+def _viewer_published(svc, repos, live):
+    live._viewer_gate = lambda artifact, version: None
+    return _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+
+
+def test_a_viewer_metric_entry_is_verified_and_a_scoped_run_is_verified_narrowed(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    verification = live.snapshot(pub, "mrr_by_country", viewer=VIEWER)["verification"]
+    assert (verification["status"], verification["reason"], verification["data_mode"]) == ("verified", None, "viewer")
+
+    runner.default = FakeResult(row_scope={"policied_tables": ["subs_tbl"]})
+    live.refresh_viewer(pub, viewer={**VIEWER, "id": "u9"})
+    narrowed = live.snapshot(pub, "mrr_by_country", viewer={**VIEWER, "id": "u9"})["verification"]
+    assert (narrowed["status"], narrowed["reason"]) == ("verified_narrowed", None)
+
+
+def test_a_result_without_a_recorded_scope_is_not_silently_verified(svc, repos, metrics, live):
+    from src.artifacts import verified_metrics
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    entry = live._viewer_cached(pub, VIEWER)["results"]["mrr_by_country"]
+    entry["evidence"].pop("execution_scope")
+    verification = verified_metrics.evaluate(
+        live.manifest(pub).get("mrr_by_country"), mode="viewer", row=entry, has_object=True, now=datetime.now(UTC)
+    )
+    assert (verification["status"], verification["reason"]) == ("unverified", "scope_unknown")
+
+
+def test_another_readers_result_id_is_refused_like_an_unknown_one(svc, repos, metrics, live):
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+    other = {**VIEWER, "id": "u9"}
+    with pytest.raises(ArtifactError) as foreign:
+        live.get_viewer_result(pub, result_id, other)
+    with pytest.raises(ArtifactError) as unknown:
+        live.get_viewer_result(pub, "0" * 32, other)
+    assert (foreign.value.code, foreign.value.status) == (unknown.value.code, unknown.value.status)
+    assert live.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
+
+
+def _inspect_ctx(pub, user=VIEWER):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(artifact=pub, user=user)
+
+
+def test_the_inspection_page_withholds_a_revoked_result(svc, repos, metrics, live):
+    from app.api import artifacts_reader
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    item = artifacts_reader._viewer_result_item(live, None, _inspect_ctx(pub), None, result_id)
+    assert item["rows"] == [] and item["verification"]["status"] == "lapsed"
+
+
+def test_opening_the_inspection_page_schedules_no_code_review(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"], raising=False)
+    metrics["approve"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    head = pub["head_version"]
+    before = repos["pub"].get_version(pub["id"], head).get("code_review_state")
+    items = artifacts_reader._viewer_numbers(live, None, _inspect_ctx(pub), None, None)
+    assert items and all(item["rows"] == [] and item["error"] for item in items)
+    assert repos["pub"].get_version(pub["id"], head).get("code_review_state") == before
+
+
+def test_a_held_report_withholds_a_viewer_filtered_result_on_the_inspection_page(svc, repos, metrics, live):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    live._viewer_gate = lambda artifact, version: {"message": "held for review"}
+    item = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert item["rows"] == [] and item["error"] == "held for review"
+
+
+def test_a_restricted_session_is_refused_like_an_unknown_result(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    unknown = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+
+    def refuse(artifact, viewer, request):
+        raise ArtifactError("principal_not_supported", 403, "restricted")
+
+    monkeypatch.setattr(live, "require_person_session", refuse)
+    refused = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert refused["error"] == unknown["error"] and refused["rows"] == []
+
+
+def test_the_check_numbers_capability_follows_the_switch_and_the_mode(svc, repos, metrics, live, monkeypatch):
+    from app.api.artifacts_reader import verifiable_numbers_capability
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"], raising=False)
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    assert verifiable_numbers_capability(pub, signed_in=True) is True
+    assert verifiable_numbers_capability(pub, signed_in=False) is False
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    assert verifiable_numbers_capability(pub, signed_in=True) is False
+
+
 def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):
     metrics["approve"]()
     pub = _published(svc, repos)
@@ -273,6 +411,22 @@ def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
 
     verification = live.snapshot(pub, "mrr_by_country")["verification"]
     assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
+
+
+def test_invalid_time_values_make_a_cast_metric_unverified(svc, repos, metrics, live, runner):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    check = compile_invalid_time_check(approval["contract"], relation="subs")
+    pub = _published(svc, repos)
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    verification = live.snapshot(pub, "mrr_by_country")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "invalid_time_values")
+
+    runner.results[check] = FakeResult(columns=["value"], rows=[[0]])
+    live.refresh_shared(pub, actor_user_id="u1", only=["mrr_by_country"])
+    assert live.snapshot(pub, "mrr_by_country")["verification"]["status"] == "verified"
 
 
 def test_a_revoke_committed_during_the_run_prevents_a_verified_commit(svc, repos, metrics, live, runner):
@@ -306,6 +460,63 @@ def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
     assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
 
 
+def test_a_failing_invalid_time_count_keeps_the_result_and_remote_tables_skip_it(
+    svc, repos, metrics, live, runner, catalog
+):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    pub = _published(svc, repos)
+    runner.results[compile_invalid_time_check(approval["contract"], relation="subs")] = RuntimeError("scan cap")
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    assert snapshot["verification"]["reason"] == "invalid_time_check_failed"
+    assert snapshot["row_count"] == 1
+
+    catalog.rows[0]["query_mode"] = "remote"
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=True)
+    runner.calls.clear()
+    live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1", only=["mrr_by_country"])
+    assert not any("TRY_CAST" in call["sql"] and "COUNT(*)" in call["sql"] for call in runner.calls)
+
+
+def test_auto_refresh_runs_only_due_metric_entries_the_owner_allows(svc, repos, metrics, live):
+    metrics["approve"]()
+    sql_entry = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders", "description": None}
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY), sql_entry])
+
+    assert live.auto_refresh_candidates(pub) == []
+    metrics["policies"].set_refresh_on_open(METRIC_ID, True, "u1")
+    assert live.auto_refresh_candidates(pub) == ["mrr_by_country"]
+    due = {q["name"]: q["auto_refresh_due"] for q in live.manifest_for(pub, viewer={"id": "u1"})["queries"]}
+    assert due == {"mrr_by_country": True, "raw_orders": False}
+
+    out = live.refresh_shared(pub, actor_user_id="u1", only=["mrr_by_country", "raw_orders"], auto=True)
+
+    assert out["refreshed"] is True
+    assert repos["data"].get(pub["id"], "mrr_by_country")["refreshed_at"] is not None
+    assert repos["data"].get(pub["id"], "raw_orders") is None
+    assert live.auto_refresh_candidates(pub) == []
+
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    assert live.auto_refresh_candidates(pub) == []
+
+
+def test_a_policy_turned_off_before_the_worker_runs_skips_the_refresh(svc, repos, metrics, live):
+    metrics["approve"]()
+    pub = _published(svc, repos)
+    metrics["policies"].set_refresh_on_open(METRIC_ID, True, "u1")
+    admitted = live.auto_refresh_candidates(pub)
+    assert admitted == ["mrr_by_country"]
+
+    metrics["policies"].set_refresh_on_open(METRIC_ID, False, "u1")
+    out = live.refresh_shared(pub, actor_user_id="u1", only=admitted, auto=True)
+
+    assert out["refreshed"] is False
+    assert repos["data"].get(pub["id"], "mrr_by_country") is None
+
+
 def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_client, monkeypatch):
     from app.api import artifacts_reader
     from app.artifacts.reader_auth import mint_data_token
@@ -332,3 +543,58 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
     )
     refused = reader_client.get("/p/sharE1/numbers", headers={**navigation, "authorization": f"Bearer {token}"})
     assert refused.status_code == 403
+
+
+def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_only_where_it_helps():
+    from html.parser import HTMLParser
+    from urllib.parse import parse_qs, urlparse
+
+    from app.artifacts import pages
+
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = []
+
+        def handle_starttag(self, tag, attrs):
+            if (
+                tag == "a"
+                and dict(attrs).get("class") == "primary"
+                and "requests/new" in (dict(attrs).get("href") or "")
+            ):
+                self.hrefs.append(dict(attrs)["href"])
+
+    def links(page):
+        parser = Links()
+        parser.feed(page)
+        return [(urlparse(h), parse_qs(urlparse(h).query)) for h in parser.hrefs]
+
+    def item(name, status, reason, result_id=None):
+        verification = {"status": status, "reason": reason, "kind": "sql", "result_id": result_id}
+        return {"name": name, "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+
+    request = {"origin": "https://main.example.com", "artifact_id": "a1", "version": 3}
+    page = pages.numbers_page(
+        "sharE1",
+        "Report",
+        [
+            item("author_sql", "unverified", "sql_entry"),
+            item("old_data", "lapsed", "data_too_old", "res1"),
+            item("broken_check", "lapsed", "check_mismatch", "res3"),
+            item("good", "verified", None, "res2"),
+        ],
+        brand="<b>Acme</b>",
+        request=request,
+    )
+    assert "<b>Acme</b>" not in page and "Agnes" not in page
+    found = links(page)
+    assert len(found) == 1
+    url, query = found[0]
+    assert url.netloc == "main.example.com" and url.path == "/metric-catalog/requests/new"
+    assert query == {"artifact": ["a1"], "query": ["author_sql"], "version": ["3"]}
+
+    lapsed = item("withdrawn", "lapsed", "approval_revoked")
+    lapsed["error"] = "withdrawn"
+    lapsed["result_id"] = "res9"
+    ((_, query),) = links(pages.numbers_page("sharE1", "Report", [lapsed], request=request))
+    assert query["result"] == ["res9"] and query["query"] == ["withdrawn"]

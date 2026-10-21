@@ -396,6 +396,46 @@ class TestForward:
         assert r.status_code == 200, r.text
         assert seen["headers"] == {"Authorization": "Bearer agent-token"}
 
+    def test_a_colleague_without_the_tool_is_refused_even_with_the_agents_own_credential(self, pg, monkeypatch):
+        from app.auth.access import mint_agent_session_jwt
+        from app.chat.types import Surface
+        from src.repositories import (
+            chat_session_repo,
+            tool_registry_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        c = pg["client"]
+        seen = self._probe(monkeypatch)
+        sid = _source("src_shared_agent")
+        tool_id = f"{sid}.do"
+        tool_registry_repo().upsert(
+            tool_id=tool_id, source_id=sid, original_name="do", exposed_name="do", mode=PASSTHROUGH
+        )
+        owners = user_groups_repo().create(name="agent-owners", description="owners")
+        user_group_members_repo().add_member("owner1", owners["id"], source="admin")
+        tool_registry_repo().add_grant(tool_id, owners["id"])
+        agent_id = _create_agent(c, pg["owner"])
+        assert _put(c, pg["owner"], agent_id, "mcp_source", sid, {"value": "agent-token"}).status_code == 204
+        session = chat_session_repo().create_session(
+            user_email="analyst@test.com", surface=Surface.WEB, agent_id=agent_id
+        )
+        colleague = _auth(mint_agent_session_jwt(session.id))
+
+        refused = c.post(f"/api/mcp/passthrough/tools/{tool_id}/call", json={"arguments": {}}, headers=colleague)
+        assert refused.status_code == 403, refused.text
+        assert "no grant" in refused.text
+        assert "headers" not in seen
+
+        colleagues = user_groups_repo().create(name="agent-colleagues", description="colleagues")
+        user_group_members_repo().add_member("analyst1", colleagues["id"], source="admin")
+        tool_registry_repo().add_grant(tool_id, colleagues["id"])
+        r = c.post(f"/api/mcp/passthrough/tools/{tool_id}/call", json={"arguments": {}}, headers=colleague)
+        assert r.status_code == 200, r.text
+        assert seen["headers"] == {"Authorization": "Bearer agent-token"}
+
 
 class TestDuckDB:
     def test_every_route_answers_the_typed_501(self, tmp_path, monkeypatch, pg_engine, vault_key):

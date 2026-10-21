@@ -989,7 +989,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sid}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -1027,7 +1027,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -1052,7 +1052,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -1072,7 +1072,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "it is published, so anyone can install it" in r.text
 
@@ -1084,7 +1084,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sids[-1]}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "3 people have it installed" in r.text
         assert "3 people have it installed and" not in r.text
@@ -1107,7 +1107,7 @@ class TestAdminDelete:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sid}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "Delete submission record" in r.text
         assert "Delete item + all installs" not in r.text
@@ -1171,7 +1171,7 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
-        assert payload["title"] == "notify-me"
+        assert payload["title"] == "Notify Me"
         assert payload["body"] == "Approved by admin"
         assert payload["event_key"] == f"store_submission:{sid}:overridden"
         assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
@@ -1229,7 +1229,7 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
-        assert payload["title"] == "deleted-thing"
+        assert payload["title"] == "Deleted thing"
         assert payload["body"] == "Removed by admin"
         assert payload["url"] is None
         assert payload["event_key"] == f"store_submission:{sid}:deleted"
@@ -1473,7 +1473,7 @@ class TestAdminDetailPage:
             ]
         )
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{ids[0]}", cookies=admin_cookies)
         assert r.status_code == 200
         body = r.text
         assert ids[0] in body
@@ -1493,14 +1493,14 @@ class TestAdminDetailPage:
         _, sub_id = _seed_quarantined_entity(u, "held@x.com", skill_name="heldrow", status="pending_llm")
         _, admin_cookies = _create_admin(web_client)
 
-        held = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        held = web_client.get(f"/_legacy/admin/store/submissions/{sub_id}", cookies=admin_cookies)
         assert held.status_code == 200, held.text
         assert 'data-action="retry"' in held.text
         assert 'data-action="override"' in held.text
         assert "Waiting for admin action" in held.text
 
         assert review_marker.mark_scheduled(sub_id)
-        running = web_client.get(f"/admin/store/submissions/{sub_id}", cookies=admin_cookies)
+        running = web_client.get(f"/_legacy/admin/store/submissions/{sub_id}", cookies=admin_cookies)
         assert running.status_code == 200, running.text
         assert 'data-action="retry"' not in running.text
         assert 'data-action="override"' not in running.text
@@ -1509,7 +1509,7 @@ class TestAdminDetailPage:
 
     def test_detail_404_on_missing(self, web_client):
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions/does-not-exist", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions/does-not-exist", cookies=admin_cookies)
         assert r.status_code == 404
 
     def test_detail_non_admin_forbidden(self, web_client):
@@ -1519,7 +1519,7 @@ class TestAdminDetailPage:
                 (u, "u@x.com", "skill", "thing", "1.0", "approved"),
             ]
         )
-        r = web_client.get(f"/admin/store/submissions/{ids[0]}", cookies=user_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{ids[0]}", cookies=user_cookies)
         assert r.status_code in (302, 401, 403)
 
 
@@ -2893,19 +2893,6 @@ class TestMarketplaceFleaConsolidation:
         # The actionable error detail must surface.
         assert "LLMTimeoutError" in r.text, "review_error banner must surface llm_findings.error"
 
-    def test_legacy_store_detail_url_returns_404(self, web_client):
-        """The /store/{id} route was deleted in v32+. Stale bookmarks 404."""
-        _, owner_cookies = _create_user(web_client, "u@x.com")
-        c = web_client.post(
-            "/api/store/entities",
-            files={"file": ("s.zip", _make_skill_zip("legacy"), "application/zip")},
-            data={"type": "skill"},
-            cookies=owner_cookies,
-        )
-        eid = c.json()["id"]
-        r = web_client.get(f"/store/{eid}", cookies=owner_cookies)
-        assert r.status_code == 404
-
     def test_marketplace_listing_includes_owner_quarantined(self, web_client):
         """Submitter sees their own non-approved entries in the
         /api/marketplace/items?tab=flea grid; non-owner does not."""
@@ -3081,7 +3068,7 @@ class TestArchiveSoftDelete:
 
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            "/admin/store/submissions?status=archived",
+            "/_legacy/admin/store/submissions?status=archived",
             cookies=admin_cookies,
         )
         assert r.status_code == 200
@@ -3423,7 +3410,7 @@ class TestSubmissionLifecycleMarking:
         # (creation events scoped to store_entity:{eid} would otherwise
         # be invisible after the entity_id link was nulled).
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
+            f"/_legacy/admin/store/submissions/{sub_id}",
             cookies=admin_cookies,
         )
         assert r.status_code == 200
@@ -3522,7 +3509,7 @@ class TestDetailPageEntityLifecycleRow:
         conn.close()
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
+            f"/_legacy/admin/store/submissions/{sub_id}",
             cookies=admin_cookies,
         )
         assert r.status_code == 200
@@ -3582,7 +3569,7 @@ class TestAuditLogResourcePrefix:
         # And the rendered timeline must include the action.
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get(
-            f"/admin/store/submissions/{sub_id}",
+            f"/_legacy/admin/store/submissions/{sub_id}",
             cookies=admin_cookies,
         )
         assert r.status_code == 200
@@ -3653,7 +3640,7 @@ class TestListPageFilterDropdowns:
 
     def test_dropdown_js_module_is_loaded(self, web_client):
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200
         assert "js/components/ds_dropdown.js" in r.text
 
@@ -3738,7 +3725,7 @@ class TestAnAlreadyDeletedItemOffersNothing:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies)
+        r = web_client.get(f"/_legacy/admin/store/submissions/{sid}", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -3795,7 +3782,7 @@ class TestARejectedFirstUploadIsNotCalledInReview:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -3827,7 +3814,7 @@ class TestTheWhenColumnSurvivesTheGlobalHydrator:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -3983,7 +3970,7 @@ class TestTheQueueSaysWhatARowIs:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -4023,7 +4010,7 @@ class TestTheQueueSaysWhatARowIs:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -4048,7 +4035,7 @@ class TestTheQueueSaysWhatARowIs:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "no item" in r.text
 
@@ -4074,7 +4061,7 @@ class TestTheQueueSaysWhatARowIs:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions?status=deleted", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions?status=deleted", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         assert "Deleted" in r.text
         assert "Unknown" not in r.text, "a row whose item was removed must say so, not shrug"
@@ -4087,7 +4074,7 @@ class TestTheQueueSaysWhatARowIs:
         conn.close()
 
         _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
+        r = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies)
         assert r.status_code == 200, r.text
         html = r.text
 
@@ -4135,7 +4122,7 @@ class TestGrantsCountAsDependents:
         conn.close()
 
         # The page names the reason, in the same register as the other three.
-        html = web_client.get("/admin/store/submissions/" + sid, cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions/" + sid, cookies=admin_cookies).text
         assert "it is shared with 1 group, whose members can install it" in html
         assert "Delete this upload and its item" not in html
 
@@ -4147,7 +4134,7 @@ class TestRefreshIsBoundedWithoutStorage:
 
     def test_no_storage_means_no_timer(self, web_client):
         _, admin_cookies = _create_admin(web_client)
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies).text
         assert "storageOk = false" in html, "a storage failure must be recorded, not swallowed as n = 0"
         assert "storageOk && n < GIVE_UP_AFTER" in html, "the reload timer must be gated on working storage"
         assert "blocks session storage" in html, "the stopped notice must explain why it is not refreshing"
@@ -4199,7 +4186,7 @@ class TestStatusColumnUsesAHumanLabel:
         )
         _, admin_cookies = _create_admin(web_client)
 
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies).text
         assert ">In review<" in html
         assert ">pending_llm<" not in html
         assert ">pending_inline<" not in html
@@ -4216,7 +4203,7 @@ class TestStatusColumnUsesAHumanLabel:
         )
         _, admin_cookies = _create_admin(web_client)
 
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies).text
         assert ">Blocked<" in html
         assert ">blocked_inline<" not in html
         assert ">blocked_llm<" not in html
@@ -4230,7 +4217,7 @@ class TestStatusColumnUsesAHumanLabel:
         )
         _, admin_cookies = _create_admin(web_client)
 
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies).text
         assert ">Review error<" in html
         assert ">review_error<" not in html
 
@@ -4246,7 +4233,7 @@ class TestStatusColumnUsesAHumanLabel:
         )
         _, admin_cookies = _create_admin(web_client)
 
-        html = web_client.get("/admin/store/submissions", cookies=admin_cookies).text
+        html = web_client.get("/_legacy/admin/store/submissions", cookies=admin_cookies).text
         assert ">Unpublished<" in html
         assert 'title="unpublished"' in html
 

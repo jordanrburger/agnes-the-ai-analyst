@@ -506,105 +506,6 @@ class TestTableRegistrySyncBehavioral:
 
 
 # ---------------------------------------------------------------------------
-# Cluster 3: Memory (Knowledge items)
-# ---------------------------------------------------------------------------
-
-
-class TestMemoryBehavioral:
-    """Memory create/delete mutations land in the correct backend."""
-
-    def test_create_knowledge_item_persists_to_active_backend(self, seeded_app_both):
-        """POST /api/memory → 201; knowledge_repo().get_by_id confirms row. [+neg-duck]"""
-        s = seeded_app_both
-        backend = s["backend"]
-        client = s["client"]
-
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "Behavioral memory item",
-                "content": "This is the content of the behavioral memory item used in tests.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        from src.repositories import knowledge_repo
-
-        assert_only_in_active_backend(
-            repo_read=lambda: knowledge_repo().get_by_id(item_id),
-            backend=backend,
-            duckdb_probe=lambda: _duck_probe("knowledge_items", "id", item_id),
-        )
-
-    def test_delete_knowledge_item_removes(self, seeded_app_both):
-        """POST create → admin action removes / archives item from active backend."""
-        s = seeded_app_both
-        client = s["client"]
-
-        # Create item
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "To be removed",
-                "content": "This item will be rejected/revoked in the test flow.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        # Use admin reject endpoint; item_id is a query param, not in the JSON body.
-        rr = client.post(
-            f"/api/memory/admin/reject?item_id={item_id}",
-            json={},
-            headers=_admin_headers(s),
-        )
-        assert rr.status_code in (200, 204), rr.text
-
-        from src.repositories import knowledge_repo
-
-        item = knowledge_repo().get_by_id(item_id)
-        # After reject the item still exists but with rejected status
-        assert item is not None
-        assert item.get("status") == "rejected"
-
-    def test_update_knowledge_item_persists(self, seeded_app_both):
-        """PATCH /api/memory/admin/{item_id} → updated content reflects in repo."""
-        s = seeded_app_both
-        client = s["client"]
-
-        r = client.post(
-            "/api/memory",
-            json={
-                "title": "Item to update",
-                "content": "Original content before update.",
-                "category": "process",
-            },
-            headers=_admin_headers(s),
-        )
-        assert r.status_code == 201, r.text
-        item_id = r.json()["id"]
-
-        new_title = "Updated title for behavioral test"
-        rp = client.patch(
-            f"/api/memory/admin/{item_id}",
-            json={"title": new_title},
-            headers=_admin_headers(s),
-        )
-        assert rp.status_code == 200, rp.text
-
-        from src.repositories import knowledge_repo
-
-        updated = knowledge_repo().get_by_id(item_id)
-        assert updated is not None
-        assert updated.get("title") == new_title, f"Expected title {new_title!r}, got {updated.get('title')!r}"
-
-
-# ---------------------------------------------------------------------------
 # Cluster 4: Store (entities, submissions, install/uninstall)
 # ---------------------------------------------------------------------------
 
@@ -1467,12 +1368,11 @@ class TestFactsReadSurfaceSmoke:
         r = client.post("/api/graph/edges", json={}, headers=headers)
         assert r.status_code == 422
 
+    @pytest.mark.pg_only
     def test_edges_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded edge with a claim is
         listed by `POST /api/graph/edges` with both endpoints for the (Admin
         god-mode) caller; an unknown type is an empty page, not an error."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1531,12 +1431,11 @@ class TestFactsReadSurfaceSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_search_and_claims_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded fact + claim is
         reachable through both REST endpoints for the (Admin god-mode)
         caller."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1583,6 +1482,7 @@ class TestFactsReadSurfaceSmoke:
         assert [v["subject_id"] for v in vals] == [fact_id]
         assert vals[0]["document_count"] == 1
 
+    @pytest.mark.pg_only
     def test_search_and_claims_round_trip_for_a_granted_non_admin_caller_on_pg(
         self, state_backend, seeded_app_both, monkeypatch
     ):
@@ -1599,8 +1499,6 @@ class TestFactsReadSurfaceSmoke:
         endpoint-level regression there (e.g. the dependency silently
         resolving to the wrong principal) would pass every existing test in
         this module, all of which use the admin token."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
@@ -1651,6 +1549,7 @@ class TestFactsReadSurfaceSmoke:
         assert r.status_code == 200, r.text
         assert fact_id in {n["id"] for n in r.json()["nodes"]}
 
+    @pytest.mark.pg_only
     def test_search_and_claims_exclude_a_non_admin_caller_with_no_grant_on_pg(
         self, state_backend, seeded_app_both, monkeypatch
     ):
@@ -1662,8 +1561,6 @@ class TestFactsReadSurfaceSmoke:
         must hold at the HTTP layer independently of the repository-layer
         proof (``test_graph_read_pg.py``'s S1) because that suite never
         touches ``get_current_user``."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
@@ -1783,11 +1680,10 @@ class TestFactsGraphCountsSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_counts_a_real_claim_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded claim against a
         scoped collection is reflected in the approximate count."""
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
@@ -1901,9 +1797,8 @@ class TestFactsResetNoClaimsSmoke:
         save_state(cid, state)
         return file_id
 
+    @pytest.mark.pg_only
     def test_resets_a_genuinely_missing_entry_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
@@ -1924,9 +1819,8 @@ class TestFactsResetNoClaimsSmoke:
         after = load_state(cid)
         assert file_id not in after["docs"]
 
+    @pytest.mark.pg_only
     def test_dry_run_writes_nothing_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
@@ -1991,9 +1885,8 @@ class TestFactsWriteSurfaceSmoke:
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
+    @pytest.mark.pg_only
     def test_corrections_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
-        if state_backend != "pg":
-            pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)

@@ -1,10 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { useAppToast } from '../../../components/Toaster'
+import { useMemo, useState, type ReactNode } from 'react'
+import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
-import { IndexPage, IndexSection, StateView } from '../../../patterns'
-import { SectionCard } from '../../../patterns/SectionCard'
+import {
+  IndexBody,
+  IndexCardLink,
+  IndexPage,
+  IndexSection,
+  StateView,
+  type Column,
+} from '../../../patterns'
+import { handoff } from '../../__root'
 import { storeModerationApi } from '../../../features/store-moderation/api'
 import {
   SHARE_REQUEST_COLUMNS,
@@ -15,6 +22,28 @@ import {
 import type { ShareRequestItem } from '../../../features/store-moderation/types'
 
 export const Route = createFileRoute('/admin/store/')({ component: StoreModerationRoute })
+
+interface HubLink {
+  id: string
+  href: string
+  title: string
+  description: string
+  detail?: ReactNode
+}
+
+const HUB_COLUMNS: Column<HubLink>[] = [
+  { id: 'title', header: 'Area', cell: (link) => <a href={link.href}>{link.title}</a> },
+  { id: 'description', header: 'Description', cell: (link) => link.description },
+]
+
+const hubCard = (link: HubLink) => (
+  <IndexCardLink
+    href={link.href}
+    title={link.title}
+    description={link.description}
+    detail={link.detail}
+  />
+)
 
 const QUERY_BASE = ['store-moderation'] as const
 
@@ -29,7 +58,6 @@ function StoreModerationRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeModerationApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
@@ -92,15 +120,26 @@ function StoreModerationRoute() {
       </p>
     ) : undefined
 
-  const submissionsCount = submissionsTotal.isPending ? (
-    'Loading…'
-  ) : submissionsTotal.isError ? (
-    'Could not load the review count: ' + submissionsTotal.error.message
-  ) : (
-    <>
-      <strong>{submissionsTotal.data}</strong> submission(s) need review.
-    </>
-  )
+  const submissionsDetail = submissionsTotal.isPending
+    ? undefined
+    : submissionsTotal.isError
+      ? 'Could not load the review count: ' + submissionsTotal.error.message
+      : `${submissionsTotal.data} submission(s) need review`
+  const hubLinks: HubLink[] = [
+    {
+      id: 'store-submission-queue',
+      href: '/admin/store/submissions?status=blocked_inline,blocked_llm,review_error',
+      title: 'Submission review queue',
+      description: 'Review store submissions that were blocked or failed the automated checks.',
+      detail: submissionsDetail,
+    },
+    {
+      id: 'store-curated-marketplaces',
+      href: '/admin/marketplaces',
+      title: 'Curated marketplaces',
+      description: 'Register marketplace repos, sync them, and mark plugins system / disabled.',
+    },
+  ]
 
   return (
     <IndexPage
@@ -111,26 +150,16 @@ function StoreModerationRoute() {
           'Verification requests, submission review, and marketplace curation in one place.',
       }}
       intro={
-        <div className="tw:mb-6 tw:grid tw:gap-4 tw:md:grid-cols-2">
-          <SectionCard
-            id="store-submission-queue"
-            title="Submission review queue"
-            actions={
-              <a href="/admin/store/submissions?status=blocked_inline,blocked_llm,review_error">
-                Open the review queue →
-              </a>
-            }
-          >
-            <p>{submissionsCount}</p>
-          </SectionCard>
-          <SectionCard
-            id="store-curated-marketplaces"
-            title="Curated marketplaces"
-            actions={<a href="/admin/marketplaces">Open curated marketplaces →</a>}
-          >
-            <p>Register marketplace repos, sync them, and mark plugins system / disabled.</p>
-          </SectionCard>
-        </div>
+        <IndexBody
+          columns={HUB_COLUMNS}
+          rows={hubLinks}
+          rowKey={(link) => link.id}
+          state="ready"
+          view="cards"
+          card={hubCard}
+          onRowActivate={(link) => handoff.go(link.href)}
+          messages={{ loading: 'Loading…', empty: 'No moderation areas.' }}
+        />
       }
       sections={
         <>

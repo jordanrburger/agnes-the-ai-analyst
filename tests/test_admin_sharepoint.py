@@ -94,6 +94,18 @@ def _create_connection(client, token, *, name="corp-sharepoint", tenant_id="tena
     return resp.json()["id"]
 
 
+def _seed_mirrored(conn_id, *source_scope_ids):
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    row = repo.get(conn_id)
+    scopes = row["config"]["scopes"]
+    for scope in scopes:
+        if scope["source_scope_id"] in source_scope_ids:
+            scope["access_mode"] = "mirrored"
+    repo.update(conn_id, config={**row["config"], "scopes": scopes})
+
+
 def _call_route(seeded_app, method, path, kwargs, cid, token=None):
     headers = _auth(seeded_app[token]) if token else {}
     return seeded_app["client"].request(method, path.format(base=BASE, cid=cid), headers=headers, **kwargs)
@@ -1682,6 +1694,72 @@ class TestScopeRemoval:
         assert remaining[0]["group_id"] == sentinel_group["id"]
 
 
+class TestConnectionRemoval:
+    def test_removing_a_connection_keeps_collections_with_files_and_drops_sync_grants(self, seeded_app):
+        from app.resource_types import ResourceType
+        from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL
+        from src.repositories import resource_grants_repo, user_groups_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="removed-conn")
+        collection_ids = [
+            c.post(
+                f"{BASE}/{conn_id}/scopes",
+                json={"source_scope_id": f"drive:{name}", "display_path": name},
+                headers=_auth(token),
+            ).json()["collection_id"]
+            for name in ("Filled", "Empty")
+        ]
+        filled_id, empty_id = collection_ids
+        _add_corpus_file(filled_id)
+        sentinel_group = user_groups_repo().ensure(name="entra:removed-conn-oid", created_by=ACL_SYNC_SENTINEL)
+        admin_group = user_groups_repo().ensure(name="removed-conn-readers", created_by="admin")
+        for collection_id in collection_ids:
+            resource_grants_repo().ensure_grant(
+                sentinel_group["id"], ResourceType.COLLECTION.value, collection_id, assigned_by=ACL_SYNC_SENTINEL
+            )
+        resource_grants_repo().ensure_grant(
+            admin_group["id"], ResourceType.COLLECTION.value, filled_id, assigned_by="admin"
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{conn_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{filled_id}", headers=_auth(token)).status_code == 200
+        assert c.get(f"/api/collections/{empty_id}", headers=_auth(token)).status_code == 404
+        remaining = [
+            (g["resource_id"], g["group_id"])
+            for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+            if g["resource_id"] in collection_ids
+        ]
+        assert remaining == [(filled_id, admin_group["id"])]
+
+    def test_removing_a_connection_keeps_a_collection_another_connection_routes_to(self, seeded_app):
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        removed_id = _create_connection(c, token, name="removed-sharing-conn")
+        kept_id = _create_connection(c, token, name="kept-sharing-conn")
+        confirmed = c.post(
+            f"{BASE}/{removed_id}/scopes",
+            json={"source_scope_id": "drive:shared", "display_path": "Shared"},
+            headers=_auth(token),
+        )
+        collection_id = confirmed.json()["collection_id"]
+        kept = source_connections_repo().get(kept_id)
+        source_connections_repo().update(
+            kept_id,
+            config={**kept["config"], "scopes": [{"source_scope_id": "drive:other", "collection_id": collection_id}]},
+        )
+
+        r = c.delete(f"/api/admin/source-connections/{removed_id}", headers=_auth(token))
+
+        assert r.status_code == 204, r.text
+        assert c.get(f"/api/collections/{collection_id}", headers=_auth(token)).status_code == 200
+
+
 class TestUntickRetickLifecycle:
     """Tick → untick → re-tick must never breed a duplicate collection.
 
@@ -1780,7 +1858,6 @@ class TestUntickRetickLifecycle:
 
 
 class TestNoGroupWarning:
-
     def test_scope_with_no_group_grant_warns(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -1932,32 +2009,55 @@ class TestAccessModeAndDriveId:
         assert r.json()["access_mode"] == "manual"
         assert r.json()["drive_id"] is None
 
-    def test_mirrored_without_drive_id_is_400(self, seeded_app):
+    def test_new_mirrored_scope_is_409_and_creates_nothing(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        conn_id = _create_connection(c, token, name="am-missing-drive")
-        r = c.post(
-            f"{BASE}/{conn_id}/scopes",
-            json={"source_scope_id": "drive:am2", "display_path": "Mirrored", "access_mode": "mirrored"},
-            headers=_auth(token),
-        )
-        assert r.status_code == 400, r.text
-        assert r.json()["detail"]["error"] == "missing_drive_id"
-
-    def test_mirrored_with_drive_id_round_trips_through_list_and_confirm(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        conn_id = _create_connection(c, token, name="am-mirrored")
+        conn_id = _create_connection(c, token, name="am-retired")
         r = c.post(
             f"{BASE}/{conn_id}/scopes",
             json={
-                "source_scope_id": "drive:am3",
+                "source_scope_id": "drive:am2",
                 "display_path": "Mirrored",
                 "access_mode": "mirrored",
                 "drive_id": "drive-abc123",
             },
             headers=_auth(token),
         )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "mirrored_mode_retired"
+        assert c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"] == []
+
+    def test_manual_scope_cannot_be_switched_to_mirrored(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="am-manual-to-mirrored")
+        body = {"source_scope_id": "drive:am6", "display_path": "Manual", "drive_id": "drive-abc123"}
+        assert c.post(f"{BASE}/{conn_id}/scopes", json=body, headers=_auth(token)).status_code == 201
+        r = c.post(f"{BASE}/{conn_id}/scopes", json={**body, "access_mode": "mirrored"}, headers=_auth(token))
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "mirrored_mode_retired"
+        listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"][0]
+        assert listed["access_mode"] == "manual"
+
+    def test_already_mirrored_scope_without_drive_id_is_400(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="am-missing-drive")
+        body = {"source_scope_id": "drive:am2", "display_path": "Mirrored"}
+        assert c.post(f"{BASE}/{conn_id}/scopes", json=body, headers=_auth(token)).status_code == 201
+        _seed_mirrored(conn_id, "drive:am2")
+        r = c.post(f"{BASE}/{conn_id}/scopes", json={**body, "access_mode": "mirrored"}, headers=_auth(token))
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["error"] == "missing_drive_id"
+
+    def test_already_mirrored_scope_round_trips_through_list_and_confirm(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="am-mirrored")
+        body = {"source_scope_id": "drive:am3", "display_path": "Mirrored", "drive_id": "drive-abc123"}
+        assert c.post(f"{BASE}/{conn_id}/scopes", json=body, headers=_auth(token)).status_code == 201
+        _seed_mirrored(conn_id, "drive:am3")
+        r = c.post(f"{BASE}/{conn_id}/scopes", json={**body, "access_mode": "mirrored"}, headers=_auth(token))
         assert r.status_code == 201, r.text
         body = r.json()
         assert body["access_mode"] == "mirrored"
@@ -1975,8 +2075,7 @@ class TestAccessModeAndDriveId:
             f"{BASE}/{conn_id}/scopes",
             json={
                 "source_scope_id": "drive:am4",
-                "display_path": "Mirrored",
-                "access_mode": "mirrored",
+                "display_path": "Manual",
                 "drive_id": "not/a-valid-id",
             },
             headers=_auth(token),
@@ -2069,16 +2168,12 @@ class TestMirroredGrantsSurviveTheShareStep:
 
         confirmed = c.post(
             f"{BASE}/{conn_id}/scopes",
-            json={
-                "source_scope_id": "drive:switch",
-                "display_path": "Switching",
-                "access_mode": "mirrored",
-                "drive_id": "drive-switch",
-            },
+            json={"source_scope_id": "drive:switch", "display_path": "Switching", "drive_id": "drive-switch"},
             headers=_auth(token),
         )
         assert confirmed.status_code == 201, confirmed.text
         collection_id = confirmed.json()["collection_id"]
+        _seed_mirrored(conn_id, "drive:switch")
 
         sentinel_group = user_groups_repo().ensure(name="entra:switch-oid", created_by=ACL_SYNC_SENTINEL)
         resource_grants_repo().ensure_grant(
@@ -2158,11 +2253,6 @@ class TestAclSyncTrigger:
 
 
 class TestSubtreeSweepTrigger:
-    """``POST /connections/{connection_id}/subtree-sweep`` — admin
-    "re-check subtrees now" trigger for the ``sharepoint-subtree-sweep`` job
-    (2026-08-31 plan, Task 8). Mirrors ``TestAclSyncTrigger`` exactly — same
-    idempotency-key/dedup/flag-gate mechanics, same job-kind family."""
-
     SWEEP = "{base}/{cid}/subtree-sweep"
 
     def test_409_when_flag_disabled_even_for_an_unknown_connection(self, seeded_app, monkeypatch):
@@ -2174,53 +2264,23 @@ class TestSubtreeSweepTrigger:
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["error"] == "feature_disabled"
 
-    def test_409_when_flag_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value({}))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="sweep-flag-off")
-        r = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["error"] == "feature_disabled"
-
-    def test_happy_path_enqueues_the_exact_payload_shape(self, seeded_app, monkeypatch):
+    def test_unknown_connection_is_404(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value({"sharepoint": {"enabled": True}}))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="sweep-happy")
-        r = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 202, r.text
-        body = r.json()
-        assert body["job_id"]
+        r = seeded_app["client"].post(
+            self.SWEEP.format(base=BASE, cid="does-not-exist"), headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404, r.text
 
+    def test_trigger_is_retired_and_enqueues_nothing(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("app.instance_config.get_value", _config_get_value({"sharepoint": {"enabled": True}}))
         from src.repositories import jobs_repo
 
-        job = jobs_repo().get(body["job_id"])
-        assert job["kind"] == "sharepoint-subtree-sweep"
-        assert job["payload_json"] == {"connection_id": conn_id}
-
-    def test_duplicate_run_is_409(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value({"sharepoint": {"enabled": True}}))
         c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="sweep-dup")
-        first = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
-        assert first.status_code == 202, first.text
-        second = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
-        assert second.status_code == 409, second.text
-        assert second.json()["detail"]["error"] == "sweep_already_running"
-        assert second.json()["detail"]["job_id"] == first.json()["job_id"]
-
-    def test_idempotency_key_is_distinct_from_acl_sync(self, seeded_app, monkeypatch):
-        """A sweep trigger and an acl-sync trigger for the SAME connection
-        must never dedup against each other — they are different job kinds
-        with different idempotency-key prefixes."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value({"sharepoint": {"enabled": True}}))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="sweep-vs-acl-sync")
-        sweep = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
-        assert sweep.status_code == 202, sweep.text
-        acl_sync = c.post(f"{BASE}/{conn_id}/acl-sync", headers=_auth(seeded_app["admin_token"]))
-        assert acl_sync.status_code == 202, acl_sync.text
-        assert sweep.json()["job_id"] != acl_sync.json()["job_id"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="sweep-retired")
+        r = c.post(self.SWEEP.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "subtree_sweep_retired"
+        assert jobs_repo().list(kind="sharepoint-subtree-sweep") == []
 
 
 _ENABLED_FACTS_CONFIG = {
@@ -3052,7 +3112,9 @@ class TestShardRerunRejectsAnUnversionedPlan:
                     "label": "part 1/1",
                     "expected": 10,
                     "exclude_prefixes": [],
-                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                    "targets": [
+                        {"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}
+                    ],
                 }
             ],
         }
@@ -4690,7 +4752,7 @@ class TestBulkScopeAccessMode:
         assert r.status_code == 200, r.text
         assert r.json()["created"][0]["access_mode"] == "manual"
 
-    def test_mirrored_is_persisted_on_every_created_scope(self, seeded_app, monkeypatch):
+    def test_mirrored_is_409_and_creates_nothing(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
         _install_item_resolver(
             monkeypatch,
@@ -4705,15 +4767,9 @@ class TestBulkScopeAccessMode:
             json={"paths": ["Folder A", "Folder B"], "drive_id": "drv1", "access_mode": "mirrored"},
             headers=_auth(token),
         )
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert len(body["created"]) == 2
-        for entry in body["created"]:
-            assert entry["access_mode"] == "mirrored"
-            assert entry["drive_id"] == "drv1"
-
-        listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"]
-        assert {i["access_mode"] for i in listed} == {"mirrored"}
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "mirrored_mode_retired"
+        assert c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"] == []
 
 
 class TestSetScopesMode:
@@ -4753,25 +4809,28 @@ class TestSetScopesMode:
         assert r.status_code == 201, r.text
         return r.json()
 
-    def test_all_true_switches_every_scope_to_mirrored(self, seeded_app):
+    def test_mirrored_on_a_scope_not_already_mirrored_is_409_and_touches_nothing(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         conn_id = _create_connection(c, token, name="mode-all")
         self._confirm_manual(c, token, conn_id, "s1")
         self._confirm_manual(c, token, conn_id, "s2")
+        _seed_mirrored(conn_id, "s1")
 
         r = c.patch(
             f"{BASE}/{conn_id}/scopes/bulk",
             json={"all": True, "access_mode": "mirrored"},
             headers=_auth(token),
         )
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert sorted(body["updated"]) == ["s1", "s2"]
-        assert body["failed"] == []
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "mirrored_mode_retired"
+        assert r.json()["detail"]["source_scope_ids"] == ["s2"]
 
-        listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"]
-        assert {i["access_mode"] for i in listed} == {"mirrored"}
+        listed = {
+            i["source_scope_id"]: i["access_mode"]
+            for i in c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"]
+        }
+        assert listed == {"s1": "mirrored", "s2": "manual"}
 
     def test_specific_ids_switch_only_those(self, seeded_app):
         c = seeded_app["client"]
@@ -4779,10 +4838,11 @@ class TestSetScopesMode:
         conn_id = _create_connection(c, token, name="mode-specific")
         self._confirm_manual(c, token, conn_id, "s1")
         self._confirm_manual(c, token, conn_id, "s2")
+        _seed_mirrored(conn_id, "s1", "s2")
 
         r = c.patch(
             f"{BASE}/{conn_id}/scopes/bulk",
-            json={"source_scope_ids": ["s1"], "access_mode": "mirrored"},
+            json={"source_scope_ids": ["s1"], "access_mode": "manual"},
             headers=_auth(token),
         )
         assert r.status_code == 200, r.text
@@ -4792,7 +4852,7 @@ class TestSetScopesMode:
             i["source_scope_id"]: i["access_mode"]
             for i in c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"]
         }
-        assert listed == {"s1": "mirrored", "s2": "manual"}
+        assert listed == {"s1": "manual", "s2": "mirrored"}
 
     def test_unknown_source_scope_id_is_reported_failed_not_found(self, seeded_app):
         c = seeded_app["client"]
@@ -4802,38 +4862,13 @@ class TestSetScopesMode:
 
         r = c.patch(
             f"{BASE}/{conn_id}/scopes/bulk",
-            json={"source_scope_ids": ["s1", "ghost"], "access_mode": "mirrored"},
+            json={"source_scope_ids": ["s1", "ghost"], "access_mode": "manual"},
             headers=_auth(token),
         )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["updated"] == ["s1"]
         assert body["failed"] == [{"source_scope_id": "ghost", "reason": "not_found"}]
-
-    def test_switching_to_mirrored_without_drive_id_is_reported_failed(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        conn_id = _create_connection(c, token, name="mode-no-drive")
-        r = c.post(
-            f"{BASE}/{conn_id}/scopes",
-            json={"source_scope_id": "s-no-drive", "display_path": "No Drive"},
-            headers=_auth(token),
-        )
-        assert r.status_code == 201, r.text
-        assert r.json()["drive_id"] is None
-
-        r = c.patch(
-            f"{BASE}/{conn_id}/scopes/bulk",
-            json={"source_scope_ids": ["s-no-drive"], "access_mode": "mirrored"},
-            headers=_auth(token),
-        )
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["updated"] == []
-        assert body["failed"] == [{"source_scope_id": "s-no-drive", "reason": "missing_drive_id"}]
-
-        listed = c.get(f"{BASE}/{conn_id}/scopes", headers=_auth(token)).json()["items"][0]
-        assert listed["access_mode"] == "manual", "a failed switch must leave the scope untouched"
 
     def test_switching_to_manual_deletes_the_sentinel_grant(self, seeded_app):
         from app.resource_types import ResourceType
@@ -4843,18 +4878,9 @@ class TestSetScopesMode:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         conn_id = _create_connection(c, token, name="mode-to-manual")
-        confirmed = c.post(
-            f"{BASE}/{conn_id}/scopes",
-            json={
-                "source_scope_id": "s-mirrored",
-                "display_path": "Mirrored",
-                "access_mode": "mirrored",
-                "drive_id": "drive-y",
-            },
-            headers=_auth(token),
-        )
-        assert confirmed.status_code == 201, confirmed.text
-        collection_id = confirmed.json()["collection_id"]
+        confirmed = self._confirm_manual(c, token, conn_id, "s-mirrored", drive_id="drive-y")
+        collection_id = confirmed["collection_id"]
+        _seed_mirrored(conn_id, "s-mirrored")
 
         sentinel_group = user_groups_repo().ensure(name="entra:bulk-mode-oid", created_by=ACL_SYNC_SENTINEL)
         resource_grants_repo().ensure_grant(
@@ -4886,14 +4912,14 @@ class TestSetScopesMode:
 
         r = c.patch(
             f"{BASE}/{conn_id}/scopes/bulk",
-            json={"all": True, "access_mode": "mirrored"},
+            json={"all": True, "access_mode": "manual"},
             headers=_auth(token),
         )
         assert r.status_code == 200, r.text
 
         rows, _ = audit_repo().query(action="sharepoint_connection.scope_bulk_mode_set", limit=10)
         assert len(rows) == 1
-        assert _audit_params(rows[0]) == {"access_mode": "mirrored", "requested": 1, "updated": 1, "failed": 0}
+        assert _audit_params(rows[0]) == {"access_mode": "manual", "requested": 1, "updated": 1, "failed": 0}
 
 
 class TestAclSiteGroupMap:
@@ -5219,6 +5245,36 @@ class TestConnectionClone:
         ]
         assert "scopes" not in detail["config"]
         assert "extraction" not in detail["config"]
+
+    def test_clone_drops_the_sources_graph_subscription_records(self, seeded_app):
+        """A clone starts with no scopes, so an inherited subscription record
+        reads as "a drive that left scope" — and the clone's first ensure or
+        nightly renewal sweep would DELETE the source's live Graph
+        subscription. The clone must carry none of them."""
+        from connectors.sharepoint.subscriptions import connection_needs_renewal
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="clone-subs-source")
+        source_connections_repo().config_patch(
+            conn_id,
+            {
+                "webhook_secret": "s3cret",
+                "webhook_subscriptions": [
+                    {"drive_id": "drive-a", "subscription_id": "sub-live", "expires_at": "2099-01-01T00:00:00+00:00"}
+                ],
+            },
+        )
+
+        r = c.post(f"{BASE}/{conn_id}/clone", json={"name": "clone-subs-target"}, headers=_auth(token))
+        assert r.status_code == 201, r.text
+        clone = source_connections_repo().get(r.json()["id"])
+
+        assert "webhook_subscriptions" not in clone["config"]
+        assert connection_needs_renewal(clone, datetime.datetime.now(datetime.timezone.utc)) is False
+        source = source_connections_repo().get(conn_id)
+        assert source["config"]["webhook_subscriptions"][0]["subscription_id"] == "sub-live"
 
     def test_clone_copies_a_vault_secret_so_the_clone_resolves_without_reupload(self, seeded_app, monkeypatch):
         """The clone's whole point is a working sibling with zero scopes —
@@ -6176,74 +6232,7 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
     """
 
     def test_a_slow_repo_call_does_not_delay_a_concurrent_healthz(self, seeded_app, monkeypatch):
-        import threading
-        import time
-
-        from src.repositories import source_connections_repo
-
-        conn_id = "sp-evloop-perf"
-        source_connections_repo().create(
-            id=conn_id,
-            name="Event Loop Perf Test",
-            source_type="sharepoint",
-            config={
-                "tenant_id": "t1",
-                "client_id": "c1",
-                "scopes": [{"source_scope_id": "s1", "display_path": "A", "collection_id": "col_a"}],
-            },
-        )
-
-        class _SlowFactsRepo:
-            def approximate_counts_for_collections(self, corpus_ids):
-                time.sleep(2)
-                return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
-
-        # Patched where `facts_graph_counts` resolves it from — a fresh
-        # `from src.repositories import graph_repo` on every call, so
-        # patching the factory function itself is enough.
-        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
-
-        client = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        results: dict[str, tuple[int, float]] = {}
-        start_barrier = threading.Barrier(2, timeout=5)
-
-        def _slow_request():
-            start_barrier.wait()
-            t0 = time.monotonic()
-            r = client.get(f"{BASE}/{conn_id}/facts-graph-counts", headers=_auth(token))
-            results["slow"] = (r.status_code, time.monotonic() - t0)
-
-        def _healthz_request():
-            start_barrier.wait()
-            time.sleep(0.2)  # let the slow request's DB call actually start first
-            t0 = time.monotonic()
-            r = client.get("/healthz")
-            results["healthz"] = (r.status_code, time.monotonic() - t0)
-
-        t_slow = threading.Thread(target=_slow_request)
-        t_health = threading.Thread(target=_healthz_request)
-        t_slow.start()
-        t_health.start()
-        t_slow.join(timeout=10)
-        t_health.join(timeout=10)
-
-        assert "slow" in results, "the slow request never completed"
-        assert "healthz" in results, "the healthz request never completed"
-        assert results["slow"][0] == 200, results["slow"]
-        assert results["healthz"][0] == 200, results["healthz"]
-        # The whole point: healthz must not queue up behind the slow
-        # request's DB call. A generous ceiling (well under the slow
-        # request's own 2s sleep) — if `facts_graph_counts` (or a
-        # dependency) were blocking the event loop, healthz would take
-        # close to 2s too, not ~0s.
-        assert results["healthz"][1] < 1.0, (
-            f"GET /healthz took {results['healthz'][1]:.2f}s while a slow "
-            f"facts-graph-counts request was in flight — something in that "
-            f"request's dependency chain is running on the event loop "
-            f"instead of the thread pool"
-        )
+        self._assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, 1)
 
     def test_eight_concurrent_slow_requests_still_leave_healthz_responsive(self, seeded_app, monkeypatch):
         """The production trigger was not really "a single request" — the
@@ -6254,13 +6243,17 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
         individually well-dispatched (see the test above); this proves 8 of
         them AT ONCE still leave the thread pool (200 tokens,
         AGNES_THREADPOOL_SIZE) with headroom for an unrelated `/healthz`."""
+        self._assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, 8)
+
+    @staticmethod
+    def _assert_healthz_answers_while_counts_are_held(seeded_app, monkeypatch, connections):
         import threading
-        import time
 
         from src.repositories import source_connections_repo
+        from tests._wait import wait_until
 
         conn_ids = []
-        for i in range(8):
+        for i in range(connections):
             cid = f"sp-evloop-perf-{i}"
             source_connections_repo().create(
                 id=cid,
@@ -6274,42 +6267,36 @@ class TestFactsGraphCountsDoesNotBlockTheEventLoop:
             )
             conn_ids.append(cid)
 
-        class _SlowFactsRepo:
+        entered = []
+        release = threading.Event()
+
+        class _HeldFactsRepo:
             def approximate_counts_for_collections(self, corpus_ids):
-                time.sleep(2)
+                entered.append(corpus_ids)
+                release.wait(5)
                 return {cid: {"facts": 0, "edges": 0} for cid in corpus_ids}
 
-        monkeypatch.setattr("src.repositories.graph_repo", lambda: _SlowFactsRepo())
+        monkeypatch.setattr("src.repositories.graph_repo", lambda: _HeldFactsRepo())
 
         client = seeded_app["client"]
         token = seeded_app["admin_token"]
-        results: dict[str, tuple[int, float]] = {}
-        start_barrier = threading.Barrier(9, timeout=5)
+        results: dict[str, int] = {}
 
         def _slow_request(cid):
-            start_barrier.wait()
-            r = client.get(f"{BASE}/{cid}/facts-graph-counts", headers=_auth(token))
-            results[cid] = (r.status_code, 0.0)
-
-        def _healthz_request():
-            start_barrier.wait()
-            time.sleep(0.3)  # let the 8 slow requests' DB calls actually start first
-            t0 = time.monotonic()
-            r = client.get("/healthz")
-            results["healthz"] = (r.status_code, time.monotonic() - t0)
+            results[cid] = client.get(f"{BASE}/{cid}/facts-graph-counts", headers=_auth(token)).status_code
 
         threads = [threading.Thread(target=_slow_request, args=(cid,)) for cid in conn_ids]
-        threads.append(threading.Thread(target=_healthz_request))
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=10)
+        try:
+            for t in threads:
+                t.start()
+            wait_until(lambda: len(entered) == connections)
+            healthz = client.get("/healthz")
+            finished_while_held = dict(results)
+        finally:
+            release.set()
+            for t in threads:
+                t.join(timeout=10)
 
-        assert "healthz" in results, "the healthz request never completed"
-        assert results["healthz"][0] == 200, results["healthz"]
-        assert results["healthz"][1] < 1.0, (
-            f"GET /healthz took {results['healthz'][1]:.2f}s with 8 concurrent slow "
-            f"facts-graph-counts requests in flight"
-        )
-        for cid in conn_ids:
-            assert results.get(cid, (None,))[0] == 200, f"{cid}: {results.get(cid)}"
+        assert healthz.status_code == 200
+        assert finished_while_held == {}
+        assert results == {cid: 200 for cid in conn_ids}

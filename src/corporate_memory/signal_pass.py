@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -14,7 +15,7 @@ from src.observability.llm_context import llm_context
 from src.session_analysis.record import ConversationRecord
 from src.session_analysis.signals import USER_EVIDENCE_KINDS, KnowledgeSignalRef
 
-MAX_SIGNAL_RESPONSE_TOKENS = 600
+MAX_SIGNAL_RESPONSE_TOKENS = 2400
 
 MAX_STATEMENT_CHARS = 600
 
@@ -40,6 +41,11 @@ class SignalPassError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class SignalDrop:
+    reason: str
+
+
+@dataclass(frozen=True)
 class MemorySignalDraft:
     signal_ordinal: int
     signal_kind: str
@@ -50,11 +56,14 @@ class MemorySignalDraft:
     audience_hint: str | None
     entities: tuple[str, ...]
     pii_findings: tuple[str, ...]
+    owner_user_id: str | None = None
+    agent_id: str | None = None
 
     def to_row(self, record: ConversationRecord, *, model: str) -> dict[str, Any]:
         return {
             "signal_ordinal": self.signal_ordinal,
-            "user_id": record.user_id,
+            "user_id": credited_user(record, self.evidence_turn_ids),
+            "author_user_id": sole_author(record, self.evidence_turn_ids),
             "signal_kind": self.signal_kind,
             "subject": self.subject,
             "statement": self.statement,
@@ -63,8 +72,32 @@ class MemorySignalDraft:
             "audience_hint": self.audience_hint,
             "entities": list(self.entities),
             "pii_findings": list(self.pii_findings),
+            "owner_user_id": self.owner_user_id,
+            "agent_id": self.agent_id,
             "model": model,
         }
+
+
+def credited_user(record: ConversationRecord, turn_ids: Sequence[int]) -> str | None:
+    authors = {
+        record.messages[i].author_user_id if record.messages[i].by_other_person else record.user_id
+        for i in turn_ids
+        if 0 <= i < len(record.messages) and record.messages[i].role == "user"
+    }
+    authors.discard(None)
+    return authors.pop() if len(authors) == 1 else record.user_id
+
+
+def sole_author(record: ConversationRecord, turn_ids: Sequence[int]) -> str | None:
+    if not turn_ids or not record.user_id:
+        return None
+    for i in turn_ids:
+        if not 0 <= i < len(record.messages):
+            return None
+        message = record.messages[i]
+        if message.role != "user" or message.by_other_person:
+            return None
+    return record.user_id
 
 
 def _collapse(text: str) -> str:
@@ -177,10 +210,27 @@ def run_signal_pass(
     *,
     timeout_s: float | None = None,
     policy: str | None = None,
+    other_subjects: Sequence[str] = (),
 ) -> MemorySignalDraft | None:
+    outcome = draft_or_drop(
+        record, ref, ordinal, extractor, timeout_s=timeout_s, policy=policy, other_subjects=other_subjects
+    )
+    return outcome if isinstance(outcome, MemorySignalDraft) else None
+
+
+def draft_or_drop(
+    record: ConversationRecord,
+    ref: KnowledgeSignalRef,
+    ordinal: int,
+    extractor: StructuredExtractor,
+    *,
+    timeout_s: float | None = None,
+    policy: str | None = None,
+    other_subjects: Sequence[str] = (),
+) -> MemorySignalDraft | SignalDrop:
     excerpt = build_excerpt(record.messages, ref.turn_ids)
     if not excerpt.strip():
-        return None
+        return SignalDrop("empty_excerpt")
     try:
         with llm_context(
             workload="corporate_memory",
@@ -188,7 +238,7 @@ def run_signal_pass(
             subject_id=f"{record.source}/{record.thread_id}#{ordinal}",
         ):
             payload = extractor.extract_json(
-                prompt=build_signal_prompt(ref, excerpt),
+                prompt=build_signal_prompt(ref, excerpt, other_subjects),
                 max_tokens=MAX_SIGNAL_RESPONSE_TOKENS,
                 json_schema=SIGNAL_SCHEMA,
                 schema_name="memory_signal",
@@ -204,21 +254,23 @@ def run_signal_pass(
 
     statement = payload.get("statement")
     statement = statement.strip() if isinstance(statement, str) else ""
-    if not statement or len(statement) > MAX_STATEMENT_CHARS:
-        return None
+    if not statement:
+        return SignalDrop("empty_statement")
+    if len(statement) > MAX_STATEMENT_CHARS:
+        return SignalDrop("statement_too_long")
     if unsupported_numbers(statement, excerpt):
-        return None
+        return SignalDrop("unsupported_number")
     quote = payload.get("evidence_quote")
     quote = quote.strip() if isinstance(quote, str) else ""
     if not quote or len(quote.split()) < MIN_EVIDENCE_WORDS:
-        return None
+        return SignalDrop("quote_too_short")
     collapsed_quote = _collapse(quote)
     indices = excerpt_indices(ref.turn_ids, len(record.messages))
     quoted = [i for i in indices if collapsed_quote in _collapse(record.messages[i].content)]
     if not quoted:
-        return None
+        return SignalDrop("quote_not_in_excerpt")
     if ref.kind in USER_EVIDENCE_KINDS and not any(record.messages[i].role == "user" for i in quoted):
-        return None
+        return SignalDrop("quote_not_in_user_turn")
     audience = payload.get("audience_hint")
     return MemorySignalDraft(
         signal_ordinal=ordinal,

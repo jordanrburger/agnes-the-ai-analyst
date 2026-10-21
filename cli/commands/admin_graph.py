@@ -18,7 +18,7 @@ from cli.client import api_post
 from cli.error_render import render_error
 
 admin_graph_app = typer.Typer(help="Node-graph maintenance (TCRD-296 synthesis E.21)")
-stats_app = typer.Typer(help="Collection-stats summary maintenance")
+stats_app = typer.Typer(help="Maintain the collection-stats summary of the Knowledge Graph.")
 admin_graph_app.add_typer(stats_app, name="stats")
 
 
@@ -32,7 +32,7 @@ def stats_rebuild(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Recompute the fact-graph collection-stats summary from `claims`.
+    """Recompute the Knowledge Graph collection-stats summary from claims.
 
     The summary (`graph_collection_stats` / `node_collection_membership` /
     `edge_collection_membership`) is what `agnes graph search`/`type-map`,
@@ -41,6 +41,8 @@ def stats_rebuild(
     ingest. Run this once after upgrading to a version carrying this
     feature (the migration that creates the tables does not backfill
     them), or any time the numbers look stale for a specific collection.
+    Also recomputes the per-SharePoint-ACL-set membership that SharePoint
+    document mode reads for Library facets.
     """
     body: dict = {}
     if corpus_id:
@@ -55,3 +57,47 @@ def stats_rebuild(
         typer.echo(json_lib.dumps(data, indent=2))
         return
     typer.echo(f"Rebuilt collection-stats summary for {data.get('collections_rebuilt', 0)} collection(s).")
+    acl_rebuilt = data.get("acl_membership_collections_rebuilt")
+    if acl_rebuilt is not None:
+        typer.echo(f"Rebuilt SharePoint ACL-set membership for {acl_rebuilt} collection(s).")
+
+
+alias_provenance_app = typer.Typer(help="Record which document each Knowledge Graph alias came from.")
+admin_graph_app.add_typer(alias_provenance_app, name="alias-provenance")
+
+
+@alias_provenance_app.command("rebuild")
+def alias_provenance_rebuild(
+    corpus_id: List[str] = typer.Option(
+        [],
+        "--corpus-id",
+        help="Scope the rebuild to this collection (repeatable). Omit to rebuild every collection.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what would be written, write nothing"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Record which document each existing fact-graph alias came from.
+
+    Aliases written before this version carry only their collection. Under the
+    Document model of SharePoint access, such an alias in a collection with
+    SharePoint documents stays hidden until its document is known. Run this once
+    after upgrading, before switching `sharepoint.read_model` to `document`.
+    Aliases it cannot attribute are reported as unresolved.
+    """
+    body: dict = {"dry_run": dry_run}
+    if corpus_id:
+        body["corpus_ids"] = list(corpus_id)
+    resp = api_post("/api/admin/graph/alias-provenance/rebuild", json=body)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    verb = "Would write" if data.get("dry_run") else "Wrote"
+    typer.echo(
+        f"{verb} {data.get('rows_written', 0)} alias provenance row(s) across "
+        f"{data.get('collections', 0)} collection(s); {data.get('unresolved', 0)} unresolved."
+    )

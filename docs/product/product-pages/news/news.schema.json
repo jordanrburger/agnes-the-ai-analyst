@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agnes business news edition",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "coverage_start",
+    "reviewed_through_date",
+    "reviewed_through_commit",
+    "generated_at",
+    "entries"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "coverage_start": {
+      "type": "string",
+      "format": "date"
+    },
+    "reviewed_through_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "reviewed_through_commit": {
+      "type": "string"
+    },
+    "generated_at": {
+      "type": "string"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "feature_key",
+        "date",
+        "date_basis",
+        "pillar",
+        "kind",
+        "status",
+        "title_en",
+        "summary_en",
+        "link",
+        "importance"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "feature_key": {
+          "type": "string",
+          "pattern": "^(p0[1-9]|p1[01]|platform)\\.[a-z0-9-]+$"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "date_basis": {
+          "enum": [
+            "release_date",
+            "main_merge"
+          ]
+        },
+        "pillar": {
+          "enum": [
+            "p01",
+            "p02",
+            "p03",
+            "p04",
+            "p05",
+            "p06",
+            "p07",
+            "p08",
+            "p09",
+            "p10",
+            "p11",
+            "platform"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "new",
+            "improved",
+            "fixed",
+            "changed",
+            "deprecated",
+            "removed"
+          ]
+        },
+        "status": {
+          "enum": [
+            "Available",
+            "Admin turns on",
+            "Experimental"
+          ]
+        },
+        "title_en": {
+          "type": "string",
+          "maxLength": 90
+        },
+        "summary_en": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "requires_en": {
+          "type": "string"
+        },
+        "action_required": {
+          "type": "boolean"
+        },
+        "action_en": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string",
+          "pattern": "^/features(/(ask-agnes|company-data|metrics|company-knowledge|agents|artifacts|data-apps|skills-and-plugins|your-tools|governance|agent-wallet|technical))?(#[a-z0-9-]+)?$"
+        },
+        "importance": {
+          "enum": [
+            "major",
+            "normal"
+          ]
+        },
+        "audience": {
+          "enum": [
+            "everyone",
+            "admin"
+          ],
+          "default": "everyone"
+        }
+      }
+    }
+  }
+}

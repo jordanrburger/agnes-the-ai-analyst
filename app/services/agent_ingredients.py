@@ -106,7 +106,6 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         corpus_files_repo,
         data_packages_repo,
         file_corpora_repo,
-        memory_domains_repo,
     )
 
     resolver = StackResolver()
@@ -142,12 +141,15 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         logger.warning("agent ingredients: could not resolve data stack: %s", e)
 
     try:
-        domains_repo = memory_domains_repo()
+        from app.api.stack_views import domain_item_audience
+        from src.corporate_memory.domain_items import counts_by_domain
+
+        try:
+            domain_counts = counts_by_domain(domain_item_audience(user))
+        except Exception:
+            domain_counts = {}
         for entry in resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN):
-            try:
-                items_count = len(domains_repo.list_items_of_domain(entry.id, limit=10000))
-            except Exception:
-                items_count = 0
+            items_count = domain_counts.get(entry.id, 0)
             sources.append(
                 {
                     "id": entry.id,
@@ -166,7 +168,12 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
     # resolution the /artefacts page uses, so the builder never offers a file
     # the caller can't actually open.
     try:
+        from src.sharepoint_access.scope import file_count_scope
+
         allowed = accessible_collection_ids(user)  # None => admin sees all
+        count_scope = file_count_scope(user, None, allowed)
+        if count_scope is not None:
+            allowed = count_scope.accessible_collection_ids
         cf_repo = corpus_files_repo()
         # One grouped count for every corpus at once. The per-collection
         # `len(list_for_corpus(...))` this replaces was an N+1 that also read
@@ -180,7 +187,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         # made a populated Library look empty, and read as an access problem
         # rather than a hiccup (Devin Review on #2062).
         try:
-            file_counts = cf_repo.count_by_corpus()
+            file_counts = cf_repo.count_by_corpus(count_scope)
         except Exception as exc:  # noqa: BLE001 — a count is metadata, never the listing
             logger.warning("agent ingredients: could not count collection files: %s", exc)
             file_counts = None
@@ -195,9 +202,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
                     "name": col.get("name") or col.get("slug"),
                     "description": col.get("description") or "",
                     "meta": (
-                        "file count unavailable"
-                        if fcount is None
-                        else f"{fcount} file{'' if fcount == 1 else 's'}"
+                        "file count unavailable" if fcount is None else f"{fcount} file{'' if fcount == 1 else 's'}"
                     ),
                 }
             )
@@ -205,3 +210,38 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         logger.warning("agent ingredients: could not resolve artifacts: %s", e)
 
     return sources
+
+
+def knowledge_source_names_for(user: dict) -> Dict[str, str]:
+    from app.auth.access import accessible_collection_ids
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.repositories import file_corpora_repo
+
+    resolver = StackResolver()
+    names: Dict[str, str] = {}
+
+    for resource_type in (ResourceType.DATA_PACKAGE, ResourceType.MEMORY_DOMAIN):
+        try:
+            for entry in resolver.stack(user["id"], resource_type):
+                if entry.id:
+                    names[str(entry.id)] = str(entry.name or "")
+        except Exception as e:
+            logger.warning("agent ingredients: could not resolve %s names: %s", resource_type, e)
+
+    try:
+        from src.sharepoint_access.scope import file_count_scope
+
+        allowed = accessible_collection_ids(user)
+        count_scope = file_count_scope(user, None, allowed)
+        if count_scope is not None:
+            allowed = count_scope.accessible_collection_ids
+        for col in file_corpora_repo().list_all():
+            if allowed is not None and col["id"] not in allowed:
+                continue
+            if col.get("id"):
+                names[str(col["id"])] = str(col.get("name") or col.get("slug") or "")
+    except Exception as e:
+        logger.warning("agent ingredients: could not resolve artifact names: %s", e)
+
+    return names

@@ -48,8 +48,8 @@ async def slack_events(request: Request):
         # binding/error replies inline, so no top-level on_failure is needed
         # here (the recovery seam is used by later, context-bearing phases).
         _schedule(_run_logged(dispatch_event(request.app, payload["event"])))
-        return {"ok": True}
-    return {"ok": True}
+        return BindResult(ok=True)
+    return BindResult(ok=True)
 
 
 @router.post("/commands")
@@ -96,7 +96,11 @@ class BindBody(BaseModel):
     code: str
 
 
-@router.post("/bind")
+class BindResult(BaseModel):
+    ok: bool
+
+
+@router.post("/bind", response_model=BindResult)
 async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_current_user)):
     from services.slack_bot.binding import redeem_verification_code, BindingThrottled
     repo = request.app.state.chat_repo
@@ -111,4 +115,4 @@ async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_
         )
     if not ok:
         raise HTTPException(400, "invalid_or_expired_code")
-    return {"ok": True}
+    return BindResult(ok=True)

@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0288_drop_empty_analyst_facets",
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption"
+  ],
+  "stamp": "0297_client_sessions_os_type"
+}

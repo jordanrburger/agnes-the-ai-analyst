@@ -22,7 +22,7 @@ function CuratedGuideRoute() {
       query={query}
       header={guideHeader}
       source={(guide) => guide.markdown}
-      loading={<StateView state="loading" message="Loading guide…" />}
+      loading="Loading guide…"
       notFound={<StateView state="not_found" message="Guide not found." />}
     />
   )

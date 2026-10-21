@@ -82,6 +82,28 @@ def _human_bytes(n) -> str:
     return f"{value:.1f} TiB"
 
 
+def probe_auth() -> dict:
+    info: dict = {}
+    try:
+        resp = api_get("/api/health/detailed")
+        if resp.status_code == 200:
+            info["verified"] = True
+            info["caller_role"] = (resp.json() or {}).get("caller_role")
+        elif resp.status_code == 401:
+            info["verified"] = False
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
+        else:
+            info["verified"] = None
+            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
+    except RedirectHardStop as e:
+        info["verified"] = None
+        info["detail"] = f"server relocated: {e.user_message}"
+    except Exception as e:
+        info["verified"] = None
+        info["detail"] = f"server unreachable: {e}"
+    return info
+
+
 def _collect_auth() -> dict:
     token = get_token()
     if not token:
@@ -109,24 +131,7 @@ def _collect_auth() -> dict:
     except Exception:
         pass
 
-    # Live probe: does the server accept this credential right now?
-    try:
-        resp = api_get("/api/health/detailed")
-        if resp.status_code == 200:
-            info["verified"] = True
-            info["caller_role"] = (resp.json() or {}).get("caller_role")
-        elif resp.status_code == 401:
-            info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
-        else:
-            info["verified"] = None
-            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
-    except RedirectHardStop as e:
-        info["verified"] = None
-        info["detail"] = f"server relocated: {e.user_message}"
-    except Exception as e:
-        info["verified"] = None
-        info["detail"] = f"server unreachable: {e}"
+    info.update(probe_auth())
     return info
 
 
@@ -261,8 +266,11 @@ def _collect_telemetry() -> dict:
             telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
         ):
             rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        from cli.lib.telemetry_policy import required_by_server
+
         return {
             "enabled": bool(cfg.get("telemetry_enabled")),
+            "required_by_server": required_by_server(),
             "endpoint": f"{server}/api/otlp" if server else "no server configured",
             "token_stored": record is not None,
             "token_name": record.get("name") if record else None,
@@ -358,8 +366,11 @@ def _render_markdown(bundle: dict) -> str:
         token = "stored" if tel.get("token_stored") else "not stored"
         if tel.get("token_name"):
             token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        required = tel.get("required_by_server")
+        requirement = "" if required is None else f", {'required' if required else 'not required'} by the server"
         lines.append(
-            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}{requirement}, "
+            f"endpoint {tel.get('endpoint')}, token {token}"
         )
         for row in tel.get("clients") or []:
             detail = f" — {row['detail']}" if row.get("detail") else ""

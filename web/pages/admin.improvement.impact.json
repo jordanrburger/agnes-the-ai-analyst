@@ -1,0 +1,20 @@
+{
+  "path": "/admin/improvement/impact",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Impact",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind corporate_memory_v2.enabled: it reads Postgres-only memory tables, so on this DuckDB-backed gate server the guard redirects home. Covered by its route test under web/src/routes/admin/improvement/."
+  }
+}

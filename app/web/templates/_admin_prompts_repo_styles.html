@@ -16,7 +16,7 @@
   .iw-card {
     background: var(--surface, #fff);
     border: 1px solid var(--border, #e5e7eb);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     margin-bottom: 16px;
     overflow: hidden;
   }
@@ -116,7 +116,7 @@
   }
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
-    background: var(--surface, #fff); border-radius: 12px;
+    background: var(--surface, #fff); border-radius: var(--ds-radius-2xl);
     padding: 24px; width: 100%; max-width: 480px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
     max-height: 90vh; overflow-y: auto;

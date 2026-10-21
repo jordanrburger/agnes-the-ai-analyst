@@ -75,6 +75,7 @@ function useNoticeControl<T>(fn: (input: T) => Promise<unknown>) {
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   return useMutation({
+    meta: { errorShownInline: true },
     mutationFn: fn,
     onSuccess: () =>
       Promise.all([
@@ -139,7 +140,7 @@ export function NoticeActions({ notice }: { notice: WalletNotice }) {
       {notice.status === 'open' && (
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           disabled={acknowledge.isPending}
           onClick={() =>
@@ -150,7 +151,7 @@ export function NoticeActions({ notice }: { notice: WalletNotice }) {
         </Button>
       )}
       {notice.status !== 'resolved' && (
-        <Button type="button" variant="outline" size="small" onClick={() => setResolving(true)}>
+        <Button type="button" variant="secondary" size="small" onClick={() => setResolving(true)}>
           Resolve
         </Button>
       )}

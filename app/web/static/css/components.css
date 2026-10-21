@@ -365,7 +365,7 @@
 }
 .tab-strip__item:hover,
 .tab-strip .fbar-seg__btn:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
     color: var(--ds-text-primary);
 }
 /* `[aria-selected]` and `[aria-checked]` as well as the class: the three
@@ -396,6 +396,11 @@
     font-weight: 700;
     line-height: 1;
     font-variant-numeric: tabular-nums;
+}
+
+.tab-strip__count[data-tone='info'] {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
 }
 
 .tab-strip__item.is-active,

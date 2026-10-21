@@ -93,7 +93,7 @@
   .src-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     margin-bottom: 18px;
     overflow: hidden;
   }
@@ -380,7 +380,7 @@
         </label>
 
         <div class="edit-form-actions">
-          {{ ds.button('Cancel', variant='secondary', id='edit-cancel-btn') }}
+          {{ ds.button('Cancel', variant='ghost', id='edit-cancel-btn') }}
           {{ ds.button('Save config', variant='primary', id='edit-save-btn') }}
         </div>
       </div>
@@ -483,6 +483,7 @@
           <tr><th>Issuer</th><td id="oauthclient-issuer" class="mono">—</td></tr>
           <tr><th>Client ID</th><td id="oauthclient-clientid" class="mono">—</td></tr>
           <tr><th>Client secret</th><td id="oauthclient-hassecret">—</td></tr>
+          <tr><th>Redirect URL</th><td id="oauthclient-redirect" class="mono">—</td></tr>
         </table>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -526,7 +527,7 @@
       <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped: every analyst connects
         their own credential (yours is what Introspect / Test connection run
-        under). Analysts do this on <a href="/me/connections">My connections</a>;
+        under). Analysts do this on <a href="/settings/connections">Settings › Connections</a>;
         as an admin you can connect yours right here. Write-only — the value is
         never shown back.
       </p>
@@ -534,7 +535,7 @@
         This source is <strong>per_user</strong>-scoped and OAuth-authenticated:
         every analyst authorizes their own account in their browser (yours is
         what Introspect / Test connection run under). Analysts do this on
-        <a href="/me/connections">My connections</a>; as an admin you can
+        <a href="/settings/connections">Settings › Connections</a>; as an admin you can
         connect yours right here.
       </p>
       <div id="myconn-secret-controls" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1174,7 +1175,10 @@ function renderOauthClientCard() {
     status.style.color = "var(--ds-accent-success-ink)";
     registeredBlock.style.display = "block";
     document.getElementById("oauthclient-issuer").textContent = client.issuer || "—";
-    document.getElementById("oauthclient-clientid").textContent = client.client_id || "—";
+    document.getElementById("oauthclient-clientid").textContent = client.google_sign_in_client
+      ? (client.client_id || "—") + " (this instance's Google sign-in app: add the redirect URL to it in Google Cloud)"
+      : (client.client_id || "—");
+    document.getElementById("oauthclient-redirect").textContent = client.redirect_uri || "—";
     document.getElementById("oauthclient-hassecret").textContent =
       client.has_client_secret ? "set (confidential client)" : "none (public/PKCE-only client)";
     registerBtn.style.display = "none";
@@ -1213,6 +1217,7 @@ async function registerOauthClient(btnId) {
         document.getElementById("oauthclient-manual-authz").value = info.authorization_endpoint || "";
         document.getElementById("oauthclient-manual-token").value = info.token_endpoint || "";
         document.getElementById("oauthclient-manual-issuer").value = info.issuer || "";
+        document.getElementById("oauthclient-manual-scopes").value = info.scopes || "";
       }
       showOauthClientResult(msg, "err");
     }

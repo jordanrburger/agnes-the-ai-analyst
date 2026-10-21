@@ -289,6 +289,7 @@
 
   function create(opts) {
     var state = blankState();
+    var answered = null;
     var resolveSlug = opts.resolveSlug;
     /* What `resolveSlug` is doing, in the page's words — only the page knows:
        /agents saves the working copy first, /skills points a scratch agent at
@@ -321,6 +322,13 @@
     var onUpdate = opts.onUpdate || function () {};
     /* The one writer of `phase`, always followed by a repaint. */
     function setPhase(p) { state.phase = p; onUpdate(); }
+    function reopenAnswered(frame, kind) {
+      state.question = Object.assign({}, answered, {
+        refusal: errorCopy(frame.message, kind, opts.noun, frame, isReadOnly()),
+      });
+      answered = null;
+      onUpdate();
+    }
     var label = opts.label || 'preview';
     /* `readOnly` (bool or fn): the reader is not the author, so error copy
        must not promise their work is saved. */
@@ -390,6 +398,7 @@
       if (state.busy) cancel();
       closeSocket();
       state = blankState();
+      answered = null;
     }
 
     /* The author's "start over": a reset, and the abandoned session is
@@ -653,9 +662,14 @@
                   state.question = frame; onUpdate();
                 }
               } else if (frame.type === 'question_resolved') {
+                if (answered && answered.request_id === frame.request_id) answered = null;
                 if (state.question && state.question.request_id === frame.request_id) {
                   state.question = null; onUpdate();
                 }
+              } else if (frame.type === 'question_answer_refused') {
+                if (answered && answered.request_id === frame.request_id) reopenAnswered(frame, frame.reason);
+              } else if (frame.type === 'error' && answered && /^concurrency_cap$/i.test(String(frame.kind || ''))) {
+                reopenAnswered(frame, frame.kind);
               } else if (frame.type === 'approval_request') {
                 if (frame.request_id) { state.approval = frame; onUpdate(); }
               } else if (frame.type === 'approval_resolved') {
@@ -893,7 +907,7 @@
        second answer. */
     function answerQuestion(requestId, payload) {
       var ok = sendFrame(Object.assign({ type: 'question_answer', request_id: requestId }, payload || {}));
-      if (ok) { state.question = null; onUpdate(); }
+      if (ok) { answered = state.question; state.question = null; onUpdate(); }
       return ok;
     }
     function decideApproval(requestId, decision) {

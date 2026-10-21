@@ -28,7 +28,7 @@ export interface ArtifactExamplesProps {
   narrow?: boolean
   guide?: ArtifactsGuide | null
   note?: string
-  host?: string | null
+  origin?: string | null
 }
 
 export const ARTIFACTS_GUIDE_KEYWORD = 'artifacts-guide'
@@ -173,14 +173,21 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
 }
 
 function copyText(text: string): Promise<void> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(text)
+  if (navigator.clipboard)
+    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
+  return copyWithSelection(text)
+}
+
+function copyWithSelection(text: string): Promise<void> {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const host = active?.closest('[role="dialog"]') ?? document.body
   return new Promise((resolve, reject) => {
     const area = document.createElement('textarea')
     area.value = text
     area.setAttribute('readonly', '')
     area.style.position = 'fixed'
     area.style.opacity = '0'
-    document.body.appendChild(area)
+    host.appendChild(area)
     area.select()
     try {
       if (document.execCommand('copy')) resolve()
@@ -188,7 +195,8 @@ function copyText(text: string): Promise<void> {
     } catch (error) {
       reject(error)
     } finally {
-      document.body.removeChild(area)
+      host.removeChild(area)
+      active?.focus()
     }
   })
 }
@@ -233,7 +241,7 @@ function TryButton({
   return (
     <Button
       type="button"
-      variant="outline"
+      variant="secondary"
       size="small"
       aria-label={`Try it: ${example.title}`}
       onClick={() => onTry(example)}
@@ -337,7 +345,11 @@ function HeroArt() {
   )
 }
 
-function Hero({ narrow, host }: { narrow: boolean; host?: string | null }) {
+function displayOrigin(origin: string) {
+  return origin.replace(/^https:\/\//, '')
+}
+
+function Hero({ narrow, origin }: { narrow: boolean; origin?: string | null }) {
   return (
     <Card
       bordered
@@ -368,7 +380,7 @@ function Hero({ narrow, host }: { narrow: boolean; host?: string | null }) {
         </p>
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
-          <Button asChild variant="outline" size="small">
+          <Button asChild variant="secondary" size="small">
             <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
           </Button>
         </div>
@@ -378,16 +390,16 @@ function Hero({ narrow, host }: { narrow: boolean; host?: string | null }) {
         >
           Your assistant already knows how: the Artifacts skills and the Artifacts assistant are in
           everyone's Library.
-          {host && (
+          {origin && (
             <>
               {' '}
               Other agents can read the same know-how at{' '}
               <a
-                href={`https://${host}/skill`}
+                href={`${origin}/skill`}
                 rel="noopener"
                 style={{ color: T.link, overflowWrap: 'anywhere' }}
               >
-                {host}/skill
+                {displayOrigin(origin)}/skill
               </a>
               .
             </>
@@ -474,7 +486,7 @@ function TryDialog({
             </span>
           </Modal.Body>
           <Modal.Footer>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="invisible" onClick={onClose}>
               Close
             </Button>
             <Button type="button" variant="primary" onClick={copy}>
@@ -491,7 +503,7 @@ function TryDialog({
   )
 }
 
-export function ArtifactExamples({ narrow = false, guide, note, host }: ArtifactExamplesProps) {
+export function ArtifactExamples({ narrow = false, guide, note, origin }: ArtifactExamplesProps) {
   const [trying, setTrying] = useState<ArtifactExample | null>(null)
   return (
     <section
@@ -504,7 +516,7 @@ export function ArtifactExamples({ narrow = false, guide, note, host }: Artifact
           {note}
         </p>
       )}
-      <Hero narrow={narrow} host={host} />
+      <Hero narrow={narrow} origin={origin} />
       <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
         {ARTIFACT_EXAMPLES.map((example) => (
           <FullCard key={example.key} example={example} onTry={setTrying} />
@@ -538,11 +550,11 @@ function PromptText({ prompt }: { prompt: string }) {
 export function ArtifactExamplesButton({
   narrow = false,
   guide,
-  host,
+  origin,
 }: {
   narrow?: boolean
   guide?: ArtifactsGuide | null
-  host?: string | null
+  origin?: string | null
 }) {
   const [open, setOpen] = useState(false)
   const [pickedKey, setPickedKey] = useState<ExampleKey>(ARTIFACT_EXAMPLES[0]!.key)
@@ -675,16 +687,16 @@ export function ArtifactExamplesButton({
                 Library
               </a>
               .
-              {host && (
+              {origin && (
                 <>
                   {' '}
                   Other agents can read the same know-how at{' '}
                   <a
-                    href={`https://${host}/skill`}
+                    href={`${origin}/skill`}
                     rel="noopener"
                     style={{ color: T.link, overflowWrap: 'anywhere' }}
                   >
-                    {host}/skill
+                    {displayOrigin(origin)}/skill
                   </a>
                   .
                 </>

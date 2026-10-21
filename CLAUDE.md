@@ -177,14 +177,17 @@ Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); C
 Named, scoped agents layered over a user's own stack — CRUD/scope/PAT issuance
 at `/api/v1/agents*` (`agnes agent …` CLI, `/agents` builder page) and a
 one-shot runtime call at `POST /api/v1/agents/{slug}/responses`. A
-`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope)
+`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope,
+and ∩ the caller's own grants when a non-owner runs a shared agent)
 is enforced live at every brokered request via a restricted `AgentPrincipal`
 — never merely computed/audit-recorded — so an agent (or its PAT) can never
 reach beyond its declared scope or inherit its owner's admin authority. The secret
 broker enforces each agent's pinned model and `token_budget_monthly`
 (`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
 a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
-materialized into its sandbox pre-spawn; owners inspect/approve/archive/
+materialized into its sandbox pre-spawn, filtered to the run's reader: a
+non-owner caller gets only the notes their own runs wrote and the ones the
+owner shared (`written_by_user_id`/`shared_at`, PG-only); owners inspect/approve/archive/
 delete via `/api/v1/agents/{id}/memories` or `agnes agent memory …` (the
 `/agents` builder has no memory panel yet). `agnes chat <slug>` is a streaming terminal client
 over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
@@ -198,6 +201,43 @@ row-level access policies bind to the caller, never a wider identity —
 the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
 Design:
 [`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
+
+### Native chat runtime (opt-in per instance)
+
+Two chat providers share one web/Slack surface, chosen per instance by the
+`chat_provider` switch (`chat.provider` / `AGNES_CHAT_PROVIDER`, default
+`kai-agent`, restart effect): the embedded kai-agent engine, which owns its
+agent loop and remote sandbox, and `docker`, the native runtime — the Claude
+Agent SDK runs inside a container the apps-runner sidecar spawns, while Agnes
+keeps identity, broker credentials, live grants, model pinning, budgets, usage
+and conversation replay. `chat.llm.model` is resolved per turn; a pinned
+agent model wins.
+
+**Everything native is gated on the provider shape** — `provides_own_credentials
+is not True` in `ChatManager`, `native_session_context` in `WorkdirManager` —
+so an instance that keeps `kai-agent` runs exactly the code it ran before the
+native runtime existed. Enabling `docker` on an instance is deployment work
+(the `customer-instance` module's per-VM `chat_provider` provisions apps-runner,
+the sandbox image and `AGNES_INTERNAL_URL`); saving the switch alone on a
+default VM fails the boot gates loudly.
+
+**Provider handoff preserves the conversation ID and persisted transcript**
+(`app/chat/runtime_handoff.py`). Durable per-chat state tracks runtime generations;
+a new engine UUID prevents an earlier Kai process from resuming stale context after
+another native period. Full paginated history, including message parts and tool
+calls, accompanies a bounded prompt excerpt. Shared and channel workspaces retain
+user files during handoff. Native mode never contacts Kai to recover files.
+
+**Existing Kai workspaces require preparation before enabling native mode.** The
+operator must quiesce source writers and import a complete workspace archive using
+`scripts/ops/prepare_chat_runtime.py`. Missing, stale or invalid snapshots block
+the affected chat instead of silently starting empty. Kai's browser API is not a
+complete export protocol. Managed configuration is retained in the private recovery
+archive but regenerated in the active workspace, so custom skills and scripts in
+managed roots require explicit migration. Every later Kai-to-native switch needs
+a fresh export. See [`docs/native-runtime-workspace-transfer.md`](docs/native-runtime-workspace-transfer.md)
+for the supported file types, limits and recovery procedure; fully automatic
+zero-loss switching is not yet supported.
 
 ### Artifacts
 
@@ -263,8 +303,10 @@ uvicorn app.main:app --reload
 #
 # What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
 # pull request or merge-queue entry as markdown-only when every changed path is
-# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
-# `changelog.d/`. Such a diff skips the test matrices and `docker-build` and
+# a root-level `*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`, or any file under `docs/product/product-pages/` (the product
+# pages and their generator, published as artifacts, never shipped or tested
+# by the suite). Such a diff skips the test matrices and `docker-build` and
 # runs only the `docs-tests` job: the test files whose string literals name the
 # changed tree (or a `*.md` glob), plus the fixed doc guards. A non-markdown
 # file under `docs/` or `.claude/`, or a markdown file that non-test Python
@@ -274,7 +316,11 @@ uvicorn app.main:app --reload
 # an image.
 #
 # What CI runs for a code change depends on the event:
-# - pull request (draft or ready): the SMOKE set plus the IMPACTED lane — the
+# - draft pull request: a LIGHT lane — the smoke set on the smallest shards,
+#   `Web`, `lint` and `lock-check`; no `docker-build`, no
+#   `cli-wheel-clean-install`. Marking it ready (`ready_for_review`) runs the
+#   full PR lane below; the `full-ci` label opts a draft into the full suite.
+# - ready pull request: the SMOKE set plus the IMPACTED lane — the
 #   test files `scripts/dev/impacted_tests.py` selects for the diff, sharded by
 #   recorded runtime; code no test names runs the smoke set alone; `Web` only
 #   when `web/` or the OpenAPI snapshot changed; `docker-build`,
@@ -288,8 +334,13 @@ uvicorn app.main:app --reload
 #   runtime of every area the diff touches (all areas for a merge magnet),
 #   chosen deterministically per head SHA. The `full-ci` label is the explicit
 #   human opt-in to the full suite on a PR (adding it re-runs CI).
+#   With the repository variable `PR_SELECTION=coverage` a ready PR runs
+#   `scripts/ci/coverage_select.py` instead (the latest `coverage-map`
+#   artifact plus `scripts/ci/selection_rules.json`), sharded by test id;
+#   unset keeps the impacted lane and sample above. Full-suite triggers, the
+#   docs lane and the `full-ci` label are unchanged.
 # - merge queue, push to `main`/`integration`/`feature/**`, nightly schedule,
-#   manual dispatch: the FULL suite (12 `test-shard` + 22 `test-pg` jobs). The
+#   manual dispatch: the FULL suite (10 `test-shard` + 10 `test-pg` jobs). The
 #   merge queue is the gate that tests everything before anything lands.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
@@ -586,9 +637,11 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 
 ### Web pages
 
-**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided.
+**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided. Hooks (`scripts/dev/ui_review_gate.py`) hold UI work to this: an edit to a UI file is refused until the agent has read the catalogue and the UI playbook (`.claude/skills/agnes-conventions/references/ui.md`), a new shared pattern or status word asks for the person's approval, and a turn whose UI edits on the branch add up to 20 lines or a new file since the last review is held once for `agnes-reviewer-ui`.
 
-**A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is a pattern change in its own PR, never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
+UI changes also follow the **UX principles** (`docs/ux-principles/`, indexed in `.claude/rules/ux-principles.md`): user-facing rules such as a quick filter on any list past 6 items, enforced by the shared patterns or a CI guard; add or change one with the `agnes-ux-principles` skill.
+
+**A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is composed in the feature from patterns, or extends the nearest pattern, and a new pattern only comes with the person's approval (`.claude/rules/frontend-patterns.md` → *When nothing fits*); never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
 
 **Pages still on Jinja.** A change to a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*). Those pages use the design-system page shell: `{% extends "base_page.html" %}` (hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (body in `{% block content %}`), **never `base.html`**; the base auto-imports the `ds.*` macros and page CSS goes in `{% block head_extra %}`. `tests/test_design_system_contract.py` rejects `.container:has()` opt-outs, bare `:root{}`, raw `#hex` and `var(--primary)` (use `var(--ds-primary)`). Recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*, which now covers Jinja pages only.
 
@@ -662,7 +715,7 @@ parquet-rewrite pipeline end-to-end — but it is no longer off-limits.)
 Full recipe, deploy workflows, manual rollback runbook, weekly tag-housekeeping, and CI quirks: [`docs/RELEASING.md`](docs/RELEASING.md). The non-negotiable rules:
 
 - **Changelog discipline.** Every PR that changes user-visible behavior MUST add a CHANGELOG **fragment** in the same PR: one file `changelog.d/<slug>.md` holding `### Added|Changed|Fixed|Removed|Internal` headings and bullets, `**BREAKING**` prefix for breaking changes (format: `changelog.d/README.md`). No follow-ups. Never write the bullet into `CHANGELOG.md` itself — its `## [Unreleased]` is assembled by the daily cut, which folds every fragment in, renames the section and deletes the files; every PR used to edit that one section and it conflicted on every `main` sync (#2295). `tests/test_changelog_integrity.py` validates each fragment and rejects an inline bullet with the fix. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
-- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` — this is what killed the old CHANGELOG-rename race between competing feature PRs. It cuts one at a time but not forever: an open cut older than three days is closed by the next run and re-cut on current `main`, because a bot-authored PR can never clear `main`'s approval rule on its own and one unnoticed cut used to freeze every following one (#2330). The cut PR is queued by a person rather than by armed auto-merge (a standing merge instruction a force-push would inherit), and `tag-release.yml` now fires itself when a version bump lands on `main` (its `detect` job proves the version actually changed, so an unrelated `pyproject.toml` edit is a no-op) — tagging `vX.Y.Z`, creating the GitHub Release and publishing `server.json` to the MCP registry without a dispatch. The approval is automated too, by `release-cut-approve.yml`: it approves only a PR whose CONTENT `scripts/ci/verify_release_cut.py` confirms is a cut (the version moves up and nothing else differs), pins the approval to that commit and withdraws it if the head moves, and starts the cut's `pull_request` CI run, which GitHub parks unstarted for a bot-opened PR — using the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`, since GitHub refuses to let an account approve its own PR. Queueing the cut is always a person's step (`gh pr merge <N> --merge`); **without that secret the workflow does nothing and the person also approves the cut and starts its CI** — the setup is four steps in the doc below. Manual `gh workflow run tag-release.yml -f tag=vX.Y.Z` remains the repair path. See [`docs/RELEASING.md`](docs/RELEASING.md) → *What is automatic, and the one step that is not*.
+- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts on demand, dispatched with the exact calendar version `YYYY.W.P` (the ISO year and week of the cut's date in Europe/Prague, then the cut number in that week from 0; no schedule and no minor/patch bump — the fleet's `agnes-release` skill dispatches it), into a PR labeled `release-cut` — this is what killed the old CHANGELOG-rename race between competing feature PRs. It cuts one at a time but not forever: an open cut older than three days is closed by the next run and re-cut on current `main`, because a bot-authored PR can never clear `main`'s approval rule on its own and one unnoticed cut used to freeze every following one (#2330). The cut PR is queued by a person rather than by armed auto-merge (a standing merge instruction a force-push would inherit), and `tag-release.yml` now fires itself when a version bump lands on `main` (its `detect` job proves the version actually changed, so an unrelated `pyproject.toml` edit is a no-op) — tagging `vX.Y.Z`, dispatching `release.yml` on that tag (which builds and smoke-tests `:vX.Y.Z` from the tag's commit and moves no channel tag), creating the GitHub Release and publishing `server.json` to the MCP registry without a dispatch. The approval is automated too, by `release-cut-approve.yml`: it approves only a PR whose CONTENT `scripts/ci/verify_release_cut.py` confirms is a cut (the version moves up and nothing else differs), pins the approval to that commit and withdraws it if the head moves, and starts the cut's `pull_request` CI run, which GitHub parks unstarted for a bot-opened PR — using the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`, since GitHub refuses to let an account approve its own PR. Queueing the cut is always a person's step (`gh pr merge <N> --merge`); **without that secret the workflow does nothing and the person also approves the cut and starts its CI** — the setup is four steps in the doc below. Manual `gh workflow run tag-release.yml -f tag=vX.Y.Z` remains the repair path. See [`docs/RELEASING.md`](docs/RELEASING.md) → *What is automatic, and the one step that is not*.
 - **The CLI version is stamped by the build, not by the cut.** `release.yml` appends the CalVer build id it already claims to `pyproject.toml`'s version as a PEP 440 local segment before `uv build` (`scripts/ci/stamp_build_version.py` → Dockerfile `AGNES_BUILD_ID`), so the wheel at `/cli/latest` is `0.101.0+2026.09.124` and is strictly newer on every push to `main`. This matters because `agnes self-upgrade` is a silent no-op unless the server's version is strictly newer: while the version waited on an unapproved cut, every analyst's `agnes update` did nothing for nine days. A late cut is now only a documentation delay. Every workflow that publishes an image stamps, and all of them derive `N` from ONE source, the Actions run id — a channel-dependent magnitude would make a CLI installed from one channel outrank every later build of another and stop upgrading, and the commit timestamp (the first attempt) is author-controlled and provably non-monotonic in this repo's own history. `AGNES_BUILD_ID` stays empty by default so a plain local `docker build` does not stamp. Ordering guarantees are asserted in `tests/test_stamp_build_version.py`; full rationale in [`docs/RELEASING.md`](docs/RELEASING.md) → *The build stamps its own version*.
 - **Before a push, run the smoke lane** — `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (one to two minutes), plus `--lane impacted` or the test files you changed by path when you want the tests your diff touches. CI runs the smoke set and the impacted lane on the PR, a stratified ~30% sample of the touched areas there when the diff is too broad to target (never the full suite; the `full-ci` label is the explicit opt-in to it), and the full suite in the merge queue; running a broad suite locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. The root `conftest.py` enforces this: outside CI, the fast lane, the whole suite, or an impacted lane that cannot target the diff stops before collection unless `--broad-local` is passed, which is for reproducing a CI failure a narrower run will not show. `connectors/` is not optional in the smoke or impacted lane: every connector keeps its tests beside the code, so `tests/` alone skips them. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm they reproduce on a clean branch (a detached worktree at `origin/main` — never a bare `git stash`, the stash stack is shared across worktrees), note them in the PR body, don't block on them. Before blaming the diff at all, check the venv is activated: a lane run with `.venv/bin/pytest` but no venv on `PATH` fails a whole file for environment reasons alone. A merge-magnet change (`src/db.py`, `tests/conftest.py`, `app/main.py`) gets a sample of every area from CI on the PR without asking; locally run the smoke lane and the tests that name what you changed.
 - **Watch the post-merge `release.yml` run.** On `main` pushes a `smoke-test` job pulls the just-built `:stable` image and runs a docker-compose stack; if it fails, the `rollback-on-smoke-fail` job calls the reusable `rollback.yml` workflow which re-points `:stable` and `:rapid` (the rapid delivery channel; `:daily` is promoted separately by `promote-daily.yml`) to the previous known-good build and opens a tracking issue labeled `bug`. Success signal after merge = `smoke-test` green + `rollback-on-smoke-fail` skipped. If the rollback fires, the merge shipped a broken image to GHCR — investigate the tracking issue before any further push (the issue body has the failing image, commit SHA, deprecated tag, and rollback target). Manual rollback / forced target / weekly tag-pruning operator commands are in [`docs/RELEASING.md`](docs/RELEASING.md).
@@ -676,22 +729,26 @@ the right tool:
 |---|---|---|
 | Chart a large, foggy effort — destination known, too many decisions open to write a plan | `agnes-wayfinder` | a map + numbered decision tickets as markdown under `docs/superpowers/maps/<effort>/`; resolve one per session (`research` excepted) until the route is clear, then hand off to `superpowers:writing-plans` → `/agnes-build`. Explicit invocation only; if you can already state the steps, skip it. |
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane smoke` → `/agnes-review`. Broader suites are CI's job: the smoke set and the impacted lane (or a stratified sample) on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
+| Prove a change works in the running app, or reproduce a user report | `verify-agnes-app` | launches a disposable local Agnes from an empty data dir, drives the feature through the browser pane, the CLI and the REST API as its feature map describes, and keeps the evidence after cleanup. `maintain-verify-agnes-app` (explicit invocation only) keeps that feature map honest as the app changes. |
+| Bring the macOS desktop app up to date with what the web gained | `macos-desktop-parity` | pins a target, runs `python3 scripts/dev/desktop_parity.py check` (every web change since `clients/macos/parity.json`'s checkpoint, plus every open gap), triages it read-only, ships the desktop changes with live evidence from the native app, and advances the checkpoint to the target. Explicit invocation only. |
 | Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
 | Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
 | Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
-| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
+| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity / ui fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
-| Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
+| Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | `python3 scripts/dev/stale_pr_sweep.py` classifies every PR idle >24 h with the `pr-next-step` classifier, comments the author with the one unblocking step (`--post`), and lists what only a person can clear. |
+| Babysit your own PRs through the merge queue: notice an ejection, learn why, act | `merge-queue-babysit` | `python3 scripts/ci/mq_triage.py own` lists your PRs in or ejected from the queue; `triage <N>` classifies the latest ejection (`own_defect`, `caused_by_ahead`, `infra_crash`, `queue_conflict`, `flaky_single`, `unknown`) and prints the next step. The CI monitor does not see merge-queue ejections. Acts on your own PRs only and never notifies anyone else. |
 | Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step. A `PostToolUse` hook runs it after `git push` and `gh pr create|ready|merge`; on WAIT, run it with `--watch` in the background. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
 
 **Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
-`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
-+ `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
+`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`,
+`agnes-reviewer-ui` (UI consistency, on `web/src/`, `app/web/templates/`,
+`app/web/static/`: run before a turn with a real UI change ends, and in `/agnes-review`) + `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
 `agnes-decomposer` + `agnes-integrator` (the build team),
 `agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
 
@@ -699,16 +756,26 @@ the right tool:
 
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
-`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
-verification — `verify-agnes-change` (the pre-merge loop); testing —
+`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page,ui}.md`);
+verification — `verify-agnes-change` (the pre-merge loop), `verify-agnes-app`
+(drive the running app and keep the evidence) and `maintain-verify-agnes-app`
+(keep its feature map current, explicit invocation only); testing —
 `agnes-test-writing` (whether a change needs a test, and the few that do),
 `agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting
 an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
-tracked work; verify against `main` before filing anything) and
-`stale-pr-sweep` (why each idle PR is stuck, and who has to act);
-language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
+tracked work; verify against `main` before filing anything),
+`agnes-backlog` (one sentence to a deduplicated, swept issue; files it once
+the drafts pass the lint and a last duplicate check, without waiting for
+approval, or only prints the plan on a dry run) and
+`stale-pr-sweep` (why each idle PR is stuck, and who has to act) and
+`merge-queue-babysit` (why the merge queue ejected one of your PRs, and the
+one action that allows);
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
+test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
+Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the
+SharePoint connector).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
@@ -846,7 +913,9 @@ defects came from whole-surface checks. Evidence and the cleanup:
 [`docs/superpowers/specs/2026-10-08-test-diet-design.md`](docs/superpowers/specs/2026-10-08-test-diet-design.md).
 
 **Default: no new test.** A change is verified by running it: the existing
-tests the impacted lane selects, the app, the CLI, the smoke run.
+tests the impacted lane selects, the app, the CLI, the smoke run. To run the
+app the way a user does and keep the evidence, use the `verify-agnes-app`
+skill.
 
 **A new or uncovered feature gets basic coverage:** its main use case, one
 refusal and one boundary — a handful of tests at whatever level is cheapest
@@ -887,10 +956,15 @@ never deleted: security and invariant tests, the guards named in
 migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
 sweeps. For those, the code or the test is fixed.
 
-**Review recommends; nothing enforces.** No CI check counts test lines.
-Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
-new test outside the exceptions or of a banned kind as a recommendation, and
-the PR description names the exception each new test uses.
+**CI refuses the kinds it can detect; review covers the rest.** No CI check
+counts test lines or caps how many tests a PR adds.
+`tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
+copies or nearly copies another test of the same file, reads one source file
+and asserts a string in it, waits with a fixed sleep, starts a process, or
+builds its own app. Existing cases are frozen per file in
+`tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
+(Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
+recommendation, and the PR description names the exception each new test uses.
 
 **TDD applies only to a test this rule allows:** write it first and watch it
 fail. This overrides the superpowers `test-driven-development` skill and the
@@ -963,7 +1037,7 @@ holds no implementation detail. Decision records for hard-to-reverse naming or
 design choices live in `docs/adr/`.
 
 ### Issue economy — fix or close, don't spawn
-The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
+The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it. When filing is justified, search the backlog first (open issues, issues closed in the last 180 days, open PRs) and file through the `agnes-backlog` skill, which does that search, the sibling sweep and the draft.
 
 ### Dual-backend discipline — PG-first ratchet (A3)
 
@@ -1104,9 +1178,9 @@ exactly the sources it has.
 - Keep commit messages clean and concise.
 - **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.
 - **A finished PR is ready, not draft — un-drafting is what starts the review.** `gh pr ready <N>` (or opening the PR non-draft) is the trigger for the whole automated pipeline: Devin reviews ready PRs and ignores drafts, so a finished PR parked in draft sits waiting for a verdict that never arrives, and with no verdict there is no approval and no queue entry. It is also a commitment — ready means "this lands as-is once the gates are green", not "someone please glance at this while I keep working", and nobody will come back to ask whether you meant it. Flip it when the change is complete, the `changelog.d/` CHANGELOG fragment is in, the test lane you owe is green, and the person you work for has shown they want the change shipped (their intent, not a particular phrase); an agent that cannot tell from what they asked for leaves the PR in draft and asks. What the review then finds, you fix on the ready PR.
-- **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval and no queue entry, so a PR you want reviewed leaves draft first.
+- **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval, no queue entry and only the light CI lane, so a PR you want reviewed leaves draft first.
 - **Arm the two switches when you make it ready.** *Autofix* — Claude Code desktop's CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`, which are one switch on this machine) — wakes the session on CI failures, merge conflicts and review comments, so Devin's findings get addressed instead of polled for; outside the desktop app, run `python3 scripts/dev/pr_next_step.py <N>` (skill `pr-next-step`) after every push, since Devin posts a review only when it has findings and its `Devin Review` commit status is what says it is done. *Auto-merge* — `gh pr merge <N> --merge --auto` — hands the PR to the merge queue the moment the gates are satisfied. The bridge's approval holds only for a head Devin has analysed: a push dismisses it, and it comes back once Devin's `Devin Review` status on the new head is `success` and two minutes old (#3619), so an armed PR cannot reach the queue with a head Devin has not seen.
 - **The chain, end to end:** ready → Devin reviews (typically ~15 min after the PR goes ready) → autofix wakes the session on its comments and you address them → a clean Devin verdict auto-approves an organization member's PR (`.github/workflows/devin-clean-approves.yml`) → armed auto-merge puts the PR in the merge queue, which tests `main` + the PR and merges it. Every link is automatic except addressing the findings: you make it ready, arm the two switches, and answer the review.
 - **A PR answering a client-reported problem carries its tracker ID.** Client reports are tracked outside this repo (Linear, `TEAG-…`); the GitHub issue and the PR are where the engineering lives. Put the identifier in the PR title or body — `Fixes TEAG-123` — in the slot that would otherwise hold `Closes #123`, or in the branch name. Without it the PR never links back, so the client-side issue stays open while the work is merged and nobody can tell what shipped for whom: checked on 2026-09-15, **none of the 50 most recent PRs on this repo was linked to an issue**, because no branch or body had ever carried an identifier. Engineering work nobody outside asked for needs none of this — a GitHub issue is the whole record. The triage rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.
-- **What lands a ready PR is the merge queue, not a review badge and not a human train.** Since 2026-09-07 `main` has a GitHub merge queue (ruleset *Merge queue on main*: merge-commit method, every entry in a group must be green) and the "require branch up to date" rule is off. To land a ready PR: `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main` + your PR (+ whatever else is queued), runs the required checks — `test` and `docker-build`, which `ci.yml` runs on the `merge_group` event — on that merged result once, and merges. **Never merge `main` into a PR because `main` moved**; the queue does that, and a PR sitting BEHIND is normal. Entry to the queue needs one approving review, evaluated by the queue itself, so ruleset bypass does not help there; for an organization member's PR a clean Devin verdict supplies it automatically (`.github/workflows/devin-clean-approves.yml`, dismissed again by a later Devin review that lists issues), so the gate is CI green + Devin clean, while an outside collaborator's PR needs a human approval and the daily cut PR is approved by `release-cut-approve.yml` (by a person only while its token is missing) — what an agent waits on is Devin's verdict or that named approver, never the badge ([`docs/RELEASING.md`](docs/RELEASING.md) → *Landing PRs through the merge queue*). The hand-driven `Train N: #…` merges are retired: CHANGELOG fragments removed the collisions that made the train's resolution role necessary.
-- The daily release-cut PR goes through the same queue. Queue it after the feature PRs you want in that version have landed; a fragment merged after the cut PR opened simply rides the next day's cut, and a cut PR that conflicts with `main` is closed and re-dispatched, never hand-resolved (same section).
+- **What lands a ready PR is the merge queue, not a review badge and not a human train.** Since 2026-09-07 `main` has a GitHub merge queue (ruleset *Merge queue on main*: merge-commit method, every entry in a group must be green) and the "require branch up to date" rule is off. To land a ready PR: `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main` + your PR (+ whatever else is queued), runs the required checks — `test` and `docker-build`, which `ci.yml` runs on the `merge_group` event — on that merged result once, and merges. **Never merge `main` into a PR because `main` moved**; the queue does that, and a PR sitting BEHIND is normal. Entry to the queue needs one approving review, evaluated by the queue itself, so ruleset bypass does not help there; for an organization member's PR a clean Devin verdict supplies it automatically (`.github/workflows/devin-clean-approves.yml`, dismissed again by a later Devin review that lists issues), so the gate is CI green + Devin clean, while an outside collaborator's PR needs a human approval and the release-cut PR is approved by `release-cut-approve.yml` (by a person only while its token is missing) — what an agent waits on is Devin's verdict or that named approver, never the badge ([`docs/RELEASING.md`](docs/RELEASING.md) → *Landing PRs through the merge queue*). The hand-driven `Train N: #…` merges are retired: CHANGELOG fragments removed the collisions that made the train's resolution role necessary.
+- The release-cut PR goes through the same queue. Queue it after the feature PRs you want in that version have landed; a fragment merged after the cut PR opened simply rides the next cut, and a cut PR that conflicts with `main` is closed and re-dispatched, never hand-resolved (same section).

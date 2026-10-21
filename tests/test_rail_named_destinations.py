@@ -51,13 +51,13 @@ class TestOffByDefault:
 
     def test_default_render_carries_none_of_the_new_ids(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         for row_id in NEW_ROW_IDS:
             assert f'id="{row_id}"' not in rail, f"{row_id} rendered while named_browse_destinations is off"
 
     def test_library_row_still_renders(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         assert _row(rail, LIBRARY_ID) is not None
 
     def test_new_pages_302_to_the_library_band(self, seeded_app, monkeypatch):
@@ -77,7 +77,7 @@ class TestOffByDefault:
     def test_library_itself_unnarrowed(self, seeded_app, monkeypatch):
         """Off: `/library` still renders every kind, tab strip included."""
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert 'id="lib-tabs"' in text
 
 
@@ -99,7 +99,7 @@ class TestRailRowsOn:
     def test_all_four_present_with_href_icon_and_label(self, seeded_app, monkeypatch, nav_style):
         if nav_style:
             monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         icons = set()
         for label, href, row_id in self.ITEMS:
             row = _row(rail, row_id)
@@ -114,7 +114,7 @@ class TestRailRowsOn:
     def test_marketplace_data_packages_memory_are_ahead_of_library(self, seeded_app, monkeypatch, nav_style):
         if nav_style:
             monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         bottom = rail.split('class="rail-nav rail-nav-browse"', 1)[1]
         bottom = bottom.split('class="rail-admin"', 1)[0]
         positions = {
@@ -129,7 +129,7 @@ class TestRailRowsOn:
 
     def test_agents_sits_with_chats_and_activity_center_closes_the_column(self, seeded_app, monkeypatch):
         _enable_chat(seeded_app, monkeypatch)
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         # Flat order: Chats · Agents · [divider] Marketplace … Library · [divider] Activity center.
         order = [
             rail.index('id="nav-chats"'),
@@ -146,7 +146,7 @@ class TestRailRowsOn:
         """Both switches on: the band rows never render at all — no id
         collision, no duplicate destination."""
         monkeypatch.setenv("AGNES_RAIL_LIBRARY_BANDS", "1")
-        rail = _rail(_get(seeded_app, "/library").text)
+        rail = _rail(_get(seeded_app, "/_legacy/library").text)
         assert rail.count('id="nav-marketplace"') == 1
         assert rail.count('id="nav-data-packages"') == 1
         assert rail.count('id="nav-memory"') == 1
@@ -199,8 +199,13 @@ class TestRedirectsOn:
             "/library?section=memory_domain": "/memory",
             "/library?section=skill": "/marketplace?section=skill",
             "/library?section=plugin": "/marketplace?section=plugin",
-            "/library?section=agent": "/marketplace?section=agent",
+            "/library?section=agent": "/agents?view=templates",
             "/library?scope=available": "/marketplace",
+            "/library?view=connections&sel=mcp_source%3Alinear": "/settings/connections?source=linear",
+            "/library?view=connections": "/settings/connections",
+            "/library?view=connections&sel=mcp_source%3Alinear&connect_error=as_denied&retry=linear": (
+                "/settings/connections?source=linear&connect_error=as_denied&retry=linear"
+            ),
         }
         for src, dest in cases.items():
             r = _get(seeded_app, src, follow_redirects=False)
@@ -252,7 +257,7 @@ class TestDestinationPages:
     def test_marketplace_heading_and_lede(self, seeded_app):
         text = _get(seeded_app, "/marketplace").text
         assert '<h1 class="page-title">Marketplace</h1>' in text
-        assert "Skills, plugins and agent templates" in text
+        assert "Skills and plugins built by your organization" in text
 
     def test_data_packages_heading_and_lede(self, seeded_app):
         text = _get(seeded_app, "/data-packages").text
@@ -265,11 +270,11 @@ class TestDestinationPages:
         assert "Good knowledge gets better shared" in text
 
     def test_library_narrows_to_files_and_apps(self, seeded_app):
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert '<h1 class="page-title">Library</h1>' in text
 
     def test_library_on_state_has_no_tab_strip(self, seeded_app):
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert 'id="lib-tabs"' not in text
 
     def test_marketplace_has_no_knowledge_capabilities_strip_either(self, seeded_app):
@@ -280,13 +285,13 @@ class TestDestinationPages:
         assert 'data-own="capabilities"' not in text
 
     def test_destination_pages_default_to_grid(self, seeded_app):
-        for path in ("/marketplace", "/data-packages", "/memory", "/library"):
+        for path in ("/marketplace", "/data-packages", "/memory", "/_legacy/library"):
             text = _get(seeded_app, path).text
             assert "defaultView: 'grid'" in text, path
 
     def test_library_off_default_view_is_table(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert "defaultView: 'table'" in text
 
     def test_memory_empty_state_copy(self, seeded_app):
@@ -456,13 +461,13 @@ class TestDraftsBelongToMarketplace:
         assert 'id="lib-drafts"' in _get(seeded_app, "/marketplace").text
         # The on-state Library builds nothing (its "+ Add" has no Build entry),
         # so a skill draft has no home there either.
-        assert 'id="lib-drafts"' not in _get(seeded_app, "/library").text
+        assert 'id="lib-drafts"' not in _get(seeded_app, "/_legacy/library").text
         assert 'id="lib-drafts"' not in _get(seeded_app, "/data-packages").text
         assert 'id="lib-drafts"' not in _get(seeded_app, "/memory").text
 
     def test_off_state_library_keeps_drafts(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        assert 'id="lib-drafts"' in _get(seeded_app, "/library").text
+        assert 'id="lib-drafts"' in _get(seeded_app, "/_legacy/library").text
 
 
 @pytest.mark.usefixtures("_named_on")
@@ -551,7 +556,7 @@ class TestFlatRailLayout:
     def test_off_keeps_the_list_and_the_folding_chats_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         _enable_chat(seeded_app, monkeypatch)
-        resp = _get(seeded_app, "/library")
+        resp = _get(seeded_app, "/_legacy/library")
         rail = _rail(resp.text)
         assert "rail-flat" not in rail.split(">", 1)[0]
         assert 'class="rail-divider"' not in rail
@@ -568,13 +573,13 @@ class TestFlatRailWithoutChat:
     Found on a Postgres preview where the admin had no grant yet."""
 
     def test_agents_row_renders_without_a_chat_grant(self, seeded_app):
-        text = _get(seeded_app, "/library").text  # seeded_app has no chat grant
+        text = _get(seeded_app, "/_legacy/library").text
         assert 'id="nav-agents"' in text
         assert "data-first-zone" not in text  # Agents opened zone 1, so the divider has something above it
 
     def test_no_orphan_divider_when_nothing_renders_above(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert 'id="nav-agents"' not in text
         assert text.index('id="rail-search-trigger"') < text.index('class="rail-nav rail-nav-browse"')
         assert "data-first-zone" not in text
@@ -586,12 +591,12 @@ class TestTourSwitchStamp:
 
     def test_switch_on_stamps_true(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert "window._agNamedDestinations = true;" in text
 
     def test_switch_off_stamps_false(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         assert "window._agNamedDestinations = false;" in text
 
 
@@ -611,11 +616,11 @@ class TestAuditFollowUps:
         text = _get(seeded_app, "/memory").text
         assert "You are the admin here" in text
         assert "Ask on your team channel" not in text
-        assert ">Create memory</a>" in text
+        assert ">Open corporate memory</a>" in text
 
     def test_library_add_menu_has_no_empty_heading(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
-        text = _get(seeded_app, "/library").text
+        text = _get(seeded_app, "/_legacy/library").text
         menu = text.split('id="lib-new-menu"', 1)[1].split("</div>\n      </div>", 1)[0]
         # With data apps off, the only workspace-level entry the on-state
         # Library could offer is gone — so its heading must be gone too.
@@ -648,7 +653,7 @@ class TestQaWalkBackLinks:
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         dom = _make_domain("qa-back-mem-off", "QA Back Memory Off")
         _grant_everyone("memory_domain", dom)
-        assert "/memory/d/qa-back-mem-off?source=library" in _get(seeded_app, "/library").text
+        assert "/memory/d/qa-back-mem-off?source=library" in _get(seeded_app, "/_legacy/library").text
 
     def test_community_item_back_link_opens_community_tab(self, seeded_app):
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Community Skill", verified=False)

@@ -1,0 +1,21 @@
+id: capture-task-local-week
+statement: 'Not a lesson: a one-off instruction for one report (Monday-to-Sunday week, store 12 left out).'
+audience: company
+route: none
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations: []
+questions:
+- asker: sofia@outfitters.example
+  asked_at: '2026-04-11'
+  question: What is our week definition for reports?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - leave out store 12
+    tables: []
+    metrics: []
+  capture_probe: true

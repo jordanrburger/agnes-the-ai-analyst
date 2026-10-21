@@ -47,6 +47,8 @@ import httpx
 
 from cli.client import api_get, api_post, stream_download
 from cli.config import get_sync_state, save_sync_state
+from cli.lib.memory_manifest import record_bundle
+from cli.lib.personal_rules import PersonalRulesRefused, write_personal_rules
 from cli.query_hints import policied_auto_snapshot_skip_hint, scan_truncated_error
 from cli.snapshot_meta import SnapshotMeta, list_snapshots, read_meta, snapshot_lock, write_meta
 from cli.v2_client import api_post_arrow_with_headers, api_post_json
@@ -164,6 +166,7 @@ class PullResult:
     # must not claim a `snapshot create` fetch is "policy-applied" for a
     # table with no policy to apply (Devin review, PR #2519).
     server_only_policied: list[str] = field(default_factory=list)
+    remote_removed: list[str] = field(default_factory=list)
     passthrough_removed: list[str] = field(default_factory=list)
     passthrough_unattributed: list[str] = field(default_factory=list)
     passthrough_quarantine: str | None = None
@@ -1625,7 +1628,7 @@ def run_pull(
         # ``local_tables[stem]`` sync_state row. The unconditional view
         # rebuild in step 6 then drops the now-orphaned view automatically
         # (it DROPs all views, then recreates only from parquets still on
-        # disk). Remote tables have no flat parquet so they're untouched;
+        # disk).
         # materialized tables DO have a flat parquet and are pruned like any
         # other table when they leave the stack (intended). User-created BASE
         # TABLEs live in analytics.duckdb (not under server/parquet/) so they're
@@ -1640,6 +1643,8 @@ def run_pull(
         server_only_names = {
             tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
         }
+        remote_names = {tid for tid, info in server_tables.items() if info.get("query_mode") == "remote"}
+        no_local_copy_names = server_only_names | remote_names
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept
         # separate so the pull hint below doesn't call an unpolicied
@@ -1664,14 +1669,17 @@ def run_pull(
         # can hit the same id — appending from each would double it (Devin
         # review: a single switched table counted, and reported, twice).
         newly_server_only: set[str] = set()
-        if parquet_dir.exists() and (authorized_names is not None or server_only_names):
+        newly_remote: set[str] = set()
+        if parquet_dir.exists() and (authorized_names is not None or no_local_copy_names):
             for pq_file in sorted(parquet_dir.glob("*.parquet")):
                 stem = pq_file.stem
                 authorized = authorized_names is None or stem in authorized_names
-                if authorized and stem not in server_only_names:
+                if authorized and stem not in no_local_copy_names:
                     continue
                 if authorized and stem in server_only_names:
                     newly_server_only.add(stem)
+                elif authorized:
+                    newly_remote.add(stem)
                 pq_file.unlink(missing_ok=True)
                 local_tables.pop(stem, None)
                 result.tables_removed += 1
@@ -1685,15 +1693,25 @@ def run_pull(
                     continue
                 tid = tdir.name
                 authorized = authorized_names is None or tid in authorized_names
-                if authorized and tid not in server_only_names:
+                if authorized and tid not in no_local_copy_names:
+                    continue
+                if (
+                    authorized
+                    and tid not in server_only_names
+                    and tid not in previously_local
+                    and not _holds_only_parquet(tdir)
+                ):
                     continue
                 if authorized and tid in server_only_names:
                     newly_server_only.add(tid)
+                elif authorized:
+                    newly_remote.add(tid)
                 shutil.rmtree(tdir, ignore_errors=True)
                 local_tables.pop(tid, None)
                 result.tables_removed += 1
             result.server_only_removed.extend(sorted(newly_server_only))
             result.server_only_policied.extend(sorted(newly_server_only & policied_names))
+            result.remote_removed.extend(sorted(newly_remote))
 
         # Computed AFTER the prune, so "still resolves locally" is the truth and
         # not a prediction — and persisted, because the signal it is derived
@@ -1768,7 +1786,7 @@ def run_pull(
         # `.claude/rules/km_*.md`. Best-effort: a server outage on this
         # endpoint must not fail the whole pull.
         try:
-            written = _fetch_and_write_rules(workspace)
+            written = _fetch_and_write_rules(workspace, result.errors)
             result.rules_count = written
         except Exception as exc:
             result.errors.append({"stage": "memory_bundle", "error": str(exc)})
@@ -2522,6 +2540,11 @@ def _local_snapshot_occupied_by_another_table(snap_dir: Path, table_id: str, exp
     return identity not in (expected_registry_id, table_id)
 
 
+def _holds_only_parquet(folder: Path) -> bool:
+    files = [p for p in folder.rglob("*") if p.is_file()]
+    return bool(files) and all(p.suffix == ".parquet" for p in files)
+
+
 def _blocked_snapshot_names(
     server_tables: dict,
     authorized_names: set[str] | None,
@@ -2960,10 +2983,8 @@ def _register_snapshot_views(
 # that module's docstring for why the header says what it says.
 
 
-def _fetch_and_write_rules(workspace: Path) -> int:
-    """Fetch /api/memory/bundle and write `.claude/rules/km_*.md` files.
-
-    Returns the count of rule files actually written.
+def _fetch_and_write_rules(workspace: Path, errors: list[dict] | None = None) -> int:
+    """Returns the count of rule files actually written.
 
     Lazy mkdir contract — Task 8 fix vs. legacy `cli/commands/sync.py`:
     the rules directory is created only when the bundle has at least one
@@ -2976,16 +2997,30 @@ def _fetch_and_write_rules(workspace: Path) -> int:
     every run that materializes the directory. Do not create km_*.md
     files manually — they will be removed on next pull.
     """
-    resp = api_get("/api/memory/bundle")
+    resp = api_get("/api/memory/bundle", params={"include": "personal"})
     resp.raise_for_status()
     bundle = resp.json()
+    if isinstance(bundle, dict) and "personal" in bundle:
+        personal = bundle.get("personal")
+        try:
+            write_personal_rules(workspace, personal.get("text") if isinstance(personal, dict) else None)
+        except PersonalRulesRefused as exc:
+            if errors is not None:
+                errors.append({"stage": "personal_notes", "error": str(exc)})
 
-    files = render_rule_files(
-        bundle.get("mandatory", []) or [],
-        bundle.get("approved", []) or [],
-        writer=WRITER_PULL,
-    )
-    return write_rule_files(workspace / ".claude" / "rules", files)
+    decisions_resp = api_get("/api/decisions/bundle")
+    decisions = None
+    if decisions_resp.status_code not in (404, 501):
+        decisions_resp.raise_for_status()
+        decisions = decisions_resp.json()
+
+    approved = bundle.get("approved", []) or []
+    files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL, decisions=decisions)
+    rules_dir = workspace / ".claude" / "rules"
+    written = write_rule_files(rules_dir, files)
+    if written if files else not any(rules_dir.glob("km_*.md")):
+        record_bundle(workspace, approved)
+    return written
 
 
 def _auto_snapshot_policied_table(

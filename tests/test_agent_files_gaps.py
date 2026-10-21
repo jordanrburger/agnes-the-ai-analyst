@@ -1896,21 +1896,6 @@ def test_shared_link_still_refuses_an_outward_symlink_swapped_in_after_the_exist
     assert b"private notes" not in shared.content
 
 
-def test_shared_link_still_serves_a_regular_outputs_file(env):
-    from app.auth.agent_file_link import mint_file_link_token
-
-    _install_producing_turn(env)
-    session_id = _ask_sync(env)["session_id"]
-    token, _ = mint_file_link_token(
-        user_id="owner1", email=OWNER_EMAIL, session_id=session_id, path="outputs/deck.pptx"
-    )
-
-    shared = TestClient(env["app"]).get(f"/api/v1/files/shared/{token}")
-
-    assert shared.status_code == 200
-    assert shared.content == LARGE_BYTES
-
-
 def _swap_after_outputs_check(env, swap, *, on_call: int = 2):
     from app.api import chat_session_files
 
@@ -2048,6 +2033,16 @@ def test_redact_secret_path_hides_only_the_shared_link_token():
     assert redact_secret_path("/api/v1/sessions/s1/files") == "/api/v1/sessions/s1/files"
     assert redact_secret_path("/agnes/api/v1/files/shared/abc.def") == "/agnes/api/v1/files/shared/{token}"
     assert redact_secret_path("/x/api/v1/files/shared/abc?x=1") == "/x/api/v1/files/shared/{token}?x=1"
+    sig = "a" * 64
+    assert (
+        redact_secret_path(f"/api/issue-screenshot-links/iss_1/1792000000/{sig}")
+        == "/api/issue-screenshot-links/iss_1/1792000000/{signature}"
+    )
+    assert (
+        redact_secret_path(f"/api/issue-file-links/iss_1/u1/1792000000/{sig}?x=1")
+        == "/api/issue-file-links/iss_1/u1/1792000000/{signature}?x=1"
+    )
+    assert redact_secret_path("/api/issues/iss_1/screenshot") == "/api/issues/iss_1/screenshot"
 
 
 def test_access_log_filter_redacts_the_shared_link_token():

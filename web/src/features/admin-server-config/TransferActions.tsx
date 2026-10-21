@@ -36,14 +36,6 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-export function ClassicPageLink() {
-  return (
-    <Button variant="inline" size="small" asChild>
-      <a href="/admin/server-config/classic">Open the classic page</a>
-    </Button>
-  )
-}
-
 export function TransferActions({
   items,
   instanceName,
@@ -106,10 +98,10 @@ export function TransferActions({
 
   return (
     <>
-      <Button variant="outline" size="small" onClick={() => setExporting(true)}>
+      <Button variant="secondary" size="small" onClick={() => setExporting(true)}>
         Export
       </Button>
-      <Button variant="outline" size="small" onClick={() => setImporting(true)}>
+      <Button variant="secondary" size="small" onClick={() => setImporting(true)}>
         Import
       </Button>
 
@@ -119,11 +111,11 @@ export function TransferActions({
         onDismiss={() => setExporting(false)}
         actions={
           <>
-            <Button variant="outline" onClick={() => setExporting(false)}>
+            <Button variant="invisible" onClick={() => setExporting(false)}>
               Close
             </Button>
             <Button
-              variant="outline"
+              variant="secondary"
               onClick={() => {
                 void copyToClipboard(text)
                 setCopied(true)
@@ -156,7 +148,7 @@ export function TransferActions({
         onDismiss={closeImport}
         actions={
           <>
-            <Button variant="outline" onClick={closeImport}>
+            <Button variant="invisible" onClick={closeImport}>
               Cancel
             </Button>
             {done ? null : plan && toApply > 0 ? (
@@ -246,7 +238,7 @@ export function TransferActions({
           )}
           {plan && (
             <div
-              className="tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
+              className="settings__review-changes tw:p-3 tw:rounded-md tw:border tw:border-border tw:text-sm"
               role="status"
             >
               <p className="tw:m-0">

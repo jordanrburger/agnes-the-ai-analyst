@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
+from src.process_group import kill_group, popen_group_kwargs
 
 from . import _codex_workspace, _toml
 from ._codex_hooks_plugin import (
@@ -35,6 +36,9 @@ LOCAL_TOOLS = (
     "disk_info",
     "skills_show",
     "server_info",
+    "catalog",
+    "schema",
+    "describe",
 )
 _LOGIN_HINT = "agnes auth login"
 RAILS_BEGIN = "<!-- agnes:begin -->"
@@ -154,7 +158,6 @@ _APP_SERVER_TIMEOUT_S = 10.0
 
 def _app_server_hooks(cwd: Path) -> list[dict] | None:
     import queue
-    import signal
     import threading
     import time
 
@@ -172,7 +175,7 @@ def _app_server_hooks(cwd: Path) -> list[dict] | None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            start_new_session=True,
+            **popen_group_kwargs(),
         )
     except OSError:
         return None
@@ -221,10 +224,7 @@ def _app_server_hooks(cwd: Path) -> list[dict] | None:
     except (OSError, ValueError):
         return None
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            pass
+        kill_group(proc)
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -402,7 +402,7 @@ def _server_url() -> str | None:
 
 
 def _headers_helper() -> str:
-    return f"{shlex.quote(_launcher())} {HEADERS_SUBCOMMAND}"
+    return f"{quote_launcher(_launcher())} {HEADERS_SUBCOMMAND}"
 
 
 def _server_body(url: str) -> str:

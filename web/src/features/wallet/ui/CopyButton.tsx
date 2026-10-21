@@ -28,7 +28,7 @@ export function CopyButton({ value, label, text = 'Copy ID' }: CopyButtonProps) 
     <Button
       type="button"
       size="small"
-      variant="outline"
+      variant="secondary"
       aria-label={label}
       title={value}
       onClick={copy}

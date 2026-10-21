@@ -2,12 +2,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourcePanel'
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
 import {
   SEMANTIC_SOURCE_COLUMNS,
+  searchText,
   semanticSourceRowActions,
 } from '../../features/semantic-sources/columns'
 import type { SemanticSource } from '../../features/semantic-sources/types'
@@ -39,9 +40,9 @@ function SemanticSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticSourcesApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
+  const [filter, setFilter] = useState('')
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
@@ -54,7 +55,7 @@ function SemanticSourcesRoute() {
 
   useEffect(() => {
     if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
-  }, [sources.error, toast])
+  }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -126,6 +127,13 @@ function SemanticSourcesRoute() {
         isError: sources.isError,
         error: sources.error,
       }}
+      search={{
+        label: 'Filter sources',
+        placeholder: 'Filter sources…',
+        value: filter,
+        onChange: setFilter,
+        searchText,
+      }}
       primaryAction={{ label: '+ Add semantic source', onClick: () => setCreating(true) }}
       body={{
         columns: SEMANTIC_SOURCE_COLUMNS,
@@ -142,6 +150,7 @@ function SemanticSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading semantic sources…',
+          nothingFound: 'No semantic source matches this filter.',
           empty: (
             <>
               <div>

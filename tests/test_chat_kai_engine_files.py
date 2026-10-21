@@ -9,7 +9,6 @@ The end-to-end pairing against the stub engine lives in
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +68,7 @@ def _make_client(
     *,
     chat_id: str = CHAT_ID,
 ) -> TestClient:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     import app.api.chat_session_files as mod
 
@@ -537,7 +536,7 @@ def test_save_artefact_over_cap_413(data_dir: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_kai_provider_without_engine_url_is_502(data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict) -> None:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
     import app.api.chat_session_files as mod
 
     app = FastAPI()
@@ -767,3 +766,24 @@ async def test_an_outputs_subfolder_is_never_walked_or_counted_as_truncation() -
     assert [f["path"] for f in files] == ["outputs/summary.docx"]
     assert truncated is False
     assert "outputs/site" not in requested
+
+
+def test_engine_file_routes_use_the_alias_for_a_docker_born_conversation(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    """The Files panel of a ``chat_<hex>`` conversation continued on the engine
+    asks the engine under the same uuid alias the turns use."""
+    from app.chat.runtime_handoff import engine_chat_key
+
+    chat_id = "chat_ab12cd34ef56"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return _entries({"name": "outputs", "path": "outputs", "type": "dir"})
+
+    client = _make_client(data_dir, monkeypatch, handler, chat_id=chat_id)
+    r = client.get(f"/api/chat/sessions/{chat_id}/files")
+    assert r.status_code == 200, r.text
+    assert seen and all(p.startswith(f"/api/chat/{engine_chat_key(chat_id)}/sandbox/") for p in seen)
+    assert minted["args"] and all(args[1] == chat_id for args in minted["args"])

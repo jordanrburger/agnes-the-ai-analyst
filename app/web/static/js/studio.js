@@ -154,13 +154,8 @@ async function createEntity() {
       model.id ||
       payload.slug ||
       payload.name;
-    // A seeded knowledge item is created `pending` — approval is what
-    // publishes it to every analyst — so say so rather than let the author
-    // assume the knowledge is live. (Devin Review on #1263.)
-    const pendingItem = created && created.item_id && created.item_status === "pending";
-    const suffix = pendingItem ? " — the knowledge item awaits approval before it is published" : "";
-    result.textContent = `Created: ${id}${suffix}`;
-    if (window.appToast) window.appToast(`Created: ${id}${suffix}`);
+    result.textContent = `Created: ${id}`;
+    if (window.appToast) window.appToast(`Created: ${id}`);
   } catch (e) {
     result.textContent = `Failed: ${e.message}`;
   } finally {

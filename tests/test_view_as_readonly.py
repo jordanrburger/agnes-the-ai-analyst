@@ -208,6 +208,32 @@ def test_entering_with_a_forged_csrf_token_is_refused(va):
     assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
+def test_json_entry_opens_the_view_as_the_target(va):
+    client = va["client"]
+    csrf = _mint_csrf(client)
+
+    r = client.post(
+        "/api/admin/view-as",
+        json={"user_id": ANALYST, "next": "/me/profile"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"redirect": "/me/profile"}
+    assert client.get("/api/me/profile").json()["account"]["email"] == ANALYST_EMAIL
+
+
+def test_json_entry_without_the_csrf_header_is_refused(va):
+    client = va["client"]
+    _mint_csrf(client)
+
+    r = client.post("/api/admin/view-as", json={"user_id": ANALYST})
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "csrf_check_failed"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+
 def test_exiting_without_a_csrf_token_is_refused_and_stays_in_view_as(va):
     client = va["client"]
     assert _enter(client).status_code == 303
@@ -234,12 +260,14 @@ def test_page_renders_as_the_target(va):
     client = va["client"]
     assert _enter(client).status_code == 303
 
-    r = client.get("/me/profile")
+    r = client.get("/api/me/profile")
 
     assert r.status_code == 200
-    assert ANALYST_EMAIL in r.text
-    assert "Analysts" in r.text
-    assert ">Admin<" not in r.text
+    body = r.json()
+    assert body["account"]["email"] == ANALYST_EMAIL
+    names = [m["name"] for m in body["memberships"]]
+    assert "Analysts" in names
+    assert "Admin" not in names
 
 
 def test_effective_access_is_the_targets_not_the_admins(va):
@@ -396,9 +424,11 @@ def test_deny_principal_lets_an_ordinary_session_through(va):
     """Positive control for the guard above: outside view-as the same call is
     not refused by it (it fails later, on the source lookup, which is the
     route's own business)."""
+    from app.auth.view_as import active_ticket
     from app.chat.session_principal_guard import deny_principal
 
-    deny_principal({"id": ADMIN, "email": ADMIN_EMAIL})  # does not raise
+    assert active_ticket() is None
+    assert deny_principal({"id": ADMIN, "email": ADMIN_EMAIL}) is None
 
 
 def test_reads_still_work_while_in_view_as(va):
@@ -432,8 +462,9 @@ def test_websocket_upgrades_work_when_not_in_view_as(va):
     """Positive control for the refusal above — without it, a socket that
     never connects in this fixture at all would make that test vacuous."""
     client = va["client"]
-    with client.websocket_connect("/api/notifications/ws"):
-        pass
+    with client.websocket_connect("/api/notifications/ws") as ws:
+        ws.send_text("not json")
+        assert ws.receive_json() == {"type": "auth_error", "message": "Invalid JSON"}
 
 
 # ---------------------------------------------------------------------------
@@ -855,7 +886,7 @@ class TestARefusalDuringViewAsSaysWhy:
         assert ANALYST_EMAIL in body
         # The wrong explanation and its dead-end action are both gone.
         assert "You paused admin mode" not in body
-        assert "/me/profile#admin-mode" not in body
+        assert "/settings/access#admin-mode" not in body
         # The way out is the banner's own control, which this page carries.
         assert 'action="/admin/view-as/exit"' in body
 
@@ -866,7 +897,7 @@ class TestARefusalDuringViewAsSaysWhy:
 
         src = Path("app/web/templates/error.html").read_text(encoding="utf-8")
         assert "You paused admin mode for this browser" in src
-        assert "/me/profile#admin-mode" in src
+        assert "/settings/access#admin-mode" in src
 
 
 def test_a_hostile_origin_at_entry_is_refused_not_signed(va):
@@ -1233,3 +1264,36 @@ def test_the_configured_identity_fallback_is_off_outside_dev_mode(monkeypatch):
     monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
     assert va_mod.local_dev_viewer_id() == "dev-user-1"
     assert va_mod.session_matches_viewer(None, ticket) is True
+
+
+def test_identity_fingerprint_cookie_follows_who_is_reading(va):
+    from app.auth.identity_fingerprint import COOKIE, HEADER
+
+    client = va["client"]
+
+    def read_as_current() -> str:
+        r = client.get("/me/profile")
+        assert r.status_code == 200
+        assert r.headers[HEADER] == client.cookies.get(COOKIE)
+        return r.headers[HEADER]
+
+    admin_fp = read_as_current()
+    assert ADMIN not in admin_fp and ADMIN_EMAIL not in admin_fp
+
+    csrf = _mint_csrf(client)
+    entered = _enter(client, csrf=csrf)
+    assert entered.status_code in (302, 303)
+    assert client.cookies.get(COOKIE) is None
+    viewing_fp = read_as_current()
+    assert viewing_fp != admin_fp
+
+    _exit(client)
+    assert client.cookies.get(COOKIE) is None
+    assert read_as_current() == admin_fp
+
+    client.cookies.set("access_token", va["analyst_token"])
+    analyst_fp = read_as_current()
+    assert analyst_fp not in (admin_fp, viewing_fp)
+
+    client.post("/auth/logout", data={"csrf_token": client.cookies.get("web_csrf") or ""}, follow_redirects=False)
+    assert client.cookies.get(COOKIE) is None

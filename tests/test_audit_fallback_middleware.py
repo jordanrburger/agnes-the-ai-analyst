@@ -25,6 +25,16 @@ def test_unannotated_mutation_gets_its_declared_action_row(tmp_path, monkeypatch
     its DECLARED action (`stack.subscribe`), not a generic placeholder."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     client = seeded_app["client"]
+    from src.repositories import data_packages_repo
+
+    data_packages_repo().create(
+        name="Posture Test Pkg",
+        slug="posture-test-pkg",
+        description="d",
+        icon=None,
+        color=None,
+        created_by="test",
+    )
     resp = client.post(
         "/api/stack/subscribe",
         json={"resource_type": "data_package", "resource_id": "posture-test-pkg"},

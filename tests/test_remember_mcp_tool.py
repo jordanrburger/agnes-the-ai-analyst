@@ -14,7 +14,15 @@ def test_remember_is_a_foundation_tool_and_declared_a_write():
     assert CHAT_SESSION_TOOL_NAMES == frozenset({"remember"})
     tool = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}["remember"]
     assert tool.annotations.read_only_hint is False
-    assert set(tool.input_schema["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
+    assert set(tool.input_schema["properties"]) == {
+        "content",
+        "origin",
+        "reason",
+        "replaces",
+        "scope",
+        "client",
+        "client_session_id",
+    }
     assert tool.input_schema.get("required") == ["content"]
 
 
@@ -44,7 +52,15 @@ def test_the_tool_hands_the_callers_bearer_to_the_entry_point(monkeypatch):
 
     assert out["ok"] is True
     assert seen["authorization"] == "Bearer tok-123"
-    assert seen["kw"] == {"content": "Answer in Czech.", "origin": "stated", "reason": "", "replaces": "", "scope": "personal"}
+    assert seen["kw"] == {
+        "content": "Answer in Czech.",
+        "origin": "stated",
+        "reason": "",
+        "replaces": "",
+        "scope": "personal",
+        "client": "",
+        "client_session_id": "",
+    }
 
 
 @pytest.mark.parametrize(("may", "hidden"), [(True, False), (False, True)])
@@ -95,7 +111,7 @@ def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatc
     from app.api.mcp.foundation_tools import register_foundation_tools
 
     mcp = MCPServer("Test", instructions="t")
-    register_foundation_tools(mcp, base_url="http://localhost", headers_fn=lambda: {})
+    register_foundation_tools(mcp, base_url="http://localhost", headers_fn=dict)
     before = mcp._tool_manager.get_tool("remember")
     foundation_fn = before.fn
     foundation_parameters = dict(before.parameters)
@@ -117,7 +133,15 @@ def test_a_passthrough_tool_cannot_take_the_name_of_the_remember_tool(monkeypatc
     assert catalog.skipped == {"t1": "name_reserved"}
     assert after.fn is foundation_fn
     assert after.parameters == foundation_parameters
-    assert set(after.parameters["properties"]) == {"content", "origin", "reason", "replaces", "scope"}
+    assert set(after.parameters["properties"]) == {
+        "content",
+        "origin",
+        "reason",
+        "replaces",
+        "scope",
+        "client",
+        "client_session_id",
+    }
 
 
 def _passthrough_row(tool_id, source_id, name, original="lookup", created_at=None):

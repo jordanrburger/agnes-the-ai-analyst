@@ -129,38 +129,11 @@ def user_cookie(web_client):
 
 
 class TestProfileGate:
-    @pytest.fixture(autouse=True)
-    def _rail_profile(self, monkeypatch):
-        """The notification-channels panel lives on the REDESIGNED profile
-        (#896 moved it there off the retired rail dashboard); the default
-        chrome serves the frozen pre-redesign profile, where Telegram linking
-        stays on /dashboard exactly as before the redesign (spec 2026-08-07
-        wave 2). The deep-link source (chat_onboarding.js) is rail-gated, so
-        the anchor is only ever linked where it exists."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-
-    def test_unconfigured_instance_offers_no_telegram_link(self, web_client, user_cookie, monkeypatch):
+    def test_telegram_handle_follows_the_config(self, web_client, user_cookie, monkeypatch):
         monkeypatch.delenv("TELEGRAM_BOT_USERNAME", raising=False)
-        resp = web_client.get("/me/profile", cookies=user_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        # The panel stays (the macOS row lives there) and says why it's empty,
-        # but there is no Link button and no verify block to dead-end into.
-        assert 'id="notifications"' in body
-        # The handler function stays in the page's inline script (harmless, and
-        # shared with the linked case) — what must be gone is anything that can
-        # CALL it, plus the verify block it would reveal.
-        assert 'onclick="showTelegramVerify()"' not in body
-        assert 'id="telegramVerify"' not in body
-        assert "Telegram isn't configured on this instance yet" in body
-
-    def test_stamped_handle_follows_the_same_config(self, web_client, user_cookie, monkeypatch):
-        """The chat nudge reads the stamp, so it has to track the env var — an
-        empty stamp is what makes the nudge stay silent."""
-        monkeypatch.delenv("TELEGRAM_BOT_USERNAME", raising=False)
-        body = web_client.get("/me/profile", cookies=user_cookie).text
-        assert 'window._agTelegramBot = ""' in body
+        assert web_client.get("/api/me/profile", cookies=user_cookie).json()["telegram"]["bot_username"] is None
 
         monkeypatch.setenv("TELEGRAM_BOT_USERNAME", "acme_agnes_bot")
-        body = web_client.get("/me/profile", cookies=user_cookie).text
-        assert 'window._agTelegramBot = "acme_agnes_bot"' in body
+        assert web_client.get("/api/me/profile", cookies=user_cookie).json()["telegram"]["bot_username"] == (
+            "acme_agnes_bot"
+        )

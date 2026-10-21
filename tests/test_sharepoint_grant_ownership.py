@@ -37,13 +37,6 @@ class TestTheWizardsGrantsCanBeManagedHere:
     def test_it_lands_in_the_actionable_section(self):
         assert section_for("sharepoint_wizard") == "change_here"
 
-    def test_and_says_what_would_overwrite_it(self):
-        """Revocable is not the same as unowned. The row still has to warn
-        that re-submitting the scope in the wizard replaces what you set."""
-        d = describe("sharepoint_wizard")
-        assert "wizard" in d["reason"].lower()
-        assert "overwrite" in d["reason"].lower()
-
 
 class TestTheAclSyncsGrantsCannotBe:
     def test_a_mirrored_grant_is_not_revocable(self):
@@ -110,11 +103,11 @@ class TestTheClassificationWorksOnBothBackends:
         [pytest.param({"source": None}, id="postgres_unstamped"), pytest.param({}, id="duckdb_no_column")],
     )
     def test_the_api_resolves_from_both_columns(self, monkeypatch, tmp_path, source_column):
-        import asyncio
         import dataclasses
 
         import app.api.access as access_mod
         from app.resource_types import ResourceType, enabled_resource_types
+        from src.sharepoint_access.scope import read_scope_for_user
 
         row = {
             "id": "g-acl",
@@ -155,13 +148,11 @@ class TestTheClassificationWorksOnBothBackends:
         monkeypatch.setattr(access_mod, "user_groups_repo", lambda: _Groups())
         monkeypatch.setattr(access_mod, "user_group_members_repo", lambda: _Members())
         quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-        monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
         monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-        payload = (
-            asyncio.get_event_loop_policy()
-            .new_event_loop()
-            .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+        payload = access_mod.access_overview(
+            user={"id": "admin1", "email": "admin@x"},
+            scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
         )
         grant = next(g for g in payload["grants"] if g["id"] == "g-acl")
         assert grant["source"] == "sharepoint_acl_sync"

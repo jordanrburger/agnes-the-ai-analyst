@@ -1,16 +1,6 @@
 /* =====================================================================
  * artifacts.js — the Artifacts web section (plan Task 11).
  *
- * Three pages share this one file (guarded by element presence, the same
- * convention chat.js/library.js use for their multi-purpose scripts):
- *
- *   - /artifacts                — "New artifact" modal
- *   - /artifacts/design-systems — "New design system" modal
- *   - /artifacts/{id}              — every detail-page action: the compare
- *                                    modal, data panel, access analytics,
- *                                    (webhooks/watches: js/artifact_watch.js),
- *                                    comments (write / mark addressed)
- *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
  * `app/api/artifacts.py` / `app/api/artifact_comments.py` /
@@ -226,87 +216,6 @@
         showErr(errEl, "Could not create the Artifact: " + (e && e.message ? e.message : e));
       } finally {
         setBusy(submitBtn, false, "Publish");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "New design system" ─────────────────
-  (function newDesignSystemDialog() {
-    const modal = $("ds-new-modal");
-    if (!modal) return;
-
-    const openBtn = $("ds-new-btn");
-    const cancelBtn = $("ds-new-cancel");
-    const submitBtn = $("ds-new-submit");
-    const errEl = $("ds-new-err");
-    const slugInput = $("ds-new-slug");
-    const nameInput = $("ds-new-name");
-    const descInput = $("ds-new-description");
-
-    function reset() {
-      clearErr(errEl);
-      slugInput.value = "";
-      nameInput.value = "";
-      descInput.value = "";
-      setBusy(submitBtn, false, "Create");
-    }
-
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
-    if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
-    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
-
-    if (submitBtn) submitBtn.addEventListener("click", async function () {
-      clearErr(errEl);
-      const slug = slugInput.value.trim();
-      const name = nameInput.value.trim();
-      if (!slug || !name) { showErr(errEl, "Slug and name are both required."); return; }
-      setBusy(submitBtn, true, "Creating…");
-      try {
-        const res = await postJSON("/api/design-systems", {
-          slug: slug, name: name, description: descInput.value.trim() || null,
-        });
-        if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the design system")); return; }
-        window.location.reload();
-      } catch (e) {
-        showErr(errEl, "Could not create the design system: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(submitBtn, false, "Create");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "Import the starter design systems" ──
-  // Admin-only one-shot (`POST /api/admin/design-systems/import-examples`);
-  // the button is rendered only while some of the shipped systems are
-  // missing, and the endpoint is idempotent anyway, so a double click can
-  // never duplicate anything.
-  (function importExampleDesignSystems() {
-    const btn = $("ds-import-examples");
-    if (!btn) return;
-    btn.addEventListener("click", async function () {
-      setBusy(btn, true, "Importing…");
-      try {
-        const res = await postJSON("/api/admin/design-systems/import-examples", {});
-        if (!res.ok) {
-          await window.alertModal(await errorMessage(res, "Could not import the starter design systems"));
-          return;
-        }
-        const body = await res.json();
-        const added = (body.imported || []).length;
-        const upgraded = (body.upgraded || []).length;
-        const conflicts = (body.conflicts || []).length;
-        const parts = [];
-        if (added) parts.push("imported " + added);
-        if (upgraded) parts.push("updated " + upgraded);
-        if (conflicts) parts.push(conflicts + " left alone because they were changed");
-        toast("success", parts.length
-          ? "Starter design systems: " + parts.join(", ")
-          : "Every starter design system was already current");
-        window.location.reload();
-      } catch (e) {
-        await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(btn, false, "Import the starter design systems");
       }
     });
   })();
@@ -782,6 +691,117 @@
       }
     });
 
+    const renameBtn = $("pd-rename");
+    if (renameBtn) renameBtn.addEventListener("click", async function () {
+      const current = page.dataset.pubTitle || "";
+      const entered = await window.promptModal({ title: "Rename artifact", defaultValue: current, confirmText: "Rename" });
+      const title = entered === null ? "" : entered.trim();
+      if (!title || title === current) return;
+      const res = await patchJSON(base, { title: title });
+      if (!res.ok) { const msg = await errorMessage(res, "Could not rename the artifact"); await window.alertModal(msg); return; }
+      page.dataset.pubTitle = title;
+      const heading = document.querySelector(".detail-hero h1");
+      if (heading) heading.textContent = title;
+      const stickyTitle = document.querySelector(".pd-stickybar__title");
+      if (stickyTitle) stickyTitle.textContent = title;
+      const suffix = document.title.indexOf(" \u2014 Artifacts \u2014 ");
+      if (suffix !== -1) document.title = title + document.title.slice(suffix);
+      toast("success", "Renamed");
+    });
+
+    const tagsList = $("pd-tags-list");
+    const tagsInput = $("pd-tags-input");
+    if (tagsList && tagsInput) {
+      const tagsErr = $("pd-tags-err");
+      const tagsLive = $("pd-tags-live");
+      const tagsOptions = $("pd-tags-options");
+      let knownTags = [];
+      function announce(text) { if (tagsLive) tagsLive.textContent = text; }
+      function refreshTagOptions() {
+        if (!tagsOptions) return;
+        const on = currentTags();
+        tagsOptions.replaceChildren();
+        knownTags.forEach(function (tag) {
+          if (on.indexOf(tag) !== -1) return;
+          const opt = document.createElement("option");
+          opt.value = tag;
+          tagsOptions.appendChild(opt);
+        });
+      }
+      const MAX_TAG = 40;
+      function normalizeTag(value) { return value.replace(/\s+/g, " ").trim().toLowerCase(); }
+      function validTag(tag) { const n = Array.from(tag).length; return n > 0 && n <= MAX_TAG && !/\p{Cc}/u.test(tag); }
+      function tagHref(tag) { return "/artifacts?tags=" + encodeURIComponent(tag.replace(/\\/g, "\\\\").replace(/,/g, "\\,")); }
+      function currentTags() {
+        return Array.prototype.map.call(tagsList.querySelectorAll("[data-tag]"), function (li) { return li.dataset.tag; });
+      }
+      function renderTags(tags) {
+        tagsList.replaceChildren();
+        tags.forEach(function (tag) {
+          const li = document.createElement("li");
+          li.className = "pd-tags__item";
+          li.dataset.tag = tag;
+          const chip = document.createElement("a");
+          chip.className = "pill";
+          chip.href = tagHref(tag);
+          chip.textContent = tag;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "pd-tags__remove";
+          remove.setAttribute("data-pd-tag-remove", "");
+          remove.setAttribute("aria-label", "Remove tag " + tag);
+          remove.textContent = "\u00d7";
+          li.appendChild(chip);
+          li.appendChild(remove);
+          tagsList.appendChild(li);
+        });
+        sectionStatus("pd-tags", tags.length + (tags.length === 1 ? " tag" : " tags"));
+        refreshTagOptions();
+      }
+      let tagQueue = Promise.resolve();
+      function changeTags(change) {
+        const run = tagQueue.then(async function () {
+          clearErr(tagsErr);
+          const res = await putJSON(base + "/tags", change);
+          if (!res.ok) { showErr(tagsErr, await errorMessage(res, "Could not save your tags")); return false; }
+          const body = await res.json();
+          renderTags(body.tags || []);
+          return true;
+        });
+        tagQueue = run.catch(function () { return false; });
+        return run;
+      }
+      fetch("/api/artifacts/tags", { credentials: "same-origin" })
+        .then(function (res) { return res.ok ? res.json() : { data: [] }; })
+        .then(function (body) {
+          knownTags = (body.data || []).map(function (t) { return t.tag; });
+          refreshTagOptions();
+        })
+        .catch(function () {});
+      if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
+      window.addEventListener("hashchange", function () {
+        if (window.location.hash === "#pd-tags") window.setTimeout(function () { tagsInput.focus({ preventScroll: true }); }, 350);
+      });
+      tagsInput.addEventListener("keydown", async function (e) {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const tag = normalizeTag(tagsInput.value);
+        if (!tag) return;
+        if (!validTag(tag)) { showErr(tagsErr, "A tag is 1 to " + MAX_TAG + " characters."); return; }
+        if (currentTags().indexOf(tag) !== -1) { tagsInput.value = ""; clearErr(tagsErr); return; }
+        if (await changeTags({ add: [tag] })) { tagsInput.value = ""; announce("Added tag " + tag); }
+      });
+      tagsList.addEventListener("click", function (e) {
+        const btn = e.target.closest("[data-pd-tag-remove]");
+        if (!btn) return;
+        const removed = btn.closest("[data-tag]").dataset.tag;
+        changeTags({ remove: [removed] }).then(function (ok) {
+          if (ok) announce("Removed tag " + removed);
+          tagsInput.focus();
+        });
+      });
+    }
+
     // Rotate link.
     const rotateBtn = $("pd-rotate-link");
     if (rotateBtn) rotateBtn.addEventListener("click", function () {
@@ -1022,8 +1042,13 @@
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
       const peopleErrEl = $("pd-people-err");
+      const pwBlock = $("pd-access-password");
+      const pwOnBox = $("pd-access-password-on");
+      const pwField = $("pd-access-password-field");
+      const pwInput = $("pd-access-password-input");
       const initial = {
         reach: panel.dataset.reach,
+        passwordOn: pwOnBox ? pwOnBox.checked : null,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
         formResponses: formResponsesBox ? formResponsesBox.checked : null,
@@ -1043,11 +1068,16 @@
 
       // The header's Share and the card's "Change sharing" jump here; land
       // on the group picker so the next keystroke searches.
+      function focusAccessPicker() {
+        if (!addInput) return;
+        window.setTimeout(function () { addInput.focus({ preventScroll: true }); }, 350);
+      }
       document.querySelectorAll("[data-access-jump]").forEach(function (link) {
-        link.addEventListener("click", function () {
-          if (!addInput) return;
-          window.setTimeout(function () { addInput.focus({ preventScroll: true }); }, 350);
-        });
+        link.addEventListener("click", focusAccessPicker);
+      });
+      if (window.location.hash === "#pd-access") focusAccessPicker();
+      window.addEventListener("hashchange", function () {
+        if (window.location.hash === "#pd-access") focusAccessPicker();
       });
 
       function markDirty() { if (dirtyEl) dirtyEl.hidden = false; }
@@ -1178,9 +1208,16 @@
           panel.querySelectorAll("[data-reach-card]").forEach(function (card) {
             card.classList.toggle("is-selected", card.dataset.reachCard === radio.value);
           });
+          if (pwBlock) pwBlock.hidden = radio.value !== "public";
           markDirty();
         });
       });
+      if (pwOnBox) pwOnBox.addEventListener("change", function () {
+        if (pwField) pwField.hidden = !pwOnBox.checked;
+        if (pwOnBox.checked && pwInput) pwInput.focus();
+        markDirty();
+      });
+      if (pwInput) pwInput.addEventListener("input", markDirty);
       [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
@@ -1397,11 +1434,25 @@
       if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const saved = [];
+        const reach = currentReach();
+        const pwPublic = pwOnBox && reach === "public";
+        const pwOn = pwOnBox ? pwOnBox.checked : false;
+        const pwNew = pwInput ? pwInput.value : "";
+        if (pwPublic && pwOn && (pwNew ? !pwNew.trim() : !initial.passwordOn)) {
+          showErr(errEl, "Enter a password, or untick Require a password.");
+          if (pwInput) pwInput.focus();
+          return;
+        }
         function fail(what, msg) {
           showErr(errEl, "Could not save " + what + ": " + msg
             + (saved.length ? " Already saved: " + saved.join(", ") + "." : ""));
         }
         setBusy(saveBtn, true, "Saving…");
+        const locked = Array.prototype.filter.call(
+          panel.querySelectorAll("input, select, button"),
+          function (el) { return el !== saveBtn && !el.disabled; }
+        );
+        locked.forEach(function (el) { el.disabled = true; });
         try {
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
@@ -1411,6 +1462,9 @@
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
             saved.push("the comment settings");
+            if ("comments_open" in rules) initial.commentsOpen = rules.comments_open;
+            if ("comments_visible" in rules) initial.commentsVisible = rules.comments_visible;
+            if ("form_responses" in rules) initial.formResponses = rules.form_responses;
           }
           if (editGroups && (groupsDirty || peopleDirty)) {
             // One PUT carrying only the sides that actually changed, so the
@@ -1426,24 +1480,48 @@
               return;
             }
             saved.push(groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people");
+            groupsDirty = false;
+            peopleDirty = false;
           }
-          const reach = currentReach();
+          let pwToSet = pwPublic && pwOn && pwNew ? pwNew : null;
           if (editGroups && reach !== initial.reach) {
             if (reach !== "public") {
               const aud = await patchJSON(base, { instance_audience: reach === "everyone" ? "everyone" : "shared" });
               if (!aud.ok) { fail("who can open the link", await refusal(aud, "Request failed")); return; }
             }
             if (reach === "public" || initial.reach === "public") {
-              const vis = await putJSON(base + "/visibility", { visibility: reach === "public" ? "public" : "instance" });
-              if (!vis.ok) { fail("who can open the link", await refusal(vis, "Request failed")); return; }
+              const visBody = { visibility: reach === "public" ? "public" : "instance" };
+              if (pwToSet !== null) visBody.password = pwToSet;
+              const vis = await putJSON(base + "/visibility", visBody);
+              if (!vis.ok) { fail(pwToSet !== null ? "the link and its password" : "who can open the link", await refusal(vis, "Request failed")); return; }
+              if (pwToSet !== null) {
+                pwToSet = null;
+                pwInput.value = "";
+                initial.passwordOn = true;
+                saved.push("the password");
+              }
             }
+            initial.reach = reach;
             saved.push("the link");
+          }
+          if (pwToSet !== null) {
+            const pw = await putJSON(base + "/password", { password: pwToSet });
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            pwInput.value = "";
+            initial.passwordOn = true;
+            saved.push("the password");
+          } else if (pwOnBox && !pwOn && initial.passwordOn) {
+            const pw = await del(base + "/password");
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            initial.passwordOn = false;
+            saved.push("the password");
           }
           toast("success", saved.length ? "Access saved" : "Nothing to save");
           if (saved.length) await reload();
         } catch (e) {
           fail("access", e && e.message ? e.message : String(e));
         } finally {
+          locked.forEach(function (el) { el.disabled = false; });
           setBusy(saveBtn, false, "Save access");
         }
       });
@@ -1566,6 +1644,7 @@
       const identitySel = $("pd-data-identity");
       const identityWrap = $("pd-data-identity-wrap");
       const audienceEl = $("pd-data-identity-audience");
+      const readsEl = $("pd-data-identity-reads");
       const cadenceSel = $("pd-data-cadence");
       const remoteCheck = $("pd-data-remote");
       const saveBtn = $("pd-data-save");
@@ -1602,6 +1681,14 @@
         audienceEl.textContent = opt && opt.value
           ? (groups ? "May serve readers in: " + groups : "This account may not serve any group yet.")
           : "Pick the account the numbers are fetched with.";
+        if (readsEl) {
+          const unreadable = opt && opt.value ? opt.dataset.unreadable : "";
+          readsEl.hidden = !unreadable;
+          readsEl.textContent = unreadable
+            ? "This account cannot read " + unreadable + ", which your queries use. An admin has to give it access "
+              + "before it can fetch these numbers, or pick another account."
+            : "";
+        }
       }
       if (identitySel) identitySel.addEventListener("change", showAudience);
       showAudience();

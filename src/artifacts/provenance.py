@@ -8,6 +8,14 @@ from typing import Any
 
 REMOTE_TABLE = "remote_table"
 PROVENANCE_UNKNOWN = "provenance_unknown"
+SCOPE_UNKNOWN = "scope_unknown"
+
+
+def scope_status(evidence: dict[str, Any]) -> str | None:
+    scope = evidence.get("execution_scope")
+    if not isinstance(scope, dict) or "scoped" not in scope:
+        return None
+    return "verified_narrowed" if scope["scoped"] else "verified"
 
 
 def _aware(value: Any) -> datetime | None:
@@ -35,6 +43,10 @@ def table_files(row: dict[str, Any]) -> list[list[Any]] | None:
 
 def _unresolved(table_id: str, reason: str) -> dict[str, Any]:
     return {"table_id": table_id, "unverified": reason}
+
+
+def unknown_versions(table_ids: list[str]) -> dict[str, dict[str, Any]]:
+    return {table_id: _unresolved(table_id, PROVENANCE_UNKNOWN) for table_id in table_ids}
 
 
 def read_versions(
@@ -85,11 +97,7 @@ def pinned_through_run(before: dict[str, dict[str, Any]], after: dict[str, dict[
             out.append(first)
         elif second is None or "unverified" in second:
             out.append(second or _unresolved(table_id, PROVENANCE_UNKNOWN))
-        elif (first["version"], first["as_of"], first["files"]) != (
-            second["version"],
-            second["as_of"],
-            second["files"],
-        ):
+        elif (first["version"], first["files"]) != (second["version"], second["files"]):
             out.append(_unresolved(table_id, PROVENANCE_UNKNOWN))
         else:
             out.append(first)

@@ -1,0 +1,404 @@
+entities:
+  supplier:
+    - Granite Peak Textiles
+    - Alder Creek Fabrics
+    - Bluefin Webbing Co
+    - Corvid Buckle Works
+    - Driftwood Foam Supply
+    - Emberline Down Traders
+    - Fernhollow Zippers
+    - Gullwing Polymers
+    - Hearthstone Leatherworks
+    - Ironbark Alloys
+    - Juniper Thread Mills
+    - Kestrel Coatings
+    - Lodgepole Frames
+    - Marram Canvas Co
+    - Nettlebed Insulation
+    - Oxbow Rubber Works
+    - Pinecrest Mesh
+    - Quarry Lane Metals
+  product:
+    - Ridgeline 40L Pack
+    - Cirrus Down Jacket
+    - Talus Trail Runner
+    - Basin Two-Person Tent
+    - Sedge Rain Shell
+    - Moraine Sleeping Bag
+    - Scree Approach Shoe
+    - Cairn Daypack
+    - Tamarack Fleece
+    - Vireo Headlamp
+    - Larkspur Camp Stove
+    - Harrier Trekking Pole
+    - Wren Insulated Bottle
+    - Pika Camp Chair
+    - Gneiss Climbing Harness
+    - Tundra Expedition Parka
+    - Dune Sun Hoodie
+    - Fjord Dry Bag
+    - Kettle Cookset
+    - Lichen Merino Base Layer
+    - Bivy Solo Shelter
+    - Spruce Hammock
+    - Quillback Gaiters
+    - Petrel Windbreaker
+    - Bramble Hiking Sock
+    - Saddle Hip Pack
+    - Thistle Rain Pant
+    - Arete Chalk Bag
+    - Cobble Water Filter
+    - Heron Packraft
+    - Marten Ski Glove
+    - Plover Trail Sandal
+    - Rime Softshell
+    - Starling Sleeping Pad
+    - Ember Camp Lantern
+    - Yarrow Duffel
+  store:
+    - Harbor Street store
+    - Millrace store
+    - Old Quarry store
+    - Lakeshore Commons store
+    - Cedar Junction store
+    - Foundry Row store
+    - Riverbend Plaza store
+    - Summit Gate store
+    - Kiln Yard store
+    - Northgate Arcade store
+    - Copper Hollow store
+    - Bellwether Square store
+  campaign:
+    - Trailhead Spring
+    - First Frost
+    - Summit Week
+    - Wild Weekend
+    - Basecamp Days
+    - Night Hike
+    - Lake Season
+    - Ridge Rally
+    - Fresh Tracks
+    - Gear Swap
+    - Thaw Out
+    - Long Light
+    - Rain Ready
+    - Back to Trail
+    - Peak Season
+    - Campfire Club
+
+values:
+  payment_terms: [net 15, net 30, net 45, net 60, net 75, net 90]
+  city: [Halifax, Tacoma, Duluth, Missoula, Asheville, Hood River, Flagstaff, Burlington, Bozeman, Boulder, Spokane, Chattanooga, Moab, Bellingham, Marquette, Ketchum, Bangor, Durango]
+  product_line: [Summit line, Basecamp line, Trail line, Coastal line, Alpine line, Canyon line]
+  launch_season: [spring 2024, summer 2024, autumn 2024, spring 2025, summer 2025, autumn 2025]
+  defect: [zipper separation, seam leakage, buckle cracking, sole delamination, strap fraying, pole snapping, valve sticking, stitching unravelling, coating peeling, frame warping]
+  rating: [2.5 out of 5, 3.0 out of 5, 3.5 out of 5, 4.0 out of 5, 4.5 out of 5]
+  region: [Tidewater region, Highland region, Prairie region, Lakeland region, Canyonlands region]
+  discount: [10 percent off, 15 percent off, 20 percent off, 25 percent off, 30 percent off]
+
+relations:
+  payment_terms:
+    subject: supplier
+    object: {values: payment_terms}
+    sentences:
+      - Payment terms with {subject} are {object} from the invoice date.
+      - The signed contract with {subject} sets payment terms of {object}.
+    question: What payment terms did we agree with {subject}?
+    state: Our contract with {subject} sets payment terms of {object}.
+    absent: Our documents do not state the payment terms agreed with {subject}.
+  supplies:
+    subject: supplier
+    object: {entity: product}
+    many: {count: 2, partition: true}
+    sentences:
+      - Under this contract {subject} supplies the {object}.
+      - The contract covers {subject} as the supplier of the {object}.
+    question: Which products does {subject} supply to us?
+    state: "{subject} supplies the {object}."
+  contract_owner:
+    subject: supplier
+    object: {group: Finance}
+    sentences:
+      - "{object} owns the supplier contract with {subject}."
+      - The contract with {subject} is owned by {object} in Finance.
+    question: Who owns our supplier contract with {subject}?
+    state: "{object} owns the supplier contract with {subject}."
+    absent: Our documents do not say who owns the supplier contract with {subject}.
+  based_in:
+    subject: supplier
+    object: {values: city, unique: true}
+    sentences:
+      - "{subject} is based in {object}."
+      - "{subject} runs its main workshop out of {object}."
+    question: Where is {subject} based?
+    state: "{subject} is based in {object}."
+    absent: Our documents do not say where {subject} is based.
+  product_line:
+    subject: product
+    object: {values: product_line}
+    sentences:
+      - The {subject} sits in the {object}.
+      - Merchandising placed the {subject} in the {object}.
+    question: Which product line is the {subject} part of?
+    state: The {subject} is part of the {object}.
+    absent: Our documents do not say which product line the {subject} is part of.
+  launch_season:
+    subject: product
+    object: {values: launch_season}
+    sentences:
+      - The {subject} first launched in {object}.
+      - The {subject} has been on sale since its launch in {object}.
+    question: When did the {subject} first launch?
+    state: The {subject} first launched in {object}.
+    absent: Our documents do not say when the {subject} first launched.
+  known_defect:
+    subject: product
+    object: {values: defect}
+    sentences:
+      - Returns of the {subject} trace back to {object}.
+      - The main defect reported for the {subject} is {object}.
+    question: What defect has been reported for the {subject}?
+    state: The defect reported for the {subject} is {object}.
+    absent: Our documents do not report a defect for the {subject}.
+  incident_owner:
+    subject: product
+    object: {group: Support}
+    sentences:
+      - "{object} handles incident reports for the {subject}."
+      - Incidents on the {subject} are routed to {object}.
+    question: Who handles incident reports for the {subject}?
+    state: "{object} handles incident reports for the {subject}."
+    absent: Our documents do not say who handles incident reports for the {subject}.
+  review_rating:
+    subject: store
+    object: {values: rating}
+    sentences:
+      - The {subject} was rated {object} in its latest review.
+      - The latest review scored the {subject} at {object}.
+    question: What rating did the {subject} get in its latest review?
+    state: The {subject} was rated {object} in its latest review.
+    absent: Our documents do not give a review rating for the {subject}.
+  ops_lead:
+    subject: store
+    object: {group: Ops}
+    sentences:
+      - "{object} is the operations lead for the {subject}."
+      - The {subject} reports to {object} for operations.
+    question: Who is the operations lead for the {subject}?
+    state: "{object} is the operations lead for the {subject}."
+    absent: Our documents do not name an operations lead for the {subject}.
+  stocks:
+    subject: store
+    object: {entity: product}
+    many: {count: 3}
+    sentences:
+      - The {subject} stocks the {object}.
+      - Shelf space at the {subject} is set aside for the {object}.
+    question: Which products does the {subject} stock?
+    state: The {subject} stocks the {object}.
+  region:
+    subject: store
+    object: {values: region}
+    sentences:
+      - The {subject} belongs to the {object}.
+      - The {subject} is managed as part of the {object}.
+    question: Which region is the {subject} in?
+    state: The {subject} is in the {object}.
+    absent: Our documents do not say which region the {subject} is in.
+  promotes:
+    subject: campaign
+    object: {entity: product}
+    sentences:
+      - The {subject} campaign promotes the {object}.
+      - The hero product of the {subject} campaign is the {object}.
+    question: Which product does the {subject} campaign promote?
+    state: The {subject} campaign promotes the {object}.
+    absent: Our documents do not say which product the {subject} campaign promotes.
+  discount:
+    subject: campaign
+    object: {values: discount}
+    sentences:
+      - The {subject} campaign offers {object} to shoppers.
+      - Shoppers get {object} during the {subject} campaign.
+    question: What discount does the {subject} campaign offer?
+    state: The {subject} campaign offers {object}.
+    absent: Our documents do not state a discount for the {subject} campaign.
+  led_by:
+    subject: campaign
+    object: {group: Sales}
+    sentences:
+      - "{object} leads the {subject} campaign."
+      - The {subject} campaign is led by {object}.
+    question: Who leads the {subject} campaign?
+    state: "{object} leads the {subject} campaign."
+    absent: Our documents do not say who leads the {subject} campaign.
+  runs_in:
+    subject: campaign
+    object: {entity: store}
+    many: {count: 2}
+    sentences:
+      - The {subject} campaign runs in the {object}.
+      - In-store material for the {subject} campaign goes to the {object}.
+    question: Which stores does the {subject} campaign run in?
+    state: The {subject} campaign runs in the {object}.
+
+documents:
+  supplier-onboarding:
+    title: Supplier onboarding note, {subject}
+    domain: finance
+    subject: supplier
+    relations: [contract_owner]
+    opening:
+      - "{subject} completed vendor onboarding on {date}."
+      - This note closes the onboarding checklist for {subject}, finished on {date}.
+    closing:
+      - Tax forms and bank details are on file.
+      - The vendor record is now active in the payables system.
+  supplier-contract:
+    title: Supplier contract summary, {subject}
+    domain: finance
+    subject: supplier
+    relations: [payment_terms, supplies]
+    opening:
+      - This summary records the commercial terms Finance signed with {subject} on {date}.
+      - Finance reviewed the agreement with {subject} on {date} and filed this summary.
+    closing:
+      - Renewal talks start ninety days before the term ends.
+      - Any change to these terms needs a signed amendment.
+  supplier-profile:
+    title: Supplier profile, {subject}
+    domain: company
+    subject: supplier
+    relations: [based_in]
+    opening:
+      - A short profile of {subject}, one of our gear suppliers, updated on {date}.
+      - This profile introduces {subject} to the wider team. Last updated {date}.
+    closing:
+      - Questions about this supplier go to the purchasing inbox.
+      - Site visits are arranged through purchasing.
+  product-note:
+    title: Product note, {subject}
+    domain: company
+    subject: product
+    relations: [product_line, launch_season]
+    opening:
+      - Merchandising reviewed the {subject} on {date}.
+      - This note summarises the range review of the {subject} held on {date}.
+    closing:
+      - Photography and copy are tracked in the range board.
+      - Store training material is refreshed every season.
+  incident-report:
+    title: Incident report, {subject}
+    domain: support
+    subject: product
+    relations: [known_defect, incident_owner]
+    opening:
+      - Support opened this incident review for the {subject} on {date}.
+      - This report summarises customer contacts about the {subject} up to {date}.
+    closing:
+      - Affected customers are offered a repair or a replacement.
+      - The quality team receives a copy of every new report.
+  store-review:
+    title: Store review, {subject}
+    domain: ops
+    subject: store
+    relations: [review_rating, ops_lead]
+    opening:
+      - The quarterly review of the {subject} took place on {date}.
+      - Operations walked the {subject} on {date} for its periodic review.
+    closing:
+      - Follow-up actions are due before the next quarterly walk.
+      - Staffing and safety checks passed without findings.
+  stocking-plan:
+    title: Stocking plan, {subject}
+    domain: ops
+    subject: store
+    relations: [stocks]
+    opening:
+      - Operations set the core range for the {subject} on {date}.
+      - This plan fixes the core range at the {subject} from {date}.
+    closing:
+      - Seasonal ranges are planned separately.
+      - Replenishment runs weekly from the regional warehouse.
+  store-profile:
+    title: Store profile, {subject}
+    domain: company
+    subject: store
+    relations: [region]
+    opening:
+      - A short profile of the {subject}, updated on {date}.
+      - This profile introduces the {subject} to new staff. Last updated {date}.
+    closing:
+      - Opening hours are posted at the entrance.
+      - The store team meets every Monday morning.
+  campaign-brief:
+    title: Campaign brief, {subject}
+    domain: sales
+    subject: campaign
+    relations: [promotes, discount, led_by]
+    opening:
+      - Sales approved the brief for the {subject} campaign on {date}.
+      - This brief sets out the {subject} campaign, signed off on {date}.
+    closing:
+      - Creative assets are due three weeks before launch.
+      - Results are reported in the weekly sales review.
+  campaign-rollout:
+    title: Campaign rollout plan, {subject}
+    domain: sales
+    subject: campaign
+    relations: [runs_in]
+    opening:
+      - The rollout plan for the {subject} campaign was fixed on {date}.
+      - This plan lists where the {subject} campaign appears, as of {date}.
+    closing:
+      - Window displays go up the week before launch.
+      - Store teams confirm installation by photo.
+
+meetings:
+  domain: company
+  count: 6
+  titles:
+    - All-hands notes
+    - Weekly operations sync
+    - Quarterly planning notes
+  paragraphs:
+    - The team reviewed open hiring requests and agreed to revisit them next month.
+    - Facilities confirmed the office move is on schedule.
+    - The intranet refresh is in testing and should go live soon.
+    - Everyone is reminded to complete the annual safety training.
+    - The volunteer trail clean-up day had strong turnout.
+    - Expense reports are due by the fifth working day of each month.
+    - The help desk now answers chat requests during store hours.
+    - Next quarter's planning calendar was shared with team leads.
+
+joins:
+  - id: promoted-product-defect
+    first: promotes
+    second: known_defect
+    link: object
+    question: What defect has been reported for the product that the {first_subject} campaign promotes?
+    state: The {first_subject} campaign promotes the {link}, whose reported defect is {answer}.
+  - id: promoted-product-line
+    first: promotes
+    second: product_line
+    link: object
+    question: Which product line is the product promoted by the {first_subject} campaign part of?
+    state: The {first_subject} campaign promotes the {link}, which is part of the {answer}.
+  - id: promoted-product-launch
+    first: promotes
+    second: launch_season
+    link: object
+    question: When did the product promoted by the {first_subject} campaign first launch?
+    state: The {first_subject} campaign promotes the {link}, which first launched in {answer}.
+  - id: promoted-product-incident-owner
+    first: promotes
+    second: incident_owner
+    link: object
+    question: Who handles incident reports for the product that the {first_subject} campaign promotes?
+    state: The {first_subject} campaign promotes the {link}, whose incident reports are handled by {answer}.
+  - id: supplier-city-contract-owner
+    first: based_in
+    second: contract_owner
+    link: subject
+    question: Who owns our supplier contract with the supplier based in {first_object}?
+    state: The supplier based in {first_object} is {link}, whose contract is owned by {answer}.

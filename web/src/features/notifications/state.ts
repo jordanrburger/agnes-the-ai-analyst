@@ -16,15 +16,9 @@ export interface CellState {
 
 export type RowStatus = 'handled' | 'blocked' | 'expiring' | null
 
-export function isScheduleFailure(item: Pick<NotificationItem, 'body'>): boolean {
-  const event = (item.body ?? '').split(' · ')[0]?.trim().toLowerCase() ?? ''
-  return !event.startsWith('asking') && !event.startsWith('tool call')
-}
-
 export function rowStatus(item: NotificationItem): RowStatus {
   if (isHandled(item)) return 'handled'
   if (item.kind === 'admin_queue' && item.target_type === 'store_submissions') return 'blocked'
-  if (item.kind === 'agent_schedule_attention') return isScheduleFailure(item) ? 'blocked' : null
   if (item.kind === 'store_submission' && /\bblocked\b/i.test(`${item.title} ${item.body ?? ''}`))
     return 'blocked'
   if (item.kind === 'artifact_code_review') return 'blocked'
@@ -37,7 +31,6 @@ export function rowStatusLabel(item: NotificationItem): string | null {
   if (status === 'handled') return 'Handled'
   if (status === 'expiring') return 'Expires soon'
   if (item.kind === 'artifact_code_review' && status === 'blocked') return 'On hold'
-  if (status === 'blocked')
-    return item.kind === 'agent_schedule_attention' ? 'Run failed' : 'Blocked'
+  if (status === 'blocked') return 'Blocked'
   return null
 }

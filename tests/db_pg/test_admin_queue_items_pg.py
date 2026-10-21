@@ -1,25 +1,16 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 def _suggestion(engine, sid, status="pending", age_days=0):
@@ -72,16 +63,16 @@ def test_a_rollout_records_the_marker_and_backlog_once_and_a_reset_forgets_both(
 
     repo = AdminQueueNotificationStatePgRepository(engine)
     assert repo.cutoffs() == {}
-    repo.start_rollout("memory_items", ["a", "b"])
-    marker = repo.cutoffs()["memory_items"]
-    repo.start_rollout("memory_items", ["c"])
-    assert repo.cutoffs()["memory_items"] == marker
-    assert repo.backlog_ids("memory_items") == {"c"}
-    repo.start_rollout("memory_items", ["a", "b"])
-    repo.remove_backlog("memory_items", ["a"])
-    assert repo.backlog_ids("memory_items") == {"b"}
-    repo.reset_queue("memory_items")
-    assert repo.cutoffs() == {} and repo.backlog_ids("memory_items") == set()
+    repo.start_rollout("studio_suggestions", ["a", "b"])
+    marker = repo.cutoffs()["studio_suggestions"]
+    repo.start_rollout("studio_suggestions", ["c"])
+    assert repo.cutoffs()["studio_suggestions"] == marker
+    assert repo.backlog_ids("studio_suggestions") == {"c"}
+    repo.start_rollout("studio_suggestions", ["a", "b"])
+    repo.remove_backlog("studio_suggestions", ["a"])
+    assert repo.backlog_ids("studio_suggestions") == {"b"}
+    repo.reset_queue("studio_suggestions")
+    assert repo.cutoffs() == {} and repo.backlog_ids("studio_suggestions") == set()
 
 
 def test_a_queue_with_an_existing_count_keeps_it_through_a_rollout(engine):

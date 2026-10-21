@@ -432,9 +432,9 @@ def test_prompt_build_time_counts_against_the_pass_budget(repo, corpus_fps, monk
     monkeypatch.setattr(knowledge_digests, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
     real_build_prompt = knowledge_digests._build_prompt
 
-    def slow_build_prompt(digest):
+    def slow_build_prompt(*args):
         clock["now"] += 100.0
-        return real_build_prompt(digest)
+        return real_build_prompt(*args)
 
     monkeypatch.setattr(knowledge_digests, "_build_prompt", slow_build_prompt)
     _create_digests(repo, 1)

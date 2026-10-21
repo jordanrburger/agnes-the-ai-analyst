@@ -29,6 +29,7 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
+from tests.chat_fakes import _wait_until
 
 
 @pytest.fixture(autouse=True)
@@ -255,8 +256,8 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ),
         # Cut at the end of the first sentence; exactly ten words, no ellipsis.
         (
-            "Have we done AI value backlog work for automotive businesses? For each one, tell me the client.",
-            "Have we done AI value backlog work for automotive businesses",
+            "Have we done ops value review work for automotive businesses? For each one, tell me the client.",
+            "Have we done ops value review work for automotive businesses",
         ),
         # Ten-word cut, then the 60-char cap — one ellipsis, never two.
         (
@@ -584,7 +585,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -605,9 +606,7 @@ def test_assistant_message_triggers_auto_title(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
-        # Seed the first user message so get_first_user_message has
-        # something to feed Haiku.
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="Revenue?")
         # The runner would emit assistant_message after its turn; we
         # stand in for that here.
@@ -620,13 +619,7 @@ def test_assistant_message_triggers_auto_title(tmp_path: Path, monkeypatch):
                 "model": "fake",
             }
         )
-        # Auto-title is scheduled as a separate task; give the event
-        # loop room to run it.
-        for _ in range(20):
-            await asyncio.sleep(0.05)
-            renamed = [m for m in ws.sent if m.get("type") == "session_renamed"]
-            if renamed:
-                break
+        await _wait_for_frame(ws, "session_renamed")
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -662,15 +655,12 @@ def test_auto_title_fires_only_once(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q?")
         handle.emit({"type": "assistant_message", "content": "a1", "tokens_in": 1, "tokens_out": 1})
         handle.emit({"type": "assistant_message", "content": "a2", "tokens_in": 1, "tokens_out": 1})
-        for _ in range(20):
-            await asyncio.sleep(0.05)
-            if call_count["n"] >= 1:
-                break
-        await asyncio.sleep(0.15)  # extra slack to catch a second call
+        assert await _wait_until(lambda: sum(m.get("type") == "assistant_message" for m in ws.sent) == 2)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -703,10 +693,12 @@ def test_auto_title_skipped_when_title_preset(tmp_path: Path, monkeypatch):
         )
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
-        await asyncio.sleep(0.2)
+        await _wait_for_frame(ws, "assistant_message")
+        assert await _wait_until(lambda: manager._live[s.id].auto_title_started)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -738,10 +730,12 @@ def test_auto_title_swallows_haiku_failure(tmp_path: Path, monkeypatch):
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = _FakeWS()
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await asyncio.sleep(0.05)
+        await _wait_for_ws_seated(manager, s.id, ws)
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
-        await asyncio.sleep(0.2)
+        await _wait_for_frame(ws, "assistant_message")
+        assert await _wait_until(lambda: manager._live[s.id].auto_title_started)
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -774,6 +768,15 @@ async def _wait_for_ws_seated(manager: ChatManager, chat_id: str, ws: _FakeWS) -
     raise AssertionError("runner never came up or the WS sink was never seated")
 
 
+def _title_tasks(live) -> list[asyncio.Task]:
+    return [t for t in live.tasks if t not in (live.current_pump, live.current_wait)]
+
+
+async def _wait_for_title_tasks_settled(manager: ChatManager, chat_id: str) -> None:
+    live = manager._live[chat_id]
+    assert await _wait_until(lambda: all(t.done() for t in _title_tasks(live)))
+
+
 async def _wait_for_frame(ws: _FakeWS, ftype: str) -> None:
     for _ in range(300):
         if any(m.get("type") == ftype for m in ws.sent):
@@ -795,7 +798,7 @@ def test_first_user_message_triggers_auto_title_before_any_reply(tmp_path: Path,
         return "Automotive backlog precedent"
 
     monkeypatch.setattr("app.chat.auto_title.generate_title", fake_gen)
-    question = "Have we done AI value backlog work for automotive businesses?"
+    question = "Have we done ops value review work for automotive businesses?"
 
     async def _run():
         manager = _make_manager(tmp_path)
@@ -848,7 +851,7 @@ def test_user_message_trigger_does_not_double_fire_on_the_reply(tmp_path: Path, 
         await _wait_for_frame(ws, "session_renamed")
         handle.emit({"type": "assistant_message", "content": "a", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "assistant_message")
-        await asyncio.sleep(0.15)  # slack for a (wrong) second call
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -939,8 +942,10 @@ def test_manual_rename_during_title_generation_is_not_overwritten(tmp_path: Path
     ``PUT /api/chat/sessions/{id}/title`` path calls ``set_title``) must
     survive, and the model's title must not be broadcast either."""
     release = asyncio.Event()
+    parked = asyncio.Event()
 
     async def slow_gen(_msg: str, **_kwargs):
+        parked.set()
         await release.wait()
         return "Model title"
 
@@ -955,10 +960,10 @@ def test_manual_rename_during_title_generation_is_not_overwritten(tmp_path: Path
         attach_task = asyncio.create_task(manager.attach(s.id, ws))
         await _wait_for_ws_seated(manager, s.id, ws)
         await manager.send_user_message(s.id, "q?")
-        await asyncio.sleep(0.1)  # the title task is now parked in slow_gen
-        manager._repo.set_title(s.id, "My own name")  # what the rename endpoint does
+        await asyncio.wait_for(parked.wait(), timeout=15)
+        manager._repo.set_title(s.id, "My own name")
         release.set()
-        await asyncio.sleep(0.3)  # let the task finish
+        await _wait_for_title_tasks_settled(manager, s.id)
         await manager.kill(s.id, reason="test_done")
         handle.emit_eof()
         try:
@@ -1023,19 +1028,24 @@ def test_overlapping_renames_are_announced_in_persistence_order(tmp_path: Path, 
         await _wait_for_ws_seated(manager, s.id, ws)
 
         real_broadcast = manager._broadcast
+        older_in_flight = asyncio.Event()
+        release_older = asyncio.Event()
 
         async def slow_for_the_older_name(live, frame):
             if frame.get("type") == "session_renamed" and frame.get("title") == "First name":
-                await asyncio.sleep(0.2)  # the older delivery dawdles
+                older_in_flight.set()
+                await release_older.wait()
             await real_broadcast(live, frame)
 
         monkeypatch.setattr(manager, "_broadcast", slow_for_the_older_name)
 
         manager._repo.set_title(s.id, "First name")
         first = asyncio.create_task(manager.announce_title(s.id))
-        await asyncio.sleep(0.02)  # the first announcement has read "First name" and is mid-broadcast
+        await asyncio.wait_for(older_in_flight.wait(), timeout=15)
         manager._repo.set_title(s.id, "Second name")
         second = asyncio.create_task(manager.announce_title(s.id))
+        await asyncio.sleep(0)
+        release_older.set()
         await asyncio.gather(first, second)
 
         await manager.kill(s.id, reason="test_done")
@@ -1094,12 +1104,14 @@ def test_cancelled_title_task_re_arms_and_resume_retries(tmp_path: Path, monkeyp
     the resume-side retry must then title the session without waiting for
     another message."""
     release = asyncio.Event()
+    parked = asyncio.Event()
     calls = {"n": 0}
 
     async def gen(_msg: str, **_kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            await release.wait()  # first attempt: parked, then cancelled
+            parked.set()
+            await release.wait()
         return "Titled after resume"
 
     monkeypatch.setattr("app.chat.auto_title.generate_title", gen)
@@ -1114,7 +1126,7 @@ def test_cancelled_title_task_re_arms_and_resume_retries(tmp_path: Path, monkeyp
         await _wait_for_ws_seated(manager, s.id, ws)
         live = manager._live[s.id]
         await manager.send_user_message(s.id, "q?")
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(parked.wait(), timeout=15)
         assert live.auto_title_started is True
         title_tasks = [t for t in live.tasks if t not in (live.current_pump, live.current_wait)]
         assert len(title_tasks) == 1
@@ -1162,8 +1174,9 @@ def test_auto_title_re_arms_when_the_user_row_is_not_there_yet(tmp_path: Path, m
         # Reply before any user row exists: the task finds nothing and re-arms.
         handle.emit({"type": "assistant_message", "content": "a0", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "assistant_message")
-        await asyncio.sleep(0.1)
-        assert manager._live[s.id].auto_title_started is False
+        live = manager._live[s.id]
+        assert await _wait_until(lambda: _title_tasks(live) and all(t.done() for t in _title_tasks(live)))
+        assert live.auto_title_started is False
         manager._repo.append_message(session_id=s.id, role="user", content="q")
         handle.emit({"type": "assistant_message", "content": "a1", "tokens_in": 1, "tokens_out": 1})
         await _wait_for_frame(ws, "session_renamed")

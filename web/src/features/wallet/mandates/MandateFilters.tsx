@@ -111,7 +111,7 @@ export function MandateFilters({
           )}
         </FormGroup>
         {isMandateFiltered(search) && (
-          <Button type="button" variant="outline" size="small" onClick={() => onChange({})}>
+          <Button type="button" variant="secondary" size="small" onClick={() => onChange({})}>
             Clear filters
           </Button>
         )}
@@ -122,7 +122,7 @@ export function MandateFilters({
             <li key={chip.key}>
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 aria-label={`Remove filter ${chip.label}`}
                 onClick={() => onChange({ ...search, [chip.key]: undefined })}

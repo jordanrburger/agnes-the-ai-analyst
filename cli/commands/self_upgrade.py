@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -45,6 +46,15 @@ _INSTALL_DEFERRED = 2
 # Like DEFERRED, the caller treats it as a benign no-op (exit 0, no failure
 # recorded here) — the helper records the real outcome to upgrade_status.json.
 _INSTALL_STAGED = 3
+_INSTALL_APP_BUNDLE = 4
+
+APP_BUNDLE_MARKER = "agnes-app-bundle.json"
+APP_BUNDLE_SKIP_REASON = "app_bundle"
+APP_BUNDLE_MESSAGE = "This CLI ships inside the Agnes app for macOS; update the app to update it."
+
+
+def is_app_bundle_install() -> bool:
+    return (Path(sys.prefix) / APP_BUNDLE_MARKER).is_file()
 
 
 class _Unreachable:
@@ -367,7 +377,44 @@ def _python_is_uv_tool_install() -> bool:
         uv_tool_root = Path(out.stdout.strip())
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return _path_is_within(Path(sys.prefix), uv_tool_root)
+    if _path_is_within(Path(sys.prefix), uv_tool_root):
+        return True
+    if sys.platform != "win32":
+        return False
+    if _windows_path_is_within(sys.prefix, str(uv_tool_root)):
+        return True
+    unredirected = _msix_unredirected_path(
+        sys.prefix,
+        local_appdata=os.environ.get("LOCALAPPDATA", ""),
+        appdata=os.environ.get("APPDATA", ""),
+    )
+    return unredirected is not None and _windows_path_is_within(unredirected, str(uv_tool_root))
+
+
+def _windows_path_is_within(child: str, parent: str) -> bool:
+    c = ntpath.normcase(ntpath.normpath(child))
+    p = ntpath.normcase(ntpath.normpath(parent))
+    try:
+        return ntpath.commonpath([c, p]) == p
+    except ValueError:
+        return False
+
+
+def _msix_unredirected_path(path: str, *, local_appdata: str, appdata: str) -> Optional[str]:
+    if not local_appdata or not appdata:
+        return None
+    packages = ntpath.join(local_appdata, "Packages")
+    if not _windows_path_is_within(path, packages):
+        return None
+    rel = ntpath.relpath(ntpath.normpath(path), ntpath.normpath(packages))
+    parts = [part for part in rel.split("\\") if part]
+    if len(parts) < 3 or parts[1].lower() != "localcache":
+        return None
+    redirected_roots = {"roaming": appdata, "local": local_appdata}
+    target_root = redirected_roots.get(parts[2].lower())
+    if target_root is None:
+        return None
+    return ntpath.join(target_root, *parts[3:])
 
 
 def _is_editable_install() -> bool:
@@ -421,12 +468,14 @@ def _in_user_site() -> bool:
 def _classify_install_method() -> tuple[str, dict]:
     """Classify how the running agnes was installed → ``(method, ctx)``.
 
-    ``method`` ∈ {"editable", "uv-tool", "pipx", "venv", "user", "system"}.
+    ``method`` ∈ {"app-bundle", "editable", "uv-tool", "pipx", "venv", "user", "system"}.
     Evaluated top-to-bottom, first match wins — the order disambiguates the
     overlaps: an editable install can also be inside a venv; a uv-tool venv is
     also a venv; a pipx venv is also a venv. ``ctx`` carries method-specific
     data (currently ``{"user": True}`` for the ``--user`` console-script lookup).
     """
+    if is_app_bundle_install():
+        return "app-bundle", {}
     if _is_editable_install():
         return "editable", {}
     if _python_is_uv_tool_install():
@@ -771,12 +820,6 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     _OFFLINE    — --force NOT specified, server probe failed (no opinion)
     None        — CLI is genuinely current, nothing to do
     """
-    # Always invalidate the cache — an explicit `agnes self-upgrade` is
-    # the user asking "is there a newer version RIGHT NOW", not "use the
-    # 24h cached answer". The cache exists to keep the implicit warning
-    # loop in the root callback (`agnes <anything>`) from re-probing
-    # `/cli/latest` on every invocation; it has no place gating the
-    # explicit upgrade command.
     _invalidate_update_cache()
     server_url = get_server_url()
     info = check(server_url, bypass_disabled=True)
@@ -846,6 +889,9 @@ def _live_installed_version() -> str | None:
 def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
     from filelock import FileLock, Timeout
 
+    if is_app_bundle_install():
+        return _INSTALL_APP_BUNDLE
+
     from cli.profile import install_state_dir
     from cli.update_check import _version_lt
 
@@ -894,6 +940,8 @@ def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) ->
     # route uv-tool → uv, everything else → pip targeting sys.executable so the
     # actually-running binary is the one upgraded.
     method, ctx = _classify_install_method()
+    if method == "app-bundle":
+        return _INSTALL_APP_BUNDLE
     if method == "editable":
         sys.stderr.write(
             "agnes self-upgrade: refusing to self-upgrade an editable "
@@ -1080,6 +1128,12 @@ def self_upgrade(
     prior_sentinel = os.environ.get(_SENTINEL_ENV)
     os.environ[_SENTINEL_ENV] = "1"
     try:
+        if is_app_bundle_install() and not check_only:
+            if not quiet:
+                typer.echo(f"agnes self-upgrade: {APP_BUNDLE_MESSAGE}", err=True)
+            _try_refresh_hooks(quiet=quiet)
+            raise typer.Exit(0)
+
         info = _resolve_info(force)
 
         # --check-only is read-only intent — never exit non-zero on

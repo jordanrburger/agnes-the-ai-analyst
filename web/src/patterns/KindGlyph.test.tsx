@@ -6,6 +6,7 @@ import { KindGlyph } from './KindGlyph'
 
 const STATIC = join(__dirname, '..', '..', '..', 'app', 'web', 'static', 'js', 'kind_glyph.js')
 const ICONS = join(__dirname, '..', '..', '..', 'app', 'web', 'templates', 'macros', '_icon.html')
+const SET = join(__dirname, '..', '..', '..', 'app', 'web', 'static', 'js', 'agnes_icons.js')
 
 function describeSvg(markup: string): string[] {
   const doc = new DOMParser().parseFromString(markup, 'image/svg+xml')
@@ -24,18 +25,42 @@ function legacy(name: string): string {
   return match[1]
 }
 
+function agnes(name: string): string {
+  const match = new RegExp(`\\n  "${name}": '(<svg.*?</svg>)'`).exec(readFileSync(SET, 'utf8'))
+  if (!match?.[1]) throw new Error(`no ${name} icon in agnes_icons.js`)
+  return match[1]
+}
+
 function rendered(kind: Parameters<typeof KindGlyph>[0]['kind']): string {
   const { container } = render(<KindGlyph kind={kind} />)
   return container.innerHTML
 }
 
 describe('KindGlyph', () => {
-  it.each(['group', 'doc', 'plugins', 'memory', 'agent'] as const)(
-    'draws %s exactly as kind_glyph.js does',
-    (kind) => {
-      expect(describeSvg(rendered(kind))).toEqual(describeSvg(legacy(kind)))
+  it.each([
+    ['group', 'group'],
+    ['doc', 'file'],
+    ['plugins', 'plugin'],
+    ['memory', 'memory'],
+    ['agent', 'agents'],
+    ['data', 'data'],
+    ['library', 'collection'],
+    ['collection', 'folder'],
+    ['connection', 'connection'],
+    ['app', 'app'],
+    ['recipe', 'recipe'],
+    ['skill', 'skill'],
+    ['table', 'table'],
+  ] as const)(
+    'draws %s as the Agnes icon %s, the same drawing the server pages use',
+    (kind, name) => {
+      expect(describeSvg(rendered(kind))).toEqual(describeSvg(agnes(name)))
     },
   )
+
+  it('draws metric as kind_glyph.js draws definitions', () => {
+    expect(describeSvg(rendered('metric'))).toEqual(describeSvg(legacy('definitions')))
+  })
 
   it('draws the neutral square for the unknown-kind fallback', () => {
     const fallback = /FALLBACK = '(<svg.*?<\/svg>)'/.exec(readFileSync(STATIC, 'utf8'))?.[1]

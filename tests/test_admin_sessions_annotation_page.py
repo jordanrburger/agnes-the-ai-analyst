@@ -13,7 +13,7 @@ from tests.test_admin_sessions_cost_and_source import _auth
 
 
 def _page(seeded_app) -> str:
-    return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+    return seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
 
 class TestTheColumnAndFiltersAreDeclared:
@@ -165,9 +165,6 @@ class TestTheClientDoesNotHideWhatTheOperatorTyped:
         assert "typeof detail === 'string'" in body
 
     def test_an_applied_tag_outside_the_vocabulary_still_shows(self, seeded_app):
-        """`known_tags()` returns the most-used 50. A deep link to a rarer
-        tag left the control reading "Any" beside a filtered table — a
-        filter nobody can see and nobody can clear."""
         text = _page(seeded_app)
         start = text.index("const tagOptions = ")
         body = text[start : start + 400]

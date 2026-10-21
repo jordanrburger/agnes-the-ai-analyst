@@ -1,25 +1,14 @@
-"""Localhost loopback listener for the browser-based `agnes auth login`.
-
-Implements the CLI half of the gh-style flow: bind an ephemeral port on
-127.0.0.1, open the browser to the server's ``/cli/auth/start`` page, and
-block until the server redirects the freshly-minted exchange code back to
-``http://127.0.0.1:<port>/callback?code=...&state=...``.
-
-The ``state`` is generated here and verified on the callback — it binds the
-browser redirect to this exact CLI invocation, so a stray or forged callback
-to the loopback port can't smuggle in a foreign code.
-"""
-
+import base64
+import hashlib
 import http.server
 import secrets
 import threading
 import webbrowser
 from dataclasses import dataclass
-from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
-# Browser shown when the code is captured / something goes wrong. Kept inline
-# (no template engine in the CLI) and deliberately tiny.
+from cli.lib.server_origin import canonical_server_url
+
 _SUCCESS_HTML = (
     b"<!doctype html><meta charset=utf-8>"
     b"<title>Agnes CLI</title>"
@@ -37,24 +26,50 @@ _ERROR_HTML = (
 )
 
 
+DEFAULT_LOGIN_TIMEOUT = 180
+MIN_LOGIN_TIMEOUT = 30
+MAX_LOGIN_TIMEOUT = 3600
+
+
 @dataclass
 class LoopbackResult:
-    code: Optional[str] = None
-    error: Optional[str] = None
+    code: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class CapturedLogin:
+    code: str
+    code_verifier: str
+
+
+def new_code_verifier() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def code_challenge_for(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def issuer_mismatch_message(expected: str, got: str | None) -> str:
+    if not got:
+        return (
+            f"the server did not identify itself in the sign-in callback; expected {expected}. "
+            f"Update the server or sign in with --server {expected}"
+        )
+    return f"the server identified itself as {got}, but this sign-in was started for {expected}; sign in with --server {got}"
 
 
 def capture_code_via_browser(
     server_url: str,
     *,
     open_browser: bool = True,
-    timeout: float = 180.0,
-) -> str:
-    """Open the browser, wait for the loopback callback, return the code.
-
-    Raises ``TimeoutError`` if no callback arrives within ``timeout`` seconds,
-    or ``RuntimeError`` on a state mismatch / server-reported error.
-    """
+    timeout: float = DEFAULT_LOGIN_TIMEOUT,
+) -> CapturedLogin:
     state = secrets.token_urlsafe(24)
+    verifier = new_code_verifier()
+    expected_issuer = canonical_server_url(server_url)
     result = LoopbackResult()
     done = threading.Event()
 
@@ -74,14 +89,23 @@ def capture_code_via_browser(
             if parsed.path != "/callback":
                 self._respond(204, b"")
                 return
-            params = parse_qs(parsed.query)
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            if any(len(params.get(name, [])) > 1 for name in ("code", "state", "iss")):
+                self._respond(400, _ERROR_HTML)
+                return
             got_state = (params.get("state") or [""])[0]
-            code = (params.get("code") or [""])[0]
-            if got_state != state:
-                result.error = "state mismatch — ignoring callback"
+            if not secrets.compare_digest(got_state.encode(), state.encode()):
+                self._respond(400, _ERROR_HTML)
+                return
+            issuer = (params.get("iss") or [""])[0]
+            if not issuer or canonical_server_url(issuer) != expected_issuer:
+                result.error = issuer_mismatch_message(
+                    expected_issuer, canonical_server_url(issuer) if issuer else None
+                )
                 self._respond(400, _ERROR_HTML)
                 done.set()
                 return
+            code = (params.get("code") or [""])[0]
             if not code:
                 result.error = "callback missing code"
                 self._respond(400, _ERROR_HTML)
@@ -97,7 +121,15 @@ def capture_code_via_browser(
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
 
-    start_url = server_url.rstrip("/") + "/cli/auth/start?" + urlencode({"port": port, "state": state})
+    query = urlencode(
+        {
+            "port": port,
+            "state": state,
+            "code_challenge": code_challenge_for(verifier),
+            "code_challenge_method": "S256",
+        }
+    )
+    start_url = server_url.rstrip("/") + "/cli/auth/start?" + query
     try:
         opened = webbrowser.open(start_url) if open_browser else False
         # ALWAYS print the URL, whether or not the auto-open reported success.
@@ -115,6 +147,7 @@ def capture_code_via_browser(
         print(f"Open this URL in your browser to continue:\n  {start_url}")
         if not opened and open_browser:
             print("(could not launch a browser automatically)")
+        print(f"Waiting up to {int(timeout)}s for you to finish signing in in the browser.")
         if not done.wait(timeout=timeout):
             raise TimeoutError(f"timed out after {int(timeout)}s waiting for browser sign-in")
     finally:
@@ -125,4 +158,4 @@ def capture_code_via_browser(
         raise RuntimeError(result.error)
     if not result.code:
         raise RuntimeError("no code captured")
-    return result.code
+    return CapturedLogin(code=result.code, code_verifier=verifier)

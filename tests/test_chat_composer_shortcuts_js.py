@@ -176,7 +176,7 @@ def _shipped() -> str:
     js = CHAT_JS.read_text(encoding="utf-8")
     return "\n".join(
         [
-            _slice(js, "let _composerSeed = null;", "/** Ask memory for a follow-up"),
+            _slice(js, "let _composerSeed = null;", "function renderNextActions("),
             _slice(js, '$("chat-form").onsubmit', '$("cancel-btn").onclick'),
         ]
     )

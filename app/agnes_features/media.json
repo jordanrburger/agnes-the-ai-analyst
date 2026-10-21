@@ -1,0 +1,220 @@
+{
+  "images": [
+    {
+      "page": "overview",
+      "n": 1,
+      "file": "overview-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A chat answer showing a line chart of monthly recurring revenue, a bar chart of the monthly change and a table with the figures behind them."
+    },
+    {
+      "page": "ask-agnes",
+      "n": 1,
+      "file": "ask-agnes-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The lower part of a chat answer: the closing table, the written findings, the Sources and Assumptions rows and two suggested follow-up questions."
+    },
+    {
+      "page": "metrics",
+      "n": 1,
+      "file": "metrics-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Definitions page listing metrics, each with a short description and where its definition comes from."
+    },
+    {
+      "page": "metrics",
+      "n": 2,
+      "file": "ask-agnes-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The lower part of a chat answer: the closing table, the written findings, the Sources and Assumptions rows and two suggested follow-up questions."
+    },
+    {
+      "page": "company-knowledge",
+      "n": 3,
+      "file": "company-knowledge-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The page listing what Agnes remembers about you, with a switch to turn remembering on or off and a field to add a note."
+    },
+    {
+      "page": "agents",
+      "n": 1,
+      "file": "agents-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Agents page with a New agent tile, agent cards and sections for agents shared with you and drafts."
+    },
+    {
+      "page": "agents",
+      "n": 2,
+      "file": "agents-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The agent builder: a conversation on the left and the editable configuration of the agent on the right."
+    },
+    {
+      "page": "agents",
+      "n": 4,
+      "file": "agents-4.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Schedules page listing two agent schedules with their cadence, next run and actions."
+    },
+    {
+      "page": "your-tools",
+      "n": 2,
+      "file": "your-tools-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The setup card for the terminal tool, with a button that copies the login command without showing it on screen."
+    },
+    {
+      "page": "overview",
+      "n": 2,
+      "file": "overview-2.jpg",
+      "width": 1600,
+      "height": 845,
+      "alt": "The Library's Knowledge list: data packages and knowledge collections, each row saying whether your agents can already query it."
+    },
+    {
+      "page": "overview",
+      "n": 3,
+      "file": "overview-3.jpg",
+      "width": 1600,
+      "height": 876,
+      "alt": "An artifact open for review: a quarterly revenue report with a highlighted passage and a comment thread beside it."
+    },
+    {
+      "page": "ask-agnes",
+      "n": 2,
+      "file": "ask-agnes-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A new, empty chat with the message box and starter questions suggested from the data you can access."
+    },
+    {
+      "page": "ask-agnes",
+      "n": 3,
+      "file": "ask-agnes-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The list of conversations, with web, shared and call conversations in one place."
+    },
+    {
+      "page": "company-data",
+      "n": 1,
+      "file": "company-data-1.jpg",
+      "width": 1600,
+      "height": 845,
+      "alt": "The Library's Knowledge list showing data packages, each marked whether your agents can query it or can add it."
+    },
+    {
+      "page": "company-data",
+      "n": 2,
+      "file": "company-data-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A data package page: what the data can answer, followed by its tables with short descriptions."
+    },
+    {
+      "page": "company-data",
+      "n": 3,
+      "file": "company-data-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A table page with its columns, the query mode badge and notes on how to use the table."
+    },
+    {
+      "page": "artifacts",
+      "n": 1,
+      "file": "artifacts-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Artifacts list with your own artifacts and the ones shared with you, each with status, owner and tags."
+    },
+    {
+      "page": "artifacts",
+      "n": 2,
+      "file": "artifacts-2.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "An artifact's sharing settings: the owner, who can open the link, and the role each group or person has."
+    },
+    {
+      "page": "artifacts",
+      "n": 3,
+      "file": "artifacts-3.jpg",
+      "width": 1600,
+      "height": 876,
+      "alt": "A reader's comment on an exact passage of an artifact, shown in a thread beside the document."
+    },
+    {
+      "page": "data-apps",
+      "n": 2,
+      "file": "data-apps-2.jpg",
+      "width": 1600,
+      "height": 218,
+      "alt": "The Apps band in the Library listing data apps with their owners and sharing."
+    },
+    {
+      "page": "data-apps",
+      "n": 3,
+      "file": "data-apps-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A data app detail page with its address, deployment, sharing and the access mode the app runs with."
+    },
+    {
+      "page": "skills-and-plugins",
+      "n": 1,
+      "file": "skills-and-plugins-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "One list of skills and plugins you may use, each with an Add to my agents action."
+    },
+    {
+      "page": "skills-and-plugins",
+      "n": 3,
+      "file": "skills-and-plugins-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The web chat message box with / typed and the menu of available skills open above it."
+    },
+    {
+      "page": "your-tools",
+      "n": 1,
+      "file": "your-tools-1.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "The Set up your tools card: one connector address with a copy button and a short guide per AI tool."
+    },
+    {
+      "page": "governance",
+      "n": 1,
+      "file": "governance-1.jpg",
+      "width": 1600,
+      "height": 799,
+      "alt": "Access simulation for one person: their groups, what they were granted and what is not shared with them."
+    },
+    {
+      "page": "governance",
+      "n": 3,
+      "file": "governance-3.jpg",
+      "width": 1600,
+      "height": 1052,
+      "alt": "A person's own usage page: tokens per day and estimated cost over the last month."
+    },
+    {
+      "page": "agent-wallet",
+      "n": 4,
+      "file": "agent-wallet-4.jpg",
+      "width": 1600,
+      "height": 784,
+      "alt": "The Spending Allowances table: each person's daily and monthly ceilings, how much is used and what is left."
+    }
+  ]
+}

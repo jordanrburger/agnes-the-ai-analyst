@@ -36,6 +36,7 @@ Task 18 will register `init_app` on the root Typer app.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -63,6 +64,7 @@ from cli.lib.marketplace import configured_marketplace_host
 from cli.lib.pull import PullResult, _override_server_env, run_pull
 from cli.lib.session_paths import user_settings_path
 from cli.lib.shortcut import install_launcher_shortcut
+from cli.lib.tty import stdin_is_interactive as _stdin_is_interactive
 from cli.server_moved import classify_redirect, is_redirect
 
 # Legacy substring that flags an already-bootstrapped workspace. Pre-rebrand
@@ -263,21 +265,6 @@ def _cleanup_stale_ca_env_vars() -> None:
                 typer.echo(line)
 
 
-def _stdin_is_interactive() -> bool:
-    """Is there a human on the other end to answer a prompt?
-
-    A named seam rather than an inline ``sys.stdin.isatty()`` so both branches
-    are reachable from tests: Click's ``CliRunner`` swaps ``sys.stdin`` during
-    ``invoke``, so patching the stream a test can see does not affect the
-    stream the command reads. A closed or detached stdin raises rather than
-    answering, and that is a "no human" too.
-    """
-    try:
-        return sys.stdin.isatty()
-    except (AttributeError, ValueError):
-        return False
-
-
 def _trust_optin_command(server_url: str = "") -> str:
     """The re-run command, complete enough to paste.
 
@@ -298,7 +285,31 @@ def _unattended_trust_optin_sentence(server_url: str = "") -> str:
     )
 
 
-def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_url: str = "") -> None:
+_trust_outcome_sink: list[dict] | None = None
+
+
+@contextlib.contextmanager
+def collect_trust_outcomes():
+    global _trust_outcome_sink
+    previous = _trust_outcome_sink
+    collected: list[dict] = []
+    _trust_outcome_sink = collected
+    try:
+        yield collected
+    finally:
+        _trust_outcome_sink = previous
+
+
+def _trust_outcome(status: str, detail: str) -> dict:
+    outcome = {"step": "marketplace-trust", "status": status, "detail": detail}
+    if _trust_outcome_sink is not None:
+        _trust_outcome_sink.append(outcome)
+    return outcome
+
+
+def _maybe_declare_marketplace_trust(
+    host: str, decision: bool | None, server_url: str = "", *, non_interactive: bool = False
+) -> dict:
     """Declare *host* in the user-scope ``autoMode.environment`` — if asked to.
 
     This is the one thing ``agnes init`` does outside the workspace it was
@@ -339,7 +350,7 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
 
     if decision is False:
         typer.echo(f"Skipping the auto-mode trust declaration for {host} (--no-trust-marketplace-host).")
-        return
+        return _trust_outcome("skipped", "--no-trust-marketplace-host")
 
     # Nothing to decide when the declaration is already in place and current:
     # asking again on every re-run nags about a settled question, and the
@@ -347,7 +358,7 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
     # been declared long ago. (Devin Review on #1262.)
     if marketplace_trust_state(settings_path, host) is TrustResult.ALREADY_PRESENT:
         typer.echo(f"{host} was already declared in {settings_path} (autoMode.environment).")
-        return
+        return _trust_outcome("ok", "already declared")
 
     # A machine carrying OUR retired wording is refreshed without asking, in
     # every path including the unattended one. That is not a new declaration:
@@ -363,10 +374,10 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
                 f"Replaced the older declaration of {host} in {settings_path} (autoMode.environment) — "
                 "the previous wording argued for a conclusion instead of describing the host."
             )
-            return
+            return _trust_outcome("ok", "replaced the older declaration")
 
     if decision is None:
-        if not _stdin_is_interactive():
+        if non_interactive or not _stdin_is_interactive():
             typer.echo(
                 f"Not declaring {host} as internal infrastructure: that writes to {settings_path}, "
                 "which applies to every project on this machine, so it is not done unattended. "
@@ -374,7 +385,7 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
                 "installs plugins — approve it there. "
                 f"{_unattended_trust_optin_sentence(server_url)}"
             )
-            return
+            return _trust_outcome("skipped", "non-interactive")
         typer.echo("")
         typer.echo(f"Optional: declare {host} as internal infrastructure for Claude Code's auto mode.")
         typer.echo(f"This edits {settings_path} — your user-scope settings, which apply to")
@@ -384,18 +395,21 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
         typer.echo("Declining costs one approval prompt when the marketplace is first cloned.")
         if not typer.confirm("Add them?", default=False):
             typer.echo("Skipped. Approve the marketplace bootstrap when auto mode asks.")
-            return
+            return _trust_outcome("skipped", "declined")
 
     result = ensure_marketplace_trusted(settings_path, host)
     if result is TrustResult.WRITTEN:
         typer.echo(f"Declared {host} in {settings_path} (autoMode.environment). Delete those two entries to undo.")
+        return _trust_outcome("ok", "declared")
     elif result is TrustResult.REWRITTEN:
         typer.echo(
             f"Replaced the older declaration of {host} in {settings_path} (autoMode.environment) — "
             "the previous wording argued for a conclusion instead of describing the host."
         )
+        return _trust_outcome("ok", "replaced the older declaration")
     elif result is TrustResult.ALREADY_PRESENT:
         typer.echo(f"{host} was already declared in {settings_path} (autoMode.environment).")
+        return _trust_outcome("ok", "already declared")
     else:
         # Someone who just said yes must not be told the change is in place: a
         # settings file that could not be read is the case where they later
@@ -405,6 +419,7 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
             "Approve the marketplace bootstrap when auto mode asks, or fix that file and re-run "
             f"`{_trust_optin_command(server_url)}`."
         )
+        return _trust_outcome("warning", f"could not declare {host} in {settings_path}")
 
 
 init_app = typer.Typer(help="Bootstrap an analyst workspace in this directory")
@@ -604,6 +619,11 @@ def init(
             "prompts and an unattended run skips. Skipping costs one approval prompt "
             "when the marketplace is first cloned."
         ),
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="Never prompt: take the default answer to every question (declining the optional trust declaration).",
     ),
     workspace_str: str | None = typer.Option(None, "--workspace", help="Target dir (default: cwd)"),
     skip_materialize: bool = typer.Option(
@@ -1401,7 +1421,9 @@ def init(
     try:
         marketplace_host = configured_marketplace_host()
         if marketplace_host:
-            _maybe_declare_marketplace_trust(marketplace_host, trust_marketplace_host, server_url or "")
+            _maybe_declare_marketplace_trust(
+                marketplace_host, trust_marketplace_host, server_url or "", non_interactive=yes
+            )
     except (KeyboardInterrupt, typer.Abort):
         # Ctrl-C at the consent prompt means "stop", not "carry on without
         # declaring". Swallowing it here printed a warning and walked straight
@@ -1410,7 +1432,9 @@ def init(
         typer.echo("\nSetup cancelled.")
         raise typer.Exit(code=130)
     except Exception as exc:  # noqa: BLE001 — best-effort, never break init
-        typer.echo(f"warn: could not declare auto-mode trust: {exc}", err=True)
+        if _trust_outcome_sink is None:
+            typer.echo(f"warn: could not declare auto-mode trust: {exc}", err=True)
+        _trust_outcome("warning", f"could not declare auto-mode trust: {exc}")
 
     # ------------------------------------------------------------------
     # Always chmod +x hook scripts that landed on disk, regardless of

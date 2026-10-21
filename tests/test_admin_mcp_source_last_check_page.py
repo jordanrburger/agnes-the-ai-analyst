@@ -48,7 +48,7 @@ def test_the_detail_page_renders_the_last_error_escaped(source, monkeypatch):
         "funded_by": {"id": "u2", "display": "fin@example.com"},
     }
     monkeypatch.setattr(mcp_source_health, "health_fields", _health(last_check, creator))
-    r = source["client"].get("/admin/mcp-sources/src_page", headers=_h(source["admin_token"]))
+    r = source["client"].get("/_legacy/admin/mcp-sources/src_page", headers=_h(source["admin_token"]))
     assert r.status_code == 200, r.text
     assert HOSTILE not in r.text
     assert "&lt;img src=x onerror=" in r.text
@@ -57,6 +57,6 @@ def test_the_detail_page_renders_the_last_error_escaped(source, monkeypatch):
 
 
 def test_the_detail_page_says_unavailable_without_postgres(source):
-    r = source["client"].get("/admin/mcp-sources/src_page", headers=_h(source["admin_token"]))
+    r = source["client"].get("/_legacy/admin/mcp-sources/src_page", headers=_h(source["admin_token"]))
     assert r.status_code == 200, r.text
     assert "Unavailable — keeping a last check needs Postgres." in r.text

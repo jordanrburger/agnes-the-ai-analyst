@@ -6,7 +6,7 @@ For unattended clients (CI, cron, Claude Code), authenticate with a Personal Acc
 
 ## Create a PAT
 
-**Via UI:** sign in, open `/me/profile`, create a token. Copy the raw value — it is shown exactly once.
+**Via UI:** sign in, open `/settings/api`, create a token. Copy the raw value — it is shown exactly once.
 
 **Via CLI (requires an interactive session):**
 
@@ -65,7 +65,7 @@ agnes auth token list
 agnes auth token revoke <id|prefix|name>
 ```
 
-Or from `/me/profile` → Revoke.
+Or from `/settings/api` → Revoke.
 
 ## Renewal (interactive analysts)
 
@@ -100,8 +100,19 @@ signed in, as which account, until when — and never fails on a "no" answer
 ```bash
 agnes auth status --json
 # {"signed_in": true, "credential": "user_pat", "account_id": "u_123",
-#  "instance_id": "i_1", "expires_at": "2026-12-01T00:00:00+00:00"}
+#  "instance_id": "i_1", "expires_at": "2026-12-01T00:00:00+00:00",
+#  "verified": true}
 ```
+
+`verified` is `true` when the server accepted the stored token on this call,
+`false` when it rejected it (`signed_in` is then `false` too), and `null` when
+the server could not be reached, so the token is only stored, not verified.
+
+`agnes onboard --json` and `--yes` never prompt in the terminal. When a sign-in
+is needed, the browser flow still opens and waits up to `--login-timeout`. With
+`--no-browser` and no credential at all it prints the URL and waits up to
+`--login-timeout`; with a saved token the server rejected, `--no-browser` makes
+onboard exit 1 with the `auth` step failed.
 
 Reach for `agnes auth whoami [--json]` instead when you need the fuller
 identity payload (name, features, onboarding journey) or want a non-zero

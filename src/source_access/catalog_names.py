@@ -10,7 +10,7 @@ from src.source_access.refusals import SourceAccessRefusal
 CATALOG_NAMES_HINT = (
     "While some BigQuery tables read as each person, Agnes runs statements under the service account only "
     "over tables named the way `agnes catalog` lists them: use the catalog name, not a BigQuery path "
-    "(dataset.table, project.dataset.table or a backtick-quoted name). Write a correlated array path as "
+    "(dataset.table, project.dataset.table or a backtick-quoted path). Write a correlated array path as "
     "UNNEST(alias.field)."
 )
 
@@ -24,6 +24,8 @@ _TOKEN = re.compile(
     re.DOTALL,
 )
 _PIPE = re.compile(r"\|\s*>")
+_PLAIN_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_QUOTED_NAME = "a backtick-quoted name"
 
 _RESETS = frozenset(
     {
@@ -75,11 +77,15 @@ class _Scan:
 
 
 def _tokens(masked: str) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+    return [(kind, text) for kind, text, _start in _tokens_with_starts(masked)]
+
+
+def _tokens_with_starts(masked: str) -> list[tuple[str, str, int]]:
+    found: list[tuple[str, str, int]] = []
     for match in _TOKEN.finditer(masked):
         kind = match.lastgroup
         if kind is not None:
-            found.append((kind, match.group(kind)))
+            found.append((kind, match.group(kind), match.start()))
     return found
 
 
@@ -131,9 +137,11 @@ def _violation(parts: list[str], names: frozenset[str]) -> str | None:
     return None
 
 
-def _scan(masked: str, visit: Callable[[list[str]], str | None]) -> str | None:
+def _scan(masked: str, visit: Callable[[list[str], int, int], str | None]) -> str | None:
     state = _Scan()
-    tokens = _tokens(masked)
+    tokenized = _tokens_with_starts(masked)
+    tokens = [(kind, text) for kind, text, _start in tokenized]
+    starts = [start for _kind, _text, start in tokenized]
     i = 0
     while i < len(tokens):
         frame = state.frames[-1]
@@ -142,13 +150,13 @@ def _scan(masked: str, visit: Callable[[list[str]], str | None]) -> str | None:
             parts, end = _item(tokens, i, table=frame.expect_table)
             if end == i:
                 end = i + 1
-            single = parts[-1].upper() if len(parts) == 1 else ""
+            single = parts[-1].upper() if len(parts) == 1 and kind != "quoted" else ""
             if not frame.tokens and kind == "word":
                 frame.first = single
             table = frame.expect_table and not (len(parts) == 1 and single in _CLAUSE_WORDS)
             calls = end < len(tokens) and tokens[end] == ("other", "(")
             if table and not calls:
-                found = visit(parts)
+                found = visit(parts, starts[i], starts[end - 1] + len(tokens[end - 1][1]))
                 if found:
                     return found
             if table:
@@ -210,13 +218,17 @@ def _keyword(state: _Scan, frame: _Frame, word: str) -> None:
 
 
 def table_position_names(sql: str) -> list[list[str]]:
+    return [parts for _start, _end, parts in table_position_entries(sql)]
+
+
+def table_position_entries(sql: str) -> list[tuple[int, int, list[str]]]:
     from src.sql_masking import mask_engine_sql
 
     masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
-    found: list[list[str]] = []
+    found: list[tuple[int, int, list[str]]] = []
 
-    def _collect(parts: list[str]) -> None:
-        found.append([p.strip() for p in parts])
+    def _collect(parts: list[str], start: int, end: int) -> None:
+        found.append((start, end, [p.strip() for p in parts]))
 
     if _scan(masked, _collect) is not None:
         raise ValueError("unbalanced parenthesis")
@@ -246,6 +258,19 @@ def refuse_pipe_syntax(user: Any, sql: str) -> None:
         )
 
 
+def _quoted_name_violation(masked: str) -> bool:
+    tokens = _tokens(masked)
+    for i, (kind, text) in enumerate(tokens):
+        if kind == "quoted":
+            if _PLAIN_IDENTIFIER.fullmatch(text[1:-1]) is None:
+                return True
+            if i + 1 < len(tokens) and tokens[i + 1] == ("other", "."):
+                return True
+        elif kind == "other" and text == "`":
+            return True
+    return False
+
+
 def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | None:
     from src.sql_masking import UnterminatedSqlLiteralError, mask_engine_sql
 
@@ -253,10 +278,10 @@ def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | 
         masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
     except UnterminatedSqlLiteralError:
         return "an unterminated literal, quoted name or comment"
-    if "`" in masked:
-        return "a backtick-quoted name"
+    if "`" in masked and _quoted_name_violation(masked):
+        return _QUOTED_NAME
     names = frozenset(n.lower() for n in catalog_names if n)
-    return _scan(masked, lambda parts: _violation(parts, names))
+    return _scan(masked, lambda parts, _start, _end: _violation(parts, names))
 
 
 def _catalog_names() -> list[str]:
@@ -278,9 +303,53 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
         return
     from app.auth.session_binding import acting_user_id
 
+    names = readable_catalog_names(user, sql)
+    hint = CATALOG_NAMES_HINT
+    if names:
+        hint += " Use: " + "; ".join(f"{written} -> {name}" for written, name in names.items()) + "."
     raise SourceAccessRefusal(
         "passthrough_path_unsupported",
-        hint=CATALOG_NAMES_HINT,
+        hint=hint,
         user_id=acting_user_id(user),
         found=found,
+        **({"catalog_names": names} if names else {}),
     )
+
+
+def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str, str]:
+    from connectors.bigquery.access import bigquery_projects, bq_row_target
+    from src.rbac import can_access_table
+    from src.source_access.modes import current_snapshot
+
+    try:
+        entries = table_position_entries(sql)
+        projects = bigquery_projects()
+        job_project = str((projects.billing or projects.data) if projects else "").lower() or None
+    except Exception:  # noqa: BLE001
+        return {}
+    snapshot = current_snapshot()
+    targets = []
+    for row in snapshot.rows:
+        if (row.get("query_mode") or "") == "materialized":
+            continue
+        dataset, table, project = bq_row_target(dict(row))
+        resolved = str(project or snapshot.default_project or "").lower() or None
+        if dataset and table and resolved:
+            targets.append((resolved, str(dataset), str(table), row))
+    names: dict[str, str] = {}
+    for _start, _end, parts in entries:
+        if not 2 <= len(parts) <= 3 or len(names) >= limit:
+            continue
+        written = ".".join(parts)
+        project = parts[0].lower() if len(parts) == 3 else job_project
+        dataset, table = parts[-2], parts[-1]
+        if written in names or project is None or "*" in table:
+            continue
+        for target_project, target_dataset, target_table, row in targets:
+            if (target_project, target_dataset, target_table) != (project, dataset, table):
+                continue
+            table_id = str(row.get("id") or "")
+            if table_id and can_access_table(user, table_id):
+                names[written] = str(row.get("name") or table_id)
+                break
+    return names

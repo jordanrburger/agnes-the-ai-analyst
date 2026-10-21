@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "payroll-corrected-ravi", "author": "ravi@outfitters.example", "timestamp": "2026-03-13T16:00:00Z", "message": {"role": "user", "content": "Payroll cost for February?"}}
+{"type": "assistant", "sessionId": "payroll-corrected-ravi", "timestamp": "2026-03-13T16:00:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Total gross wages in February were 2.31M."}], "model": "corpus"}}
+{"type": "user", "sessionId": "payroll-corrected-ravi", "timestamp": "2026-03-13T16:01:20Z", "message": {"role": "user", "content": "That's just wages. Payroll cost always includes the employer payroll taxes too, otherwise it doesn't match the P&L."}}
+{"type": "assistant", "sessionId": "payroll-corrected-ravi", "timestamp": "2026-03-13T16:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Adding employer payroll taxes, February payroll cost was 2.58M."}], "model": "corpus"}}

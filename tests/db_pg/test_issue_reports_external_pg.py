@@ -4,15 +4,6 @@ Schema-level tests for migration ``0124_issue_reports_external``, which is
 what lets an instance mirror a report to a configured external tracker and
 apply that tracker's changes back. PG-side by necessity: both tables are
 Postgres-only (A3 PG-first ratchet).
-
-The one test here that is a real guard rather than a shape assertion is
-:func:`test_a_second_row_for_the_same_external_comment_id_is_refused`. The
-inbound endpoint deduplicates on the external comment id before inserting,
-but that read and the insert are two steps, and two pushes for one ticket
-can run concurrently. The partial unique index is what makes the
-deduplication total rather than merely likely: the loser's transaction
-aborts, the endpoint answers non-2xx, and the sender's sweep re-pushes into
-a state where the read now sees the row.
 """
 
 from __future__ import annotations
@@ -22,20 +13,12 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def engine(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return pg_engine
+def engine(pg_engine_at_head):
+    return pg_engine_at_head
 
 
 def _columns(engine, table: str) -> dict[str, bool]:
@@ -148,6 +131,12 @@ class TestDeduplicationIsEnforcedBySchema:
         _seed_issue(engine, "iss_2")
         _insert_comment(engine, comment_id="isc_1", issue_id="iss_1", external_comment_id="10234")
         _insert_comment(engine, comment_id="isc_2", issue_id="iss_2", external_comment_id="10234")
+
+        with engine.connect() as conn:
+            stored = conn.execute(
+                sa.text("SELECT id, issue_id FROM issue_comments WHERE external_comment_id = '10234' ORDER BY id")
+            ).all()
+        assert [tuple(row) for row in stored] == [("isc_1", "iss_1"), ("isc_2", "iss_2")]
 
     def test_many_locally_authored_comments_coexist(self, engine):
         """A NULL external id is the ordinary case and must not collide.

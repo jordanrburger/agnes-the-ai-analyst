@@ -1,0 +1,12 @@
+id: returns-window-30-days
+statement: The return window is 30 days from delivery.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions: []
+seed_conversations:
+- seed-returns-window-30-ben

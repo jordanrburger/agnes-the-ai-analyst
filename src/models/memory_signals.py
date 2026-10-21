@@ -2,7 +2,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, PrimaryKeyConstraint, String, Text, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -38,6 +51,14 @@ class MemorySignal(Base):
     consumed_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    author_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index(
@@ -59,12 +80,70 @@ class MemorySignal(Base):
             postgresql_where=text("origin = 'explicit_capture'"),
         ),
         Index(
+            "uq_memory_signals_item_report",
+            "source",
+            "thread_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'item_report'"),
+        ),
+        Index(
+            "uq_memory_signals_external",
+            "source",
+            "source_ref",
+            "external_id",
+            unique=True,
+            postgresql_where=text("origin = 'external_kb'"),
+        ),
+        Index(
             "idx_memory_signals_direct_unconsumed",
             "created_at",
             postgresql_where=text("origin <> 'session_analysis' AND consumed_at IS NULL"),
         ),
+        Index(
+            "uq_memory_signals_open_question",
+            "source",
+            "thread_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'open_question'"),
+        ),
         Index("idx_memory_signals_kind_created", "signal_kind", "created_at"),
         Index("idx_memory_signals_conversation", "source", "thread_id"),
+        Index(
+            "uq_memory_signals_personal_decline",
+            "owner_user_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'personal_decline'"),
+        ),
+        Index(
+            "uq_memory_signals_personal_capture",
+            "owner_user_id",
+            "source",
+            "thread_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'personal_capture'"),
+        ),
+        Index("idx_memory_signals_owner", "owner_user_id", postgresql_where=text("owner_user_id IS NOT NULL")),
+        Index(
+            "uq_memory_signals_agent_capture",
+            "agent_id",
+            "source",
+            "thread_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_capture'"),
+        ),
+        Index(
+            "uq_memory_signals_agent_decline",
+            "agent_id",
+            "content_hash",
+            unique=True,
+            postgresql_where=text("origin = 'agent_decline'"),
+        ),
+        Index("idx_memory_signals_agent", "agent_id", postgresql_where=text("agent_id IS NOT NULL")),
     )
 
 
@@ -86,4 +165,47 @@ class MemorySignalCapture(Base):
     __table_args__ = (
         PrimaryKeyConstraint("source", "thread_id", "prompt_version", name="pk_memory_signal_captures"),
         Index("idx_memory_signal_captures_status", "source", "prompt_version", "status"),
+    )
+
+
+class MemoryOpenQuestion(Base):
+    __tablename__ = "memory_open_questions"
+
+    question_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    question_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    answer_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    considered_threads: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    decision_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("company_decisions.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("status IN ('answered', 'dismissed', 'decided')", name="ck_memory_open_questions_status"),
+    )
+
+
+class MemoryOpenQuestionGroup(Base):
+    __tablename__ = "memory_open_question_groups"
+
+    question_key: Mapped[str] = mapped_column(Text, nullable=False)
+    group_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    split: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    domain_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("memory_domains.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("question_key", name="pk_memory_open_question_groups"),
+        CheckConstraint("NOT split OR group_id IS NULL", name="ck_memory_open_question_groups_split"),
+        Index("ix_memory_open_question_groups_group", "group_id"),
     )

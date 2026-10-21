@@ -53,6 +53,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 from app.auth.public_url import (
@@ -63,6 +64,7 @@ from app.auth.public_url import (
     pinned_public_base_url,
     public_base_url,
 )
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -220,6 +222,24 @@ def _caller_may_remember() -> bool:
     from app.chat import user_memory
 
     return user_memory.caller_may_remember(f"Bearer {access.token}")
+
+
+def _caller_may_search_conversations() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
+
+
+def _caller_in_artifact_chat() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat.artifact_delegation_guard import token_is_artifact_conversation
+
+    return token_is_artifact_conversation(access.token)
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
@@ -705,7 +725,7 @@ def _make_streamable_app() -> ASGIApp:
     _patch_revocation_route_for_public_clients(inner, provider)
     # Layer 0: serve the MCP endpoint at the mount root — the URL clients
     # actually paste — not only at the SDK-internal /mcp sub-path.
-    rooted = _ServeStreamableAtMountRootMiddleware(inner)
+    rooted = _ServeStreamableAtMountRootMiddleware(SingleResponseMiddleware(inner))
     # Layer 1: patch WWW-Authenticate resource_metadata for proxied deployments.
     wrapped = _FixMcpOAuthResourceMetadataMiddleware(rooted)
     wrapped.state = inner.state
@@ -713,7 +733,16 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return patched
+    return McpClientNameCapture(patched)
+
+
+def _caller_graph_disabled() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.auth.access import token_graph_disabled
+
+    return token_graph_disabled(access.token)
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
@@ -728,8 +757,11 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_id_fn=_current_caller_id,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
+            caller_in_artifact_chat_fn=_caller_in_artifact_chat,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
+            caller_graph_disabled_fn=_caller_graph_disabled,
+            caller_may_search_fn=_caller_may_search_conversations,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

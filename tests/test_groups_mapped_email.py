@@ -415,6 +415,7 @@ def test_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     "Full access" pill that hides the wiring. Authorization at runtime
     still gives Admin god-mode regardless of this list."""
     from app.main import app
+    from app.resource_types import ResourceType
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
@@ -441,7 +442,7 @@ def test_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
         members.add_member(target_uid, custom_g["id"], source="admin")
         ResourceGrantsRepository(conn).create(
             group_id=custom_g["id"],
-            resource_type="plugin",
+            resource_type=ResourceType.MARKETPLACE_PLUGIN.value,
             resource_id="agnes/foo",
         )
     finally:
@@ -458,8 +459,8 @@ def test_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     # is_admin still reflects reality; the UI just doesn't short-circuit on it.
     assert data["is_admin"] is True
     # The actual grant list is no longer empty — `data-team` carries one.
-    rids = [it["resource_id"] for it in data["items"]]
-    assert "agnes/foo" in rids
+    granted = {(it["resource_type"], it["resource_id"]) for it in data["items"]}
+    assert (ResourceType.MARKETPLACE_PLUGIN.value, "agnes/foo") in granted
 
 
 def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
@@ -469,6 +470,7 @@ def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     rationale as the admin-side endpoint: audit the grant graph, not the
     runtime god-mode."""
     from app.main import app
+    from app.resource_types import ResourceType
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
@@ -487,7 +489,7 @@ def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
         )
         ResourceGrantsRepository(conn).create(
             group_id=custom_g["id"],
-            resource_type="plugin",
+            resource_type=ResourceType.MARKETPLACE_PLUGIN.value,
             resource_id="agnes/foo",
         )
     finally:
@@ -501,8 +503,8 @@ def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["is_admin"] is True
-    rids = [it["resource_id"] for it in data["items"]]
-    assert "agnes/foo" in rids
+    granted = {(it["resource_type"], it["resource_id"]) for it in data["items"]}
+    assert (ResourceType.MARKETPLACE_PLUGIN.value, "agnes/foo") in granted
 
 
 def test_profile_template_drops_full_access_pill(fresh_db):
@@ -558,7 +560,7 @@ def test_user_detail_dropdown_hides_google_managed_groups(fresh_db):
     _, token = _seed_admin()
     target_uid = _create_user("victim2@test")
     resp = client.get(
-        f"/admin/users/{target_uid}",
+        f"/_legacy/admin/users/{target_uid}",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -578,7 +580,7 @@ def test_admin_user_detail_template_uses_color_coded_chips(fresh_db):
     _, token = _seed_admin()
     target_uid = _create_user("victim@test")
     resp = client.get(
-        f"/admin/users/{target_uid}",
+        f"/_legacy/admin/users/{target_uid}",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -598,6 +600,7 @@ def test_admin_user_detail_template_uses_color_coded_chips(fresh_db):
 def _create_user(email: str) -> str:
     """Inline helper for the membership UI test — not reused above."""
     import uuid as _uuid
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 
@@ -623,7 +626,7 @@ def test_admin_users_template_renders_color_coded_chips(fresh_db):
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/users",
+        "/_legacy/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )

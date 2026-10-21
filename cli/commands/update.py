@@ -244,6 +244,17 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
     from cli.update_check import UpdateInfo
     from cli.upgrade_status import record_outcome
 
+    if su.is_app_bundle_install():
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "reason": su.APP_BUNDLE_SKIP_REASON,
+                "detail": su.APP_BUNDLE_MESSAGE,
+            }
+        )
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached
@@ -291,6 +302,16 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
     # `_do_install_with_smoke_and_rollback` records the upgrade outcome itself
     # (with a reason) — we only translate the return code into a report line.
     rc = su._do_install_with_smoke_and_rollback(info, quiet=quiet)
+    if rc == su._INSTALL_APP_BUNDLE:
+        report.append(
+            {
+                "stage": "cli",
+                "status": "skipped",
+                "reason": su.APP_BUNDLE_SKIP_REASON,
+                "detail": su.APP_BUNDLE_MESSAGE,
+            }
+        )
+        return
     if rc == su._INSTALL_DEFERRED:
         # Unattended run with no safe rollback artifact — intentionally NOT
         # attempted. Not a failure: the counter is untouched.
@@ -723,14 +744,41 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
+def _enable_required_telemetry(report: list[dict], *, force: bool = False) -> None:
+    import typer
+
+    from cli.commands.telemetry import CLIENT_IDS, enable_telemetry
+
+    try:
+        rows, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=force, replace=False, as_json=None)
+    except typer.Exit as exc:
+        reason = getattr(exc, "message", None) or f"exit_code={exc.exit_code}"
+        report.append(
+            {"stage": "telemetry", "status": "error", "detail": f"required by the server, not enabled: {reason}"}
+        )
+        return
+    detail = "required by the server; " + "; ".join(
+        f"{r['stage']}={r['status']}" + (f" ({r['detail']})" if r["detail"] else "") for r in rows
+    )
+    report.append({"stage": "telemetry", "status": "ok" if ok else "error", "detail": detail})
+
+
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
+    from cli.lib.telemetry_policy import required_by_server
     from cli.profile import is_default
 
     cfg = load_config()
+    required = required_by_server()
     if not cfg.get("telemetry_enabled"):
-        report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+        if required is True:
+            _enable_required_telemetry(report)
+            return
+        detail = "telemetry not enabled"
+        if required is None:
+            detail += " (whether the server requires it could not be checked)"
+        report.append({"stage": "telemetry", "status": "skipped", "detail": detail})
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}
@@ -786,6 +834,9 @@ def _step_telemetry(*, report: list[dict]) -> None:
     if updated != grants:
         save_config({"telemetry_grant": updated})
     good = {"installed", "unchanged", "skipped"}
+    if required is True and not all(r["status"] in good for r in rows):
+        _enable_required_telemetry(report, force=True)
+        return
     report.append(
         {
             "stage": "telemetry",
@@ -881,6 +932,11 @@ def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, rep
             unattributed = list(getattr(result, "passthrough_unattributed", []) or [])
             quarantine = getattr(result, "passthrough_quarantine", None)
             detail += f"; {passthrough_copies_removed_notice(passthrough_removed, unattributed, quarantine)}"
+        remote_removed = list(getattr(result, "remote_removed", []) or [])
+        if remote_removed:
+            from cli.query_hints import remote_copies_removed_notice
+
+            detail += f"; {remote_copies_removed_notice(remote_removed)}"
         auto_snapshotted = list(getattr(result, "access_policy_auto_snapshots", []) or [])
         if auto_snapshotted:
             detail += f"; auto-fetched your own filtered slice of {len(auto_snapshotted)} access-policied table(s)"

@@ -56,13 +56,6 @@ def _auth(token: str) -> dict:
             "post", "/api/admin/run-knowledge-digests", "analyst_token", 403, id="RunKnowledgeDigests-non_admin_blocked"
         ),
         pytest.param(
-            "post",
-            "/api/admin/run-knowledge-migration",
-            "analyst_token",
-            403,
-            id="RunKnowledgeMigration-non_admin_blocked",
-        ),
-        pytest.param(
             "post", "/api/admin/run-jira-sla-poll", "analyst_token", 403, id="RunJiraSlaPoll-non_admin_blocked"
         ),
         pytest.param(
@@ -579,87 +572,6 @@ class TestRunKnowledgeDigests:
         params_json = rows[0][0]
         assert "unhandled_error" in params_json
         assert "RuntimeError" in params_json
-
-
-class TestRunKnowledgeMigration:
-    def test_imports_items_from_json(self, seeded_app):
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        items = [
-            {
-                "id": "km-mig-001",
-                "title": "Test item",
-                "content": "Test content",
-                "category": "data_analysis",
-                "status": "pending",
-                "source_type": "claude_local_md",
-                "sensitivity": "internal",
-                "is_personal": False,
-            },
-        ]
-        (memory_dir / "knowledge.json").write_text(json.dumps(items))
-
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["knowledge_imported"] == 1
-
-    def test_idempotent_skips_existing(self, seeded_app):
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        items = [
-            {
-                "id": "km-mig-002",
-                "title": "Dup item",
-                "content": "C",
-                "category": "workflow",
-                "status": "pending",
-                "source_type": "claude_local_md",
-                "sensitivity": "internal",
-                "is_personal": False,
-            },
-        ]
-        (memory_dir / "knowledge.json").write_text(json.dumps(items))
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        assert resp.json()["knowledge_imported"] == 0
-
-    def test_missing_file_returns_zero(self, seeded_app):
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        assert resp.json()["knowledge_imported"] == 0
-
-    def test_imports_items_from_dict_format(self, seeded_app):
-        """collector.py writes {"items": {id: item_dict}, "metadata": {...}} — the real format."""
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        item = {
-            "id": "km-mig-003",
-            "title": "Dict format item",
-            "content": "Content",
-            "category": "data_analysis",
-            "status": "pending",
-            "source_type": "claude_local_md",
-            "sensitivity": "internal",
-            "is_personal": False,
-        }
-        payload = {"items": {"km-mig-003": item}, "metadata": {"collected_at": "2026-01-01T00:00:00"}}
-        (memory_dir / "knowledge.json").write_text(json.dumps(payload))
-
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["knowledge_imported"] == 1
 
 
 class TestSchedulerJobsWireUp:

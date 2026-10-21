@@ -8,7 +8,7 @@ The contract under test (docs/brainstorms/2026-07-28-stack-scoped-admin-surface.
   token row for PAT-typed credentials;
 - ``src.rbac`` admin god-mode short-circuit fires ONLY for
   admin AND surface=='all' — an admin on a ``surface='stack'`` PAT falls
-  into the analyst stack branch; non-PAT credentials (no key) read as 'all'.
+  into the analyst stack branch.
 """
 
 import hashlib
@@ -116,7 +116,6 @@ def test_resolver_stashes_credential_surface(fresh_db, monkeypatch):
 
 
 def test_session_token_carries_no_surface_key(fresh_db):
-    """Non-PAT credential ⇒ no ``credential_surface`` key ⇒ reads as 'all'."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
@@ -129,16 +128,13 @@ def test_session_token_carries_no_surface_key(fresh_db):
         session_jwt = create_access_token(user_id="u2", email="u2@test")  # typ=session
         user, reason = resolve_token_to_user(conn, session_jwt, request=None)
         assert reason is None
-        assert "credential_surface" not in user
+        assert user["credential_surface"] == "all"
     finally:
         conn.close()
         close_system_db()
 
 
 def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
-    """Session JWTs minted for AGENT surfaces (chat runner scope='chat',
-    MCP OAuth scope='mcp-oauth') stamp the stack surface; other scope
-    values behave like a plain browser session (no key)."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
@@ -155,7 +151,7 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
             if expect_stack:
                 assert user["credential_surface"] == "stack", scope
             else:
-                assert "credential_surface" not in user, scope
+                assert user["credential_surface"] == "all", scope
     finally:
         conn.close()
         close_system_db()

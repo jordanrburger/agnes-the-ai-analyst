@@ -50,8 +50,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
 logger = logging.getLogger(__name__)
@@ -330,6 +332,15 @@ async def _send_401(scope: Scope, send: Send, reason: str = "invalid_token") -> 
 # ── dynamic tool registration (Universal MCP — RFC #461 §7) ───────────────────
 
 
+def _caller_may_search_conversations() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {token}")
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -338,7 +349,7 @@ def _register_dynamic_tools() -> None:
         return
     _caller_id = lambda: _current_user_id.get() or None
     try:
-        install_passthrough(mcp, caller_id_fn=_caller_id)
+        install_passthrough(mcp, caller_id_fn=_caller_id, caller_may_search_fn=_caller_may_search_conversations)
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,
@@ -355,9 +366,13 @@ def _register_dynamic_tools() -> None:
 def make_sse_app() -> ASGIApp:
     """Return the Agnes SSE MCP app wrapped with PAT authentication."""
     _register_dynamic_tools()
-    return _AuthMiddleware(
-        mcp.sse_app(
-            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-            max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+    return McpClientNameCapture(
+        _AuthMiddleware(
+            SingleResponseMiddleware(
+                mcp.sse_app(
+                    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+                    max_request_body_size=MCP_MAX_REQUEST_BODY_SIZE,
+                )
+            )
         )
     )

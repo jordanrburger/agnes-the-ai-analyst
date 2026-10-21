@@ -87,6 +87,8 @@ REPO_WIDE_GATES = (
     "tests/db_pg/test_get_status_parity_sweep.py",
     "tests/db_pg/test_mutation_status_parity_sweep.py",
     "tests/test_test_value_ratchet.py",
+    "tests/test_duckdb_session_tz.py",
+    "tests/test_semantic_effective_reads.py",
 )
 SMOKE_TESTS = (
     "tests/test_main_startup_warmup.py",
@@ -104,6 +106,7 @@ SMOKE_TESTS = (
     "tests/test_repository_registry_pg_first_ratchet.py",
     "tests/test_backend_split_guard.py",
     "tests/test_db_schema_version_frozen.py",
+    "tests/test_alembic_revision_ratchet.py",
     "tests/test_switches.py",
     "tests/test_contributing_sync_map.py",
     "tests/test_workflow_action_pins.py",

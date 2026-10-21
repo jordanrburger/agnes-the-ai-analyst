@@ -31,22 +31,6 @@ This module deliberately does NOT duplicate the hardened pure helpers of the
 ``microsoft`` provider — ``tenant_id_error``, ``resolve_identity``,
 ``_is_directory_guid`` are imported from ``app.auth.providers.microsoft``.
 
-**No Entra group sync here.** Unlike the ``microsoft`` provider, this
-callback never calls ``app.auth.microsoft_group_sync.apply_user_groups`` —
-deliberately, not an oversight. That sync's whole design (module-level
-``group_sync_enabled()`` switch, the OAuth scope widened once at process
-start in ``app.auth.providers.microsoft._setup_oauth``) assumes ONE
-env-configured tenant known at boot; this provider's tenant/client id are
-runtime-configured, per-instance, PG-only rows that can change without a
-restart, so tying the SAME sync — and the SAME widened-consent-scope
-tradeoff that reaches every signed-in user — to a config an admin can flip
-at any moment is a different, unbuilt feature, not a small wire-up. An
-external IdP's group claims (if this protocol widens to SAML, which can
-assert groups directly in the response) may get a purpose-built sync later;
-until then, RBAC for an ``sso``-provisioned account is admin-assigned
-(`/admin/access`) like any account with no group sync configured. See
-``docs/auth-microsoft-oauth.md`` → "Entra group sync" for the full contrast.
-
 Availability contract: :func:`is_available` (and :func:`is_configured`) must
 NEVER let ``RequiresPostgresBackend`` escape — the provider-registry probes
 treat a raising probe as "could not tell", which would suppress the registry
@@ -68,7 +52,9 @@ from app.auth import sso_presets
 from app.auth._common import safe_next_path
 from app.auth.dependencies import get_optional_user
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
+from app.auth.microsoft_group_sync import GRAPH_GROUP_SCOPE, mirror_user_groups
 from app.auth.providers.microsoft import _is_directory_guid, resolve_identity
+from app.switches import switch_value
 
 # The repositories package is held as a MODULE, never from-imported: the test
 # harness reloads it when switching backends (`build_seeded_client`), and a
@@ -78,6 +64,7 @@ from app.auth.providers.microsoft import _is_directory_guid, resolve_identity
 # matching what the live factories raise. Attribute access on the module
 # object always resolves to the current definitions.
 from src import repositories as _repositories
+from src.audit_helpers import log_safe
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +243,23 @@ def _oauth_client():
     return oauth.create_client("sso")
 
 
+def _entra_group_sync_on(cfg: dict) -> bool:
+    if cfg.get("provider_type") != sso_presets.provider_type_of(sso_presets.ENTRA):
+        return False
+    try:
+        return bool(switch_value("sso_group_sync"))
+    except Exception:
+        logger.warning("SSO Entra group sync: could not resolve the switch, skipping", exc_info=True)
+        return False
+
+
+def _mirror_entra_groups(user_id: str, email: str, access_token: str) -> None:
+    try:
+        mirror_user_groups(user_id, email, access_token, "", adopt_legacy=False)
+    except Exception:
+        logger.warning("SSO Entra group sync failed for user %s, memberships left unchanged", user_id, exc_info=True)
+
+
 async def _metadata_problem(client: Any, cfg: dict) -> str | None:
     if not sso_presets.uses_issuer(cfg["preset"]):
         return None
@@ -268,6 +272,44 @@ async def _metadata_problem(client: Any, cfg: dict) -> str | None:
     if problem:
         logger.error("SSO discovery document refused: %s", problem)
     return problem
+
+
+async def _claims_with_userinfo(client: Any, cfg: dict, token: dict) -> tuple[dict, bool]:
+    import httpx
+
+    from src.net.ssrf_safe_client import SSRFRejected
+
+    claims = dict(token.get("userinfo") or {})
+    if not sso_presets.uses_issuer(sso_presets.preset_of(cfg)) or "email_verified" in claims:
+        return claims, False
+    metadata = await client.load_server_metadata()
+    if not metadata.get("userinfo_endpoint"):
+        return claims, False
+    problem = sso_presets.endpoint_error(metadata, cfg, "userinfo_endpoint")
+    if problem:
+        logger.error("SSO userinfo endpoint refused: %s", problem)
+        return claims, True
+    try:
+        fetched = dict(await client.userinfo(token=token))
+    except httpx.HTTPStatusError as exc:
+        logger.error("SSO userinfo request failed: HTTP %s", exc.response.status_code)
+        return claims, True
+    except (httpx.HTTPError, SSRFRejected, ValueError, TypeError) as exc:
+        logger.error("SSO userinfo request failed: %s", type(exc).__name__)
+        return claims, True
+    subject = str(claims.get("sub") or "")
+    same_subject = bool(subject) and str(fetched.get("sub") or "") == subject
+    same_email = str(fetched.get("email") or "").strip().lower() == str(claims.get("email") or "").strip().lower()
+    if same_subject and same_email and "email_verified" in fetched:
+        claims["email_verified"] = fetched["email_verified"]
+    else:
+        logger.warning(
+            "SSO userinfo ignored: subject match %s, email match %s, email_verified present %s",
+            same_subject,
+            same_email,
+            "email_verified" in fetched,
+        )
+    return claims, False
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +358,11 @@ def _evaluate_issuer_claims(user_info: dict, cfg: dict) -> tuple[str | None, str
     if domain not in (cfg.get("allowed_email_domains") or []):
         return "domain_not_allowed", email, subject, issuer
     return None, email, subject, issuer
+
+
+def _audit_conflict(user_id: str, provider_type: str, bound_tenant: str, asserted_tenant: str) -> None:
+    params = {"provider_type": provider_type, "bound_tenant": bound_tenant, "asserted_tenant": asserted_tenant}
+    log_safe(user_id=user_id, action="sso.identity.conflict", resource=f"user:{user_id}", params=params)
 
 
 def _audit_linked(user_id: str, provider_type: str, subject: str, replaced_subject: str | None = None) -> None:
@@ -377,6 +424,9 @@ def bind_external_identity(
                 user["id"],
             )
         ids_repo.touch_last_login(user["id"])
+        from app.auth.provisioning import ensure_default_agent
+
+        ensure_default_agent(user["id"])
         return user, None
 
     from app.auth.provisioning import UserDeactivatedError, ensure_user
@@ -388,6 +438,16 @@ def bind_external_identity(
 
     existing = ids_repo.get_by_user_id(user["id"])
     if existing:
+        if existing["provider_type"] == provider_type and existing["tenant_id"] != tenant_id:
+            logger.warning(
+                "sso identity conflict for user %s: bound to tenant %s, sign-in from tenant %s — refusing; "
+                "an admin must relink the identity",
+                user["id"],
+                existing["tenant_id"],
+                tenant_id,
+            )
+            _audit_conflict(user["id"], provider_type, existing["tenant_id"], tenant_id)
+            return None, "sso_identity_conflict"
         if (existing["provider_type"], existing["tenant_id"]) != (provider_type, tenant_id):
             # Stale binding from a config that no longer exists (tenant
             # re-point, future protocol cutover): the active config's
@@ -503,6 +563,8 @@ def preview_binding(*, provider_type: str, subject: str, tenant_id: str, email: 
         return {"outcome": "refused", "refusal": "deactivated", "account_email": existing_user["email"]}
     row = ids_repo.get_by_user_id(existing_user["id"])
     if row:
+        if row["provider_type"] == provider_type and row["tenant_id"] != tenant_id:
+            return {"outcome": "refused", "refusal": "sso_identity_conflict", "account_email": existing_user["email"]}
         if (row["provider_type"], row["tenant_id"]) != (provider_type, tenant_id):
             # Stale binding from a config that no longer exists — the real
             # callback replaces it (the binding algorithm's replacement rule).
@@ -584,7 +646,10 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
     # and without the picker Entra may silently SSO an already-signed-in
     # identity — e.g. a B2B guest session — which then dies on the domain
     # allowlist with no chance to pick the right account.
-    response = await client.authorize_redirect(request, redirect_uri, **sso_presets.authorize_params(cfg))
+    params = sso_presets.authorize_params(cfg)
+    if not test_mode and _entra_group_sync_on(cfg):
+        params["scope"] = f"{sso_presets.SCOPES} {GRAPH_GROUP_SCOPE}"
+    response = await client.authorize_redirect(request, redirect_uri, **params)
     if test_mode:
         state = _redirect_state(response)
         if not state:
@@ -632,7 +697,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         except Exception as exc:
             logger.error("SSO OAuth token exchange failed: %s", type(exc).__name__)
             return RedirectResponse(url="/login?error=sso_oauth_failed")
-        user_info = token.get("userinfo", {}) or {}
+        user_info, userinfo_failed = await _claims_with_userinfo(client, cfg, token)
+        if userinfo_failed:
+            return RedirectResponse(url="/login?error=sso_oauth_failed")
 
         error, email, subject, realm = evaluate_claims(user_info, cfg)
         provider_type = str(cfg["provider_type"])
@@ -663,6 +730,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         if bind_error:
             return RedirectResponse(url=f"/login?error={bind_error}")
 
+        if _entra_group_sync_on(cfg):
+            await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
+
         from app.auth.login_audit import audit_login_success
 
         audit_login_success(bound_user["id"], provider="sso", request=request)
@@ -673,10 +743,17 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
 
         target = await sign_in_landing(request, bound_user["id"], target, provider="sso")
 
+        from starlette.background import BackgroundTask
+
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain
+        from src.sharepoint_access.sign_in import on_identity_bound
 
-        response = RedirectResponse(url=target, status_code=302)
+        response = RedirectResponse(
+            url=target,
+            status_code=302,
+            background=BackgroundTask(on_identity_bound, bound_user["id"], provider_type),
+        )
         response.set_cookie(
             key="access_token",
             value=jwt_token,

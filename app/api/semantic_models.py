@@ -40,6 +40,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
+from app.services.semantic_layer_list import SemanticLayerList, build_semantic_layer_list
 from app.services.semantic_model_overview import (
     SemanticModelNotFound,
     SemanticModelOverview,
@@ -192,6 +193,13 @@ class SemanticModelApply(BaseModel):
     # Optimistic lock for read → modify → apply loops: the content_hash the
     # caller's edit was based on. A mismatch 409s instead of overwriting.
     expected_content_hash: str | None = None
+
+
+class SemanticModelApplyResult(BaseModel):
+    outcome: Literal["applied", "submitted_for_review"]
+    model: dict[str, Any] | None = None
+    suggestion_id: str | None = None
+    slug: str | None = None
 
 
 class SemanticModelUpdate(BaseModel):
@@ -599,7 +607,7 @@ async def list_semantic_models(
 
 
 @router.get("/api/admin/semantic-coverage")
-async def get_semantic_coverage(user: dict = Depends(require_admin)):
+def get_semantic_coverage(user: dict = Depends(require_admin)):
     """Registered tables with NO valid semantic model describing them.
 
     Source-agnostic — unlike ``GET /api/admin/semantic-layer/coverage``
@@ -1397,6 +1405,20 @@ async def get_semantic_model_overview(
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@router.get("/api/semantic-layer/overview", response_model=SemanticLayerList)
+async def get_semantic_layer_overview(
+    source_ref: str | None = Query(None),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
+
+    Lists the semantic models, metrics and glossary terms the caller can read, with the
+    facets their filters offer. ``source_ref`` narrows the models to one semantic source.
+    """
+    return build_semantic_layer_list(user, conn, source_ref=source_ref)
+
+
 @router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)
 async def get_semantic_object(
     slug: str,
@@ -1766,8 +1788,12 @@ async def semantic_models_bundle(
     }
 
 
-@router.post("/api/semantic-models/apply")
-async def apply_semantic_model_endpoint(
+@router.post(
+    "/api/semantic-models/apply",
+    response_model=SemanticModelApplyResult,
+    response_model_exclude_unset=True,
+)
+def apply_semantic_model_endpoint(
     body: SemanticModelApply,
     user: dict = Depends(get_current_user),
 ):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -223,6 +224,20 @@ CARDS: list[_Card] = [
         ],
     },
     {
+        "card_id": "entra-group-source-section",
+        "title": "Entra group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Entra tenant ID",
+            "Entra client ID",
+            "Entra group name prefix",
+            "Entra client secret",
+            "Test Entra connection",
+            "Entra group sync on",
+        ],
+    },
+    {
         "card_id": "artifact-summaries-section",
         "title": "Artifact summaries",
         "area": "integrations",
@@ -246,6 +261,33 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -370,6 +412,41 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "sharepoint.access.rate_limit_ru_per_minute": {
+        "label": "SharePoint permission reads per minute",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "How much Microsoft Graph capacity Agnes may use per minute to read document permissions.",
+    },
+    "sharepoint.access.refresh_interval_hours": {
+        "label": "How often SharePoint permissions are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
+    },
+    "sharepoint.access.reconcile_interval_hours": {
+        "label": "How often SharePoint permissions are fully reconciled",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
+    },
+    "sharepoint.access.max_age_hours": {
+        "label": "When SharePoint permissions count as stale",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours after which stored permissions are no longer trusted.",
+    },
     "access_policies.enabled": {
         "label": "Limit which rows people see",
         "area": "access",
@@ -429,6 +506,42 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.enabled": {
+        "label": "Entra group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Entra group sync is on. It switches on by itself after "
+        "a passing test. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.tenant_id": {
+        "label": "Entra tenant ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the directory (tenant) ID in use. Nothing is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.client_id": {
+        "label": "Entra client ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the application (client) ID Agnes reads groups with. Nothing "
+        "is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.group_prefix": {
+        "label": "Entra group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
+        "name, for a group without mail) starts with this text, or all if empty. Edit "
+        "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
@@ -500,6 +613,33 @@ FIELDS: dict[str, _Field] = {
         "help": "Web address of the collector that receives traces from Agnes. Must "
         "be a public https address. Leave empty to send no traces.",
     },
+    "data_apps.credential_refresh_days": {
+        "label": "App credential renewal window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Renew internal non-draft app credentials by redeploy this many days before expiry, 1 to 364 days.",
+    },
+    "data_apps.credential_expiry_warning_days": {
+        "label": "App credential expiry audit window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
+    },
+    "data_apps.host_memory_reserve_bytes": {
+        "label": "Host memory reserve",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Memory kept free from container allocations. Zero disables shared admission. "
+        "Before enabling, the operator must set persistent memory limits on every active "
+        "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -509,6 +649,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How long a hosted app deploy waits for the new app to report "
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
+    },
+    "certified_queries.check_time": {
+        "label": "Certified query check time",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
+        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "overdue until the sweep next runs.",
+        "control": "text",
     },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
@@ -568,6 +718,44 @@ FIELDS: dict[str, _Field] = {
             "badge": ["Small badge", "A Draft badge that expands on click"],
             "full": ["Full bar", "Always open across the top"],
         },
+    },
+    "artifacts.follows.max_per_user": {
+        "label": "Most artifacts one person follows",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Above this many, new automatic follows are recorded as skipped; existing ones are never removed.",
+    },
+    "artifacts.follows.open_expiry_days": {
+        "label": "Forget a follow from opening after",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "A follow created only by opening an artifact ends after this many days without another interaction.",
+    },
+    "artifacts.follows.backfill_days": {
+        "label": "Follow past interactions from the last",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "When a person is first followed for, their comments, replies, mentions and shares from this many days back are followed too.",
+    },
+    "artifacts.follows.events_retention_days": {
+        "label": "Keep artifact events for",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Older artifact events are deleted; a reader further behind sees a gap.",
+    },
+    "artifacts.follows.feed_scan_limit": {
+        "label": "Events scanned per feed request",
+        "area": "integrations",
+        "group": "Artifact follows",
+        "tier": "advanced",
+        "help": "Upper bound on candidate events one feed request looks at before it returns.",
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
@@ -632,6 +820,77 @@ FIELDS: dict[str, _Field] = {
         "versions, comments and sharing. The daily summary is sent "
         "either way. On by default.",
     },
+    "product_events.enabled": {
+        "label": "Report product events",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Records what people and agents do and sends it to the receiver below. "
+        "Never includes prompts, messages, titles, queries or file names. Off by default. "
+        "Needs the Postgres app-state backend.",
+    },
+    "product_events.endpoint": {
+        "label": "Product events receiver URL",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Full https address that receives product events as JSON batches.",
+    },
+    "product_events.instance_slug": {
+        "label": "Name in reports",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Short name this instance reports under: lower-case letters, digits and "
+        "hyphens. Leave empty to use the host of the public URL.",
+    },
+    "product_events.crm_account_id": {
+        "label": "CRM account",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "The CRM account every event of this instance is attributed to.",
+    },
+    "product_events.domain_accounts": {
+        "label": "CRM account per e-mail domain",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "For an instance shared by several accounts: people whose e-mail domain "
+        "is listed are attributed to that account instead of the one above.",
+    },
+    "product_events.include_person": {
+        "label": "Include hashed person ids",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "On by default. Turn off to leave person ids, e-mail domains and who a "
+        "user event is about out of what is sent and exported.",
+    },
+    "product_events.batch_size": {
+        "label": "Events per request",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "events",
+        "help": "How many events go in one request, 1 to 1000.",
+    },
+    "product_events.flush_interval_s": {
+        "label": "Send every",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often queued events are sent, 60 to 3600.",
+    },
+    "product_events.retention_days": {
+        "label": "Keep events for",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -684,6 +943,102 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.action_approval_ttl_seconds": {
+        "label": "Report action approval window",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader has to allow the one external change a report action asks to make, 30 to 3600 seconds.",
+    },
+    "artifacts.limits.action_call_max_bytes": {
+        "label": "Largest report action change",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest external change a report action may ask a reader to approve, 1024 to 262144 bytes. A larger one is refused, never shortened.",
+    },
+    "artifacts.limits.max_filtered_runs_per_hour": {
+        "label": "Filtered runs per report per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one report may start per hour. Cache hits are not counted. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_runs_per_identity_per_hour": {
+        "label": "Filtered runs per account per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
+    },
+    "artifacts.limits.viewer_query_concurrency_per_reader": {
+        "label": "Parallel live-data queries per reader",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many of a report's live-data queries one reader's refresh runs at once, 1 to 16. It never "
+        "exceeds one fewer than the per-user concurrent scan limit. Applies to the next refresh.",
+    },
+    "artifacts.limits.viewer_query_concurrency_total": {
+        "label": "Parallel live-data queries in total",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many live-data queries all readers' refreshes run at once on one server process, 1 to 64. "
+        "A query waits for a free slot up to the query timeout, then reports itself busy. Raise it together "
+        "with the machine's memory and CPU. Applies to the next refresh.",
+    },
+    "artifacts.limits.viewer_results_per_query": {
+        "label": "Per-reader results kept per query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
+    "artifacts.limits.max_rows_per_query": {
+        "label": "Rows per live-data query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most rows one live-data query of a report returns, 1 to 50,000. A query that names no "
+        "max_rows gets this many; one that does gets the lower of the two.",
+    },
+    "artifacts.limits.max_result_bytes": {
+        "label": "Largest live-data result",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The largest result one live-data query of a report may store, 64 KiB to 32 MiB. "
+        "A larger result is refused. Results are parsed in server memory on every read, so raise it only "
+        "as far as reports need.",
+    },
+    "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
+        "label": "Filtered result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
+    },
+    "artifacts.reports.recommended_design_system": {
+        "label": "Recommended report design system",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The design system a new report starts with, as name@version. Leave empty to start "
+        "without one. Existing reports keep the version they were created with.",
+    },
+    "artifacts.reports.recommended_content_system": {
+        "label": "Recommended report document type",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The document type a new report follows, as agnes/name@version or an item from the Store. "
+        "Leave empty to use the built-in decision report. A writing style is refused.",
+    },
     "session_analysis.enabled": {
         "label": "Learn from conversations",
         "area": "knowledge",
@@ -702,6 +1057,25 @@ FIELDS: dict[str, _Field] = {
         "which may be expensive. A small model here keeps costs down.",
         "control": "model",
         "essential": 26,
+    },
+    "session_telemetry.required_for_groups": {
+        "label": "Groups that must send session telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "basic",
+        "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
+        "turns it on for them and agnes update turns it back on when it was switched off. Group "
+        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
+        "under the organisation's device management.",
+    },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock and statement limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
@@ -752,9 +1126,122 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Groups analysed conversations into topics. Off by default. "
+        "help": "Groups analysed conversations into topics. On by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
+    },
+    "session_analysis.clustering.cold_refit_interval_days": {
+        "label": "Days between full topic refits",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Topics are normally refitted from the current ones, so they "
+        "stay stable. Every this many days they are refitted from scratch "
+        "instead. 1 to 3650.",
+    },
+    "session_analysis.taxonomy.match_threshold": {
+        "label": "How alike a Conversation Topic must be to keep its identity",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each refit, a new group of conversations keeps an existing "
+        "Conversation Topic's name and history only if it is at least this similar. "
+        "Lowering it merges different work into one Conversation Topic. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.retire_after_cold_refits": {
+        "label": "Full refits before an unused Conversation Topic retires",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many full refits in a row a Conversation Topic can go unmatched "
+        "before it is retired. Until then it is paused and can come back. 1 to 100.",
+    },
+    "session_analysis.taxonomy.model": {
+        "label": "Model for naming Conversation Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Writes Conversation Topic names and groups them into Conversation Categories and Themes. Blank uses the session analysis model.",
+    },
+    "session_analysis.taxonomy.rename_check_below": {
+        "label": "When to recheck a Conversation Topic's name",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When a Conversation Topic's conversations have moved this far from where it was named, the next run asks whether the name still fits. 0.5 to 1.0.",
+    },
+    "session_analysis.taxonomy.max_naming_calls_per_run": {
+        "label": "Naming calls per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most AI calls one naming run makes; the rest wait for the next run. 0 to 10000.",
+    },
+    "session_analysis.taxonomy.max_new_categories_per_run": {
+        "label": "New Conversation Categories per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Categories one run may add; more go to the closest existing one. 0 to 100.",
+    },
+    "session_analysis.taxonomy.max_new_themes_per_run": {
+        "label": "New Conversation Themes per run",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most new Conversation Themes one run may add; more go to the closest existing one. 0 to 50.",
+    },
+    "session_analysis.taxonomy.induction_max_topics": {
+        "label": "Conversation Topics per grouping call",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most Conversation Topics sent in one grouping call; above it they are grouped in batches. 20 to 5000.",
+    },
+    "session_analysis.taxonomy.naming_backfill_threshold": {
+        "label": "Wait for embeddings before naming",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
+    },
+    "session_analysis.failure_issues.enabled": {
+        "label": "File recurring tool failures as issue reports",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "When the same tool keeps failing, or the assistant keeps being "
+        "unable to do something, across several people's conversations, file "
+        "one issue report with links to them. Off by default.",
+    },
+    "session_analysis.failure_issues.min_conversations": {
+        "label": "Failing conversations before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many failing conversations about one tool or gap, within "
+        "the window, before a report is filed. 1 to 10000.",
+    },
+    "session_analysis.failure_issues.min_users": {
+        "label": "Different people before a report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many different people those conversations must come from. 1 to 1000.",
+    },
+    "session_analysis.failure_issues.window_days": {
+        "label": "Days to look back for failures",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "How many days back each daily run looks for failing conversations. 1 to 365.",
+    },
+    "session_analysis.failure_issues.max_sessions_per_update": {
+        "label": "Conversation links per report",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Most conversation links one report or comment lists; the rest are counted. 1 to 200.",
     },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
@@ -1009,6 +1496,30 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "sharepoint.read_model": {
+        "label": "How SharePoint access is decided",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
+        "sits in. The document model judges each document by its own SharePoint permissions, on top of the "
+        "collection grant; a library whose permissions were not read recently is hidden. "
+        "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
+        "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
+        "IT that neither policy is used before you switch to document. "
+        "A site that defines a custom permission level without Open Items is not hidden: SharePoint may report "
+        "that level as read, and Agnes may then let its holders read the content. The connection panel lists "
+        "such sites; discuss how the level is used with the tenant's IT before you switch. "
+        "Switching to the document model is refused until every document's origin has been classified.",
+        "control": "radio",
+        "option_labels": {
+            "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
+            "document": [
+                "Document model",
+                "Each SharePoint document is shown to the people its SharePoint permissions name",
+            ],
+        },
+    },
     "acl_sync.guarantee_mode": {
         "label": "Document permission safety",
         "area": "privacy",
@@ -1084,6 +1595,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.crawl_overdue_alert_hours": {
+        "label": "Alert when a crawl is overdue by",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Admins get an inbox item when a SharePoint connection has gone this many hours past its "
+        "scheduled crawl without one completing, 1 to 720.",
+    },
     "extraction.crawler.concurrency": {
         "label": "Files in flight per crawl",
         "area": "server",
@@ -1146,6 +1666,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Minimum seconds between crawls of one SharePoint connection "
         "started by change notifications; later ones wait, they are "
         "never dropped.",
+    },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
@@ -1281,8 +1810,24 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Metric approvals, the Metrics catalog and verified numbers in "
-        "Artifacts. Off by default.",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
+        "control": "toggle",
+    },
+    "features.agnes_features": {
+        "label": "Agnes features pages",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
+        "control": "toggle",
+    },
+    "features.desktop_app_download": {
+        "label": "macOS app download",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets signed-in people download the Agnes app for macOS that ships with this server, from How it works "
+        "and with agnes desktop download. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -1364,6 +1909,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "mcp.oauth_redirect_uri_allowlist": {
+        "label": "Allowed MCP sign-in callbacks",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Where an AI tool may send people back after signing in to Agnes. When not "
+        "set, the built-in list of supported tools applies; a list you set replaces it, "
+        "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
+        "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
     "mcp.allow_query_param_token": {
         "label": "Accept MCP token in URL",
@@ -1499,7 +2054,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
+        "help": "The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.",
+        "control": "upload",
     },
     "instance.custom_scripts": {
         "label": "Custom page scripts",
@@ -1893,6 +2449,15 @@ FIELDS: dict[str, _Field] = {
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
     },
+    "auth.sso.group_sync_enabled": {
+        "label": "Sync Entra groups at SSO sign-in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups when people sign in through "
+        "external SSO with Microsoft Entra ID. Off by default. Grant the "
+        "GroupMember.Read.All permission in Entra first, or sign-in fails.",
+    },
     "ai.base_url": {
         "label": "OpenAI-compatible endpoint",
         "area": "ai",
@@ -1910,230 +2475,6 @@ FIELDS: dict[str, _Field] = {
         "accepts native support, json adds a fallback, auto tries everything and "
         "is most compatible.",
     },
-    "corporate_memory.distribution_mode": {
-        "label": "How optional items reach users",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "How optional memory items reach people. Required items "
-        "always reach their audience. Other modes narrow or widen "
-        "the optional channel only.",
-    },
-    "corporate_memory.approval_mode": {
-        "label": "How new knowledge gets approved",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "Knowledge Agnes finds can wait for an admin, go live right "
-        "away, or go live only when Agnes is confident.",
-        "control": "radio",
-        "option_labels": {
-            "review_queue": ["An admin approves each item", "Safest. Recommended"],
-            "threshold": ["Only confident items go live", "The rest wait for review"],
-            "auto_publish": ["Everything goes live", "Fastest, least control"],
-        },
-        "essential": 27,
-    },
-    "corporate_memory.auto_publish_min_confidence": {
-        "label": "Auto-publish above confidence",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "With threshold approval, items scoring at or "
-        "above this publish automatically and the rest go "
-        "to review. A number from 0 to 1.",
-    },
-    "corporate_memory.review_period_months": {
-        "label": "Re-review approved items every",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "unit": "months",
-        "help": "Meant to flag approved items for re-review. Nothing reads this yet, so changing it has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.notify_on_new_items": {
-        "label": "Notify admins of new items",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Sends every admin a desktop notification when a "
-        "collection run leaves new items waiting for review. On by "
-        "default.",
-    },
-    "corporate_memory.sources.claude_local_md.enabled": {
-        "label": "Collect from CLAUDE.local.md files",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Collects memory from analysts' local notes "
-        "files in a nightly run. Turn off to stop that "
-        "collection. On by default.",
-    },
-    "corporate_memory.sources.session_transcripts.enabled": {
-        "label": "Collect from session transcripts",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Learns from analyst session transcripts, "
-        "checked every 15 minutes. Turn off to "
-        "skip transcripts. On by default.",
-    },
-    "corporate_memory.sources.session_transcripts.max_turns_per_session": {
-        "label": "Turns read per session",
-        "area": "server",
-        "group": "Knowledge & memory",
-        "tier": "advanced",
-        "unit": "turns",
-        "help": "How many turns of each session transcript are read. Longer sessions are cut to this many.",
-    },
-    "corporate_memory.sources.session_transcripts.detection_types": {
-        "label": "Signals to extract",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Which signals to pick up from "
-        "sessions: corrections, "
-        "confirmations and unprompted "
-        "definitions. Others are dropped.",
-    },
-    "corporate_memory.extraction.model": {
-        "label": "Memory extraction model",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The AI model that extracts memory items. Empty uses the main AI model from the AI settings.",
-    },
-    "corporate_memory.extraction.sensitivity_check": {
-        "label": "AI safety check per item",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Runs an AI safety check on each collected item. "
-        "Turn off to save cost, and items are still added "
-        "without that check. On by default.",
-    },
-    "corporate_memory.extraction.contradiction_check": {
-        "label": "Contradiction check",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Shows whether contradiction checking is on. It "
-        "currently has no effect, since nothing reads "
-        "this switch yet.",
-        "hidden": "unused",
-    },
-    "corporate_memory.confidence.base": {
-        "label": "Base confidence per source",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Starting confidence score for each source type, as a number "
-        "from 0 to 1. Keys are the source, optionally with a signal "
-        "type.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.modifiers": {
-        "label": "Confidence modifiers",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Bonus amounts added to a source's base score when "
-        "optional signals are present. Outer keys match the base "
-        "score keys.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.mode": {
-        "label": "Confidence decay curve",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "How an item's confidence fades over time: steadily "
-        "(linear) or by halving over a fixed period "
-        "(exponential).",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.half_life_months": {
-        "label": "Decay half-life",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "unit": "months",
-        "help": "With exponential decay, the months it takes confidence to halve.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.decay_rate_monthly": {
-        "label": "Monthly decay rate",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "With linear decay, how much confidence is lost each month.",
-        "hidden": "internal",
-    },
-    "corporate_memory.confidence.decay.floor": {
-        "label": "Minimum confidence per source",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "The lowest confidence each source can fade to. Items never decay below it.",
-        "hidden": "internal",
-    },
-    "corporate_memory.contradiction_detection.enabled": {
-        "label": "Contradiction detection",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to find items that contradict each "
-        "other. Nothing reads this yet, so it "
-        "currently has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.contradiction_detection.max_candidates": {
-        "label": "Contradiction candidates per item",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to cap how many contradiction candidates are checked per new item. Nothing reads this yet.",
-        "hidden": "unused",
-    },
-    "corporate_memory.entity_resolution.enabled": {
-        "label": "Entity resolution",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Meant to match different names for the same thing. "
-        "Nothing reads this yet, so it currently has no "
-        "effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.entity_resolution.entities": {
-        "label": "Entity vocabulary",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "A list of known business terms by category, such "
-        "as metrics and products. Nothing reads this yet, "
-        "so it currently has no effect.",
-        "hidden": "unused",
-    },
-    "corporate_memory.domain_owners": {
-        "label": "Domain owners",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "The admin emails responsible for each knowledge domain. Each "
-        "key is a domain name and each value a list of emails.",
-        "hidden": "unused",
-    },
-    "corporate_memory.domains": {
-        "label": "Knowledge domains",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "basic",
-        "help": "The knowledge domains analysts can target, for example finance or "
-        "product. Each one needs an owner listed under domain owners.",
-        "hidden": "unused",
-    },
     "corporate_memory_v2.enabled": {
         "label": "Turn on rebuilt corporate memory",
         "area": "knowledge",
@@ -2144,6 +2485,61 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "company_decisions.enabled": {
+        "label": "Company decision log",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "basic",
+        "help": "Lets people with decision rights record binding company decisions that every agent follows.",
+        "control": "toggle",
+    },
+    "company_decisions.bundle_token_budget": {
+        "label": "Decisions file size",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much of an agent's rules the active decisions may take. Decisions that "
+        "don't fit in full are listed by title, then counted. Between 500 and 50000.",
+    },
+    "company_decisions.request_file_per_minute": {
+        "label": "Decision requests a minute",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "advanced",
+        "unit": "requests",
+        "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
@@ -2333,6 +2729,90 @@ FIELDS: dict[str, _Field] = {
         "is a deliberate security lock and cannot be changed here.",
         "hidden": "locked",
     },
+    "data_apps.object_store.backend": {
+        "label": "File storage type",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Where hosted apps keep their own files: s3 (any S3-compatible storage, "
+        "keys in the vault), gcs (Google Cloud Storage through the instance's own "
+        "identity, no key) or local (a folder on the instance's data disk). "
+        "Defaults to s3.",
+    },
+    "data_apps.object_store.root": {
+        "label": "File storage folder",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "For the local type only: the folder, inside the instance data "
+        "directory, where hosted-app files are kept. Leave empty for the default.",
+    },
+    "data_apps.object_store.bucket": {
+        "label": "File storage bucket",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The bucket hosted apps store their own files in, for the s3 and gcs "
+        "types. Files answer unavailable until this is set.",
+    },
+    "data_apps.object_store.prefix": {
+        "label": "File storage key prefix",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "A folder-like prefix under the bucket, so hosted-app files share "
+        "a bucket with other data without colliding. Leave empty for none.",
+    },
+    "data_apps.object_store.endpoint_url": {
+        "label": "File storage endpoint",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Address of your S3-compatible storage if you host it "
+        "yourself, for example https://storage.example.com. Leave "
+        "empty to use the provider's default.",
+    },
+    "data_apps.object_store.region": {
+        "label": "File storage region",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "The region of the file storage bucket. Leave empty if your storage does not need one.",
+    },
+    "data_apps.files_max_file_bytes": {
+        "label": "Largest app file",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file a hosted app may store.",
+    },
+    "data_apps.files_max_files_per_app": {
+        "label": "Files kept per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one hosted app may store at once.",
+    },
+    "data_apps.files_max_total_bytes_per_app": {
+        "label": "File storage per app",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Total size of all files one hosted app may store at once.",
+    },
+    "data_apps.deployments_keep": {
+        "label": "Deployment history kept",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "deployments",
+        "help": "How many past deployments one hosted app keeps a history row for.",
+    },
     "artifacts.enabled": {
         "label": "Artifacts on",
         "area": "integrations",
@@ -2499,11 +2979,13 @@ FIELDS: dict[str, _Field] = {
         "hidden": "unused",
     },
     "instance.logo_mark_svg": {
-        "label": "Square logo mark (SVG)",
+        "label": "Square logo mark",
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo as SVG markup, for small spaces.",
+        "help": "A square version of your logo for the collapsed side menu and the chat welcome. "
+        "Upload a PNG or SVG file. It shows only when Logo is set.",
+        "control": "upload",
     },
     "instance.overview": {
         "label": "Home page overview",
@@ -2568,6 +3050,71 @@ FIELDS: dict[str, _Field] = {
         "help": "Chat can keep notes about a person, with their approval, and use them next time.",
         "control": "toggle",
         "essential": 9,
+    },
+    "features.personal_memory_capture": {
+        "label": "Propose notes from what people say about themselves",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Session analysis proposes a note to a person from what they said about themselves, their work or the people they work with; each waits for them to save it. Needs corporate memory, session analysis and chat memory.",
+        "control": "toggle",
+    },
+    "features.agent_memory_capture": {
+        "label": "Keep what each agent is taught with the agent",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
+        "control": "toggle",
+    },
+    "push.apns.enabled": {
+        "label": "Push notifications",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "Sends a push notification to a person's iPhone when an answer is ready or something waits for their approval or answer. Off by default; it needs the Apple team ID, the key IDs and the signing keys too.",
+    },
+    "push.apns.team_id": {
+        "label": "Apple team ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The Apple Developer team that owns the push signing keys.",
+    },
+    "push.apns.topic": {
+        "label": "iPhone app bundle ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The bundle ID of the iPhone app build your people run. Push notifications reach only builds signed with this ID.",
+    },
+    "push.apns.sandbox_key_id": {
+        "label": "Key ID for development builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for development builds. Store the key itself with the push secrets command.",
+    },
+    "push.apns.production_key_id": {
+        "label": "Key ID for App Store builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for App Store and TestFlight builds. Store the key itself with the push secrets command.",
+    },
+    "push.max_devices_per_user": {
+        "label": "iPhones per person",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most iPhones one person can have registered for push notifications at once.",
+    },
+    "push.registrations_per_hour": {
+        "label": "Registrations per person per hour",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
     "voice.enabled": {
         "label": "Voice calls",
@@ -2668,6 +3215,20 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds a stopping server lets running calls finish before ending them.",
     },
+    "voice.context_turns": {
+        "label": "Chat messages a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "How many of the latest messages of an open chat the voice agent is told about when you call from that chat.",
+    },
+    "voice.context_max_chars": {
+        "label": "Characters of chat a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The most chat text, in characters, the voice agent is given when you call from an open chat. Older messages are dropped first.",
+    },
     "agents.run_start_deadline_seconds": {
         "label": "Start a queued agent run within",
         "area": "server",
@@ -2739,6 +3300,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a server keeps its claim on a chat before another server may take it over.",
     },
+    "chat.slack_recheck_seconds": {
+        "label": "Check the Slack tokens every",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often the server re-reads the saved Slack tokens. A saved token is picked up at "
+        "once; this check catches a change the server missed.",
+    },
     "chat.durable_turn_retention_days": {
         "label": "Keep records of finished answers",
         "area": "server",
@@ -2788,6 +3358,31 @@ FIELDS: dict[str, _Field] = {
         "unit": "files",
         "help": "How many uploads one person can have waiting for conversion at once.",
     },
+    "chat.sidecar_max_parts": {
+        "label": "Parts a large document may arrive in",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "A document too large for one message arrives in numbered parts over several automatic turns. "
+        "Text past this many parts is not sent.",
+    },
+    "chat.sidecar_continuation_streak_cap": {
+        "label": "Stop a delivery that gets nowhere after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "turns",
+        "help": "How many automatic turns in a row may deliver nothing new before the delivery stops.",
+    },
+    "chat.sidecar_progress_ttl_hours": {
+        "label": "Forget an unfinished delivery after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
         "area": "server",
@@ -2795,6 +3390,331 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
+    },
+    "features.personal_artifact_agent_enabled": {
+        "label": "Follow artifacts and record their events",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
+    },
+    "personal_agent.model": {
+        "label": "Personal agent model",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Model every personal agent uses for its background wakes. Chat with the agent uses the instance default model.",
+        "control": "model",
+    },
+    "personal_agent.autonomous_budget_usd": {
+        "label": "Personal agent monthly budget",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most one person's personal agent may spend per calendar month on its own wakes. Spend is reserved before each model call.",
+    },
+    "personal_agent.max_wakes_per_day": {
+        "label": "Personal agent wakes per day",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most wakes one person's personal agent starts in a UTC day, including retries.",
+    },
+    "personal_agent.batch_window_minutes": {
+        "label": "Collect events for",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Changes within this window reach the personal agent together in one wake.",
+    },
+    "personal_agent.max_model_calls": {
+        "label": "Model calls per wake",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most model calls in one wake.",
+    },
+    "personal_agent.max_tool_calls": {
+        "label": "Tool calls per wake",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most tool calls in one wake.",
+    },
+    "personal_agent.max_input_tokens": {
+        "label": "Input tokens per call",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Upper bound on one model call's input; a larger request is not sent.",
+    },
+    "personal_agent.max_output_tokens": {
+        "label": "Output tokens per call",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Upper bound on one model call's output.",
+    },
+    "personal_agent.wake_deadline_seconds": {
+        "label": "Wake time limit",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "A wake still running after this long stops and leaves its remaining events for later.",
+    },
+    "personal_agent.instance_concurrency": {
+        "label": "Wakes running at once",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Most personal agent wakes running at the same time on this instance.",
+    },
+    "personal_agent.rules_max_chars": {
+        "label": "Standing rules size",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Most characters of standing rules one person's personal agent keeps.",
+    },
+    "personal_agent.default_digest_time": {
+        "label": "Default digest time",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Local time, HH:MM, of the daily digest for everyone who has not chosen their own.",
+    },
+    "personal_agent.default_timezone": {
+        "label": "Default digest time zone",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
+    "knowledge_repository.enabled": {
+        "label": "Host Personal Knowledge Repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "knowledge_repository.include_groups": {
+        "label": "Offer a repository to these groups",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Only members of these groups may create a Personal Knowledge Repository. Empty means nobody.",
+    },
+    "knowledge_repository.max_repository_mb": {
+        "label": "Largest repository",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push that would make a repository larger than this is refused.",
+    },
+    "knowledge_repository.max_blob_mb": {
+        "label": "Largest file",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push carrying a file larger than this is refused.",
+    },
+    "knowledge_repository.default_local_only_paths": {
+        "label": "Default Local-Only Paths",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
+    },
+    "personal_agent.include_groups": {
+        "label": "Personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Only members of these groups get a personal artifact agent. Group names, case-insensitive; empty means everyone.",
+    },
+    "personal_agent.exclude_groups": {
+        "label": "No personal agent for these groups",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Members of these groups get no personal artifact agent. Their follows, rules and agent are kept and automation resumes when they are no longer excluded.",
+    },
+    "personal_agent.group_precedence": {
+        "label": "When a person is in both lists",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "exclude keeps a person in both lists out; include lets membership of an include group win. An empty include list never overrides an exclusion.",
+    },
+    "features.agent_conversations_enabled": {
+        "label": "Give each agent one main conversation per person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person talks to an agent in one conversation that keeps its full history, instead of a new chat each time. Off by default.",
+    },
+    "features.chat_channels_enabled": {
+        "label": "Let a team talk with a shared agent in a channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
+    },
+    "features.agent_panel_enabled": {
+        "label": "Show the agent panel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
+    },
+    "chat_channels.max_members": {
+        "label": "People per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most people one channel can have at once.",
+    },
+    "chat_channels.max_open_threads": {
+        "label": "Open threads per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most open threads one channel can hold. Closing a thread frees a place.",
+    },
+    "chat_channels.turn_lease_seconds": {
+        "label": "Seconds an agent answer in a channel may take",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An answer that takes longer is dropped and the thread is free again.",
+    },
+    "chat_channels.message_max_chars": {
+        "label": "Longest channel message",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters one message in a channel thread may have.",
+    },
+    "chat_channels.max_scope_items": {
+        "label": "Data items per channel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most tables and collections one channel scope may hold.",
+    },
+    "features.autonomous_agent_enabled": {
+        "label": "Let agents work on their own",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+    },
+    "features.agent_topics_enabled": {
+        "label": "Let people keep several topics with an agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "autonomous_agent.task_max_attempts": {
+        "label": "Attempts per agent task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent task may fail with a confirmed outcome before it is marked failed. A run with an unknown outcome is never retried.",
+    },
+    "autonomous_agent.task_retry_after_minutes": {
+        "label": "Minutes before an agent task is retried",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
+    },
+    "autonomous_agent.question_reminder_working_days": {
+        "label": "Working days before an unanswered agent question is reminded",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone, no holidays. The person gets one reminder.",
+    },
+    "autonomous_agent.question_expiry_working_days": {
+        "label": "Working days before an unanswered agent question expires",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The agent's owner is told and the task continues without the answer. A late answer is still kept and shown to the owner.",
+    },
+    "autonomous_agent.max_questions_per_task": {
+        "label": "Questions an agent may ask per task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent may ask a contact about one task.",
+    },
+    "agent_conversations.max_open_topics_per_agent": {
+        "label": "Open topics per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most open topics one person can have with one agent. Closing a topic frees a place.",
+    },
+    "agent_conversations.max_posts_per_run": {
+        "label": "Agent posts per run",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most messages one agent run or turn may post into conversations with its posting tool.",
+    },
+    "features.standing_instructions_enabled": {
+        "label": "Let agents keep standing instructions for each person",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A person's lasting preferences for an agent are recorded when they say them, applied in every run of that agent for them, and shown and edited in Agnes. Personal artifact agent rules become standing instructions. Off by default.",
+    },
+    "standing_instructions.max_count": {
+        "label": "Standing instructions per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most active standing instructions one person can keep for one agent.",
+    },
+    "standing_instructions.max_chars": {
+        "label": "Standing instruction characters per person and agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Most characters all of one person's active standing instructions for one agent may hold. Empty uses the personal agent rules limit.",
+    },
+    "standing_instructions.model": {
+        "label": "Standing instruction reading model",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The model that picks the standing instruction out of a person's own message. Use a small, cheap one.",
+    },
+    "features.personal_agent_digest_enabled": {
+        "label": "Send the daily personal agent digest",
+        "area": "server",
+        "group": "Personal artifact agent",
+        "tier": "advanced",
+        "help": "Once a day, at each person's digest time, their personal agent sends one summary of what it parked and what it judged unimportant. Applies only while the personal artifact agent is on.",
+    },
+    "features.report_actions_enabled": {
+        "label": "Let reports start an agent action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A published report can offer actions that start a chosen agent with the reader's own numbers, "
+        "after the reader confirms them. Turn on only after every server process runs a release that supports it.",
     },
     "agents.agent_run_cancel_lock_timeout_ms": {
         "label": "Wait for a run before retrying a stop",
@@ -2820,6 +3740,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
     },
+    "corporate_memory_v2.model": {
+        "label": "Memory model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
+        "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
+    },
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",
         "area": "knowledge",
@@ -2841,6 +3770,64 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.trust_upstream_approval": {
+        "label": "Trust notes Kai already approved",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Apply a note a Keboola Kai admin already approved without a second person, "
+        "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.check_daily_budget_usd": {
+        "label": "Memory check budget per day",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much memory checks may spend per UTC day, drafting and runs together. "
+        "0 runs no checks, so every proposal waits for a person. Between 0 and 1000.",
+    },
+    "corporate_memory_v2.check_runs_per_arm": {
+        "label": "Runs per memory check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many times each memory check runs without the proposal and again with it. Between 1 and 10.",
+    },
+    "corporate_memory_v2.check_margin": {
+        "label": "Required improvement",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How much higher the pass rate with the proposal must be than without it "
+        "for the proposal to count as verified. Between 0.1 and 1.0.",
+    },
+    "corporate_memory_v2.check_parallel_attempts": {
+        "label": "Memory check attempts at once",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
+        "this many chat sessions at once. Between 1 and 16.",
+    },
+    "corporate_memory_v2.recheck_interval_days": {
+        "label": "Re-check memory items every",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
+        "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
+        "365.",
+    },
+    "corporate_memory_v2.stale_after_days": {
+        "label": "Propose retiring unused items after",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
+        "person decides each proposal. 0 never proposes it. Between 0 and 3650.",
+    },
     "voice.switchboard_number": {
         "label": "Switchboard number",
         "area": "ai",
@@ -2861,6 +3848,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (
+        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        {"key": "push.apns.enabled", "values": [True]},
+    ),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
@@ -2874,16 +3865,12 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("corporate_memory_v2.min_distinct_users",), {"key": "corporate_memory_v2.approval_policy", "values": ["auto"]}),
     (
+        ("company_decisions.bundle_token_budget", "company_decisions.request_file_per_minute"),
+        {"key": "company_decisions.enabled", "values": [True]},
+    ),
+    (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
-    ),
-    (
-        ("corporate_memory.confidence.decay.half_life_months",),
-        {"key": "corporate_memory.confidence.decay.mode", "values": ["exponential"]},
-    ),
-    (
-        ("corporate_memory.confidence.decay.decay_rate_monthly",),
-        {"key": "corporate_memory.confidence.decay.mode", "values": ["linear"]},
     ),
 ]
 
@@ -2900,3 +3887,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

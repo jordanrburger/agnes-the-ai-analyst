@@ -548,7 +548,7 @@ def travel_policy(revision: int = 1) -> str:
             "an artifact <b>someone else owns</b> (Alice) that is shared with you. You cannot edit "
             "it, but you can <b>watch</b> it: pick where changes should reach you, or create a "
             "watcher agent with one click.",
-            "you (admin). It appears under &ldquo;Shared with me&rdquo;.",
+            "you (admin). Find it under &ldquo;All I can see&rdquo;, owner Alice Finance.",
         )
         + f"""
 

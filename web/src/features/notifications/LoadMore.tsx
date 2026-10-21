@@ -5,7 +5,7 @@ export function LoadMore({ busy, onClick }: { busy: boolean; onClick: () => void
     <div className="tw:mt-2 tw:flex tw:justify-center">
       <Button
         type="button"
-        variant="outline"
+        variant="secondary"
         size="small"
         aria-disabled={busy}
         onClick={() => {

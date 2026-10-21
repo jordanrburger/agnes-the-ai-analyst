@@ -14,6 +14,7 @@ class EmbeddablePage:
     route: str
     section: str
     review: str
+    inbox: bool = True
 
     @property
     def pattern(self) -> re.Pattern[str]:
@@ -23,12 +24,8 @@ class EmbeddablePage:
 
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
-    EmbeddablePage("/admin/store/submissions", section="store", review="store-submissions"),
-    EmbeddablePage(
-        "/admin/store/submissions/{submission_id}", section="store", review="store-submission-detail"
-    ),
-    EmbeddablePage("/admin/corporate-memory", section="corporate-memory", review="corporate-memory"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
+    EmbeddablePage("/chat", section="agents", review="agent-conversation", inbox=False),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}
@@ -67,7 +64,8 @@ def frame_url_for(url: str | None) -> str | None:
     if not url or not url.startswith("/") or url.startswith("//") or "\\" in url:
         return None
     parts = urlsplit(url)
-    if page_for_path(parts.path) is None:
+    page = page_for_path(parts.path)
+    if page is None or not page.inbox:
         return None
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != EMBED_PARAM]
     query.append((EMBED_PARAM, EMBED_VALUE))

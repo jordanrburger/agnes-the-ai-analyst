@@ -39,7 +39,7 @@ function CatalogTableDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Table — ${bootstrap.instance.name}`
+      document.title = `${query.data.display_name || query.data.name} — Table — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -50,7 +50,7 @@ function CatalogTableDetailRoute() {
         eyebrow: 'Table',
         kind: 'table',
         facts: headerFacts(table),
-        title: table.name,
+        title: table.display_name || table.name,
         subtitle: table.description || undefined,
         back:
           bootstrap.chat_return ??
@@ -71,7 +71,7 @@ function CatalogTableDetailRoute() {
       notes={(t) => <KeyGotchas table={t} />}
       sections={(t) => mainSections(t, canChat, { term: columnSearch, setTerm: setColumnSearch })}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading table…" />}
+      loading="Loading table…"
       failed={<StateView state="failed" message="Failed to load this table." />}
       notFound={<StateView state="not_found" message="This table no longer exists." />}
     >

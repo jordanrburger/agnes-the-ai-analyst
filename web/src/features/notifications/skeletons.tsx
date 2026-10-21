@@ -74,3 +74,32 @@ export function PaneSkeleton() {
     </div>
   )
 }
+
+export function InboxSkeleton() {
+  return (
+    <div role="status" data-page-skeleton style={{ display: 'flex', height: '100dvh' }}>
+      <span className="tw:sr-only">Loading the Inbox…</span>
+      <div
+        aria-hidden="true"
+        style={{
+          flex: '0 1 400px',
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          borderRight: '1px solid var(--ds-border)',
+        }}
+      >
+        <div style={{ borderBottom: '1px solid var(--ds-border)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', height: 44, padding: '0 18px' }}>
+            <Bar width="56px" height="xs" />
+          </div>
+          <div style={{ display: 'flex', gap: 8, padding: '0 18px 10px' }}>
+            <Bar width="76px" height="md" />
+            <Bar width="64px" height="md" />
+          </div>
+        </div>
+        <ListSkeleton />
+      </div>
+    </div>
+  )
+}

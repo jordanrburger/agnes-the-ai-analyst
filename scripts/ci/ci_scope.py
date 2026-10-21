@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from scripts.ci.shard_files import file_weights, restrict, weights_for
+from scripts.ci.shard_files import ID_SEPARATOR, file_weights, is_test_id, node_base, select_units, weights_for
 from scripts.dev.impacted_tests import (
     ALWAYS_RUN,
     MAX_SELECTED_TIME_SHARE,
@@ -30,6 +30,7 @@ FULL = "full"
 DOCS = "docs"
 IMPACTED = "impacted"
 SAMPLE = "sample"
+COVERAGE = "coverage"
 SAMPLE_TIME_SHARE = 0.30
 SAMPLE_MIN_SHARE = 0.15
 
@@ -37,6 +38,7 @@ _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
 _MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
+_DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
 _SELF = "scripts/ci/ci_scope.py"
 _PATH_WORD = re.compile(r"[/_.-]+")
@@ -70,7 +72,7 @@ Matcher = Callable[[str], bool]
 
 
 def is_markdown_only_path(path: str) -> bool:
-    if path in _ROOT_FILES:
+    if path in _ROOT_FILES or path.startswith(_DOCS_ONLY_TREES):
         return True
     if not path.endswith(".md"):
         return False
@@ -336,6 +338,54 @@ def sample_scope(
     )
 
 
+def selected_selector(value: str) -> str:
+    return COVERAGE if value == COVERAGE else IMPACTED
+
+
+def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None) -> tuple[str, list[str], str]:
+    from scripts.ci.coverage_map import load_map
+    from scripts.ci.coverage_select import Repo, Selector
+
+    coverage_map = None
+    note = "no coverage map, rule layer only"
+    if map_path is not None:
+        try:
+            coverage_map = load_map(map_path)
+            note = (
+                f"coverage map of {str(coverage_map.get('commit', ''))[:10]} built {coverage_map.get('created', '?')}"
+            )
+        except (OSError, ValueError, EOFError) as error:
+            note = f"coverage map unusable ({error}), rule layer only"
+    try:
+        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map).run()
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        return FULL, [], f"coverage selection failed: {error}"
+    if selection.full:
+        return FULL, [], f"coverage selector ({note}) asks for the full suite: {'; '.join(selection.full[:3])}"
+    tests = selection.pytest_args()
+    if not tests:
+        return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
+    ids = sum(1 for entry in tests if is_test_id(entry))
+    return (
+        IMPACTED,
+        tests,
+        f"coverage selector ({note}): {len(tests) - ids} test files and {ids} test ids",
+    )
+
+
+def selection_share(durations: dict[str, float], tests: Iterable[str]) -> float:
+    total = sum(durations.values())
+    entries = set(tests)
+    ids = {entry for entry in entries if is_test_id(entry)}
+    files = entries - ids
+    chosen = sum(
+        seconds
+        for node, seconds in durations.items()
+        if node.split(ID_SEPARATOR, 1)[0] in files or node_base(node) in ids
+    )
+    return chosen / total if total else 0.0
+
+
 def impacted_scope(repo_dir: Path, changed: list[str], code: list[str], head_sha: str) -> tuple[str, list[str], str]:
     outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
     if outside:
@@ -375,7 +425,15 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str], head_sha
     return IMPACTED, sorted({*union, *smoke_tests(repo_dir)}), f"impacted selector: {reason}"
 
 
-def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:
+def decide(
+    repo_dir: Path,
+    base_sha: str,
+    head_sha: str,
+    *,
+    impacted: bool = False,
+    selector: str = IMPACTED,
+    coverage_map: Path | None = None,
+) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
             return FULL, [], f"{sha!r} does not look like a git SHA"
@@ -388,6 +446,8 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = Fal
     if not changed:
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
+    if code and impacted and selector == COVERAGE:
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
     if code and impacted:
         return impacted_scope(repo_dir, changed, code, head_sha)
     if code:
@@ -397,6 +457,8 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = Fal
         tests = select_tests(repo_dir, changed)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
+    if consumer and impacted and selector == COVERAGE:
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
     if consumer and impacted:
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
@@ -411,6 +473,8 @@ class Plan(NamedTuple):
     pg_groups: list[int]
     web: bool
     reason: str
+    selector: str = "full"
+    summary: str = ""
 
 
 def suite_groups(
@@ -418,7 +482,7 @@ def suite_groups(
 ) -> list[int]:
     roots, ignore = suite
     weights = weights_for(roots, ignore, durations, repo_dir)
-    selected = restrict(weights, tests)
+    selected = select_units(weights, tests, durations)
     if not selected:
         return []
     per_shard = sum(weights.values()) / shards
@@ -426,25 +490,58 @@ def suite_groups(
     return list(range(1, min(shards, len(selected), max(1, needed)) + 1))
 
 
-def full_plan(main_shards: int, pg_shards: int, reason: str) -> Plan:
-    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), True, reason)
+def full_plan(main_shards: int, pg_shards: int, reason: str, *, web: bool = True) -> Plan:
+    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), web, reason)
 
 
-def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
-    scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
+def touches_web(paths: Iterable[str]) -> bool:
+    return any(path.startswith(WEB_INPUTS) for path in paths)
+
+
+def plan(
+    repo_dir: Path,
+    base_sha: str,
+    head_sha: str,
+    *,
+    impacted: bool,
+    main_shards: int,
+    pg_shards: int,
+    also: Iterable[str] = (),
+    selector: str = IMPACTED,
+    coverage_map: Path | None = None,
+) -> Plan:
+    lane = selector if impacted else "full"
+    scope, tests, reason = decide(
+        repo_dir, base_sha, head_sha, impacted=impacted, selector=selector, coverage_map=coverage_map
+    )
+    extra = sorted(set(also) - set(tests))
+    if extra and scope in (IMPACTED, DOCS, SAMPLE):
+        scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
+        reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
     if scope == FULL:
-        return full_plan(main_shards, pg_shards, reason)
+        try:
+            web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
+        except (OSError, ValueError, RuntimeError):
+            web = True
+        return full_plan(main_shards, pg_shards, reason, web=web)._replace(
+            selector=lane, summary="full suite, 100% of the recorded runtime"
+        )
     if scope == DOCS:
-        return Plan(DOCS, tests, [], [], False, reason)
+        return Plan(DOCS, tests, [], [], False, reason, "markdown", f"markdown lane, {len(tests)} test files")
     try:
         durations = json.loads((repo_dir / DURATIONS).read_text())
         main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
         pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
         changed = changed_paths(repo_dir, base_sha, head_sha)
     except (OSError, ValueError, RuntimeError) as error:
-        return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
-    web = any(path.startswith(WEB_INPUTS) for path in changed)
-    return Plan(scope, tests, main_groups, pg_groups, web, reason)
+        return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")._replace(selector=lane)
+    web = touches_web(changed)
+    ids = sum(1 for entry in tests if is_test_id(entry))
+    summary = (
+        f"{len(tests) - ids} test files and {ids} test ids, "
+        f"~{selection_share(durations, tests):.1%} of the recorded runtime"
+    )
+    return Plan(scope, tests, main_groups, pg_groups, web, reason, lane, summary)
 
 
 def _positive(value: str) -> int:
@@ -461,8 +558,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--impacted", action="store_true", help="allow the impacted lane and the stratified sample (pull requests only)"
     )
+    parser.add_argument(
+        "--selector",
+        default="",
+        help="'coverage' selects with scripts/ci/coverage_select.py on a pull request; anything else keeps the impacted lane",
+    )
+    parser.add_argument(
+        "--coverage-map", type=Path, help="gzipped coverage map for --selector coverage; without it only the rules run"
+    )
+    parser.add_argument(
+        "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    also = args.also_file.read_text(encoding="utf-8").split() if args.also_file else []
     if len(args.shas) not in (0, 2):
         print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
@@ -473,6 +582,9 @@ def main(argv: list[str] | None = None) -> int:
             impacted=args.impacted,
             main_shards=args.main_shards,
             pg_shards=args.pg_shards,
+            also=also,
+            selector=selected_selector(args.selector),
+            coverage_map=args.coverage_map,
         )
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
@@ -482,6 +594,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
     print(f"web={'true' if result.web else 'false'}")
     print(f"# reason: {result.reason}")
+    print(f"# selector: {result.selector}")
+    print(f"# selection: {result.summary}")
     return 0
 
 

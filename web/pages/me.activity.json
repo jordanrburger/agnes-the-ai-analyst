@@ -1,10 +1,67 @@
 {
   "path": "/me/activity",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Activity center",
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header__eyebrow",
+      ".note--headed",
+      ".dsec-empty",
+      ".act-period",
+      "#overview .detail-page__open-actions",
+      ".act-sec-head:has(.act-range) p",
+      ".act-range",
+      "#overview .pattern-section__meta",
+      ".stat-card__label",
+      ".kpi-tile__label",
+      ".act-rhythm-controls",
+      ".act-rhythm-panel",
+      ".act-chart__dates",
+      "#rhythm .pattern-section__actions",
+      ".act-uses h4 span",
+      ".act-tok-label",
+      ".act-tok-cost",
+      ".act-kind span",
+      ".act-record-label",
+      ".act-record .act-seg",
+      "#record nav.tab-strip",
+      ".act-more",
+      "#tokens .detail-page__section-footer",
+      "thead",
+      ".stats-paginate",
+      ".act-method",
+      ".act-chart__legend",
+      ".act-nums",
+      ".act-tok-total",
+      ".act-kinds",
+      "#prompts .pattern-facts",
+      "#tokens .pattern-facts",
+      "#rhythm svg"
+    ],
+    "reason": "React adds the 'You' eyebrow. The fresh-start note is a page note in React and a section body on the twin. The period links are a segmented TimeRange control, the rhythm radios a Select and the record tabs a tab strip in React (links with rhythm and anchor query on the twin). Range and intro lines are one pattern meta line in React. Labels are uppercased by CSS on the twin, and its number blocks put the value before the label while React fact rows put the label first. The rhythm chart is a design-system chart in React and SVG with a hidden table on the twin. Table heads differ by the React Download column. The twin always shows its pager and method footnote."
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/me/activity",
+    "flipped": "2026-10-12",
+    "heads": {
+      "jinja": [
+        "app/web/templates/me_activity.html",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/section_card.css"
+      ],
+      "react": [
+        "web/src/routes/me/activity.tsx",
+        "web/src/features/me-activity/"
+      ]
+    },
+    "shared": []
   }
 }

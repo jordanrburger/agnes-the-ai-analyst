@@ -18,7 +18,7 @@
   --obs-err-bg:    var(--ds-accent-danger-bg);
   --obs-warn:      var(--ds-accent-warn-ink);
   --obs-warn-bg:   var(--ds-accent-warn-bg);
-  --obs-link:      var(--ds-info-line);
+  --obs-link:      var(--ds-info-ink);
 }
 
 .obs-page { font: 14px/1.5 var(--ds-font); color: var(--obs-fg); }

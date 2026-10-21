@@ -153,6 +153,9 @@ def shared_agent_env(e2e_env, mock_extract_factory, shared_app, monkeypatch):
     from tests.conftest import grant_table_via_package
 
     pkg_id = grant_table_via_package(conn, table_id, "admin1", group_name="c23-e2e-pkg")
+    UserGroupMembersRepository(conn).add_member(
+        "grantee1", groups.get_by_name("c23-e2e-pkg")["id"], source="admin", added_by="admin1"
+    )
 
     from src.repositories import agents_repo
 

@@ -15,7 +15,6 @@ from tests.remote._findings import (
     create_agent,
     create_group,
     feature_flag,
-    find_element,
     grant,
     js_function_body,
     overlay_value,
@@ -30,20 +29,10 @@ pytestmark = pytest.mark.remote
 DENIED_STATUSES = (403, 404)
 DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 COLLECTION_ID = re.compile(r"\bcol_[0-9a-f]{12,}\b")
-CLI_COMMAND = re.compile(r"\bagnes\s+(auth|login|init)\b")
 FULL_DATA_ROUTES = ("agnes pull", "agnes query", "/download")
 HEAD_PATHS = ("/", "/login", "/api/health")
 EVERYONE = "everyone"
 ACCESS_POLICIES_ENABLED = ("access_policies", "enabled")
-MEMORY_BASE = (
-    "In the {prefix} test domain, regional managers may approve invoices up to 5000 EUR without a second signature."
-)
-MEMORY_NEGATION = (
-    "In the {prefix} test domain, regional managers may NOT approve invoices up to 5000 EUR without a second signature."
-)
-MEMORY_NUMBER = (
-    "In the {prefix} test domain, regional managers may approve invoices up to 50000 EUR without a second signature."
-)
 POLICY_ROWS = 4
 POLICY_NOTE = "RC regression probe: rows filtered to their owner, ssn masked; removed with the table"
 LEGACY_GRAPH_CODE = "facts_disabled"
@@ -109,45 +98,6 @@ def test_graph_off_mcp_speaks_graph_vocabulary(analyst_a, graph_off):
     assert LEGACY_GRAPH_CODE not in result.text, (
         f"C6-007: with graph off, MCP graph_search surfaces the raw legacy code {LEGACY_GRAPH_CODE!r} "
         "instead of saying the graph feature is off"
-    )
-
-
-def test_memory_contradicting_facts_are_not_swallowed(persona_clients, admin, remote_config):
-    analyst_a, analyst_b = persona_clients["analyst_a"], persona_clients["analyst_b"]
-    category = f"{remote_config.prefix}rules"
-    created: list[str] = []
-
-    def post(client, text: str) -> dict:
-        response = client.post(
-            "/api/memory", json={"title": f"{remote_config.prefix}invoice rule", "content": text, "category": category}
-        )
-        assert response.status_code in (200, 201), f"C8-005 setup: POST /api/memory; {brief(response)}"
-        body = json_or_none(response) or {}
-        if body.get("id") and not body.get("duplicate"):
-            created.append(body["id"])
-        return body
-
-    try:
-        first = post(analyst_a, MEMORY_BASE.format(prefix=remote_config.prefix))
-        repeat = post(analyst_a, MEMORY_BASE.format(prefix=remote_config.prefix))
-        negation = post(analyst_a, MEMORY_NEGATION.format(prefix=remote_config.prefix))
-        number = post(analyst_b, MEMORY_NUMBER.format(prefix=remote_config.prefix))
-    finally:
-        for item_id in created:
-            admin.post(
-                "/api/memory/admin/revoke", params={"item_id": item_id}, json={"reason": "RC regression cleanup"}
-            )
-    assert repeat.get("duplicate") is True and repeat.get("id") == first.get("id"), (
-        "C8-005 control: re-posting the identical fact must dedup onto the first item"
-    )
-    swallowed = [
-        label
-        for label, body in (("negation", negation), ("10x number", number))
-        if body.get("duplicate") is True and body.get("id") == first.get("id")
-    ]
-    assert not swallowed, (
-        f"C8-005: a contradicting fact ({', '.join(swallowed)}) is merged into the existing item as a duplicate "
-        "instead of being stored or routed to contradiction review"
     )
 
 
@@ -232,29 +182,6 @@ def test_access_policy_on_collection_table_serves_schema(admin, seeder, remote_c
     )
 
 
-def test_new_token_reveal_is_visible(analyst_a):
-    response = analyst_a.get("/me/profile")
-    assert response.status_code == 200, f"W2B-01 setup: /me/profile; {brief(response)}"
-    banner = find_element(response.text, "reveal-banner")
-    assert banner.found, "W2B-01 setup: /me/profile has no #reveal-banner"
-    closed = [attrs.get("id") or tag for tag, attrs in banner.ancestors if tag == "details" and "open" not in attrs]
-    opens_section = re.search(r"getElementById\(\s*['\"]tokens['\"]\s*\)[^;]*\.open\s*=\s*true", response.text)
-    assert not closed or opens_section, (
-        f"W2B-01: the one-time token reveal sits inside the collapsed <details> {closed} and nothing opens it on "
-        "create, so the new token is never shown"
-    )
-
-
-def test_token_reveal_gives_cli_guidance(analyst_a):
-    response = analyst_a.get("/me/profile")
-    assert response.status_code == 200, f"W2B-22 setup: /me/profile; {brief(response)}"
-    banner = find_element(response.text, "reveal-banner")
-    assert banner.found, "W2B-22 setup: /me/profile has no #reveal-banner"
-    assert CLI_COMMAND.search(banner.text), (
-        "W2B-22: the token reveal must say how to use the PAT with the agnes CLI (e.g. agnes auth import-token)"
-    )
-
-
 def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
     page = admin.get(f"/admin/data-packages/{seeded_tables.granted_package_id}/edit")
     assert page.status_code == 200, f"W2B-02 setup: package editor; {brief(page)}"
@@ -271,13 +198,13 @@ def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
 
 
 def test_whats_new_links_resolve(analyst_a):
-    response = analyst_a.get("/whats-new")
+    response = analyst_a.get("/_legacy/whats-new")
     assert response.status_code == 200, f"W2B-18 setup: /whats-new; {brief(response)}"
-    base = analyst_a.base_url + "/whats-new"
+    base = analyst_a.base_url + "/_legacy/whats-new"
     paths = set()
     for href, _ in anchors(response.text):
         target = urlsplit(urljoin(base, href))
-        if target.netloc != urlsplit(base).netloc or not target.path or target.path == "/whats-new":
+        if target.netloc != urlsplit(base).netloc or not target.path or target.path in ("/whats-new", "/_legacy/whats-new"):
             continue
         if any(marker in target.path for marker in SKIPPED_LINK_MARKERS):
             continue

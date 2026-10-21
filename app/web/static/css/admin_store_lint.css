@@ -3,7 +3,7 @@
 .lint-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .lint-card {
   border: 1px solid var(--ds-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   padding: var(--space-4);
 }

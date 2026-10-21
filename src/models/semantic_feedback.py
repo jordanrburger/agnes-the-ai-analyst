@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Index, String, Text, text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -26,6 +26,8 @@ from src.db_pg import Base
 #: ("resolved") and losing the triage (leaving it "open"). Only ``resolve()``
 #: writes today; nothing silently invents a status outside this set.
 FEEDBACK_STATUSES: tuple[str, ...] = ("open", "acknowledged", "resolved")
+FEEDBACK_KINDS: tuple[str, ...] = ("issue", "certification_request")
+RESOLUTION_KINDS: tuple[str, ...] = ("approved_metric", "certified_query", "duplicate", "declined")
 
 
 class SemanticFeedback(Base):
@@ -67,9 +69,56 @@ class SemanticFeedback(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'issue'"))
+    certified_query_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    proposed_metric_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    example_expected_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    requester_user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    normalized_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolution_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    resolution_ref: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         # The queue's hot read is "what is still open", on every page view of
         # the admin Feedback tab.
         Index("idx_semantic_feedback_status", "status"),
+        Index(
+            "uq_semantic_feedback_open_certification_key",
+            "normalized_key",
+            unique=True,
+            postgresql_where=text("kind = 'certification_request' AND status <> 'resolved'"),
+        ),
+    )
+
+
+class SemanticFeedbackOccurrence(Base):
+    __tablename__ = "semantic_feedback_occurrences"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    feedback_id: Mapped[str] = mapped_column(
+        String, ForeignKey("semantic_feedback.id", ondelete="CASCADE"), nullable=False
+    )
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    query_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_semantic_feedback_occurrences_feedback_id", "feedback_id"),)
+
+
+class SemanticFeedbackVote(Base):
+    __tablename__ = "semantic_feedback_votes"
+
+    feedback_id: Mapped[str] = mapped_column(
+        String, ForeignKey("semantic_feedback.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

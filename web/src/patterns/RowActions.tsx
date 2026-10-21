@@ -17,7 +17,7 @@ export interface RowActionsProps {
   actions: RowAction[]
 }
 
-const VARIANT = { primary: 'primary', danger: 'danger', neutral: 'outline' } as const
+const VARIANT = { primary: 'primary', danger: 'danger', neutral: 'secondary' } as const
 
 export function RowActions({ actions }: RowActionsProps) {
   return (
@@ -38,7 +38,9 @@ export function RowActions({ actions }: RowActionsProps) {
         if (action.href && !action.disabled) {
           return (
             <Button key={action.label} asChild {...common}>
-              <a href={action.href}>{content}</a>
+              <a href={action.href} type={undefined}>
+                {content}
+              </a>
             </Button>
           )
         }

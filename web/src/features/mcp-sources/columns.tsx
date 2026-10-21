@@ -1,18 +1,11 @@
-import { StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
+import { STATUS_INK } from '../../theme/status-ink'
 import { McpIcon } from './McpIcon'
 import { creatorLabel, lastCheckView, sourceStatus } from './status'
 import type { MCPSource } from './types'
 
-export function matchesFilter(s: MCPSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.transport ?? '').toLowerCase().includes(q) ||
-    (s.url ?? '').toLowerCase().includes(q) ||
-    (s.command ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: MCPSource): string[] {
+  return [s.name ?? '', s.transport ?? '', s.url ?? '', s.command ?? '']
 }
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
@@ -80,10 +73,7 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     header: 'Status',
     cell: (s) => (
       <>
-        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
-          <StatusDot status={sourceStatus(s).dot} />
-          {sourceStatus(s).label}
-        </span>
+        <span style={STATUS_INK[sourceStatus(s).dot]}>{sourceStatus(s).label}</span>
         {s.has_vault_secret ? (
           <span className="secret-pill" title="A vault-stored secret is set for this source">
             vault
@@ -99,8 +89,7 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
     cell: (s) => {
       const view = lastCheckView(s)
       return (
-        <span className="tw:inline-flex tw:items-center tw:gap-1.5" title={view.title}>
-          <StatusDot status={view.dot} />
+        <span style={STATUS_INK[view.dot]} title={view.title}>
           {view.text}
         </span>
       )

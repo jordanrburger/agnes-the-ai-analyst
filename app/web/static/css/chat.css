@@ -284,7 +284,7 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 .cloud-chat-sidebar-all svg { width: 13px; height: 13px; flex-shrink: 0; }
 .cloud-chat-sidebar-all:hover {
-  background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-sidebar-all:focus-visible {
@@ -424,9 +424,10 @@ body.chat-page-body main { margin: 0; padding: 0; }
   transition: background 120ms ease, color 120ms ease;
 }
 .cloud-chat-thread-action + .cloud-chat-thread-action { margin-left: 0; }
+a.cloud-chat-thread-action { text-decoration: none; }
 .cloud-chat-thread-action svg { width: 14px; height: 14px; }
 .cloud-chat-thread-action:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-thread-action:disabled { opacity: 0.6; cursor: default; }
@@ -436,6 +437,13 @@ body.chat-page-body main { margin: 0; padding: 0; }
   .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
 }
 .cloud-chat-thread-more { display: none; }
+.cloud-chat-thread-more.has-own-actions {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  opacity: 1;
+  color: var(--ds-text-secondary);
+}
 
 /* "Discussing: <title> (vN)" — which artifact an artifact-discuss
    conversation is about (chat.js _syncSubjectLine). One compact row: aligned
@@ -456,22 +464,29 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .cloud-chat-tools-note {
   flex: 0 0 auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-6);
-  font-size: var(--text-sm);
-  color: var(--ds-accent-warn-ink);
-  background: var(--ds-accent-warn-bg);
-  border-bottom: 1px solid var(--ds-accent-warn-line);
+  padding: var(--space-1) var(--space-6);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--ds-text-secondary);
 }
 .cloud-chat-tools-note[hidden] { display: none; }
-.cloud-chat-tools-note-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cloud-chat-tools-note-body {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-tools-note-body a { color: inherit; text-decoration: underline; }
 .cloud-chat-tools-note-dismiss {
   flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
+  line-height: 1;
   cursor: pointer;
 }
 .cloud-chat-subject-label { flex: 0 0 auto; }
@@ -684,6 +699,9 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   height: 32px;
   border-radius: 16px;
 }
+html[data-agent-loading] #chat-form {
+  visibility: hidden;
+}
 /* Announced by #chat-messages' aria-live="polite"; the shimmer bars are
    aria-hidden decoration, this is the actual content (Devin Review on
    #2814). Standard visually-hidden recipe — same shape as
@@ -762,6 +780,11 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   color: var(--ds-text-primary);
   line-height: 1.55;
   word-wrap: break-word;
+}
+.msg-bubble ::selection,
+.msg-bubble::selection {
+  background: color-mix(in srgb, var(--ds-primary) 38%, var(--ds-surface));
+  color: var(--ds-text-primary);
 }
 .msg-user .msg-bubble {
   background: var(--ds-accent-info-bg);
@@ -934,7 +957,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
     background var(--transition-fast),
     color var(--transition-fast);
 }
-.msg-feedback-btn:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.msg-feedback-btn:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .msg-feedback-btn.is-selected { color: var(--ds-primary); }
 .msg-feedback-btn svg { width: 13px; height: 13px; }
 .msg:has(.msg-feedback-btn.is-selected) .msg-actions { opacity: 1; }
@@ -1318,7 +1341,7 @@ a.msg-source-chip.is-link:focus-visible {
 }
 .msg-mermaid-btn:hover {
   color: var(--ds-text-primary);
-  background: var(--ds-surface-dim);
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 .msg-mermaid-btn:focus-visible {
   outline: 2px solid var(--ds-primary);
@@ -1414,7 +1437,7 @@ a.msg-source-chip.is-link:focus-visible {
     transform var(--transition-fast);
 }
 .msg-copy:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .msg-copy:active { transform: translateY(1px); }
@@ -1613,7 +1636,7 @@ pre.code-block-wrap code .hljs-deletion {
   top: 0;
 }
 .cloud-chat-table thead th:hover {
-  background: var(--ds-border-light);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-table thead th:focus-visible {
@@ -1689,7 +1712,7 @@ pre.code-block-wrap code .hljs-deletion {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .msg-toggle-collapse:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .msg-toggle-collapse:focus-visible {
@@ -1719,7 +1742,7 @@ pre.code-block-wrap code .hljs-deletion {
   transition: background var(--transition-fast), color var(--transition-fast);
 }
 .msg.is-latest-assistant .msg-regenerate:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .msg.is-latest-assistant .msg-regenerate:focus-visible {
@@ -1963,7 +1986,7 @@ summary.cloud-chat-tool-group-head::-webkit-details-marker { display: none; }
   font-size: var(--text-base); /* matched to the card's, same reason */
   line-height: 1;
 }
-.cloud-chat-tool-group.is-running .cloud-chat-tool-group-icon { color: var(--ds-accent-info-line); }
+.cloud-chat-tool-group.is-running .cloud-chat-tool-group-icon { color: var(--ds-accent-info-ink); }
 .cloud-chat-tool-group.is-done    .cloud-chat-tool-group-icon { color: var(--ds-accent-success-ink); }
 .cloud-chat-tool-group.is-error   .cloud-chat-tool-group-icon { color: var(--ds-accent-danger-line); }
 /* A run whose failures the agent answered through (chat.js →
@@ -2054,15 +2077,7 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   font-size: var(--text-base);
   line-height: 1;
 }
-/* The icon is the ONLY thing carrying a step's status now that a step draws no
-   status edge, so each of these is a meaningful graphic owing 3:1 (WCAG
-   1.4.11). Measured against the chat surface: info-line 3.82:1 and danger-line
-   4.83:1 are comfortable, but success-line came to 3.30:1 — clearing the floor
-   by too little for the state a reader sees most — so success takes -ink
-   (7.13:1 light, 10.91:1 dark). Only steps ever wear `is-done`; the approval
-   and question cards resolve out of `is-running` without it, so this is scoped
-   to the step by the state, not by a second selector. */
-.cloud-chat-tool.is-running .cloud-chat-tool-icon { color: var(--ds-accent-info-line); }
+.cloud-chat-tool.is-running .cloud-chat-tool-icon { color: var(--ds-accent-info-ink); }
 .cloud-chat-tool.is-done    .cloud-chat-tool-icon { color: var(--ds-accent-success-ink); }
 .cloud-chat-tool.is-error   .cloud-chat-tool-icon { color: var(--ds-accent-danger-line); }
 /* The header names a reader-facing ACTION ("Querying data"), not a tool id —
@@ -2615,11 +2630,11 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   gap: var(--space-2);
   border: 1px solid transparent;
 }
-.cloud-chat-slash-menu-results li:hover,
+.cloud-chat-slash-menu-results li:hover {
+  background: var(--ds-state-hover);
+}
 .cloud-chat-slash-menu-results li.is-selected {
-  background: var(--ds-accent-info-bg);
-  border-color: var(--ds-accent-info-line);
-  color: var(--ds-accent-info-ink);
+  background: var(--ds-state-pressed);
 }
 .cloud-chat-slash-menu-results .cloud-chat-slash-menu-name {
   flex: 0 0 auto;
@@ -2771,6 +2786,20 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 .cloud-chat-system-note {
   max-width: 70%;
   margin-inline: auto;
+}
+.cloud-chat-system-note-detail {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-system-note-detail summary { cursor: pointer; }
+.cloud-chat-system-note-detail code {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--ds-font-mono);
 }
 
 /* Next-action chips — the model's suggested follow-ups, lifted out of the
@@ -2938,7 +2967,7 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   background: none;
   color: var(--ds-text-secondary);
 }
-.cloud-chat-note-link:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.cloud-chat-note-link:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .cloud-chat-note-save:focus-visible,
 .cloud-chat-note-link:focus-visible,
 .cloud-chat-note-input:focus-visible,
@@ -2968,6 +2997,46 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
 }
 .cloud-chat-note.is-collapsed .cloud-chat-note-outcome { color: var(--ds-text-primary); }
 .cloud-chat-note.is-collapsed .cloud-chat-note-actions { margin-top: 0; }
+.chat-standing-events {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  margin-right: calc(32px + var(--space-3));
+}
+.cloud-chat-note.chat-standing {
+  max-width: 80%;
+  box-sizing: border-box;
+}
+.chat-standing .cloud-chat-note-outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-standing .cloud-chat-note-error { margin: 0; }
+.cloud-chat-note.chat-question {
+  max-width: 80%;
+  box-sizing: border-box;
+  margin: var(--space-1) 0 var(--space-2) calc(32px + var(--space-3));
+}
+.chat-question .cloud-chat-note-outcome {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-question .cloud-chat-note-input {
+  width: 100%;
+  margin-top: var(--space-2);
+  box-sizing: border-box;
+}
+.chat-question .cloud-chat-note-error { margin: var(--space-2) 0 0; }
+.cloud-chat-note.chat-standing.is-editing {
+  width: 32rem;
+  align-items: flex-start;
+}
+.cloud-chat-note.chat-standing.is-editing .cloud-chat-note-main {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+}
 /* Provenance badge on a follow-up served from corporate memory (spec
    2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
    difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
@@ -3634,7 +3703,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell {
   user-select: none;
 }
 .cloud-chat-plus-btn:hover {
-  background: var(--ds-surface-dim);
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
   border-color: var(--ds-primary);
   color: var(--ds-primary);
 }
@@ -3656,7 +3725,7 @@ html[data-ui-layout="rail"] .cloud-chat-plus-btn {
   background: transparent;
 }
 html[data-ui-layout="rail"] .cloud-chat-plus-btn:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   border-color: var(--ds-border);
 }
 .cloud-chat-call-btn {
@@ -3674,7 +3743,7 @@ html[data-ui-layout="rail"] .cloud-chat-plus-btn:hover {
 }
 .cloud-chat-call-btn[hidden] { display: none; }
 .cloud-chat-call-btn:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   border-color: var(--ds-border);
   color: var(--ds-text-primary);
 }
@@ -3739,7 +3808,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 .cloud-chat-plus-menu-item:hover,
 .cloud-chat-plus-menu-item:focus-visible {
-  background: var(--ds-accent-info-bg);
+  background: var(--ds-state-hover);
   border-color: var(--ds-accent-info-line);
   outline: none;
 }
@@ -3830,7 +3899,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   transition: background var(--ds-motion-fast, 120ms), color var(--ds-motion-fast, 120ms);
 }
 .cloud-chat-upload-close:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-upload-close:focus-visible {
@@ -4129,7 +4198,7 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 .cloud-chat-files-drawer-close svg { width: 15px; height: 15px; }
 .cloud-chat-files-drawer-close:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-files-drawer-close:focus-visible {
@@ -4445,7 +4514,7 @@ button.cloud-chat-file-chip-open:focus-visible {
   cursor: pointer;
 }
 .cloud-chat-files-btn:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-files-btn:focus-visible {
@@ -4462,7 +4531,7 @@ button.cloud-chat-file-chip-open:focus-visible {
 }
 .cloud-chat-files-actions .cloud-chat-files-more:hover,
 .cloud-chat-files-actions .cloud-chat-files-more[aria-expanded="true"] {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 @media (pointer: coarse) {
@@ -4489,7 +4558,7 @@ button.cloud-chat-file-chip-open:focus-visible {
 }
 .cloud-chat-store-tile:hover {
   border-color: var(--ds-primary);
-  background: color-mix(in srgb, var(--ds-primary) 4%, transparent);
+  background: var(--ds-state-hover);
 }
 .cloud-chat-store-tile.is-active {
   border-color: var(--ds-primary);
@@ -4542,6 +4611,29 @@ button.cloud-chat-file-chip-open:focus-visible {
   margin-bottom: var(--space-1);
 }
 .cloud-chat-attachments[hidden] { display: none; }
+
+.cloud-chat-composer-reach {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1);
+  color: var(--ds-text-secondary, var(--text-secondary));
+  font-size: 13px;
+}
+.cloud-chat-composer-reach[hidden] { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-composer-reach {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--ds-surface);
+  box-shadow: 0 calc(-1 * var(--space-3)) var(--space-3) var(--ds-surface);
+}
+.cloud-chat-composer-reach .cld-reach-act::before {
+  content: "·";
+  margin-right: var(--space-1);
+  color: var(--ds-text-muted, var(--text-muted));
+}
 
 /* Dragging a file over the conversation — chat.js toggles `is-dragover` on
    the FORM (not the pill) so the cue reads the same in both layouts: under
@@ -4612,7 +4704,7 @@ button.cloud-chat-file-chip-open:focus-visible {
   line-height: 1;
 }
 .cloud-chat-attachment-remove:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-attachment-remove:focus-visible {
@@ -4778,7 +4870,7 @@ html[data-ui-layout="rail"] .cloud-chat-thread-action {
   border-radius: var(--radius-sm);
 }
 html[data-ui-layout="rail"] .cloud-chat-thread-action:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .cloud-chat-thread-action:focus-visible {
@@ -4796,7 +4888,7 @@ html[data-ui-layout="rail"] .cloud-chat-thread-action:focus-visible {
    still tint it via the base rules; a leading dot in currentColor reads
    the state at a glance. Long text ellipsizes. */
 html[data-ui-layout="rail"] .cloud-chat-status {
-  position: absolute; top: 72px; right: var(--space-6); z-index: 6;
+  position: absolute; top: calc(72px + var(--chat-thread-top-h, 0px)); right: var(--space-6); z-index: 6;
   display: inline-flex; align-items: center; gap: 6px;
   width: auto; max-width: 320px; min-height: 0;
   padding: 5px 12px 5px 10px;
@@ -4825,7 +4917,27 @@ html[data-ui-layout="rail"] .cloud-chat-status.is-error { border-color: var(--ds
    the answer flows like a document; user turns stay solid agnes-green
    bubbles pinned right — matching the paper-theme reference. */
 html[data-ui-layout="rail"] .msg-avatar { display: none; }
-html[data-ui-layout="rail"] .cloud-chat-messages { gap: var(--space-5); }
+
+.msg-assistant .msg-agent-avatar {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  background: none;
+  border-radius: 0;
+}
+html[data-ui-layout="rail"] .msg-assistant { position: relative; }
+html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar { display: block; }
+@container chat-thread (min-width: calc(880px + 2 * 44px)) {
+  html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
+    position: absolute;
+    top: 0;
+    left: -44px;
+  }
+}
+html[data-ui-layout="rail"] .cloud-chat-messages {
+  container: chat-thread / inline-size;
+  gap: var(--space-5);
+}
 
 html[data-ui-layout="rail"] .msg-assistant .msg-bubble {
   max-width: 100%;
@@ -4984,8 +5096,12 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .clo
   position: relative; z-index: 3;
   background: var(--ds-surface);
 }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-tools-note,
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-topic-banner {
+  position: relative; z-index: 3;
+}
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
-  bottom: 0; height: min(120px, 17vh);
+  bottom: 0; height: max(min(120px, 17vh), calc(var(--chat-composer-h, 56px) + var(--space-8)));
   background: linear-gradient(
     to top,
     var(--ds-surface) 0%,
@@ -5138,7 +5254,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   line-height: 1.35;
   cursor: pointer;
 }
-.cloud-chat-journey-step:hover { background: var(--ds-surface-dim); }
+.cloud-chat-journey-step:hover { background: var(--ds-state-hover); }
 .cloud-chat-journey-step:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -5213,7 +5329,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 /* Gap-resolver card (assistant bubble in the thread) */
 .cloud-chat-gapcard {
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   padding: 14px;
 }
@@ -5259,7 +5375,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
  * family of "Agnes is asking you something actionable" cards. */
 .cloud-chat-notifycard {
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   padding: 14px;
 }
@@ -5360,6 +5476,34 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 
 /* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
 .cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
+.cloud-chat-shell > [data-agnes-island="agent-panel"] { min-width: 0; min-height: 0; overflow: hidden; }
+.cloud-chat-thread-agent[role="button"] { cursor: pointer; }
+.cloud-chat-thread-agent[role="button"]:hover { background: var(--ds-state-hover); }
+.cloud-chat-agent-panel-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-btn);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+.cloud-chat-agent-panel-btn[hidden] { display: none; }
+.cloud-chat-agent-panel-btn svg { width: 16px; height: 16px; }
+.cloud-chat-agent-panel-btn:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
+.cloud-chat-agent-panel-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+@media (max-width: 640px) {
+  html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-agent-panel-btn { display: none; }
+}
+.cloud-chat-thread-title[role="button"] { cursor: pointer; }
+.cloud-chat-thread-title[role="button"]:hover { text-decoration: underline; }
+.cloud-chat-thread-title[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.cloud-chat-thread-agent[role="button"]:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 .cloud-chat-shell.has-preview-pane .cloud-chat-thread-header { flex-wrap: nowrap; }
 .cloud-chat-shell.has-preview-pane .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
@@ -5437,7 +5581,8 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
    there instead of fighting the stacked layout for space. */
 @media (max-width: 768px) {
   .cloud-chat-preview-pane,
-  .cloud-chat-shell > [data-agnes-island="deck-preview"] {
+  .cloud-chat-shell > [data-agnes-island="deck-preview"],
+  .cloud-chat-shell > [data-agnes-island="agent-panel"]:not([hidden]) {
     position: fixed;
     inset: 72px 0 0 0;
     z-index: 1000;
@@ -5480,8 +5625,77 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 
 /* --- Approval gate card (approval_request / approval_resolved frames) --- */
 .cloud-chat-approval {
-  border-color: var(--ds-accent-warn-line);
-  background: var(--ds-accent-warn-bg);
+  padding: 0;
+  border-left-width: 1px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+
+.cloud-chat-approval-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.cloud-chat-approval-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+
+.cloud-chat-approval-question {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cloud-chat-approval-consequence,
+.cloud-chat-approval-refusal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.cloud-chat-approval-consequence {
+  color: var(--ds-accent-warn-ink);
+}
+
+.cloud-chat-approval-refusal {
+  color: var(--ds-accent-danger-ink);
+}
+
+.cloud-chat-approval-page {
+  position: relative;
+  width: min(100%, 22rem);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
+}
+
+.cloud-chat-approval-page.is-loaded .cloud-chat-artifact-result-iframe {
+  opacity: 1;
+}
+
+.cloud-chat-approval-excerpt {
+  max-height: 12rem;
+  overflow: hidden;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
+  font-size: var(--text-sm);
+  -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
 }
 
 .cloud-chat-approval-cmd {
@@ -5511,11 +5725,29 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 /* The readable preview inside an approval card lives in its own sheet,
    approval_preview.css, shared with the agent builder's preview pane. */
 .cloud-chat-approval-details {
-  margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
-  color: var(--ds-text-muted);
+  color: var(--ds-text-secondary);
 }
-.cloud-chat-approval-details summary { cursor: pointer; }
+.cloud-chat-approval-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.cloud-chat-approval-details-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.cloud-chat-approval-resolved {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-approval-resolved.is-allow .ds-icon { color: var(--ds-accent-success-ink); }
 .cloud-chat-approval-details .cloud-chat-approval-cmd { margin-top: var(--space-1); }
 /* Behind the disclosure the raw arguments wrap: one long JSON value (a URL,
    a document body) otherwise turns the card into a sideways scroll. */
@@ -5523,31 +5755,11 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* An approval's header is a sentence-length headline, not a short tool
-   label: it wraps inside the card, and so does the status line beside it
-   (a tool step keeps the one-line, ellipsised form). */
-.cloud-chat-approval .cloud-chat-tool-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.cloud-chat-approval .cloud-chat-tool-summary {
-  white-space: normal;
-  overflow: visible;
-}
-
-/* A plan card shows rendered Markdown, not a shell one-liner, so it gets
-   prose styling and a scroll box rather than the dark <pre> above: a plan
-   long enough to matter must not push its own Approve button off-screen. */
 .cloud-chat-approval-plan {
-  margin: var(--space-2) 0 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--radius-sm);
-  background: var(--ds-surface);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
   color: var(--ds-text-primary);
-  max-height: 22rem;
-  overflow-y: auto;
 }
 
 .cloud-chat-approval-plan > :first-child {
@@ -5558,35 +5770,30 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   margin-bottom: 0;
 }
 
+.cloud-chat-approval-plan :is(ol, ul) {
+  padding-left: 1.25em;
+}
+
 .cloud-chat-approval-actions {
   display: flex;
   gap: var(--space-2);
-  margin-top: var(--space-2);
   align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--ds-border);
 }
 
-.cloud-chat-approval-btn {
-  padding: 4px var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--ds-border);
+.cloud-chat-approval.is-running .cloud-chat-approval-actions {
+  position: sticky;
+  bottom: calc(var(--space-6) - var(--space-12));
+  z-index: 1;
+  border-radius: 0 0 var(--ds-radius-card) var(--ds-radius-card);
   background: var(--ds-surface);
-  cursor: pointer;
-  font: inherit;
 }
 
-.cloud-chat-approval-btn.is-allow {
-  border-color: var(--ds-accent-success-line);
-  color: var(--ds-accent-success-ink);
-}
-
-.cloud-chat-approval-btn.is-deny {
-  border-color: var(--ds-accent-danger-line);
-  color: var(--ds-accent-danger-ink);
-}
-
-.cloud-chat-approval-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+.cloud-chat-approval.is-resolved {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .cloud-chat-approval-outcome {
@@ -5605,6 +5812,91 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   background: var(--ds-accent-danger-bg);
   color: var(--ds-accent-danger-ink);
   border: 1px solid var(--ds-accent-danger-line);
+}
+
+.cloud-chat-artifact-result {
+  flex: none;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  overflow: hidden;
+}
+
+.cloud-chat-artifact-result-frame {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--ds-surface-dim);
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.cloud-chat-artifact-result-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+
+.cloud-chat-artifact-result-iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+.cloud-chat-artifact-result-frame.is-loaded .cloud-chat-artifact-result-iframe {
+  opacity: 1;
+}
+
+.cloud-chat-artifact-result-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.cloud-chat-artifact-result-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cloud-chat-artifact-result-title {
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-chat-artifact-result-title:hover {
+  text-decoration: underline;
+}
+
+.cloud-chat-artifact-result-meta {
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+
+.cloud-chat-artifact-result-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.cloud-chat-artifact-result:is(.is-undone, .is-gone) .cloud-chat-artifact-result-frame {
+  display: none;
 }
 
 /* --- Question card (question_request / question_resolved frames — the
@@ -5713,7 +6005,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
    outranking the (0,2,0) selected rule below — a hovered picked option
    keeps its primary tint. */
 .cloud-chat-question-opt:hover:not(:disabled):not([aria-pressed="true"]) {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 .cloud-chat-question-opt:focus-visible {
   outline: var(--ds-focus-outline);
@@ -5842,7 +6134,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   color: var(--ds-text-muted);
 }
 .cloud-chat-question-btn.is-dismiss:hover:not(:disabled) {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-secondary);
 }
 
@@ -5994,7 +6286,7 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   height: 14px;
 }
 .cloud-chat-memory-toggle:hover {
-  background: var(--ds-surface-dim);
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
   border-color: var(--ds-primary);
   color: var(--ds-primary);
 }
@@ -6028,7 +6320,7 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle {
   background: transparent;
 }
 html[data-ui-layout="rail"] .cloud-chat-memory-toggle:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   border-color: var(--ds-border);
 }
 
@@ -6062,6 +6354,8 @@ html[data-ui-layout="rail"] .cloud-chat-memory-toggle:hover {
   color: var(--ds-text-muted);
 }
 .cloud-chat-memory-hint[hidden] { display: none; }
+.cloud-chat-auto-noted[hidden] { display: none; }
+.cloud-chat-auto-noted .cloud-chat-memory-hint { margin: 0; }
 
 /* ── The agent switcher — the page's IDENTITY ──────────────────────────────
    The agent's name is the heading and the control that changes it. One
@@ -6113,7 +6407,7 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
      middle. */
   align-items: flex-start;
   border-radius: var(--ds-radius-btn);
-  border: 1px solid transparent;
+  border: 0;
   background: transparent;
   color: var(--ds-text-primary);
   font-family: var(--ds-font);
@@ -6122,14 +6416,14 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   font-weight: 700;
   letter-spacing: -0.025em;
   cursor: pointer;
-  transition:
-    background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),
-    border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
+  transition: background var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
 }
-.cloud-chat-agent-select-btn:hover,
-.cloud-chat-agent-select-btn.is-open {
-  background: var(--ds-surface);
-  border-color: var(--ds-border);
+.cloud-chat-agent-select-btn:hover {
+  background: var(--ds-state-hover);
+}
+.cloud-chat-agent-select-btn.is-open,
+.cloud-chat-agent-select-btn:active {
+  background: var(--ds-state-pressed);
 }
 .cloud-chat-agent-select-btn:focus-visible {
   outline: var(--ds-focus-outline);
@@ -6144,7 +6438,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   cursor: default;
   margin-left: 0;
   background: transparent;
-  border-color: transparent;
 }
 .cloud-chat-agent-select.is-static .cloud-chat-agent-select-caret { display: none; }
 /* The caret turns over when the panel opens — the cheapest possible "this is
@@ -6203,12 +6496,7 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   width: 21rem;
   max-width: calc(100vw - 32px);
   padding: 5px;
-  /* --radius-lg (style-custom.css). NOT --ds-radius-lg: that property does not
-     exist in the token set, and a var() to an undefined property with no
-     fallback voids the whole declaration — which is how this panel shipped with
-     square corners inside a rounded design. Same trap documented on
-     .cloud-chat-system-note above. */
-  border-radius: var(--radius-lg);
+  border-radius: var(--ds-radius-xl);
   /* `--ds-border`, not `--ds-border-light`: this panel floats OVER content, and
      at 1.06:1 against the page its edge was hard to locate against the cards
      behind it. The elevation token is deliberately soft, so the border is what
@@ -6296,6 +6584,22 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   overflow-y: auto;
   scrollbar-width: thin;
 }
+.cloud-chat-agent-select-avatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+.cloud-chat-agent-select-item:is(:hover, :focus-visible, .is-current) .cloud-chat-agent-select-avatar .aav-wrap.is-idle > :is(.aav, .aav-sheen) {
+  transform: translateY(-4%) scale(1.07);
+}
+
+.cloud-chat-agent-select-item:is(:hover, :focus-visible) .cloud-chat-agent-select-avatar .aav-wrap.is-idle > .aav-sheen {
+  animation: aav-sheen 1s ease-out 1 forwards;
+}
+
 .cloud-chat-agent-select-item {
   display: flex;
   align-items: flex-start;
@@ -6309,8 +6613,12 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 }
 .cloud-chat-agent-select-item:hover,
 .cloud-chat-agent-select-item:focus-visible {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   outline: none;
+}
+.cloud-chat-agent-select-item:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
 }
 .cloud-chat-agent-select-tick {
   flex: 0 0 auto;
@@ -6418,7 +6726,6 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   text-transform: uppercase;
 }
 .cloud-chat-agent-select-group-list { list-style: none; margin: 0; padding: 0; }
-.cloud-chat-agent-select-own-head { list-style: none; border-top: 0; margin-top: 4px; }
 
 /* Second line for an agent someone else built: "Dana's agent · via Sales Ops ·
    About", plus a warning chip when tools are unavailable. Used under the hero
@@ -6462,60 +6769,14 @@ html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-shared-line {
   grid-row: 3;
 }
 
-/* ── Instant tooltips for icon-only controls (TCRD-212) ──────────────────────
-   Driven by `data-tip` and the `Tip` helper in chat.js. Lives on document.body
-   at `position: fixed` because `.cloud-chat-files-list` scrolls, and anything
-   drawn inside a row would be clipped by that scroll container.
-
-   Colour is an INVERSION of the page's own text/surface pair rather than a
-   picked value: `--ds-text-primary` is by definition legible against
-   `--ds-surface`, so using one as the other's background is contrast-correct
-   in the paper, blue, navy and dark themes alike, and cannot repeat the
-   white-on-white failure of DES-134. Compact and arrow-less so it reads as a
-   tooltip rather than a popover — the second half of that finding. */
 .ds-tip {
-  position: fixed;
   z-index: 1000;
-  max-width: 260px;
-  padding: 0.3rem 0.5rem;
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-text-primary);
-  color: var(--ds-surface);
-  font-family: var(--ds-font);
-  font-size: 0.75rem;
-  line-height: 1.35;
-  text-align: center;
-  box-shadow: var(--ds-shadow-md);
-  pointer-events: none;
-  animation: ds-tip-in 90ms var(--ds-ease-enter);
-}
-
-.ds-tip[hidden] {
-  display: none;
 }
 
 /* The enlarged deck pane covers the page at z-index 1100 (deck-preview.css);
    the shared tooltip (components.css, z-index 500) has to clear it, or the
    pane's icon buttons lose their only labels there. */
 body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-index: 1101; }
-
-@keyframes ds-tip-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.ds-tip.is-below {
-  animation-name: ds-tip-in-below;
-}
-
-@keyframes ds-tip-in-below {
-  from { opacity: 0; transform: translateY(-2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ds-tip { animation: none; }
-}
 
 /* A saved file says so in the row itself, permanently — a toast expires and a
    swapped icon only explains itself on hover (TCRD-212). */
@@ -6629,7 +6890,7 @@ body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-in
 }
 .cloud-chat-cite-close svg { width: 15px; height: 15px; }
 .cloud-chat-cite-close:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .cloud-chat-cite-close:focus-visible {
@@ -6992,6 +7253,8 @@ span.cloud-chat-cite-ref.is-dead {
      link in the foot, which read as a call to action rather than the way
      out it is. */
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   margin: 0;
   padding: var(--space-2) 0 0;
   text-align: left;
@@ -7155,3 +7418,123 @@ span.cloud-chat-cite-ref.is-dead {
 }
 .msg-image-link { overflow-wrap: anywhere; }
 .chat-page-body .vc-bar { top: 16px; bottom: auto; }
+
+#agent-conv-header:empty { display: none; }
+body[data-agent-conversation] .cloud-chat-thread-header { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread #agent-conv-header {
+  position: absolute; top: 0; left: 0; right: var(--chat-side-panel-w, 0px); z-index: 3;
+}
+
+html[data-ui-layout="rail"] body[data-agent-conversation] .cloud-chat-shell.has-thread #agent-conv-header {
+  background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] body[data-agent-conversation] .cloud-chat-shell.has-thread .cloud-chat-messages {
+  top: var(--agent-conv-header-h, 72px);
+  padding-top: var(--space-6);
+}
+
+.cloud-chat-readonly-bar { display: none; }
+.cloud-chat-shell.is-read-only #chat-form { display: none; }
+.cloud-chat-shell.is-read-only .cloud-chat-readonly-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  margin: auto auto 0;
+  padding: var(--space-3) var(--space-6);
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--ds-text-muted);
+  background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-chat-main > .cloud-chat-readonly-bar {
+  position: absolute; left: 0; right: var(--chat-side-panel-w, 0px); bottom: 0; z-index: 3;
+  margin: 0;
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-chat-messages {
+  padding-bottom: calc(56px + var(--space-12));
+}
+
+.run-card-slot { scroll-margin: var(--space-6); }
+.run-reply-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: 2px var(--space-3);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-secondary);
+  font-size: var(--text-sm);
+}
+.run-reply-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-reply-chip-remove {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.msg-run-about {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs, 0.78rem);
+}
+.cloud-chat-tool-result th.is-number,
+.cloud-chat-tool-result td.is-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cloud-chat-topic-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}
+.cloud-chat-topic-banner[hidden] { display: none; }
+.cloud-chat-topic-banner-action {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ds-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+html[data-embedded="pane"] body[data-agent-conversation] .cloud-chat-topic-banner {
+  display: none;
+}
+
+body[data-agent-topic] .cld-greet,
+body[data-agent-topic] #chat-lede,
+body[data-agent-topic] #chat-trust,
+body[data-agent-topic] #chat-agent-reach,
+body[data-agent-topic] #chat-agent-skills {
+  display: none;
+}
+
+#chat-messages.is-revalidating {
+  opacity: var(--ds-provisional-opacity);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #chat-messages.is-revalidating {
+    transition: opacity 120ms ease;
+  }
+}

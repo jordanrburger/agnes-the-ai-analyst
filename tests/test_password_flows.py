@@ -102,7 +102,7 @@ def _seed_admin() -> str:
 class TestResetGet:
     def test_renders_form_with_params(self, app_client, fresh_db):
         _seed_user("reset-me@test.com")
-        resp = app_client.get("/auth/password/reset", params={"email": "reset-me@test.com", "token": "abc"})
+        resp = app_client.get("/_legacy/auth/password/reset", params={"email": "reset-me@test.com", "token": "abc"})
         assert resp.status_code == 200
         assert "Reset Your Password" in resp.text
         # Hidden inputs with email + token are rendered
@@ -116,7 +116,7 @@ class TestResetGet:
         The login page's Forgot Password link lands here; before this page
         existed the only way to request a reset was a hidden-email POST from
         the login form, which silently submitted an empty address."""
-        resp = app_client.get("/auth/password/reset")
+        resp = app_client.get("/_legacy/auth/password/reset")
         assert resp.status_code == 200
         assert 'name="email"' in resp.text
         assert 'action="/auth/password/reset"' in resp.text
@@ -124,7 +124,7 @@ class TestResetGet:
         assert 'name="confirm_password"' not in resp.text
 
     def test_email_without_token_renders_request_form(self, app_client, fresh_db):
-        resp = app_client.get("/auth/password/reset", params={"email": "someone@test.com"})
+        resp = app_client.get("/_legacy/auth/password/reset", params={"email": "someone@test.com"})
         assert resp.status_code == 200
         assert 'name="confirm_password"' not in resp.text
         assert 'value="someone@test.com"' in resp.text
@@ -133,7 +133,7 @@ class TestResetGet:
 class TestSetupGet:
     def test_renders_form_with_params(self, app_client, fresh_db):
         _seed_user("new@test.com")
-        resp = app_client.get("/auth/password/setup", params={"email": "new@test.com", "token": "xyz"})
+        resp = app_client.get("/_legacy/auth/password/setup", params={"email": "new@test.com", "token": "xyz"})
         assert resp.status_code == 200
         assert "Set Up Your Account" in resp.text
         assert 'value="new@test.com"' in resp.text
@@ -143,8 +143,8 @@ class TestSetupGet:
         """GET /setup must render the same form whether the email exists or not,
         so an attacker can't enumerate users by watching the name field."""
         _seed_user("alice@test.com")  # seeded with name="alice" (derived from email)
-        r_known = app_client.get("/auth/password/setup", params={"email": "alice@test.com", "token": "anything"})
-        r_unknown = app_client.get("/auth/password/setup", params={"email": "ghost@test.com", "token": "anything"})
+        r_known = app_client.get("/_legacy/auth/password/setup", params={"email": "alice@test.com", "token": "anything"})
+        r_unknown = app_client.get("/_legacy/auth/password/setup", params={"email": "ghost@test.com", "token": "anything"})
         assert r_known.status_code == 200 and r_unknown.status_code == 200
         # Seeded user's display name must NOT be pre-filled in the name input.
         assert 'value="alice"' not in r_known.text
@@ -153,7 +153,7 @@ class TestSetupGet:
             assert 'name="name"' in body  # the blank name input is always there
 
     def test_redirects_without_params(self, app_client, fresh_db):
-        resp = app_client.get("/auth/password/setup")
+        resp = app_client.get("/_legacy/auth/password/setup")
         assert resp.status_code == 302
 
 
@@ -194,7 +194,7 @@ class TestResetRequest:
         """Forgot Password is a plain link to the request page — not a POST
         of a hidden email field that submits empty when the user clicks it
         before typing their address into the sign-in form."""
-        resp = app_client.get("/login/password")
+        resp = app_client.get("/_legacy/login/password")
         assert resp.status_code == 200
         assert 'href="/auth/password/reset"' in resp.text
         assert 'id="reset-email"' not in resp.text
@@ -769,7 +769,7 @@ class TestInviteEmailDelivery:
         (plain HTTP) where navigator.clipboard may be undefined (#681)."""
         token = _seed_admin()
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
@@ -783,7 +783,7 @@ class TestInviteEmailDelivery:
         is not configured (#681)."""
         token = _seed_admin()
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200

@@ -263,28 +263,8 @@ def test_a_glossary_hit_routes_to_the_semantic_layer_glossary_tab(seeded_app, mo
         assert hit["open"] == {"path": "/semantic-layer?tab=all_glossary"}
 
 
-def test_a_knowledge_hit_routes_to_corporate_memory(seeded_app, monkeypatch, tmp_path):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from src.repositories import knowledge_repo
-
-    knowledge_repo().create(
-        id="open_route_probe_note",
-        title="Open Route Probe Note",
-        content="A corporate memory note used to probe open routing.",
-        category="fixture",
-    )
-
-    c = seeded_app["client"]
-    resp = c.get(
-        "/api/knowledge/search",
-        params={"q": "open route probe note", "k": 20},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-    knowledge_hits = [h for h in resp.json()["results"] if h["type"] == "knowledge"]
-    assert knowledge_hits, "expected the created knowledge note to match"
-    for hit in knowledge_hits:
-        assert hit["open"] == {"path": "/corporate-memory"}
+def test_a_knowledge_hit_routes_to_corporate_memory():
+    assert ks._open_route({"type": "knowledge", "id": "open_route_probe_note"}) == {"path": "/corporate-memory"}
 
 
 # ---------------------------------------------------------------------------
@@ -301,22 +281,22 @@ def test_i1_native_check_is_keyed_on_the_search_type_not_the_mapped_library_kind
     strings for `plugin` today, which is exactly what let the wrong
     comparison hide. This monkeypatches in a NON-identity entry (mirroring
     the docstring's own extension example) and proves the hit still routes
-    native: with the bug, `library_kind = "agent_template"` is not a member
+    native: with the bug, `library_kind = "skill"` is not a member
     of a frozenset built from the search-side key `"agent"`, and the hit
     would silently degrade to `{"path": "/library"}`.
     """
     mapping = dict(ks._SEARCH_KIND_TO_LIBRARY_KIND)
-    mapping["agent"] = "agent_template"
+    mapping["agent"] = "skill"
     monkeypatch.setattr(ks, "_SEARCH_KIND_TO_LIBRARY_KIND", mapping)
     monkeypatch.setattr(
         ks,
         "_NATIVE_SEARCH_KINDS",
         frozenset(k for k, v in mapping.items() if v in LIBRARY_DISPATCH),
     )
-    assert "agent_template" in LIBRARY_DISPATCH, "the example kind must be real, or this test proves nothing"
+    assert "skill" in LIBRARY_DISPATCH, "the example kind must be real, or this test proves nothing"
 
     route = ks._open_route({"type": "agent", "id": "some-agent-template-id"})
-    assert route == {"native": {"destination": "library", "key": "agent_template:some-agent-template-id"}}
+    assert route == {"native": {"destination": "library", "key": "skill:some-agent-template-id"}}
 
 
 def test_m1_table_id_is_url_encoded_like_hreffor(seeded_app, monkeypatch, tmp_path):

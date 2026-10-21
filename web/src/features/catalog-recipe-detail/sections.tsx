@@ -10,9 +10,10 @@ import {
   SidePanel,
   type DetailSection,
   type PageHeaderFact,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
-import { exactDate, relativeDay } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
 import { tableDetailApi } from '../catalog-table-detail/api'
 import type { RecipeDetail, RecipeRelatedTable } from './types'
@@ -53,7 +54,7 @@ function RecipeTables({
         lead={<KindTile kind="table" size={40} />}
         footer={
           open && (
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <a href={tableHref(open.id)}>
                 Open table page
                 <ArrowRightIcon className="tw:size-4" aria-hidden="true" />
@@ -80,8 +81,8 @@ export function recipeFacts(recipe: RecipeDetail): PageHeaderFact[] {
       ? [
           {
             label: 'Updated',
-            value: relativeDay(recipe.updated_at) ?? '',
-            hint: exactDate(recipe.updated_at) ?? undefined,
+            value: formatTimestamp(recipe.updated_at),
+            hint: formatExact(recipe.updated_at),
           },
         ]
       : []),

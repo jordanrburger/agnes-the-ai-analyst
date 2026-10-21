@@ -390,6 +390,19 @@ class JobsPgRepository:
                 {"kind": kind, "collection_id": collection_id, "folder": folder},
             ).scalar_one_or_none()
 
+    def active_folder_job_id(self, kind: str, collection_id: str, folder: str) -> Optional[str]:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT id FROM jobs "
+                    "WHERE kind = :kind AND status IN ('queued', 'running') "
+                    "AND CAST(payload_json AS jsonb)->>'collection_id' = :collection_id "
+                    "AND LOWER(:folder) = LOWER(CAST(payload_json AS jsonb)->>'rel_path') "
+                    "ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"kind": kind, "collection_id": collection_id, "folder": folder},
+            ).scalar_one_or_none()
+
     def counts_by_kind(self, kinds: List[str]) -> Dict[str, Dict[str, int]]:
         """``{kind: {"queued": n, "running": n}}`` for each of ``kinds``, in
         ONE grouped query — the extraction fleet header's lane-starvation
@@ -461,7 +474,8 @@ class JobsPgRepository:
                    lease_token = :lease_token,
                    started_at = COALESCE(started_at, :now),
                    attempts = attempts + 1,
-                   lease_expires_at = :lease_expires_at
+                   lease_expires_at = :lease_expires_at,
+                   error = NULL
                FROM candidate
                WHERE jobs.id = candidate.id
                RETURNING jobs.*"""
@@ -544,7 +558,7 @@ class JobsPgRepository:
                     sa.text(
                         """UPDATE jobs
                            SET status = 'done', finished_at = :now, lease_expires_at = NULL,
-                               payload_json = :payload_json
+                               error = NULL, payload_json = :payload_json
                            WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                            RETURNING id"""
                     ),
@@ -559,7 +573,8 @@ class JobsPgRepository:
                 mutated = conn.execute(
                     sa.text(
                         """UPDATE jobs
-                           SET status = 'done', finished_at = :now, lease_expires_at = NULL
+                           SET status = 'done', finished_at = :now, lease_expires_at = NULL,
+                               error = NULL
                            WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                            RETURNING id"""
                     ),

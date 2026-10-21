@@ -29,6 +29,7 @@ export interface ConnectionField {
   value: string
   placeholder?: string
   hint?: string
+  allowEmpty?: boolean
   onSave: (value: string) => Promise<string>
 }
 
@@ -97,8 +98,8 @@ function FieldRow({
         />
         <Button
           size="small"
-          variant="outline"
-          disabled={!changed || !value.trim() || disabled || busy}
+          variant="secondary"
+          disabled={!changed || (!value.trim() && !field.allowEmpty) || disabled || busy}
           onClick={() => {
             setBusy(true)
             field.onSave(value.trim()).then(
@@ -255,7 +256,7 @@ export function ConnectionCard({
           )}
         </div>
         <Button
-          variant="outline"
+          variant="secondary"
           size="small"
           aria-expanded={open}
           aria-controls={bodyId}
@@ -383,7 +384,7 @@ export function ConnectionCard({
         {test && (
           <div className="connection__test">
             <Button
-              variant="outline"
+              variant="secondary"
               size="small"
               disabled={!!test.blockedReason || busy !== null}
               onClick={runTest}

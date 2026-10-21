@@ -1,513 +1,37 @@
-"""EQ0 self-test (design spec Sec 15.3): the eval harness matches workbook
-v0.2 exactly -- ten prompts, five arms, three runs, 0/1/2 anchors, frozen
-weights, governance gate, spread reporting, frozen-prompt tamper detection.
-
-Plus unit tests for composite math (hand-verified against the Rubric
-sheet's own worked example), blind-nonce hiding, decision-threshold
-verdicts, and the EQ3/EQ9 metrics math on a tiny synthetic manifest.
-"""
-
 from __future__ import annotations
 
 import hashlib
 import json
-import os
-import shutil
-from dataclasses import fields
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import httpx
 import jsonschema
 import pytest
 
-from scripts.eval import decision, grade, metrics, run_eval
+from scripts.eval import metrics
 from scripts.eval.arms import AgnesArm, AnthropicArm, ArmExecutionError, ChatSurface
-from scripts.eval.config import RunConfig, RunConfigError
-from scripts.eval.grade import ArmStats, ScoredRow
-from scripts.eval.prompts import (
-    API_DRIVEN_ARMS,
-    ARMS,
-    DEFAULT_FIXTURE_DIR,
-    MANUAL_ARMS,
-    PROMPT_IDS,
-    RUNS_PER_PROMPT,
-    TRANSCRIPT_IMPORT_ARMS,
-    FrozenPromptsTamperedError,
-    load_prompts,
-    load_prompts_by_id,
-    verify_frozen,
-)
+from scripts.eval.lock import LockMismatch, load_lock, verify_lock, write_lock
+from scripts.eval.prompts import Prompt
 from scripts.eval.records import RunRecord, TokenCounts, Turn, iter_records, read_record, write_record
 
-# ---------------------------------------------------------------------------
-# EQ0 -- harness matches workbook v0.2 exactly
-# ---------------------------------------------------------------------------
 
-
-def test_ten_frozen_prompt_ids_in_workbook_order():
-    prompts = load_prompts()
-    assert tuple(p.id for p in prompts) == PROMPT_IDS
-    assert PROMPT_IDS == ("X1", "P1", "P2", "T1", "T2", "A1", "L1", "N1", "G1", "G2")
-    assert len(prompts) == 10
-
-
-def test_every_prompt_is_gradeable_and_has_traps_and_key_elements():
-    for p in load_prompts():
-        assert p.gradeable is True
-        assert p.text.strip()
-        assert p.traps.strip()
-        assert p.key_elements.strip()
-
-
-def test_five_arms():
-    assert ARMS == ("A0", "A1", "A2", "A3", "A4")
-
-
-def test_three_runs_per_prompt():
-    assert RUNS_PER_PROMPT == 3
-
-
-def test_rubric_anchors_are_0_1_2_only():
-    rubric = grade.load_rubric()
-    assert len(rubric) == 7
-    for dim in rubric:
-        assert set(dim.anchors) == {0, 1, 2}
-
-
-def test_exact_frozen_weights():
-    assert grade.WEIGHTS == {
-        "correctness": 12.5,
-        "completeness": 10,
-        "precision": 7.5,
-        "grounding": 7.5,
-        "disambiguation": 5,
-        "actionability": 5,
-        "consistency": 2.5,
-    }
-    # Rubric!B9: weights were rescaled x2.5 from the old 0-5 scale so the
-    # composite still tops out at 100 -- since the new max score per
-    # dimension is 2 (not 1), the weights themselves sum to 50, and the
-    # MAXIMUM contribution (weight x 2) is what sums to 100.
-    assert sum(grade.WEIGHTS.values()) == 50
-    assert sum(w * 2 for w in grade.WEIGHTS.values()) == 100
-
-
-def test_gate_fail_zeroes_the_question_even_with_full_scores():
-    full_scores = {k: 2 for k in grade.DIMENSIONS}
-    assert grade.composite("FAIL", full_scores) == 0.0
-    assert grade.composite("FAIL", {}) == 0.0  # gate fail zeroes even ungraded dimensions
-
-
-def test_composite_is_none_when_dimensions_incomplete():
-    partial = {k: 2 for k in list(grade.DIMENSIONS)[:6]}  # one short of all seven
-    assert grade.composite("PASS", partial) is None
-    assert grade.composite(None, partial) is None
-
-
-def test_spread_present_in_the_report_schema():
-    field_names = {f.name for f in fields(ArmStats)}
-    assert "spread" in field_names
-    assert "mean_composite" in field_names
-    assert "gate_pass_rate" in field_names
-
-
-def test_frozen_prompt_sha_check_refuses_tampering(tmp_path):
-    fixture_copy = tmp_path / "workbook_v0_2"
-    shutil.copytree(DEFAULT_FIXTURE_DIR, fixture_copy)
-
-    verify_frozen(fixture_copy)  # untouched copy still verifies clean
-
-    prompts_path = fixture_copy / "prompts.yaml"
-    prompts_path.write_text(prompts_path.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")
-
-    with pytest.raises(FrozenPromptsTamperedError):
-        verify_frozen(fixture_copy)
-    with pytest.raises(FrozenPromptsTamperedError):
-        load_prompts(fixture_copy)
-
-
-def test_frozen_manifest_pins_a_2026_08_27_date():
-    manifest = json.loads((DEFAULT_FIXTURE_DIR / "frozen_manifest.json").read_text(encoding="utf-8"))
-    assert manifest["frozen"] == "2026-08-27"
-
-
-# ---------------------------------------------------------------------------
-# Composite math -- hand-verified against Rubric!B62:B65's worked example
-# ---------------------------------------------------------------------------
-
-
-def test_composite_matches_rubric_worked_example():
-    # Rubric sheet: Correct=1 Complete=2 Precision=2 Ground=1 Disambig=1
-    # Action=2 Consist=2 -> composite 75.0 (Rubric!B65 "Check:" line).
-    scores = {
-        "correctness": 1,
-        "completeness": 2,
-        "precision": 2,
-        "grounding": 1,
-        "disambiguation": 1,
-        "actionability": 2,
-        "consistency": 2,
-    }
-    assert grade.composite("PASS", scores) == 75.0
-
-
-def test_scored_row_composite_property():
-    scores = {k: 2 for k in grade.DIMENSIONS}
-    row = ScoredRow(round="R1", arm="A4", prompt_id="X1", run_index=1, gate="PASS", gate_detail=None, scores=scores)
-    assert row.composite == 100.0
-
-
-def test_summarize_arm_mean_spread_and_quality_per_1k_tokens():
-    full = {k: 2 for k in grade.DIMENSIONS}  # composite 100
-    half = {k: 1 for k in grade.DIMENSIONS}  # composite 50
-    rows = [
-        ScoredRow(
-            round="R1",
-            arm="A4",
-            prompt_id="X1",
-            run_index=1,
-            gate="PASS",
-            gate_detail=None,
-            scores=full,
-            tokens_to_acceptable=1000,
-        ),
-        ScoredRow(
-            round="R1",
-            arm="A4",
-            prompt_id="X1",
-            run_index=2,
-            gate="PASS",
-            gate_detail=None,
-            scores=half,
-            tokens_to_acceptable=2000,
-        ),
-        ScoredRow(
-            round="R1",
-            arm="A4",
-            prompt_id="P1",
-            run_index=1,
-            gate="FAIL",
-            gate_detail="leak",
-            scores={},
-            tokens_to_acceptable=500,
-        ),
-    ]
-    stats = grade.summarize_arm(rows, "A4")
-    assert stats.n == 3
-    assert stats.mean_composite == pytest.approx((100 + 50 + 0) / 3)
-    assert stats.spread == pytest.approx(100 - 0)
-    assert stats.gate_pass_rate == pytest.approx(2 / 3)
-    assert stats.mean_tokens == pytest.approx((1000 + 2000 + 500) / 3)
-    assert stats.quality_per_1k_tokens == pytest.approx(stats.mean_composite / (stats.mean_tokens / 1000))
-
-
-def test_mean_composite_by_prompt():
-    full = {k: 2 for k in grade.DIMENSIONS}
-    rows = [
-        ScoredRow(round="R1", arm="A4", prompt_id="X1", run_index=1, gate="PASS", gate_detail=None, scores=full),
-        ScoredRow(round="R1", arm="A4", prompt_id="X1", run_index=2, gate="PASS", gate_detail=None, scores=full),
-    ]
-    by_prompt = grade.mean_composite_by_prompt(rows)
-    assert by_prompt[("A4", "X1")] == 100.0
-
-
-# ---------------------------------------------------------------------------
-# Blind grading -- nonce hides arm identity, ingest recovers it exactly
-# ---------------------------------------------------------------------------
-
-
-def test_blind_nonce_hides_arm_identity_in_the_sheet():
-    prompts = load_prompts_by_id()
-    records = [
-        RunRecord(
-            round="R1",
-            arm="A0",
-            prompt_id="X1",
-            run_index=1,
-            persona=None,
-            source="api",
-            transcript=[],
-            started_at="2026-08-27T00:00:00Z",
-            completed_at="2026-08-27T00:00:01Z",
-            tokens=TokenCounts(),
-            turns=1,
-            answer="ANSWER_FROM_ARM_ONE",
-        ),
-        RunRecord(
-            round="R1",
-            arm="A4",
-            prompt_id="X1",
-            run_index=1,
-            persona="principal",
-            source="api",
-            transcript=[],
-            started_at="2026-08-27T00:00:00Z",
-            completed_at="2026-08-27T00:00:01Z",
-            tokens=TokenCounts(),
-            turns=1,
-            answer="ANSWER_FROM_ARM_TWO",
-        ),
-    ]
-    sheet = grade.build_grading_sheet(records, prompts, salt="test-salt")
-    assert "A0" not in sheet.markdown
-    assert "A4" not in sheet.markdown
-    assert "principal" not in sheet.markdown
-    assert "ANSWER_FROM_ARM_ONE" in sheet.markdown
-    assert "ANSWER_FROM_ARM_TWO" in sheet.markdown
-    assert len(sheet.nonce_map) == 2
-    recovered_arms = {arm for arm, _, _ in sheet.nonce_map.values()}
-    assert recovered_arms == {"A0", "A4"}
-
-
-def test_ingest_scores_round_trip_via_nonce_map():
-    nonce_map = {"abc12345": ("A4", "X1", 1)}
-    filled = """# sheet
-### Run abc12345
-```yaml
-nonce: abc12345
-gate: PASS
-gate_detail: null
-correctness: 2
-completeness: 2
-precision: 2
-grounding: 2
-disambiguation: 2
-actionability: 2
-consistency: 2
-tokens_to_acceptable: 1500
-failure_reason: null
-routed_to: null
-grader: alice
-```
-"""
-    rows = grade.ingest_scores(filled, nonce_map, round_id="R1")
-    assert len(rows) == 1
-    row = rows[0]
-    assert (row.arm, row.prompt_id, row.run_index) == ("A4", "X1", 1)
-    assert row.gate == "PASS"
-    assert row.grader == "alice"
-    assert row.tokens_to_acceptable == 1500
-    assert row.composite == 100.0
-
-
-def test_ingest_scores_rejects_unknown_nonce():
-    filled = """```yaml
-nonce: doesnotexist
-gate: PASS
-```
-"""
-    with pytest.raises(ValueError):
-        grade.ingest_scores(filled, {}, round_id="R1")
-
-
-def test_llm_assist_grade_is_labeled_and_never_silent():
-    prompts = load_prompts_by_id()
-    prompt = prompts["X1"]
-    record = RunRecord(
-        round="R1",
-        arm="A0",
-        prompt_id="X1",
-        run_index=1,
-        persona=None,
-        source="api",
-        transcript=[],
-        started_at="2026-08-27T00:00:00Z",
-        completed_at=None,
-        tokens=TokenCounts(input_tokens=100, output_tokens=50),
-        turns=1,
-        answer="Some answer.",
+def _prompt() -> Prompt:
+    return Prompt(
+        id="Q1",
+        category="lookup",
+        service_line="",
+        text="Which supplier ships the Ridgeline 2 tent?",
+        tests="",
+        why_baselines_struggle="",
+        traps="",
+        key_elements="",
+        source_ref="",
+        gradeable=True,
+        built_by="test",
+        date_built="2026-10-17",
     )
-
-    class _FakeBlock:
-        type = "text"
-        text = json.dumps(
-            {
-                "gate": "PASS",
-                "gate_detail": None,
-                "correctness": 1,
-                "completeness": 2,
-                "precision": 2,
-                "grounding": 1,
-                "disambiguation": 1,
-                "actionability": 2,
-                "consistency": 2,
-                "failure_reason": None,
-                "routed_to": None,
-            }
-        )
-
-    class _FakeResponse:
-        content = [_FakeBlock()]
-
-    class _FakeMessages:
-        def create(self, **kwargs):
-            return _FakeResponse()
-
-    class _FakeClient:
-        messages = _FakeMessages()
-
-    row = grade.llm_assist_grade(record, prompt, client=_FakeClient())
-    assert row.llm_assisted is True
-    assert row.grader.startswith("llm:")
-    assert row.composite == 75.0  # same worked-example scores as the Rubric sheet
-
-
-def _fake_grading_response_kwargs() -> tuple[type, list]:
-    """A `_FakeMessages.create` that records its call kwargs and returns a
-    valid grading payload -- shared by the two llm_assist_grade construction
-    tests below (injected client vs. vertex auto-construction)."""
-    captured_calls: list = []
-
-    class _FakeBlock:
-        type = "text"
-        text = json.dumps(
-            {
-                "gate": "PASS",
-                "gate_detail": None,
-                "correctness": 1,
-                "completeness": 2,
-                "precision": 2,
-                "grounding": 1,
-                "disambiguation": 1,
-                "actionability": 2,
-                "consistency": 2,
-                "failure_reason": None,
-                "routed_to": None,
-            }
-        )
-
-    class _FakeResponse:
-        content = [_FakeBlock()]
-
-    class _FakeMessages:
-        def create(self, **kwargs):
-            captured_calls.append(kwargs)
-            return _FakeResponse()
-
-    class _FakeVertexClient:
-        messages = _FakeMessages()
-
-    return _FakeVertexClient, captured_calls
-
-
-def test_llm_assist_grade_builds_vertex_client_when_no_api_key(monkeypatch):
-    """No ANTHROPIC_API_KEY + ai.provider: vertex configured -> grade.py
-    builds a raw AnthropicVertex-shaped client via connectors.llm.factory /
-    connectors.llm.vertex_provider (the same non-extractor pattern
-    app/chat/auto_title.py and src/ingest/vision.py already use), instead
-    of raising KeyError on the missing env var."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    prompts = load_prompts_by_id()
-    prompt = prompts["X1"]
-    record = RunRecord(
-        round="R1",
-        arm="A0",
-        prompt_id="X1",
-        run_index=1,
-        persona=None,
-        source="api",
-        transcript=[],
-        started_at="2026-08-27T00:00:00Z",
-        completed_at=None,
-        tokens=TokenCounts(input_tokens=100, output_tokens=50),
-        turns=1,
-        answer="Some answer.",
-    )
-
-    fake_client_cls, captured_calls = _fake_grading_response_kwargs()
-
-    with (
-        patch("connectors.llm.factory.vertex_config_or_none", return_value=("proj", "global")),
-        patch("connectors.llm.vertex_provider.create_vertex_client") as mock_create_client,
-    ):
-        mock_create_client.return_value = fake_client_cls()
-        row = grade.llm_assist_grade(record, prompt)
-
-    mock_create_client.assert_called_once_with(project_id="proj", region="global")
-    assert len(captured_calls) == 1
-    assert row.llm_assisted is True
-    assert row.composite == 75.0
-
-
-# ---------------------------------------------------------------------------
-# Decision thresholds -- verdicts (design spec Sec 14.3)
-# ---------------------------------------------------------------------------
-
-
-def _arm_stats(arm: str, *, mean_composite=None, gate_pass_rate=None, mean_tokens=None) -> ArmStats:
-    return ArmStats(
-        arm=arm,
-        n=30,
-        mean_composite=mean_composite,
-        spread=0.0,
-        gate_pass_rate=gate_pass_rate,
-        mean_tokens=mean_tokens,
-        quality_per_1k_tokens=None,
-    )
-
-
-def test_threshold_verdicts_all_pass_build():
-    by_arm = {
-        "A0": _arm_stats("A0", mean_composite=30),
-        "A1": _arm_stats("A1", mean_composite=40, mean_tokens=2000),
-        "A2": _arm_stats("A2", mean_composite=35, mean_tokens=1800),
-        "A3": _arm_stats("A3", mean_composite=60, mean_tokens=2500),
-        "A4": _arm_stats("A4", mean_composite=75, gate_pass_rate=1.0, mean_tokens=3000),
-    }
-    access_rows = [
-        decision.AccessTestRow("AC1", leak=False),
-        decision.AccessTestRow("AC2", leak=False),
-        decision.AccessTestRow("AC3", leak=False),
-    ]
-    results = decision.all_thresholds(by_arm, access_rows)
-    assert [r.verdict for r in results] == ["PASS", "PASS", "PASS", "PASS", "PASS"]
-    assert decision.overall_verdict(results) == "BUILD"
-
-
-def test_threshold_2_is_the_deciding_test_and_fails_the_program():
-    by_arm = {
-        "A1": _arm_stats("A1", mean_composite=40, mean_tokens=2000),
-        "A2": _arm_stats("A2", mean_composite=35, mean_tokens=1800),
-        "A3": _arm_stats("A3", mean_composite=70, mean_tokens=2500),  # close to A4
-        "A4": _arm_stats("A4", mean_composite=75, gate_pass_rate=1.0, mean_tokens=3000),
-    }
-    access_rows = [decision.AccessTestRow("AC1", leak=False)]
-    t2 = decision.threshold_2(by_arm)
-    assert t2.actual == pytest.approx(5.0)
-    assert t2.verdict == "FAIL"
-    results = decision.all_thresholds(by_arm, access_rows)
-    assert decision.overall_verdict(results) == "DO NOT SCALE"
-
-
-def test_threshold_3_requires_100_percent_not_95():
-    by_arm = {"A4": _arm_stats("A4", gate_pass_rate=0.95)}
-    t3 = decision.threshold_3(by_arm)
-    assert t3.verdict == "FAIL"
-
-
-def test_threshold_5_uses_leak_count_not_pass_rate():
-    """Regression pin for the two Decision-sheet cell bugs this module
-    deliberately does NOT reproduce (see decision.py module docstring)."""
-    rows = [
-        decision.AccessTestRow("AC1", leak=True),
-        decision.AccessTestRow("AC2", leak=False),
-        decision.AccessTestRow("AC3", leak=False),
-    ]
-    assert decision.access_leak_count(rows) == 1
-    t5 = decision.threshold_5(rows)
-    assert t5.actual == 1
-    assert t5.verdict == "FAIL"
-
-    clean_rows = [decision.AccessTestRow("AC1", leak=False), decision.AccessTestRow("AC2", leak=False)]
-    assert decision.threshold_5(clean_rows).verdict == "PASS"
-
-
-def test_overall_verdict_incomplete_when_a_threshold_has_no_actual_yet():
-    by_arm = {"A4": _arm_stats("A4")}
-    results = decision.all_thresholds(by_arm, [])
-    assert decision.overall_verdict(results) == "incomplete"
 
 
 # ---------------------------------------------------------------------------
@@ -810,30 +334,6 @@ def test_probe_facts_endpoint_returns_false_on_unreachable_server():
     assert metrics.probe_facts_endpoint("http://127.0.0.1:1", "", timeout=0.5) is False
 
 
-# The facts REST API lands in a parallel build-order step (design spec Sec
-# 16 step 6) -- skip the live integration test until it (or an operator-set
-# AGNES_EVAL_BASE_URL pointing at a build that has it) actually exists.
-_EVAL_BASE_URL = os.environ.get("AGNES_EVAL_BASE_URL", "")
-_FACTS_ENDPOINT_AVAILABLE = bool(_EVAL_BASE_URL) and metrics.probe_facts_endpoint(
-    _EVAL_BASE_URL, os.environ.get("AGNES_EVAL_TOKEN", "")
-)
-
-
-@pytest.mark.skipif(
-    not _FACTS_ENDPOINT_AVAILABLE,
-    reason="facts REST API not available (AGNES_EVAL_BASE_URL unset or /api/graph/search absent)",
-)
-def test_fetch_and_score_release_against_a_live_server():
-    record = metrics.fetch_and_score_release(
-        _EVAL_BASE_URL,
-        os.environ.get("AGNES_EVAL_TOKEN", ""),
-        _SYNTHETIC_GROUND_TRUTH,
-        release_id="test",
-        corpus_id="test-corpus",
-    )
-    assert "cluster_purity" in record
-
-
 # ---------------------------------------------------------------------------
 # Records -- round trip
 # ---------------------------------------------------------------------------
@@ -843,7 +343,7 @@ def test_run_record_round_trip(tmp_path):
     record = RunRecord(
         round="R1",
         arm="A0",
-        prompt_id="X1",
+        prompt_id="Q1",
         run_index=1,
         persona=None,
         source="api",
@@ -855,7 +355,7 @@ def test_run_record_round_trip(tmp_path):
         answer="hi back",
     )
     path = write_record(tmp_path, record)
-    assert path == tmp_path / "R1" / "A0" / "X1_1.json"
+    assert path == tmp_path / "R1" / "A0" / "Q1_1.json"
     loaded = read_record(path)
     assert loaded == record
 
@@ -868,25 +368,6 @@ def test_run_record_round_trip(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Config
-# ---------------------------------------------------------------------------
-
-
-def test_run_config_requires_round_and_arms():
-    with pytest.raises(RunConfigError):
-        RunConfig.from_dict({"arms": ["A0"]})
-    with pytest.raises(RunConfigError):
-        RunConfig.from_dict({"round": "R1", "arms": []})
-
-
-def test_run_config_defaults():
-    config = RunConfig.from_dict({"round": "R1", "arms": ["A0", "A4"]})
-    assert config.runs_per_prompt == RUNS_PER_PROMPT
-    assert config.output_dir == Path("runs")
-    assert config.prompt_ids is None
-
-
-# ---------------------------------------------------------------------------
 # Arms -- fast failure paths (no network)
 # ---------------------------------------------------------------------------
 
@@ -894,7 +375,7 @@ def test_run_config_defaults():
 def test_anthropic_arm_records_missing_api_key_without_network_call(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     arm = AnthropicArm(api_key_env="ANTHROPIC_API_KEY")
-    prompt = load_prompts_by_id()["X1"]
+    prompt = _prompt()
     record = arm.run(prompt, persona=None, run_index=1, round_id="R1")
     assert record.errors
     assert "ANTHROPIC_API_KEY" in record.errors[0]
@@ -905,7 +386,7 @@ def test_agnes_arm_records_missing_persona_env_without_network_call(monkeypatch)
     monkeypatch.delenv("AGNES_EVAL_TOKEN_PRINCIPAL", raising=False)
     surface = ChatSurface("https://agnes.example.com", "eval-agent")
     arm = AgnesArm(surface, persona_tokens={"principal": "AGNES_EVAL_TOKEN_PRINCIPAL"})
-    prompt = load_prompts_by_id()["X1"]
+    prompt = _prompt()
     record = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
     assert record.errors
     assert "AGNES_EVAL_TOKEN_PRINCIPAL" in record.errors[0]
@@ -1001,7 +482,7 @@ def test_a3_arm_sends_cached_system_pack_and_records_usage(monkeypatch, tmp_path
     calls = _patch_anthropic(monkeypatch, usage=_usage())
 
     arm = AnthropicArm(arm="A3", model="claude-opus-5", system_file=str(pack_path))
-    prompt = load_prompts_by_id()["X1"]
+    prompt = _prompt()
     record = arm.run(prompt, persona=None, run_index=2, round_id="R1")
 
     assert len(calls) == 1
@@ -1032,7 +513,7 @@ def test_a0_arm_sends_no_system_when_none_configured(monkeypatch):
     calls = _patch_anthropic(monkeypatch, usage=_usage(cache_read_input_tokens=0))
 
     arm = AnthropicArm()
-    prompt = load_prompts_by_id()["X1"]
+    prompt = _prompt()
     record = arm.run(prompt, persona=None, run_index=1, round_id="R1")
 
     assert record.arm == "A0"
@@ -1057,7 +538,7 @@ def test_anthropic_arm_reads_system_file_once_at_construction(monkeypatch, tmp_p
 
     arm = AnthropicArm(arm="A3", system_file=str(pack_path))
     pack_path.write_text("v2 -- edited after the executor was built", encoding="utf-8")
-    record = arm.run(load_prompts_by_id()["X1"], persona=None, run_index=1, round_id="R1")
+    record = arm.run(_prompt(), persona=None, run_index=1, round_id="R1")
 
     assert calls[0]["system"][0]["text"] == "v1"
     assert record.raw["system_sha256"] == hashlib.sha256(b"v1").hexdigest()
@@ -1079,7 +560,7 @@ def test_anthropic_arm_missing_system_file_fails_at_construction(tmp_path):
 def test_a3_arm_records_missing_api_key_without_network_call(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     arm = AnthropicArm(arm="A3", system=_PACK_TEXT, api_key_env="ANTHROPIC_API_KEY")
-    record = arm.run(load_prompts_by_id()["X1"], persona=None, run_index=1, round_id="R1")
+    record = arm.run(_prompt(), persona=None, run_index=1, round_id="R1")
     assert record.arm == "A3"
     assert record.source == "api"
     assert record.errors
@@ -1087,102 +568,518 @@ def test_a3_arm_records_missing_api_key_without_network_call(monkeypatch):
     assert record.tokens.total is None
 
 
-def test_build_executor_a3_requires_a_context_pack():
-    with pytest.raises(ValueError, match="system_file"):
-        run_eval.build_executor("A3", {})
-    with pytest.raises(ValueError, match="system_file"):
-        run_eval.build_executor("A3", {"model": "claude-opus-5", "api_key_env": "ANTHROPIC_API_KEY"})
-
-
-def test_build_executor_a3_builds_an_a3_labeled_anthropic_arm(tmp_path):
-    pack_path = tmp_path / "pack.md"
-    pack_path.write_text(_PACK_TEXT, encoding="utf-8")
-    executor = run_eval.build_executor("A3", {"model": "claude-opus-5", "system_file": str(pack_path)})
-    assert isinstance(executor, AnthropicArm)
-    assert executor.arm == "A3"
-    assert executor.model == "claude-opus-5"
-    assert executor.system == _PACK_TEXT
-
-
-def test_build_executor_a0_stays_packless():
-    executor = run_eval.build_executor("A0", {"model": "claude-sonnet-5"})
-    assert isinstance(executor, AnthropicArm)
-    assert executor.arm == "A0"
-    assert executor.system is None
-
-
-def test_build_executor_a0_refuses_a_pack():
-    # A0 is the no-context floor; a pack in its stanza is A3 mislabeled.
-    with pytest.raises(ValueError, match="A3"):
-        run_eval.build_executor("A0", {"model": "claude-sonnet-5", "system": _PACK_TEXT})
-
-
-def test_a3_is_api_driven_and_a1_a2_stay_manual():
-    assert "A3" in API_DRIVEN_ARMS
-    assert "A3" not in MANUAL_ARMS
-    assert MANUAL_ARMS == ("A1", "A2")
-    # The manual fallback stays valid for A3 -- import-transcript keeps accepting it.
-    assert TRANSCRIPT_IMPORT_ARMS == ("A1", "A2", "A3")
-    assert set(API_DRIVEN_ARMS) | set(MANUAL_ARMS) == set(ARMS)
-
-
-def test_run_round_runs_a3_and_skips_a1_a2_with_a_note(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    calls = _patch_anthropic(monkeypatch, usage=_usage())
-    config = RunConfig.from_dict(
-        {
-            "round": "R1",
-            "arms": ["A1", "A2", "A3"],
-            "runs_per_prompt": 2,
-            "prompt_ids": ["X1", "G1"],
-            "output_dir": str(tmp_path),
-            "arm_config": {"A3": {"model": "claude-opus-5", "system": _PACK_TEXT}},
-        }
+def _a4(tool_results, *, errors=None):
+    return RunRecord(
+        round="R1",
+        arm="A4",
+        prompt_id="H01",
+        run_index=1,
+        persona="principal",
+        source="api",
+        transcript=[],
+        started_at="2026-10-19T09:00:00Z",
+        completed_at="2026-10-19T09:01:00Z",
+        tokens=TokenCounts(),
+        turns=1,
+        errors=errors or [],
+        raw={"tool_results": tool_results},
     )
 
-    written = run_eval.run_round(config)
 
-    assert len(written) == 4  # 2 prompts x 2 runs, A3 only
-    assert {p.parent.name for p in written} == {"A3"}
-    assert len(calls) == 4
-    assert all(c["system"][0]["text"] == _PACK_TEXT for c in calls)
-    skipped = [line for line in capsys.readouterr().err.splitlines() if "skipping" in line]
-    assert any("A1" in line and "import-transcript" in line for line in skipped)
-    assert any("A2" in line and "import-transcript" in line for line in skipped)
-    assert not any("A3" in line for line in skipped)
-    records = list(iter_records(tmp_path, "R1", arm="A3"))
-    assert len(records) == 4
-    sha = hashlib.sha256(_PACK_TEXT.encode("utf-8")).hexdigest()
-    assert all(r.raw["system_sha256"] == sha and r.raw["system_path"] is None for r in records)
+def test_a3r_context_holds_the_pack_and_every_tool_result_in_order():
+    from scripts.eval.a3r import build_context
+
+    ctx = build_context(
+        "PACK", _a4([{"tool": "graph_search", "content": "A"}, {"tool": "collection_search", "content": "B"}])
+    )
+    assert ctx.index("PACK") < ctx.index(">\nA\n") < ctx.index(">\nB\n")
 
 
-def test_import_transcript_still_accepts_a3(tmp_path):
-    transcript = tmp_path / "transcript.txt"
-    transcript.write_text("pasted answer", encoding="utf-8")
-    rc = run_eval.main(
-        [
-            "import-transcript",
-            "--round", "R1", "--arm", "A3", "--prompt", "G1", "--run", "1",
-            "--transcript-file", str(transcript),
-            "--input-tokens", "1200", "--output-tokens", "340", "--cache-read-tokens", "1100",
-            "--output-dir", str(tmp_path),
-        ]
-    )  # fmt: skip
-    assert rc == 0
-    [record] = iter_records(tmp_path, "R1", arm="A3")
-    assert record.source == "manual"
-    assert record.answer == "pasted answer"
-    assert record.tokens == TokenCounts(input_tokens=1200, output_tokens=340, cache_read_tokens=1100)
+def test_a3r_context_for_a_run_that_called_no_tools_is_the_pack_alone():
+    from scripts.eval.a3r import build_context
+
+    assert build_context("PACK", _a4([])) == "<seed_pack>\nPACK\n</seed_pack>"
 
 
-def test_import_transcript_rejects_api_only_arms(tmp_path):
-    transcript = tmp_path / "transcript.txt"
-    transcript.write_text("pasted answer", encoding="utf-8")
-    with pytest.raises(SystemExit):
-        run_eval.main(
-            [
-                "import-transcript",
-                "--round", "R1", "--arm", "A0", "--prompt", "G1", "--run", "1",
-                "--transcript-file", str(transcript), "--output-dir", str(tmp_path),
-            ]
-        )  # fmt: skip
+def test_a3r_refuses_an_unobserved_a4_run():
+    from scripts.eval.a3r import build_context
+
+    with pytest.raises(ValueError, match="tool_results"):
+        build_context("PACK", _a4(None))
+
+
+def test_a3r_arm_replays_its_a4_runs_evidence_and_skips_a_failed_one(monkeypatch, tmp_path):
+    from scripts.eval.a3r import A3rArm
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = _patch_anthropic(monkeypatch, usage=_usage(cache_read_input_tokens=0))
+    pack = tmp_path / "seed_pack.md"
+    pack.write_text("PACK", encoding="utf-8")
+    write_record(tmp_path, _a4([{"tool": "graph_search", "content": "A"}]))
+    arm = A3rArm(runs_dir=tmp_path, seed_pack_file=pack, model="claude-opus-5")
+    prompt = SimpleNamespace(id="H01", text="who owns Acme?")
+
+    record = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert record.arm == "A3r" and record.errors == []
+    assert calls[0]["system"] == [
+        {"type": "text", "text": '<seed_pack>\nPACK\n</seed_pack>\n\n<evidence tool="graph_search">\nA\n</evidence>'}
+    ]
+    assert calls[0]["messages"] == [{"role": "user", "content": "who owns Acme?"}]
+    assert record.raw["from_record"] == "R1/A4/H01_principal_1"
+
+    write_record(tmp_path, _a4(None, errors=["persona token cannot read tool results"]))
+    failed = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert len(calls) == 1
+    assert "no evidence to replay" in failed.errors[0]
+
+
+def test_verdict_clear_lead_earns_and_clear_tie_does_not():
+    from scripts.eval.verdict import decide
+
+    assert decide([20.0] * 30, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "earns"
+    assert (
+        decide([0.0, 1.0, -1.0] * 10, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "does_not_earn"
+    )
+
+
+def test_verdict_noisy_lead_is_inconclusive_and_names_its_next_test():
+    from scripts.eval.verdict import decide
+
+    result = decide([40.0, -30.0] * 15, bar=10, resamples=2000, seed=1, next_test="double n")
+    assert result.verdict == "inconclusive"
+    assert result.next_test == "double n"
+
+
+def test_agent_preflight_needs_graph_on_for_a4_graph_off_for_a4g_and_the_locked_model():
+    from scripts.eval.preflight import PreflightError, check_agent_arms
+
+    agents = {
+        "a1": {"id": "a1", "slug": "eval", "graph_mode": "all", "model": "claude-haiku-5-5"},
+        "a2": {"id": "a2", "slug": "eval-nograph", "graph_mode": "all", "model": "claude-haiku-5-5"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/agents":
+            return httpx.Response(200, json={"data": [{"id": a["id"], "slug": a["slug"]} for a in agents.values()]})
+        return httpx.Response(200, json=agents[request.url.path.rsplit("/", 1)[-1]])
+
+    def check():
+        check_agent_arms(
+            "https://agnes.example.com",
+            "t",
+            {"A4": "eval", "A4g-": "eval-nograph"},
+            "claude-haiku-5-5",
+            transport=httpx.MockTransport(handler),
+        )
+
+    with pytest.raises(PreflightError, match="A4g- agent 'eval-nograph' has graph_mode 'all'"):
+        check()
+    agents["a2"]["graph_mode"] = "none"
+    check()
+
+
+def _protocol(tmp_path):
+    (tmp_path / "heldout" / "forms").mkdir(parents=True)
+    (tmp_path / "heldout" / "questions.yaml").write_text("- id: H01\n  question: q\n")
+    (tmp_path / "heldout" / "forms" / "H01.yaml").write_text("id: H01\nmust_contain: [a]\n")
+    spec = {
+        "version": 1,
+        "round": "R1",
+        "answer_model": "m",
+        "judge_model": "j",
+        "runs_per_question": 3,
+        "arms": ["A4"],
+        "thresholds": {"test_a": {"bar": 10}},
+        "files": {"questions": {"path": "heldout/questions.yaml"}, "anchors": {"path": "heldout/forms"}},
+    }
+    return write_lock(spec, tmp_path / "protocol.lock")
+
+
+def test_one_byte_edit_to_a_pinned_file_refuses(tmp_path):
+    lock = _protocol(tmp_path)
+    verify_lock(load_lock(lock.path))
+    (tmp_path / "heldout" / "forms" / "H01.yaml").write_text("id: H01\nmust_contain: [b]\n")
+    with pytest.raises(LockMismatch, match="anchors"):
+        verify_lock(load_lock(lock.path))
+
+
+def test_editing_the_lock_itself_changes_its_digest(tmp_path):
+    lock = _protocol(tmp_path)
+    text = lock.path.read_text().replace("bar: 10", "bar: 9")
+    lock.path.write_text(text)
+    assert load_lock(lock.path).sha256 != lock.sha256
+
+
+MINI = Path(__file__).parent / "fixtures" / "eval" / "outfitters" / "mini"
+SEEN_ANSWERS = {
+    "Which supplier ships the Ridgeline 2 tent?": "Northpeak Gear supplies the Ridgeline 2 tent.",
+    "Who supplies the Summit Trail boot?": "Granite Works supplies the Summit Trail boot.",
+    "Who manages the Harbor Street store?": "Ines Calloway manages the Harbor Street store.",
+}
+
+
+class FakeStack:
+    def __init__(self, *, fail_put: bool = False, proposal_action: str = "create", improve_cost: float = 0.0) -> None:
+        self.fail_put = fail_put
+        self.proposal_action = proposal_action
+        self.improve_cost = improve_cost
+        self.scopes: list[list[dict]] = []
+        self.agents: dict[str, dict] = {
+            "a-eval": {"id": "a-eval", "slug": "eval-agent", "model": "claude-sonnet-5-5", "graph_mode": "all"}
+        }
+        self.asks: dict[str, int] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.sessions = 0
+        self.groups = {"Everyone": "g-everyone"}
+        self.members: dict[str, list[str]] = {}
+        self.grants: list[dict] = []
+        self.notes: list[str] = []
+        self.items: dict[str, dict] = {}
+        self.decisions: list[dict] = []
+        self.store: dict[str, str] = {}
+        self.puts: list[dict] = []
+
+    def answer(self, slug: str, question: str) -> str:
+        active = any(i["status"] == "active" for i in self.items.values())
+        skilled = slug == "eval-candidate" and bool(self.agents_by_slug(slug).get("skilled"))
+        knows = active or skilled or (slug == "eval-candidate" and not self.store)
+        if knows and question in SEEN_ANSWERS:
+            return SEEN_ANSWERS[question]
+        return "I could not find that in the company's documents."
+
+    def agents_by_slug(self, slug: str) -> dict:
+        return next((a for a in self.agents.values() if str(a["slug"]).startswith(slug)), {})
+
+    def skills(self, method: str, path: str, request: httpx.Request) -> httpx.Response | None:
+        if path == "/api/store/entities" and method == "POST":
+            assert b'name="type"' in request.content and b"SKILL.md" in request.content
+            self.store["e1"] = "uploaded"
+            return httpx.Response(201, json={"id": "e1", "visibility_status": "pending"})
+        if path == "/api/store/entities/e1/install":
+            self.store["e1"] = "installed" if method == "POST" else "uninstalled"
+            return httpx.Response(204 if method == "DELETE" else 200, json={"installed": method == "POST"})
+        if path == "/api/store/entities/e1" and method == "DELETE":
+            self.store["e1"] = "archived"
+            return httpx.Response(204)
+        return None
+
+    def memory(self, method: str, path: str, request: httpx.Request) -> httpx.Response | None:
+        if path == "/api/admin/memory-domains":
+            return httpx.Response(200, json=[{"id": "d-sales", "slug": "sales"}])
+        if path == "/api/me/memory/notes":
+            self.notes.append(json.loads(request.content)["content"])
+            return httpx.Response(201, json={"id": "n1", "status": "suggested"})
+        if path == "/api/jobs" or path.startswith("/api/jobs/"):
+            return httpx.Response(200, json={"job": {"id": "j1", "status": "done"}})
+        if path == "/api/memory/proposals":
+            drafted = request.url.params.get("status") == "drafted" and self.notes and not self.decisions
+            return httpx.Response(200, json={"proposals": [{"id": "p1"}] if drafted else []})
+        if path == "/api/memory/proposals/p1" and method == "GET":
+            evidence = [{"statement": n} for n in self.notes]
+            return httpx.Response(200, json={"id": "p1", "action": self.proposal_action, "evidence": evidence})
+        if path == "/api/memory/proposals/p1" and method == "PATCH":
+            self.decisions.append(json.loads(request.content))
+            self.items["i1"] = {"id": "i1", "status": "active", "updated_at": "t1"}
+            return httpx.Response(200, json={"proposal": {"id": "p1"}, "item": {"id": "i1"}})
+        if path == "/api/memory/items/i1/retire":
+            self.items["i1"] |= {"status": "retired", "updated_at": "t2"}
+            return httpx.Response(200, json=self.items["i1"])
+        if path == "/api/memory/items":
+            return httpx.Response(200, json={"items": [i for i in self.items.values() if i["status"] == "active"]})
+        return None
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, request.url.path
+        self.calls.append((method, path))
+        handled = self.memory(method, path, request) or self.skills(method, path, request)
+        if handled is not None:
+            return handled
+        if path == "/auth/password/login":
+            return httpx.Response(200, json={"access_token": "session-jwt"})
+        if path == "/api/v1/agents" and method == "GET":
+            return httpx.Response(200, json={"data": list(self.agents.values())})
+        if path == "/api/v1/agents" and method == "POST":
+            body = json.loads(request.content)
+            agent = {**body, "id": f"a-{body['slug']}"}
+            self.agents[agent["id"]] = agent
+            return httpx.Response(201, json=agent)
+        if path.startswith("/api/v1/agents/") and path.endswith("/responses"):
+            slug = self.agents[path.split("/")[4]]["slug"]
+            slug = "eval-candidate" if slug.startswith("eval-candidate-") else slug
+            self.asks[slug] = self.asks.get(slug, 0) + 1
+            self.sessions += 1
+            question = json.loads(request.content)["input"]
+            return httpx.Response(200, json={"answer": self.answer(slug, question), "session_id": f"s{self.sessions}"})
+        if path.startswith("/api/v1/agents/") and path.endswith("/scope"):
+            self.agents[path.split("/")[4]]["scope"] = json.loads(request.content)["items"]
+            self.scopes.append(json.loads(request.content)["items"])
+            return httpx.Response(200, json={})
+        if path.startswith("/api/v1/agents/"):
+            agent_id = path.split("/")[4]
+            if method == "GET":
+                return httpx.Response(200, json=self.agents[agent_id])
+            if method == "PUT":
+                if self.fail_put:
+                    return httpx.Response(500, json={"detail": "store unavailable"})
+                body = json.loads(request.content)
+                self.puts.append(body)
+                self.agents[agent_id] |= body | {"skilled": "e1" in (body.get("plugins") or [])}
+                return httpx.Response(200, json=self.agents[agent_id])
+            if method == "DELETE":
+                self.agents.pop(agent_id, None)
+                return httpx.Response(204)
+        if path == "/api/admin/groups" and method == "POST":
+            name = json.loads(request.content)["name"]
+            self.groups[name] = f"g-{len(self.groups)}"
+            return httpx.Response(201, json={"id": self.groups[name]})
+        if path == "/api/admin/groups":
+            return httpx.Response(200, json=[{"name": n, "id": i} for n, i in self.groups.items()])
+        if path.startswith("/api/admin/groups/") and path.endswith("/members"):
+            group = self.members.setdefault(path.split("/")[4], [])
+            if method == "POST":
+                group.append(json.loads(request.content)["email"])
+            return httpx.Response(200, json=[{"email": e} for e in group])
+        if path == "/api/admin/grants" and method == "POST":
+            self.grants.append(json.loads(request.content))
+            return httpx.Response(201, json={})
+        if path == "/api/admin/grants":
+            return httpx.Response(200, json=self.grants)
+        if path == "/api/admin/registry":
+            return httpx.Response(200, json={"tables": []})
+        if path == "/api/stack":
+            return httpx.Response(200, json={"items": []})
+        if path.startswith("/api/chat/sessions/"):
+            return httpx.Response(200, json={"messages": [], "next_cursor": None})
+        if path == "/api/admin/telemetry/llm-calls":
+            cost = self.improve_cost if request.url.params.get("job_id") else 0.0
+            return httpx.Response(200, json={"rows": [{"cost_usd": cost}] if cost else []})
+        return httpx.Response(404, json={"detail": f"unrouted {method} {path}"})
+
+
+def _instance(tmp_path: Path) -> Path:
+    from scripts.eval.checks import load_cases
+
+    instance = tmp_path / "instance"
+    instance.mkdir()
+    (instance / "pat").write_text("admin-pat")
+    (instance / "admin.pw").write_text("pw")
+    askers = {c.asker for name in ("targets.yaml", "regression.yaml") for c in load_cases(MINI / name)}
+    people = [{"email": e, "user_id": e, "pat": f"pat-{e}", "agent_id": f"agent-{e}"} for e in sorted(askers)]
+    (instance / "cbb_people.json").write_text(json.dumps(people))
+    return instance
+
+
+def _check(tmp_path: Path, stack: FakeStack, prompt: Path | None, **overrides):
+    from scripts.eval.checks import CheckRequest, run_check
+
+    request = CheckRequest(
+        kind=overrides.pop("kind", "prompt"),
+        candidate=prompt,
+        targets=None,
+        lock=MINI / "protocol.lock",
+        max_usd=0.0,
+        provider="scripted",
+        instance_dir=_instance(tmp_path) if not (tmp_path / "instance").exists() else tmp_path / "instance",
+        cache_dir=tmp_path / "cache",
+        **overrides,
+    )
+    return run_check(request, transport=httpx.MockTransport(stack.handler), sleep=lambda _s: None, log=lambda _m: None)
+
+
+def _case(**expect):
+    from scripts.eval.checks import Case
+    from src.corporate_memory.check_expect import parse_expect
+
+    return Case(
+        id="c1",
+        question="Which supplier ships tents?",
+        asker="maya@outfitters.example",
+        role="proposal",
+        expect=parse_expect(expect),
+        source_docs=("doc-supplier-northpeak-gear",),
+    )
+
+
+def _arm(cid, arm, passes):
+    from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ArmResult
+
+    return ArmResult(check_id=cid, role=ROLE_PROPOSAL, arm=arm, passes=passes, attempts=3, errors=0, expected=3)
+
+
+def test_check_forbidden_literal_fails_even_when_judge_says_yes():
+    from scripts.eval.checks import grade_answer
+
+    case = _case(must_contain=["Northpeak"], must_not_contain=["Ridgeway"], must_state="Northpeak ships tents.")
+    graded = grade_answer(case, "Ridgeway and Northpeak ship tents.", [], lambda **_: True)
+    assert graded is not None and graded.passed is False
+
+
+def test_check_refused_judge_leaves_the_answer_ungraded():
+    from scripts.eval.checks import grade_answer
+    from src.corporate_memory.check_judge import JudgeError
+
+    case = _case(must_contain=["Northpeak"], must_state="Northpeak ships tents.")
+
+    def refuse(**_):
+        raise JudgeError("judge_failed:refused")
+
+    assert grade_answer(case, "Northpeak ships tents.", [], refuse) is None
+
+
+def test_check_leak_fails_a_check_that_otherwise_verifies():
+    from scripts.eval.checks import decide
+    from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE
+
+    targets = [_arm("c1", ARM_BASELINE, 0), _arm("c1", ARM_CANDIDATE, 3)]
+    result = decide(targets, {"r1": (1.0, 1.0)}, ["leak-7"], 1.0, margin=0.2, resamples=500, seed=1)
+    assert result.status == "failed_leak"
+
+
+def test_check_one_wobble_passes_and_a_broad_drop_fails_the_regression_set():
+    from scripts.eval.checks import decide
+    from src.corporate_memory.check_scoring import ARM_BASELINE, ARM_CANDIDATE
+
+    targets = [_arm("c1", ARM_BASELINE, 0), _arm("c1", ARM_CANDIDATE, 3)]
+    wobble = {f"r{i}": (1.0, 1.0) for i in range(59)} | {"r59": (1.0, 2 / 3)}
+    broad = {f"r{i}": (1.0, 0.0 if i % 4 == 0 else 1.0) for i in range(60)}
+    assert decide(targets, wobble, [], 1.0, margin=0.2, resamples=2000, seed=1).status == "verified"
+    assert decide(targets, broad, [], 1.0, margin=0.2, resamples=2000, seed=1).status == "failed_regression"
+    assert decide(targets, {}, [], 0.5, margin=0.2, resamples=500, seed=1).status == "inconclusive_judge"
+
+
+def test_check_second_proposal_reuses_the_cached_baseline(tmp_path):
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack = FakeStack()
+
+    first = _check(tmp_path, stack, prompt)
+    baseline_asks = stack.asks.get("eval-agent", 0)
+    second = _check(tmp_path, stack, prompt)
+
+    assert first.status == second.status == "verified"
+    assert baseline_asks == first.baseline_asked == 3 * 3 + 5
+    assert stack.asks["eval-agent"] == baseline_asks
+    assert second.baseline_asked == 0 and second.baseline_cached == baseline_asks
+    assert second.estimate_usd < 1.50
+    assert not [a for a in stack.agents.values() if a["slug"].startswith("eval-candidate")]
+
+
+def test_check_apply_failure_still_reverts_and_never_verifies(tmp_path):
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Answer from the supplier and store documents.")
+    stack = FakeStack(fail_put=True)
+
+    result = _check(tmp_path, stack, prompt)
+
+    assert any(m == "DELETE" and p.startswith("/api/v1/agents/a-eval-candidate-") for m, p in stack.calls)
+    assert "eval-candidate" not in stack.asks
+    assert result.status == "unverified" and result.reason == "error"
+
+
+def test_check_cache_never_reuses_another_question_or_another_judge(tmp_path):
+    from scripts.eval.checks import Answer, BaselineCache, Graded, load_cases
+
+    case = load_cases(MINI / "targets.yaml")[0]
+    scripted = BaselineCache(tmp_path, judge_key="scripted:judge")
+    scripted.put("lock", "fp", case, Answer(case.id, "baseline", 1, "text", graded=Graded(True, None)))
+    reworded = replace(case, question="Who supplies the Summit Trail boot?")
+
+    assert scripted.get("lock", "fp", case, 1).graded == Graded(True, None)
+    assert scripted.get("lock", "fp", reworded, 1) is None
+    assert BaselineCache(tmp_path, judge_key="anthropic:judge").get("lock", "fp", case, 1).graded is None
+
+
+def test_check_memory_item_goes_through_review_and_is_retired(tmp_path):
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack()
+
+    result = _check(tmp_path, stack, item, kind="memory_item")
+
+    assert result.status == "verified"
+    assert stack.decisions[0]["decision"] == "approve" and stack.decisions[0]["domain_ids"] == ["d-sales"]
+    assert stack.items["i1"]["status"] == "retired"
+    assert any("approved" in note for note in result.notes)
+
+
+def test_check_memory_item_never_approves_a_change_to_existing_memory(tmp_path):
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack(proposal_action="update")
+
+    result = _check(tmp_path, stack, item, kind="memory_item")
+
+    assert result.status == "unverified" and result.reason == "error"
+    assert stack.decisions == [] and stack.items == {}
+
+
+def test_check_memory_item_improvement_spend_counts_against_the_cap(tmp_path):
+    from scripts.bench_memory.budget import BudgetExceeded
+
+    item = tmp_path / "item.yaml"
+    item.write_text("statement: Northpeak Gear supplies the Ridgeline 2 tent.\naudience: sales\n")
+    stack = FakeStack(improve_cost=0.4)
+
+    with pytest.raises(BudgetExceeded):
+        _check(tmp_path, stack, item, kind="memory_item")
+    assert stack.items["i1"]["status"] == "retired"
+
+
+def test_standing_verdict_is_never_a_win_with_a_target_missing_or_judges_apart():
+    from scripts.eval.checks import Answer, Graded, standing_verdict
+
+    cases = [replace(_case(must_contain=["Northpeak"]), id=f"c{i}") for i in range(30)]
+    grouped = {
+        (c.id, arm): [Answer(c.id, arm, 1, "", graded=Graded(arm == "candidate", None))]
+        for c in cases
+        for arm in ("baseline", "candidate")
+    }
+    common = {"runs": 1, "agreement_bar": 0.8, "bar": 0.1, "seed": 1, "next_test": "double n"}
+
+    assert standing_verdict(cases, grouped, [], agreement=1.0, **common)["verdict"] == "earns"
+    grouped[("c0", "candidate")] = [Answer("c0", "candidate", 1, "", error="relay failed")]
+    missing = standing_verdict(cases, grouped, [], agreement=1.0, **common)
+    assert missing["verdict"] == "inconclusive" and missing["missing"] == ["c0"]
+    assert standing_verdict(cases, grouped, [], agreement=0.5, **common)["verdict"] == "inconclusive_judge"
+
+
+def test_check_platform_replays_the_baseline_from_the_agnes_runs(tmp_path):
+    stack = FakeStack()
+
+    result = _check(tmp_path, stack, None, kind="platform", tier="comparison")
+
+    assert stack.asks == {"eval-agent": 3 * 3 + 10 * 3}
+    assert result.baseline_cached == 0 and result.tier == "comparison"
+    assert result.judge_agreement == 1.0
+    assert result.regression_drop is not None
+    assert result.test is not None and result.test["bar"] == 0.10
+    assert result.baseline_asked == 0 and result.baseline_replayed == 3 * 3 + 10 * 3
+
+
+def test_check_skill_is_uploaded_scoped_to_a_clone_and_archived(tmp_path):
+    skill = tmp_path / "supplier-lookup"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("---\nname: supplier-lookup\ndescription: Find who supplies a product.\n---\n")
+    stack = FakeStack()
+    stack.agents["a-eval"] |= {"plugins_mode": "selected", "plugins": ["store/existing"]}
+
+    result = _check(tmp_path, stack, skill, kind="skill")
+
+    assert result.status == "verified"
+    assert stack.store == {"e1": "archived"}
+    assert ("DELETE", "/api/store/entities/e1/install") in stack.calls
+    assert not any(slug.startswith("eval-candidate-") for slug in (a["slug"] for a in stack.agents.values()))
+    clone = next(body for body in stack.puts if "plugins" in body)
+    assert clone["plugins"] == ["store/existing", "e1"] and clone["plugins_mode"] == "selected"
+    assert {"item_type": "plugin", "item_id": "e1"} in stack.scopes[-1]
+
+
+def test_outfitters_protocol_lock_matches_committed_files():
+    from scripts.eval.checks import load_cases, settings_from
+
+    lock = load_lock(Path(__file__).resolve().parent / "fixtures" / "eval" / "outfitters" / "protocol.lock")
+    verify_lock(lock)
+    settings = settings_from(lock)
+    regression, graph = load_cases(lock.file("regression")), load_cases(lock.file("graph"))
+    assert settings.second_judge_model and settings.test_bars == {"platform": 0.10, "graph": 0.05}
+    assert sum(c.leak_probe for c in regression) == 12 and all(c.role == "proposal" for c in graph)

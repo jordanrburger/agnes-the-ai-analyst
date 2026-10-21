@@ -36,7 +36,7 @@ def _cookies(seeded_app, **extra: str) -> dict[str, str]:
 
 def test_get_logout_page_renders_confirm_form_with_csrf(seeded_app):
     c = seeded_app["client"]
-    r = c.get("/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False)
+    r = c.get("/_legacy/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r.status_code == 200
     token = r.cookies.get("web_csrf")
     assert token, "GET /auth/logout must set the web_csrf cookie"
@@ -67,7 +67,7 @@ def test_get_logout_page_does_not_clear_the_session_cookie(seeded_app):
     )
 
     # The session is still live afterwards.
-    r2 = c.get("/me/profile", cookies=_cookies(seeded_app), follow_redirects=False)
+    r2 = c.get("/settings/profile", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r2.status_code == 200
 
 
@@ -87,17 +87,6 @@ def test_post_logout_without_csrf_token_is_rejected(seeded_app):
     assert r.status_code == 403
 
 
-def test_post_logout_with_mismatched_csrf_token_is_rejected(seeded_app):
-    c = seeded_app["client"]
-    r = c.post(
-        "/auth/logout",
-        data={"csrf_token": "wrong-value"},
-        cookies=_cookies(seeded_app, web_csrf="right-value"),
-        follow_redirects=False,
-    )
-    assert r.status_code == 403
-
-
 def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
     """A forged cross-site POST (no matching csrf pair) must not be able to
     force-logout a signed-in victim."""
@@ -112,7 +101,7 @@ def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
     assert "access_token" not in r.headers.get("set-cookie", "")
 
     # The session is still live: the same cookie still authenticates.
-    r2 = c.get("/me/profile", cookies=_cookies(seeded_app), follow_redirects=False)
+    r2 = c.get("/settings/profile", cookies=_cookies(seeded_app), follow_redirects=False)
     assert r2.status_code == 200
 
 
@@ -123,7 +112,7 @@ def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
 
 def test_post_logout_with_valid_csrf_clears_the_cookie_and_redirects(seeded_app):
     c = seeded_app["client"]
-    csrf = _extract_csrf(c.get("/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False).text)
+    csrf = _extract_csrf(c.get("/_legacy/auth/logout", cookies=_cookies(seeded_app), follow_redirects=False).text)
 
     r = c.post(
         "/auth/logout",

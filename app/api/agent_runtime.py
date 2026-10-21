@@ -59,6 +59,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.agent_run_access import (
     run_provenance,
@@ -74,6 +75,7 @@ from app.api.chat_session_files import (
     _chat_upload_file,
     _download_media_type,
     _validate_rel_path,
+    config_for_session_files,
     download_file_for_chat,
     file_exists_for_chat,
 )
@@ -96,9 +98,11 @@ from app.auth.public_url import shareable_origin
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import agent_jobs, agent_outcome
+from app.chat.agent_run_cards import run_fix
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
@@ -109,6 +113,7 @@ from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import chat_message_max_chars
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -116,6 +121,7 @@ from app.services.agent_attention_notify import resolve_if_settled, resolve_sche
 from app.worker.registry import job_max_attempts
 from src import transcript_parts
 from src.agent_runs import (
+    ACTIVE_STATUSES,
     RUN_STATUSES,
     TERMINAL_STATUSES,
     TRIGGER_KINDS,
@@ -124,9 +130,9 @@ from src.agent_runs import (
     completion_verified,
     end_reason,
     failure_attention_reason,
-    fix_for,
     needs_attention,
     public_end_detail,
+    run_report,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
@@ -150,6 +156,7 @@ from src.repositories import (
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
+from src.sharepoint_access import turn_marks
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
@@ -254,6 +261,13 @@ class AgentResponseRequest(BaseModel):
     def _non_empty(cls, v: str) -> str:
         if not v or not v.strip():
             raise ValueError("input must be non-empty")
+        max_chars = chat_message_max_chars()
+        if len(v) > max_chars:
+            raise PydanticCustomError(
+                "message_too_long",
+                "Message exceeds {max_chars} characters; upload longer documents as files",
+                {"max_chars": max_chars},
+            )
         return v
 
 
@@ -315,10 +329,11 @@ def require_agent_runtime_principal(
 
 
 def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
-    from app.auth.run_identity import agent_owner_paused
+    from app.auth.run_identity import agent_run_block
 
-    if agent_owner_paused(agent, caller_id):
-        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+    block = agent_run_block(agent, caller_id)
+    if block:
+        raise HTTPException(status_code=403, detail={"code": block})
 
 
 def _is_agent_not_found(exc: HTTPException) -> bool:
@@ -477,6 +492,8 @@ def _serialize_error(raw_error: str | None) -> Any:
     parsed back out the same way. A malformed/truncated JSON body (should be
     unreachable — it's always this module's own `json.dumps` on the way in)
     falls back to the raw string rather than raising."""
+    if raw_error == "message_too_long":
+        return {"code": "message_too_long", "message": "message exceeds the current character limit"}
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
     for prefix in (
@@ -531,6 +548,7 @@ async def create_agent_response(
     `app/api/query.py`). `client_ip`/`correlation_id`/`client_kind` are
     left to autofill (`src.audit_context`) — this is a plain HTTP handler.
     """
+    deny_in_artifact_conversation(request)
     user = principal.user
     mode = "job" if body.background else "sync"
     log_safe(
@@ -824,6 +842,10 @@ async def _create_agent_response_impl(
     if body.mandate is not None:
         _check_run_mandate(request, user, agent, body.mandate)
 
+    response_format = body.response_format
+    effective_input = body.input
+    if response_format is not None:
+        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
     raw_body = await request.body()
     request_hash = hashlib.sha256(raw_body).hexdigest()
     idem_key = request.headers.get("Idempotency-Key")
@@ -842,6 +864,10 @@ async def _create_agent_response_impl(
             # middleware always stamps fresh per request.
             return json.loads(existing["response_body"])
 
+    if len(effective_input) > chat_message_max_chars():
+        raise HTTPException(status_code=422, detail={"code": "message_too_long"})
+
+    if idem_key:
         # Reserve the key BEFORE doing any of the actual work below — closes
         # the double-execution race where two concurrent requests under the
         # same key both miss the `get()` above. A conflict here means
@@ -861,17 +887,6 @@ async def _create_agent_response_impl(
 
     timeout_s = _clamp_timeout(body.timeout_s)
     metadata = body.metadata or {}
-    response_format = body.response_format
-
-    # Prompt-steering (C12): when a schema is requested, append the
-    # directive to the INPUT actually sent to the model — there is no
-    # `send_user_message(response_format=...)` param on the chat runtime.
-    # `response_format` itself still rides along in job payloads below so
-    # the worker can validate the answer once the run completes; only the
-    # prompt TEXT needs the directive appended, not the schema dict itself.
-    effective_input = body.input
-    if response_format is not None:
-        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
 
     # NOTE: a reservation made above is deliberately left in place if
     # anything below raises (including a `ConcurrencyCapHit`-derived 429) —
@@ -966,6 +981,8 @@ async def _create_agent_response_impl(
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
             mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if response_format is not None:
+                mandate_kwargs["response_format"] = response_format
             if run_id:
                 mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
                 mandate_kwargs["run_id"] = run_id
@@ -996,6 +1013,12 @@ async def _create_agent_response_impl(
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+            except RuntimeError as exc:
+                if str(exc) != "message_too_long":
+                    raise
+                _abandon_run(run_id, "message_too_long", "message exceeds the current character limit")
+                _fulfil_idempotency(idem_key, user, agent, request_hash, {"detail": {"code": "message_too_long"}}, 422)
+                raise HTTPException(status_code=422, detail={"code": "message_too_long"}) from exc
 
             if refused is not None:
                 status_code = 409
@@ -1260,6 +1283,8 @@ def _durable_sync_response(
             detail={"code": "concurrency_cap", "hint": error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]},
         )
     serialized = _serialize_error(error)
+    if isinstance(serialized, dict) and serialized.get("code") == "message_too_long":
+        return 422, {"detail": {"code": "message_too_long"}}
     if isinstance(serialized, dict) and error.startswith(_MANDATE_REFUSED_ERROR_PREFIX):
         raise HTTPException(
             status_code=int(serialized.get("status") or 422),
@@ -1525,6 +1550,7 @@ def _serialize_run(
     `src.agent_runs.needs_attention` for why a boolean column would be a
     second source of truth.
     """
+    report_kind, headline = run_report(row)
     return {
         "id": row["id"],
         "agent_id": row["agent_id"],
@@ -1538,6 +1564,8 @@ def _serialize_run(
         "asks_owner": asks_owner(row),
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
+        "report_kind": report_kind,
+        "headline": headline,
         "session_id": row.get("session_id"),
         "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
@@ -1554,17 +1582,19 @@ def _serialize_run(
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
         "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+        "stuck_dismissed_at": row["stuck_dismissed_at"].isoformat() if row.get("stuck_dismissed_at") else None,
         # Who stopped it asking — a person, or a later successful run of the
         # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
-        "fix": fix_for(row),
+        "fix": run_fix(row),
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
         "cancel_status": run_cancel_status(row),
         "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
+        "started_by": _started_by(row, viewer.user_id) if viewer is not None else None,
     }
 
 
@@ -1573,6 +1603,8 @@ _WITHHELD_RUN_FIELDS = (
     "triggered_by_user_id",
     "attention_reason",
     "summary",
+    "report_kind",
+    "headline",
     "session_id",
     "job_id",
     "error_message",
@@ -1593,6 +1625,20 @@ def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
         "usage": dict.fromkeys(("input", "output", "cache_read", "cache_creation")),
         "content_withheld": True,
     }
+
+
+def _started_by(run: dict[str, Any], caller_id: str) -> str:
+    by = run.get("triggered_by_user_id")
+    if by and by == caller_id:
+        return "you"
+    if run.get("trigger_kind") == "schedule" and (not by or by == run.get("owner_user_id")):
+        return "owner"
+    return "someone"
+
+
+def _owner_name(owner_id: str) -> str | None:
+    info = users_repo().get_info_by_ids([owner_id]).get(owner_id) or {}
+    return info.get("name") or info.get("email")
 
 
 def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
@@ -1693,6 +1739,8 @@ class AgentRunOut(BaseModel):
     asks_owner: bool = False
     attention_reason: str | None = None
     summary: str | None = None
+    report_kind: Literal["none", "findings", "question", "problem"] | None = None
+    headline: str | None = Field(default=None, max_length=140)
     session_id: str | None = None
     url: str | None = None
     job_id: str | None = None
@@ -1704,6 +1752,7 @@ class AgentRunOut(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     acknowledged_at: str | None = None
+    stuck_dismissed_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
     end_reason: EndReasonName | None = None
@@ -1712,6 +1761,10 @@ class AgentRunOut(BaseModel):
     cancel_status: Literal["requested", "stopped"] | None = None
     can_cancel: bool = False
     content_withheld: bool = False
+    started_by: Literal["you", "owner", "someone"] | None = Field(
+        default=None,
+        description="Who started the run, from the caller's side: the caller, the agent's owner (scheduled runs), or anyone else.",
+    )
 
 
 class AgentRunListOut(BaseModel):
@@ -1720,6 +1773,9 @@ class AgentRunListOut(BaseModel):
     data: list[AgentRunOut]
     has_more: bool
     next_cursor: str | None = None
+    owner_name: str | None = Field(
+        default=None, description="The agent owner's display name, for callers the agent is shared with."
+    )
 
 
 class AgentRunDetailOut(AgentRunOut):
@@ -1738,6 +1794,7 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    mine: bool = False,
     *,
     request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
@@ -1757,7 +1814,7 @@ async def list_agent_runs(
     runs a single schedule produced, which is what the activity view asks for
     when a row is opened. Deliberately unvalidated: it is a foreign id, so an
     unknown one is an empty page rather than a 400, the same way an unknown
-    agent id would be.
+    agent id would be. `mine=true` keeps only the runs the caller started.
 
     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -1785,6 +1842,7 @@ async def list_agent_runs(
         status=status,
         trigger_kind=trigger_kind,
         trigger_ref=trigger_ref,
+        triggered_by_user_id=principal.user["id"] if mine else None,
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
@@ -1795,6 +1853,7 @@ async def list_agent_runs(
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
+    owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
@@ -1802,6 +1861,7 @@ async def list_agent_runs(
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
+        "owner_name": _owner_name(owner_id) if owner_id and owner_id != principal.user["id"] else None,
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -2039,6 +2099,10 @@ async def acknowledge_agent_run(
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
 
+    A run still queued or running past the stuck threshold is dismissed as
+    stuck instead: it stops counting as needing you, and how it ends still
+    reaches you.
+
     Owner only: the owner's session or PAT, or this agent's own agent PAT. A
     run asks its owner, so only its owner may say it has been seen; a grantee
     who may RUN a shared agent, admin included, may not silence the owner's
@@ -2051,8 +2115,11 @@ async def acknowledge_agent_run(
             raise HTTPException(status_code=404, detail={"code": "run_not_found"})
         raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     repo = agent_runs_repo()
-    repo.acknowledge(row["id"], principal.user["id"])
-    if row.get("trigger_kind") == "schedule":
+    if row.get("status") in ACTIVE_STATUSES:
+        repo.dismiss_stuck(row["id"], principal.user["id"], principal.user["id"])
+    else:
+        repo.acknowledge(row["id"], principal.user["id"])
+    if row.get("trigger_kind") == "schedule" and row.get("status") not in ACTIVE_STATUSES:
         resolve_if_settled(
             row.get("trigger_ref"),
             principal.user["id"],
@@ -2080,6 +2147,7 @@ class ScheduleRunOut(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     acknowledged_at: str | None = None
+    stuck_dismissed_at: str | None = None
     needs_attention: bool
     asks_owner: bool = False
     fix: RunFixOut | None = None
@@ -2118,6 +2186,7 @@ class ScheduleRowOut(BaseModel):
     name: str
     schedule: str
     schedule_label: str | None = None
+    timezone: str | None = None
     prompt: str | None = None
     enabled: bool
     agent_id: str
@@ -2766,6 +2835,7 @@ async def _list_session_files(
 async def _serve_session_file(
     request: Request, user: dict, chat_id: str, rel: str, within_outputs: bool = False
 ) -> Response:
+    turn_marks.note_session_outputs(chat_id)
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
         return DisconnectAwareFileResponse(
@@ -2773,7 +2843,9 @@ async def _serve_session_file(
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),
         )
-    cfg = _chat_config(request)
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = await asyncio.to_thread(repo.get_session, chat_id) if repo is not None else None
+    cfg = config_for_session_files(_chat_config(request), getattr(session, "sandbox_id", None))
     return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
 
 
@@ -2802,6 +2874,7 @@ def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *,
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id is not None and not _agent_pat_reaches(repo, session, pat_agent_id):
         raise _session_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     return session
 
 
@@ -3014,6 +3087,7 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
     session = repo.get_session(claims["sid"]) if repo is not None else None
     if session is None or session.user_email != owner["email"]:
         raise _link_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
         raise _link_not_found()
     log_safe(

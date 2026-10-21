@@ -7,7 +7,7 @@ import httpx
 import typer
 
 from cli.auth_errors import AuthError, NotSignedIn, emit
-from cli.client import api_patch, api_post, error_detail
+from cli.client import RedirectHardStop, api_patch, api_post, error_detail, error_detail_object
 from cli.config import (
     clear_token,
     get_server_url,
@@ -17,6 +17,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
@@ -63,7 +64,7 @@ def _manual_token_hint() -> None:
     server = get_server_url().rstrip("/")
     typer.echo(
         "\nManual fallback — create a token in your browser, then import it:\n"
-        f"  1. Open {server}/me/profile#tokens\n"
+        f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
         "  3. agnes auth import-token --token <paste-token>",
         err=True,
@@ -156,32 +157,29 @@ class ExchangeCodeError(Exception):
         self.status_code = status_code
 
 
-def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> dict:
-    """POST *code* to ``{server_url}/cli/auth/exchange`` and persist the PAT.
+def _post_exchange(server_url: str, body: dict) -> httpx.Response:
+    from cli import client as _client
 
-    Shared storage/request logic between the browser-loopback ``agnes auth
-    login`` flow and the single-use setup code minted by the web app for
-    ``agnes onboard --setup-code`` / ``agnes init --setup-code`` — both trade
-    a code for a token the exact same way (``{"code", "name"}`` in, `save_token`
-    out), so this is the ONE place either path calls, never duplicated.
+    with _client.get_unauthenticated_client(server_url) as http:
+        return http.post("/cli/auth/exchange", json=body)
 
-    Raises `ExchangeCodeError` on any non-200 response or connection failure
-    — never a bare unhandled exception. On success the PAT is ALREADY
-    persisted to ``~/.config/agnes/token.json`` (via `save_token`) before
-    this returns; the server URL is NOT persisted here (that policy differs
-    between callers — see `_persist_server`), only the credential is.
-    """
-    # Honour the caller's server, the same way `_require_server` does for
-    # `agnes auth login`: `api_post` resolves its base URL from AGNES_SERVER /
-    # saved config / the localhost:8000 default, so without this export
-    # `agnes onboard --server-url X --setup-code …` on a fresh machine (no
-    # config yet) would send the exchange to the wrong host.
+
+def exchange_cli_auth_code(
+    code: str,
+    *,
+    server_url: str,
+    token_name: str,
+    code_verifier: str | None = None,
+) -> dict:
     import os
 
     os.environ["AGNES_SERVER"] = server_url.rstrip("/")
+    body = {"code": code, "name": token_name}
+    if code_verifier is not None:
+        body["code_verifier"] = code_verifier
     try:
-        resp = api_post("/cli/auth/exchange", json={"code": code, "name": token_name})
-    except Exception as e:
+        resp = _post_exchange(server_url, body)
+    except (RedirectHardStop, Exception) as e:
         raise ExchangeCodeError(str(e), status_code=None) from e
 
     if resp.status_code != 200:
@@ -196,7 +194,13 @@ def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> di
     return data
 
 
-def browser_login(server_url: str, *, no_browser: bool = False, token_name: str | None = None) -> dict:
+def browser_login(
+    server_url: str,
+    *,
+    no_browser: bool = False,
+    token_name: str | None = None,
+    login_timeout: float = DEFAULT_LOGIN_TIMEOUT,
+) -> dict:
     """Capture a browser-loopback code and exchange it for a PAT.
 
     The interactive half of ``agnes auth login``'s default (non-``--password``)
@@ -223,7 +227,7 @@ def browser_login(server_url: str, *, no_browser: bool = False, token_name: str 
         typer.echo("Sign in and approve the request — waiting for it to complete.")
 
     try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser)
+        captured = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint()
@@ -234,7 +238,12 @@ def browser_login(server_url: str, *, no_browser: bool = False, token_name: str 
         raise typer.Exit(1)
 
     try:
-        return exchange_cli_auth_code(code, server_url=server_url, token_name=name)
+        return exchange_cli_auth_code(
+            captured.code,
+            server_url=server_url,
+            token_name=name,
+            code_verifier=captured.code_verifier,
+        )
     except ExchangeCodeError as e:
         if e.status_code == 404:
             typer.echo(
@@ -266,6 +275,20 @@ def login(
         "--no-browser",
         help="Print the sign-in URL instead of auto-opening a browser (headless hosts).",
     ),
+    login_timeout: int = typer.Option(
+        DEFAULT_LOGIN_TIMEOUT,
+        "--login-timeout",
+        min=MIN_LOGIN_TIMEOUT,
+        max=MAX_LOGIN_TIMEOUT,
+        help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
+    ),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Point the active CLI profile at --server even when it already signs in "
+        "to another server. Without it the CLI asks on a terminal, or stops and "
+        "prints the 'agnes --profile <name> auth login' command.",
+    ),
 ):
     """Sign in via your browser and store a personal access token.
 
@@ -280,8 +303,42 @@ def login(
 
     The server comes from --server, then AGNES_SERVER, then the saved config;
     with none of the three this refuses instead of guessing a local instance.
+
+    One CLI profile signs in to one server. When the active profile already
+    signs in to another server, --server does not re-point it silently: on a
+    terminal you choose a new profile, replace, or cancel; elsewhere the
+    command stops and prints the 'agnes --profile <name>' command. Pass
+    --replace to re-point the active profile.
     """
+    from contextlib import nullcontext
+
+    from cli.lib.login_profile import choose_login_profile, print_profile_usage
+    from cli.profile import activated
+
+    if server:
+        from cli.lib.server_origin import validate_login_server
+
+        try:
+            server = validate_login_server(server)
+        except ValueError as e:
+            typer.echo(f"Invalid --server: {e}", err=True)
+            raise typer.Exit(1)
+
+    switched_to = choose_login_profile(server, replace)
+    with activated(switched_to) if switched_to else nullcontext():
+        _login(server, password=password, no_browser=no_browser, login_timeout=login_timeout)
+    print_profile_usage(switched_to)
+
+
+def _login(server: str | None, *, password: bool, no_browser: bool, login_timeout: int) -> None:
+    from cli.lib.server_origin import validate_login_server
+
     server_url = _require_server(server)
+    try:
+        validate_login_server(server_url)
+    except ValueError as e:
+        typer.echo(f"Refusing to sign in to {server_url}: {e}", err=True)
+        raise typer.Exit(1)
 
     if password:
         try:
@@ -294,7 +351,7 @@ def login(
         _persist_server(server, server_url)
         return
 
-    data = browser_login(server_url, no_browser=no_browser)
+    data = browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
     _persist_server(server, server_url)
     expires = data.get("expires_at") or "never"
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
@@ -364,6 +421,45 @@ def _revoke_server_token(token: str | None = None) -> bool:
     return resp.status_code == 204
 
 
+def _drop_telemetry_token(cli_token: str | None) -> str:
+    from cli.lib import telemetry_token
+
+    record = telemetry_token.load()
+    if record is None:
+        return "none"
+    stored = str(record.get("server") or "").rstrip("/")
+    if stored != (resolve_server_url() or "").rstrip("/"):
+        typer.echo(
+            f"The stored telemetry token belongs to {stored or 'another server'}, so it was not revoked and "
+            f"stays valid there. Sign in to {stored or 'that server'} and run `agnes telemetry disable` "
+            "to revoke it.",
+            err=True,
+        )
+        return "kept_other_server"
+    revoked = False
+    if cli_token:
+        try:
+            from cli.client import api_delete
+
+            resp = api_delete(
+                f"/auth/tokens/{record['token_id']}",
+                timeout=BEST_EFFORT_TIMEOUT,
+                headers={"Authorization": f"Bearer {cli_token}"},
+            )
+            revoked = resp.status_code in (200, 204, 404)
+        except Exception:
+            revoked = False
+    if revoked:
+        telemetry_token.clear()
+        return "revoked"
+    typer.echo(
+        "The telemetry token could not be revoked on the server, so it is still stored and valid. "
+        "Sign in and run `agnes telemetry disable` to revoke it.",
+        err=True,
+    )
+    return "kept_unrevoked"
+
+
 @auth_app.command()
 def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Clear stored token, and best-effort revoke it on the server.
@@ -379,11 +475,17 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """
     token = get_token()
     clear_token()
+    telemetry_token_state = _drop_telemetry_token(token)
     revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
 
-        typer.echo(_json.dumps({"signed_out": True, "server_token_revoked": revoked}, indent=2))
+        typer.echo(
+            _json.dumps(
+                {"signed_out": True, "server_token_revoked": revoked, "telemetry_token": telemetry_token_state},
+                indent=2,
+            )
+        )
         return
     typer.echo("Logged out.")
     if revoked:
@@ -564,8 +666,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo(f"Email: {body.get('email') or 'unknown'}")
         web_url = (body.get("instance") or {}).get("web_url") or get_server_url()
         typer.echo(f"Instance: {web_url}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         identity = body.get("external_identity")
         if identity is not None:
@@ -605,8 +706,7 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         typer.echo("Offline (from the cached token):")
         typer.echo(f"Email: {payload.get('email') or 'unknown'}")
         typer.echo(f"Server: {get_server_url()}")
-        if profile_name != "default":
-            typer.echo(f"Profile: {profile_name}")
+        typer.echo(f"Profile: {profile_name}")
         typer.echo(f"Token: {format_status_line(token)}")
         if identity is not None:
             if identity.get("linked"):
@@ -651,6 +751,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": None,
+            "verified": None,
         }
 
     expires_at = decode_expiry(token)
@@ -666,6 +767,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": False,
         }
     except Exception:
         # Unreachable (timeout, DNS failure, connection refused) or some
@@ -677,6 +779,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": None,
         }
 
     return {
@@ -686,6 +789,7 @@ def _auth_status_payload() -> dict:
         "instance_id": (body.get("instance") or {}).get("id"),
         "expires_at": expires_at_iso,
         "conversations": body.get("conversations"),
+        "verified": True,
     }
 
 
@@ -699,16 +803,22 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     `whoami` when you need the full identity payload (name, features,
     journey) or want a non-zero exit on a rejected credential.
     """
-    payload = _auth_status_payload()
+    from cli.profile import active_profile
+
+    payload = {**_auth_status_payload(), "profile": active_profile(), "server": resolve_server_url(None)}
     if as_json:
         import json as _json
 
         typer.echo(_json.dumps(payload, indent=2, default=str))
         return
+    typer.echo(f"Profile   : {payload['profile']} ({get_server_url()})")
     if not payload["signed_in"]:
         typer.echo("Signed in: no   (run: agnes auth login)")
         return
-    typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
+    if payload.get("verified") is None:
+        typer.echo("Signed in : yes (stored token, not verified: the server could not be reached)")
+    else:
+        typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
@@ -735,6 +845,36 @@ def set_name(
         typer.echo(_json.dumps({"name": saved}))
     else:
         typer.echo(f"Display name set to: {saved}")
+
+
+@auth_app.command("sharepoint-refresh")
+def sharepoint_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Refresh which SharePoint documents you can read, now.
+
+    Your access to SharePoint documents follows your groups in Microsoft Entra ID.
+    After you are added to or removed from a group, run this instead of waiting for
+    the next scheduled update. Works once a minute.
+    """
+    resp = api_post("/api/me/sharepoint-access/membership-refresh")
+    if resp.status_code != 202:
+        detail = error_detail_object(resp)
+        code = detail.get("error") if isinstance(detail, dict) else None
+        if resp.status_code == 429 and isinstance(detail, dict):
+            message = f"Refreshed a moment ago. Try again in {detail.get('retry_after_seconds')} s."
+        elif code == "no_linked_entra_identity":
+            message = "Your account has no linked Microsoft Entra ID sign-in, so there is nothing to refresh."
+        elif code == "document_read_model_off":
+            message = "SharePoint documents on this instance are not filtered per person; nothing to refresh."
+        else:
+            message = f"Failed: {error_detail(resp)}"
+        _emit_typed_error(code or "request_failed", message, as_json=as_json)
+        raise typer.Exit(1)
+    if as_json:
+        import json as _json
+
+        typer.echo(_json.dumps(resp.json()))
+    else:
+        typer.echo("Refresh started. Your SharePoint documents follow your groups within a minute.")
 
 
 @auth_app.command("import-token")

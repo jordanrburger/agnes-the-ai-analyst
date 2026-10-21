@@ -1,19 +1,9 @@
 {
   "path": "/artifacts/design-systems",
-  "status": {
-    "state": "flipped"
-  },
-  "route": {
-    "spa": true,
-    "legacy": false,
-    "title": "Design systems",
-    "chrome": "app",
-    "guard": "artifacts",
-    "admin": false
-  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
+    "skip": "Permanent (308) alias for /artifacts?view=design-systems; no page of its own. /artifacts is gated directly.",
+    "redirectOnly": true
   }
 }
