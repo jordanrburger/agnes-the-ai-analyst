@@ -129,7 +129,8 @@ jobs:
           fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             EXISTING=$(git rev-parse "refs/tags/$TAG^{commit}")
-            if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA"; then
+            if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA" \
+              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^"; then
               echo "$TAG is already the release-branch cut $EXISTING, an ancestor of $SHA: the push is its back-merge, so $TAG stays where it is"
               SHA="$EXISTING"
             elif [ "$EXISTING" != "$SHA" ]; then

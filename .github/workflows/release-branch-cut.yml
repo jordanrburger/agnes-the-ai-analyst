@@ -147,8 +147,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          git push origin "$CUT:refs/heads/$BRANCH"
-          git push --force origin "$CUT:refs/heads/release-cut/v${VERSION}"
+          git push --atomic origin "$CUT:refs/heads/$BRANCH" "+$CUT:refs/heads/release-cut/v${VERSION}"
           echo "Created $BRANCH and release-cut/v${VERSION} at $CUT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tag, publish and build the release

@@ -3,13 +3,24 @@ set -euo pipefail
 
 main_ref="${1:-origin/main}"
 found=0
+cut_on_main() {
+  local commit parent
+  commit="$(git rev-parse "${1}^{commit}")"
+  parent="$(git rev-parse -q --verify "${commit}^" || true)"
+  [ -n "$parent" ] && git merge-base --is-ancestor "$parent" "$main_ref"
+}
 while read -r tag; do
   [[ "$tag" =~ ^v[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]*)$ ]] || continue
-  commit="$(git rev-parse "${tag}^{commit}")"
-  parent="$(git rev-parse -q --verify "${commit}^" || true)"
-  if [ -n "$parent" ] && git merge-base --is-ancestor "$parent" "$main_ref"; then
+  if cut_on_main "$tag"; then
     echo "$tag"
     found=1
   fi
 done < <(git tag --no-merged "$main_ref" --list 'v*')
+while read -r branch; do
+  [[ "${branch#refs/remotes/origin/}" =~ ^release/[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])$ ]] || continue
+  if cut_on_main "$branch"; then
+    echo "${branch#refs/remotes/origin/}"
+    found=1
+  fi
+done < <(git for-each-ref --no-merged "$main_ref" --format='%(refname)' 'refs/remotes/origin/release/')
 exit "$found"
