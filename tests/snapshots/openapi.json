@@ -80404,6 +80404,11 @@
             "title": "Collections No Group",
             "type": "integer"
           },
+          "collections_total": {
+            "default": 0,
+            "title": "Collections Total",
+            "type": "integer"
+          },
           "crawl_status": {
             "anyOf": [
               {
@@ -80414,6 +80419,11 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "document_permissions": {
+            "default": false,
+            "title": "Document Permissions",
+            "type": "boolean"
           },
           "extraction_ready": {
             "default": false,
@@ -80446,6 +80456,19 @@
               }
             ],
             "title": "Facts Extraction Unready Switch"
+          },
+          "group_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Names",
+            "type": "array"
+          },
+          "groups_matched": {
+            "default": 0,
+            "title": "Groups Matched",
+            "type": "integer"
           },
           "next_run_at": {
             "anyOf": [

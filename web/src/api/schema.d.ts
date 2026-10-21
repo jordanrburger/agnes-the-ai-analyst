@@ -60990,8 +60990,18 @@ export interface components {
             certificate_status: string | null;
             /** Collections No Group */
             collections_no_group: number;
+            /**
+             * Collections Total
+             * @default 0
+             */
+            collections_total: number;
             /** Crawl Status */
             crawl_status: string | null;
+            /**
+             * Document Permissions
+             * @default false
+             */
+            document_permissions: boolean;
             /**
              * Extraction Ready
              * @default false
@@ -61006,6 +61016,16 @@ export interface components {
             facts_extraction_ready: boolean;
             /** Facts Extraction Unready Switch */
             facts_extraction_unready_switch?: string | null;
+            /**
+             * Group Names
+             * @default []
+             */
+            group_names: string[];
+            /**
+             * Groups Matched
+             * @default 0
+             */
+            groups_matched: number;
             /** Next Run At */
             next_run_at?: string | null;
         };

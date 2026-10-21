@@ -19039,6 +19039,10 @@ class SourceFileCell(BaseModel):
     certificate_status: str | None
     crawl_status: str | None
     collections_no_group: int
+    collections_total: int = 0
+    groups_matched: int = 0
+    group_names: list[str] = []
+    document_permissions: bool = False
     extraction_ready: bool = False
     extraction_unready_reason: str | None = None
     facts_extraction_ready: bool = False
@@ -19101,10 +19105,15 @@ class DataSourcesOverview(BaseModel):
 
 def _file_source_cell(cell: dict) -> SourceFileCell:
     in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
+    identity = cell.get("identity") or {}
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
-        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+        collections_no_group=identity.get("collections_no_group") or 0,
+        collections_total=identity.get("collections_total") or 0,
+        groups_matched=identity.get("groups_matched") or 0,
+        group_names=[str(name) for name in identity.get("group_names") or []],
+        document_permissions=bool(cell.get("document_permissions")),
         extraction_ready=bool(in_agnes.get("extraction_ready")),
         extraction_unready_reason=in_agnes.get("extraction_unready_reason"),
         facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
