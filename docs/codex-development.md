@@ -33,7 +33,7 @@ one-time setup and what differs.
 |---|---|
 | `CLAUDE.md` in every session | the same file, through `AGENTS.md` and `project_doc_max_bytes` in `.codex/config.toml` |
 | skills in `.claude/skills/` | the same skills, through `.agents/skills/`; `agnes-wayfinder` only as `$agnes-wayfinder` |
-| `/agnes-review`, `/agnes-build` | `$agnes-review`, `$agnes-build` |
+| the `Skill` tool (`Skill(<name>)`), `/agnes-review`, `/agnes-build` | a `$skill` mention: `$<name>`, `$agnes-review`, `$agnes-build` |
 | agents in `.claude/agents/` | Codex subagents of the same names, from `.codex/agents/` |
 | the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
