@@ -677,7 +677,8 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   for an admin) reads the same ledger as an ordinary `agnes query` table.
 
 **Personal-memory calls.** The calls made for a person's own memory — the
-personal signal pass and the check a captured note passes before it is saved
+personal signal pass, the check a captured note passes before it is saved, and
+the check that the conversation's own notes do not already say it
 (`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
 with an opaque `personal:<random>` `subject_id` and no `session_id` or
 `turn_id`, so neither the ledger row nor its span names the conversation.
@@ -686,7 +687,7 @@ out another person's personal-memory calls, and so does `agnes_llm_calls` for
 an admin, so an admin summing that table gets less than `llm-cost`. The
 aggregates still count every call: `llm-cost` per user, per workload, per model
 and in total is exact, and `by=purpose` (with the memory pipeline view) shows
-the two purposes as one `personal_memory` group, so it gives cost and volume
+the three purposes as one `personal_memory` group, so it gives cost and volume
 but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.
