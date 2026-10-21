@@ -60,15 +60,16 @@ async def idle_wait(poll_interval_s: float) -> None:
     called. Always safe: with no signaller wired up (DuckDB backend, or the
     listener failed to start) this is just ``asyncio.sleep(poll_interval_s)``.
     """
+    event = _wake()
     try:
-        await asyncio.wait_for(_wake().wait(), timeout=poll_interval_s)
+        await asyncio.wait_for(event.wait(), timeout=poll_interval_s)
     except (TimeoutError, asyncio.TimeoutError):
         pass
     finally:
         # Clear unconditionally: one signal releases whichever slot wins the
         # wake; the others fall through to their own claim attempt on the
         # next loop iteration regardless (claim_next is the real arbiter).
-        _wake().clear()
+        event.clear()
 
 
 async def notify_listener() -> None:
