@@ -10,6 +10,7 @@ import { NoteField } from '../../../features/improvement/NoteField'
 import { questionAside } from '../../../features/improvement/QuestionPanel'
 import {
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
   topicFindingsOn,
 } from '../../../features/improvement/paths'
@@ -29,9 +30,10 @@ import {
   type ListSearch,
 } from '../../../features/improvement/listState'
 import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const SUBTITLE =
-  'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal; a question that needs a decision can go to the people who decide.'
+  'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
 
 type QuestionSearch = { view?: QuestionView; open?: string } & ListSearch
 
@@ -172,7 +174,11 @@ function QuestionsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
       views={
         <ViewTabs
