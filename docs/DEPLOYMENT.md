@@ -1166,6 +1166,13 @@ Any multi-process topology (role split, or `UVICORN_WORKERS > 1`) must set:
 - `JWT_SECRET_KEY` and `SESSION_SECRET` — explicit shared secrets,
 - `coordination.backend: redis` — shared coordination (see the m-tier profile).
 
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer `data_apps.internal_url` (default `http://app:8000`): app
+containers clone their repository from it and send their Agnes API calls to
+it. A split that retires the `app` service either gives the api service an
+`app` alias on that network or sets `data_apps.internal_url:
+http://api:8000`.
+
 The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with
 hysteresis; point LB health checks here). `/api/health` is unchanged.

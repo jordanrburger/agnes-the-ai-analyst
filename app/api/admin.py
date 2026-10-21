@@ -4204,6 +4204,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "internal_url": {
+            "kind": "string",
+            "default": "http://app:8000",
+            "hint": (
+                "Address a hosted app's container uses to clone its repository and call the Agnes API, "
+                "over the agnes-dataapps-internal network. Keep http://app:8000 unless the instance "
+                "runs split process roles with no service answering to app there; then point it at "
+                "the api service, e.g. http://api:8000. Read on every deploy and wake."
+            ),
+        },
         "host_memory_reserve_bytes": {
             "kind": "int",
             "default": 0,
