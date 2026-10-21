@@ -1,6 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import {
   documentSample,
   edgeTypes,
@@ -23,7 +24,7 @@ import {
   type SectionDeps,
   type SectionRows,
 } from '../../features/admin-ontology/sections'
-import { CodeBlock, FactStrip, Note, PageHeader, StateView } from '../../patterns'
+import { CodeBlock, FactStrip, Note, StateView } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
@@ -35,6 +36,11 @@ const QUERY_KEY = ['admin-ontology'] as const
 export const Route = createFileRoute('/admin/ontology')({
   component: AdminOntologyRoute,
 })
+
+function retryUnlessUnavailable(failureCount: number, error: Error): boolean {
+  if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return false
+  return failureCount < 1
+}
 
 function preview(data: OntologyData): string {
   const { name, node_types, edge_types } = data.draft
@@ -49,7 +55,7 @@ function AdminOntologyRoute() {
   const ontology = useQuery({
     queryKey: QUERY_KEY,
     queryFn: client.load,
-    retry: false,
+    retry: retryUnlessUnavailable,
     enabled: graphEnabled,
   })
   const [report, setReport] = useState<string | null>(null)
@@ -185,14 +191,11 @@ function AdminOntologyRoute() {
       }}
       loading="Loading ontology…"
       failed={
-        <div className="form-page">
-          <PageHeader eyebrow="Knowledge" title="Ontology builder" subtitle={SUBTITLE} />
-          <StateView
-            state={failure.blocked ? 'blocked' : 'failed'}
-            message={failure.message}
-            action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
-          />
-        </div>
+        <StateView
+          state={failure.blocked ? 'blocked' : 'failed'}
+          message={failure.message}
+          action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
+        />
       }
     />
   )

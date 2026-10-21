@@ -1308,7 +1308,7 @@ def build_bootstrap(
         bootstrap["standing_instructions"] = True
     if get_news_enabled():
         bootstrap["news"] = True
-    if route.path == "/admin/ontology" and _graph_enabled():
+    if _graph_enabled():
         bootstrap["graph"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
