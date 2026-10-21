@@ -1885,6 +1885,17 @@
             "title": "Label",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "runnable": {
             "anyOf": [
               {
@@ -1895,31 +1906,6 @@
               }
             ],
             "title": "Runnable"
-          },
-          "template_current": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Template Current"
-          },
-          "tools": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PolicyTool"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tools"
           }
         },
         "required": [
@@ -1928,6 +1914,128 @@
           "inputs"
         ],
         "title": "ActionDeclaration",
+        "type": "object"
+      },
+      "ActionPreview": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Inputs",
+            "type": "array"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "version",
+          "action_id",
+          "inputs"
+        ],
+        "title": "ActionPreview",
+        "type": "object"
+      },
+      "ActionPreviewRef": {
+        "properties": {
+          "action": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Action",
+            "type": "string"
+          },
+          "artifact": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Artifact",
+            "type": "string"
+          },
+          "preview": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Preview",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact",
+          "action",
+          "preview"
+        ],
+        "title": "ActionPreviewRef",
         "type": "object"
       },
       "ActionRun": {
@@ -7928,79 +8036,6 @@
           "mode"
         ],
         "title": "AppliedRequest",
-        "type": "object"
-      },
-      "ApprovalAnswerBody": {
-        "properties": {
-          "approval_id": {
-            "description": "The approval_id the run's pending approval shows.",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Approval Id",
-            "type": "string"
-          },
-          "decision": {
-            "enum": [
-              "allow",
-              "deny"
-            ],
-            "title": "Decision",
-            "type": "string"
-          }
-        },
-        "required": [
-          "approval_id",
-          "decision"
-        ],
-        "title": "ApprovalAnswerBody",
-        "type": "object"
-      },
-      "ApprovalAnswerOut": {
-        "properties": {
-          "approval_id": {
-            "title": "Approval Id",
-            "type": "string"
-          },
-          "decision": {
-            "enum": [
-              "allow",
-              "deny"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "delivered": {
-            "title": "Delivered",
-            "type": "boolean"
-          },
-          "outcome": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Outcome"
-          },
-          "resolved": {
-            "title": "Resolved",
-            "type": "boolean"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "approval_id",
-          "decision",
-          "delivered",
-          "state",
-          "resolved"
-        ],
-        "title": "ApprovalAnswerOut",
         "type": "object"
       },
       "ApprovalBlock": {
@@ -25175,43 +25210,6 @@
         "title": "ConfigureResponse",
         "type": "object"
       },
-      "ConfirmBody": {
-        "properties": {
-          "payload_hash": {
-            "description": "The payload_hash the preview returned, exactly.",
-            "maxLength": 64,
-            "minLength": 64,
-            "title": "Payload Hash",
-            "type": "string"
-          }
-        },
-        "required": [
-          "payload_hash"
-        ],
-        "title": "ConfirmBody",
-        "type": "object"
-      },
-      "ConfirmOut": {
-        "properties": {
-          "run": {
-            "$ref": "#/components/schemas/ActionRun"
-          },
-          "state": {
-            "enum": [
-              "started",
-              "already_started"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "run"
-        ],
-        "title": "ConfirmOut",
-        "type": "object"
-      },
       "ConfirmScheduleProposalOut": {
         "properties": {
           "created": {
@@ -28622,6 +28620,17 @@
       },
       "CreateSessionBody": {
         "properties": {
+          "action_preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionPreviewRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Open an ordinary chat with the agent a report action names, for a preview you prepared. The server revalidates the preview and derives the agent; the task is never sent as a message and is not part of the session's context. Refused together with profile, profile_context, agent_slug or preview_skill."
+          },
           "agent_slug": {
             "anyOf": [
               {
@@ -53881,12 +53890,54 @@
       },
       "MemoryItemListResponse": {
         "properties": {
+          "domain_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many items carry each domain id for the same `q`, status and verification; an item in two domains counts in both.",
+            "title": "Domain Counts",
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/MemoryItemOut"
             },
             "title": "Items",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` to get the next page; null on the last page.",
+            "title": "Next Cursor"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many items the reviewer can list in each status for the same `q`, domain and verification.",
+            "title": "Status Counts",
+            "type": "object"
+          },
+          "total": {
+            "default": 0,
+            "description": "How many items match every filter and `q`; unaffected by `limit` and `cursor`.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "verification_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many items have each verification for the same `q`, status and domain.",
+            "title": "Verification Counts",
+            "type": "object"
           }
         },
         "required": [
@@ -63982,71 +64033,6 @@
         "title": "PolicyRevisionsResponse",
         "type": "object"
       },
-      "PolicyRule": {
-        "properties": {
-          "argument": {
-            "title": "Argument",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "fixed",
-              "allowed"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "values": {
-            "items": {},
-            "title": "Values",
-            "type": "array"
-          }
-        },
-        "required": [
-          "argument",
-          "kind",
-          "values"
-        ],
-        "title": "PolicyRule",
-        "type": "object"
-      },
-      "PolicyTool": {
-        "properties": {
-          "constraints": {
-            "items": {
-              "$ref": "#/components/schemas/PolicyRule"
-            },
-            "title": "Constraints",
-            "type": "array"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "tool": {
-            "title": "Tool",
-            "type": "string"
-          },
-          "tool_id": {
-            "title": "Tool Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tool_id",
-          "tool",
-          "constraints"
-        ],
-        "title": "PolicyTool",
-        "type": "object"
-      },
       "PolicyTranspiled": {
         "properties": {
           "dialect": {
@@ -64140,27 +64126,6 @@
           }
         },
         "title": "PrepareBody",
-        "type": "object"
-      },
-      "PrepareOut": {
-        "properties": {
-          "run": {
-            "$ref": "#/components/schemas/ActionRun"
-          },
-          "state": {
-            "enum": [
-              "prepared",
-              "already_started"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "run"
-        ],
-        "title": "PrepareOut",
         "type": "object"
       },
       "PrepareStarted": {
@@ -96761,7 +96726,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0+2026.10.39421687092"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -137466,7 +137431,8 @@
     },
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": {
       "post": {
-        "description": "Allow or deny the one change a running action asks to make. `delivered` says the decision reached the\nagent's session, not that the agent applied it: poll the run for `resolved` and the final status.",
+        "deprecated": true,
+        "description": "Retired: a report action opens a pre-filled chat instead of running an agent. Always `410\nreport_action_execution_retired`.",
         "operationId": "answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post",
         "parameters": [
           {
@@ -137504,32 +137470,20 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApprovalAnswerBody"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApprovalAnswerOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
           "401": {
             "description": "Not authenticated"
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -137550,7 +137504,8 @@
     },
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": {
       "post": {
-        "description": "Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm\nreturns the same run.",
+        "deprecated": true,
+        "description": "Retired: a report action opens a pre-filled chat instead of running an agent. Always `410\nreport_action_execution_retired`.",
         "operationId": "confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post",
         "parameters": [
           {
@@ -137588,32 +137543,20 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfirmOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
           "401": {
             "description": "Not authenticated"
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -137699,7 +137642,7 @@
     },
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": {
       "post": {
-        "description": "Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.",
+        "description": "Resolve the action's inputs from your own server-held results and freeze the task, with your numbers in it,\nas a private preview. Nothing is sent: opening the preview in chat pre-fills the composer for you to read,\nedit and send.",
         "operationId": "prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post",
         "parameters": [
           {
@@ -137752,7 +137695,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PrepareOut"
+                  "$ref": "#/components/schemas/ActionPreview"
                 }
               }
             },
@@ -137776,6 +137719,89 @@
           }
         },
         "summary": "Prepare Action",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": {
+      "get": {
+        "description": "The frozen task of a preview you prepared, exactly as it was prepared. Refused when the preview is not\nyours, belongs to another action, expired, the report was republished, or you lost access to the numbers or\nthe agent. Never re-runs a query.",
+        "operationId": "read_action_preview_api_artifacts__artifact_id__actions__action_id__previews__preview_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "preview_id",
+            "required": true,
+            "schema": {
+              "title": "Preview Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Action Preview",
         "tags": [
           "artifacts"
         ]
@@ -164745,7 +164771,7 @@
     },
     "/api/memory/items": {
       "get": {
-        "description": "Memory items in the store. Admins see all; a domain curator sees items in their domains.",
+        "description": "Memory items in the store, last updated first. Admins see all; a domain curator sees items in their domains.\n\n`domain_id` and `verification` may repeat and keep the items matching any of the given values. `q` keeps the\nitems whose title or statement contains every word of it. `cursor` (the `next_cursor` of the previous page)\npages through the list. `total` counts every matching item, and `status_counts`, `domain_counts` and\n`verification_counts` count the items each value of that filter would show with the other filters kept.",
         "operationId": "list_memory_items_api_memory_items_get",
         "parameters": [
           {
@@ -164775,13 +164801,74 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Domain Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "verification",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "verified",
+                      "unverified",
+                      "failing"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verification"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {

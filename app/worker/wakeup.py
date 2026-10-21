@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import weakref
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +35,24 @@ NOTIFY_CHANNEL = "agnes_jobs"
 #: Backoff before re-establishing a dropped LISTEN connection.
 _RECONNECT_BACKOFF_S = 5.0
 
-_wake = asyncio.Event()
+_wake_event = asyncio.Event()
+_wake_loop: weakref.ref[asyncio.AbstractEventLoop] | None = None
+
+
+def _wake() -> asyncio.Event:
+    global _wake_event, _wake_loop
+    loop = asyncio.get_running_loop()
+    if _wake_loop is None or _wake_loop() is not loop:
+        _wake_event = asyncio.Event()
+        _wake_loop = weakref.ref(loop)
+    return _wake_event
 
 
 def signal() -> None:
     """Wake any lane slot currently in :func:`idle_wait`. Safe to call from
     the notify listener; a spurious signal just costs one extra
     ``claim_next`` attempt that returns ``None``."""
-    _wake.set()
+    _wake().set()
 
 
 async def idle_wait(poll_interval_s: float) -> None:
@@ -49,15 +60,16 @@ async def idle_wait(poll_interval_s: float) -> None:
     called. Always safe: with no signaller wired up (DuckDB backend, or the
     listener failed to start) this is just ``asyncio.sleep(poll_interval_s)``.
     """
+    event = _wake()
     try:
-        await asyncio.wait_for(_wake.wait(), timeout=poll_interval_s)
+        await asyncio.wait_for(event.wait(), timeout=poll_interval_s)
     except (TimeoutError, asyncio.TimeoutError):
         pass
     finally:
         # Clear unconditionally: one signal releases whichever slot wins the
         # wake; the others fall through to their own claim attempt on the
         # next loop iteration regardless (claim_next is the real arbiter).
-        _wake.clear()
+        event.clear()
 
 
 async def notify_listener() -> None:

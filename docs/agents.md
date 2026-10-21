@@ -69,7 +69,9 @@ connection (the person who started the session), never the agent's or its
 owner's. A connection that does not sign in per person is refused, and a
 reader who has not connected it (or whose connection expired and cannot be
 renewed) gets the usual connect or reconnect message instead of a fallback.
-Nothing starts an action session yet; the entry point is
+Nothing starts an action session any more: report actions open an ordinary
+pre-filled chat, and every dispatch guard in action mode refuses (and retires
+its run) with `execution_retired`. The entry point remains
 `ChatManager.create_action_session`.
 
 ## CLI settings
