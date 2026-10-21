@@ -776,8 +776,33 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
 
+  ruff:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the ruff version uv.lock pins
+        run: pip install "ruff==$(python3 scripts/ci/ruff_ratchet.py --print-locked-version)"
+
+      - name: No new ruff violations in the changed Python files
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/ruff_ratchet.py "$PR_BASE" "$PR_HEAD" --annotations
+
   test:
-    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
+    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost, ruff]
     if: always()
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
     steps:
@@ -789,6 +814,10 @@ jobs:
           fi
           if [ "${{ github.event_name }}" = pull_request ] && [ "${{ needs.suite-cost.result }}" != "success" ]; then
             echo "::error::suite-cost result was '${{ needs.suite-cost.result }}' — the change adds more test CPU than the budget allows; see that job's log for the fix"
+            exit 1
+          fi
+          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ needs.ruff.result }}" != "success" ]; then
+            echo "::error::ruff result was '${{ needs.ruff.result }}' — the change adds ruff violations to a file it touches; run 'make lint' locally"
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then
@@ -862,10 +891,6 @@ jobs:
           echo "scope $SCOPE re-ran $COUNT test files the merge queue left failed or unfinished, and they passed"
 
   lint:
-    # Advisory only (continue-on-error) — ruff + mypy surface issues but
-    # never gate. Split out of release.yml's old test job; runs without the
-    # full dependency install since neither tool needs it.
-    #
     # The mypy step below is NOT a gate and cannot be made one without
     # clearing years of backlog first. Type checking that *does* block runs
     # over a curated typed core (scripts/typecheck-core.sh), driven from the
@@ -882,12 +907,6 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
-
-      - name: Lint with ruff
-        run: |
-          pip install ruff
-          ruff check . || true
-        continue-on-error: true
 
       - name: Type check with mypy
         run: |
