@@ -1315,9 +1315,12 @@ def test_a_requested_run_evaluates_only_those_proposals(world):
     assert _status(second["id"]) != "drafted"
 
 
-def test_a_requested_run_ignores_the_per_tick_cap(world):
+def test_a_requested_run_ignores_the_per_tick_cap(world, monkeypatch):
+    from src.corporate_memory import check_budget, check_runner
     from src.corporate_memory.check_runner import MAX_PROPOSALS_PER_TICK
 
+    monkeypatch.setattr(check_budget, "LEDGER_LAG", timedelta(milliseconds=200))
+    monkeypatch.setattr(check_runner, "BUDGET_WAIT_S", 0.05)
     proposals = [_create_proposal(f"Statement {n} BENCH-NEW") for n in range(MAX_PROPOSALS_PER_TICK + 1)]
     stats = _run(_executor(), proposal_ids=[p["id"] for p in proposals])
     assert stats["claimed"] == MAX_PROPOSALS_PER_TICK + 1
