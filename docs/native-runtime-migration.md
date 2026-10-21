@@ -258,6 +258,13 @@ The instance must have one apps-runner container, with a shared state directory
 for its workers. Enabled admission refuses multiple active apps-runner containers. Independent runners on different state mounts and containers
 started directly outside the runner are not coordinated by its admission lock.
 
+Bundle verification checks the archive configuration digest and the loaded
+execution settings and filesystem layers. When Docker's containerd image store
+reports a manifest ID instead of the configuration ID, the loader streams an
+image export to verify the stored configuration digest without writing another
+image archive to disk. Empty Docker configuration defaults remain equivalent;
+changed execution settings or layers are refused.
+
 This reserve is not an uptime guarantee: the Docker daemon and the host remain
 single failure domains. Files and database history persist independently of the
 sandbox process; recovery must still be rehearsed on the exact release.

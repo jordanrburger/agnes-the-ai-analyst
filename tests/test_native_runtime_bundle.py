@@ -63,6 +63,38 @@ def test_bundle_verifies_archive_and_loaded_execution_config(tmp_path):
         bundle.verify_loaded(loaded, config, manifest["sandbox_config_digest"])
 
 
+def test_containerd_manifest_identity_requires_verified_saved_config(tmp_path):
+    manifest, config, _ = fixture_bundle(tmp_path)
+    raw = json.dumps(config).encode()
+    config_path = "blobs/sha256/" + manifest["sandbox_config_digest"].split(":", 1)[1]
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as output:
+        for name, content in [
+            (config_path, raw),
+            ("manifest.json", json.dumps([{"Config": config_path, "RepoTags": [manifest["sandbox_tag"]]}]).encode()),
+        ]:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(content)
+            output.addfile(entry, io.BytesIO(content))
+    archive.seek(0)
+    assert bundle.saved_config_digest(archive, manifest["sandbox_tag"]) == manifest["sandbox_config_digest"]
+    archive.seek(0)
+    with pytest.raises(ValueError, match="Saved sandbox"):
+        bundle.saved_config_digest(archive, "agnes-chat-sandbox:wrong")
+    loaded = {
+        "Id": "sha256:" + "a" * 64,
+        "Architecture": "amd64",
+        "Os": "linux",
+        "Config": config["config"],
+        "RootFS": {"Layers": config["rootfs"]["diff_ids"]},
+    }
+    bundle.verify_loaded(
+        loaded, config, manifest["sandbox_config_digest"], saved_digest=manifest["sandbox_config_digest"]
+    )
+    with pytest.raises(ValueError, match="Loaded sandbox"):
+        bundle.verify_loaded(loaded, config, manifest["sandbox_config_digest"], saved_digest="sha256:" + "d" * 64)
+
+
 @pytest.mark.parametrize("corruption", ["archive", "revision"])
 def test_bundle_refuses_corrupt_archive_or_wrong_app(tmp_path, corruption):
     _, _, metadata = fixture_bundle(tmp_path)
