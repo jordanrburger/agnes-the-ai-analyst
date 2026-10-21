@@ -868,7 +868,7 @@ def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
 
 def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
     from cli.commands.push import retract_pending_private
-    from cli.lib.removal_outcome import TIMED_OUT
+    from cli.lib.removal_outcome import TIMEOUT
 
     outcome = retract_pending_private(workspace)
     if outcome is None:
@@ -880,7 +880,7 @@ def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
             }
         )
         return
-    unresolved: dict[str, list[str]] = outcome["private_unresolved"]
+    unresolved: dict[str, list[dict]] = outcome["private_unresolved"]
     removed = [sid for sid in outcome["private_removed"] if sid not in unresolved]
     if removed:
         report.append(
@@ -891,9 +891,9 @@ def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
             }
         )
     stuck = {
-        sid: [cause for cause in causes if cause != TIMED_OUT]
-        for sid, causes in sorted(unresolved.items())
-        if any(cause != TIMED_OUT for cause in causes)
+        sid: [failure["cause"] for failure in failures if failure["kind"] != TIMEOUT]
+        for sid, failures in sorted(unresolved.items())
+        if any(failure["kind"] != TIMEOUT for failure in failures)
     }
     if stuck:
         named = ", ".join(f"{sid} ({'; '.join(causes)})" for sid, causes in stuck.items())

@@ -20,9 +20,13 @@ class Outcome:
 
 
 def request_failure(exc: Exception) -> Outcome:
-    if isinstance(exc, httpx.TimeoutException) or isinstance(exc.__cause__, httpx.TimeoutException):
+    from cli.client import AgnesMaintenanceError
+
+    if isinstance(exc, httpx.ReadTimeout) or isinstance(exc.__cause__, httpx.ReadTimeout):
         return Outcome(TIMEOUT, TIMED_OUT)
-    return Outcome(FAILED, f"request failed ({type(exc.__cause__ or exc).__name__})")
+    if isinstance(exc, AgnesMaintenanceError):
+        return Outcome(FAILED, "the server is in maintenance")
+    return Outcome(FAILED, type(exc.__cause__ or exc).__name__)
 
 
 def refused(status_code: int) -> Outcome:

@@ -55,6 +55,7 @@ import itertools
 import json
 import os
 import re
+from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -323,9 +324,9 @@ def _record_removal(results: dict, session_id: str, outcome: Outcome) -> None:
     if counter is None:
         return
     results[counter] += 1
-    causes = results["private_unresolved"].setdefault(session_id, [])
-    if outcome.cause not in causes:
-        causes.append(outcome.cause)
+    seen = results["private_unresolved"].setdefault(session_id, [])
+    if asdict(outcome) not in seen:
+        seen.append(asdict(outcome))
 
 
 def _retract_uploaded_private(workspace: Path, results: dict) -> None:
@@ -347,7 +348,9 @@ def _hide_private_telemetry(workspace: Path, results: dict) -> None:
     if not pending or not telemetry_private.server_supports_private():
         return
     for session_id in pending:
-        _record_removal(results, session_id, telemetry_private.send_private(workspace, session_id))
+        outcome = telemetry_private.send_private(workspace, session_id)
+        if outcome.kind != UNSUPPORTED:
+            _record_removal(results, session_id, outcome)
 
 
 def _private_removal_pending(workspace: Path) -> bool:
