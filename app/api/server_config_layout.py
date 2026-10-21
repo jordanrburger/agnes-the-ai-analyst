@@ -2100,6 +2100,20 @@ FIELDS: dict[str, _Field] = {
         "help": "A top-10 list of the most active people, visible to everyone.",
         "control": "toggle",
     },
+    "instance.activity_leaderboard_teams": {
+        "label": "Where the leaderboard's teams come from",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "The team labels and the Teams panel of the leaderboard. Groups are the "
+        "instance's own groups; the directory is each person's unit from the import "
+        "an admin made with agnes admin directory import, and people it does not "
+        "know are shown as Not in the directory.",
+        "option_labels": {
+            "groups": ["Groups", "The instance's groups"],
+            "directory": ["Directory", "Each person's unit from the imported directory"],
+        },
+    },
     "features.telemetry_session_download": {
         "label": "Let people download their telemetry sessions",
         "area": "privacy",
@@ -3889,6 +3903,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "push.apns.enabled", "values": [True]},
     ),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
