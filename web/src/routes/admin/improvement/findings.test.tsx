@@ -61,7 +61,9 @@ describe('/admin/improvement/findings', () => {
     expect(within(section('Closed')).getByText('Pipeline reviews')).toBeTruthy()
 
     await user.click(
-      within(open).getByRole('button', { name: 'Actions for Chasing late invoices' }),
+      within(open).getByRole('button', {
+        name: 'Actions for low success on Chasing late invoices',
+      }),
     )
     await user.click(await screen.findByRole('menuitem', { name: 'Dismiss' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Dismiss this finding?' }))

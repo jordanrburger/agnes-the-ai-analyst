@@ -93,7 +93,8 @@ function FindingsRoute() {
                 menu: (row: TopicFinding) => [
                   { label: 'Dismiss', onSelect: () => setDismissing(row) },
                 ],
-                label: (row: TopicFinding) => `Actions for ${row.node_name ?? 'this finding'}`,
+                label: (row: TopicFinding) =>
+                  `Actions for ${FINDING_KIND_LABELS[row.kind].toLowerCase()} on ${row.node_name ?? 'an unnamed node'}`,
               },
               messages: {
                 loading: 'Loading Topic Findings',

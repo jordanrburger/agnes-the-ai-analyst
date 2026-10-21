@@ -89,7 +89,7 @@ const TOPIC_COLUMN: Column<OpenQuestion> = {
               color="orange-inverse"
               title="People in this Topic keep running into knowledge nobody wrote down"
             >
-              Recurring
+              Topic Finding
             </Badge>
           </>
         )}
