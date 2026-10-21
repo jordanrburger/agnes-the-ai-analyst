@@ -139,7 +139,7 @@ def budget_status(config: Mapping, now: datetime) -> dict:
         state = STATE_OVER
     elif too_small:
         state = STATE_TOO_SMALL
-    elif not CheckBudget(config, clock=lambda: now).has_room():
+    elif CheckBudget(config, clock=lambda: now).spent():
         state = STATE_SPENT
     elif spent >= NEAR_SHARE * budget:
         state = STATE_NEAR

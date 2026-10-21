@@ -5,8 +5,9 @@
   spent, so the proposal ended `unverified` with `budget_exhausted` and waited for the budget
   to come back. The next attempt now waits for those held-back estimates to clear and the
   evaluation goes on. `budget_exhausted` now means only that the day's recorded spend leaves
-  no room. An evaluation stopped by engine errors (`error`) is checked again on the next tick,
-  once. The runner is no longer bound by the per-person chat spend cap
+  no room, and the pipeline's budget state, a proposal's check wait and an edit's `budget_spent`
+  say "spent" only then too. An evaluation that ends `error` (engine errors, or a provider
+  refusing to draft) is checked again on the next tick, once. The runner is no longer bound by the per-person chat spend cap
   (`chat.daily_anthropic_spend_usd`): `corporate_memory_v2.check_daily_budget_usd` alone caps
   check spend. An attempt's error now names its cause: `chat_limit` for a chat limit's
   refusal, and `turn_failed` with the engine's error kind. See

@@ -271,7 +271,7 @@ def _open_or_resume(
     if work:
         return work
     room = MAX_PROPOSALS_PER_TICK if proposal_ids is None else len(proposal_ids)
-    if not budget.has_room():
+    if budget.spent():
         return work
     if proposal_ids is None:
         stats["requeued"] = len(requeue_budget_waiting(room))
@@ -292,6 +292,13 @@ def _open_or_resume(
         work.append((proposal, evaluation))
         stats["claimed"] += 1
     return work
+
+
+def _await_room(budget: CheckBudget, deadline: float) -> None:
+    while _time_left(deadline) >= ATTEMPT_MARGIN_S + BUDGET_WAIT_S and not budget.has_room():
+        if budget.spent():
+            return
+        time.sleep(BUDGET_WAIT_S)
 
 
 def _draft_timeout(deadline: float) -> float:
@@ -737,6 +744,7 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, "audience_not_checkable")
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
+    _await_room(budget, deadline)
     try:
         with budget.attempt() as granted:
             if not granted:
@@ -754,7 +762,7 @@ def evaluate_proposal(
         return STALLED
     except LLMUnsupportedError as exc:
         logger.warning("memory checks: the model provider refused to draft checks for %s: %s", proposal_id, exc)
-        return _finish(evaluation, proposal_id, "error")
+        return _retry_after_error(evaluation, proposal_id)
     if checks is None:
         return _abandon(evaluation)
     if not checks:

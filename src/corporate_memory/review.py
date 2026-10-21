@@ -296,7 +296,7 @@ def _same_statement(left: Any, right: Any) -> bool:
 
 def _checks_request_outcome(proposal_id: str) -> str:
     config = get_memory_config()
-    if config is not None and budget_usd(config) > 0 and not CheckBudget(config).has_room():
+    if config is not None and budget_usd(config) > 0 and CheckBudget(config).spent():
         return CHECKS_BUDGET_SPENT
     status = request_memory_checks([proposal_id]).get("status")
     if status == "queued":

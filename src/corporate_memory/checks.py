@@ -31,7 +31,7 @@ def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, ch
         return True
     reason = latest.get("reason")
     if reason == BUDGET_REASON:
-        return CheckBudget(config).has_room()
+        return not CheckBudget(config).spent()
     if reason in RETRY_REASONS:
         return checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL
     return False
@@ -90,7 +90,7 @@ def check_waits(proposal_ids: Sequence[str], config: Mapping, now: datetime) -> 
     if not wanted.intersection(row["id"] for row in queue):
         return {}
     too_small = not fits_a_check(config, now)
-    blocked = too_small or not CheckBudget(config, clock=lambda: now).has_room()
+    blocked = too_small or CheckBudget(config, clock=lambda: now).spent()
     runs_at = next_reset(now) if blocked and not too_small else None
     return {
         row["id"]: {"position": index, "runs_at": runs_at, "budget_spent": blocked, "budget_too_small": too_small}

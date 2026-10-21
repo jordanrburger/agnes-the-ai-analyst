@@ -1101,6 +1101,7 @@ def test_a_provider_that_refuses_the_draft_request_ends_the_evaluation_as_error(
     _run(executor, extractor=RefusingExtractor())
     latest = _latest(proposal["id"])
     assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert _status(proposal["id"]) == "drafted"
     assert executor.calls == 0
 
 
