@@ -660,6 +660,16 @@ statement is recorded only in the person's own notebook signals, and
 `user_stated_self` references never enter the ledger. Personal passes run after
 every organisation reference, and not at all on a run that will be retried.
 
+Before a statement from a web chat is written to the person's notebook, the
+router looks for notes that same conversation already wrote there (by the
+in-chat `remember` tool or an earlier capture). When there are some, one
+`ClaimJudge` call (purpose `personal_capture_covered`) asks whether they already
+state it in substance; if so, no note is written and the personal signal is
+marked consumed with its `capture_id` pointing at the closest of those notes,
+so a later read of the conversation does not offer it again. A failed check
+defers the person's remaining signals to the next run. Without a model the
+check is skipped and the note waits for the person as before.
+
 A run that skips or fails any excerptable knowledge signal (a spent deadline, a
 provider error, a capture that could not be stored) leaves the stored set untouched
 rather than replacing it with a partial one, and marks the capture `pending`
