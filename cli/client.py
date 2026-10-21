@@ -325,11 +325,12 @@ def _translate_transport_error(
                 "If this is `agnes query --remote` or `agnes snapshot create` against a heavy BQ view, "
                 "the underlying BQ job took longer than the wait window. Try:\n"
                 "  • narrow the WHERE (especially the partition column from `agnes catalog --json`)\n"
-                "  • `agnes snapshot create <table> ... --estimate` to materialize once + query locally\n"
+                "  • `agnes snapshot create <table> --select ... --where ...` to materialize a narrower slice once "
+                "+ query locally (`--estimate` shows its size first)\n"
                 f"  • set AGNES_QUERY_TIMEOUT={max(1200, int(wait_s) * 2)} (seconds) for a longer client-side wait\n"
-                "  • a BQ job the server runs through bigquery_query() is also cut off at "
-                "`data_source.bigquery.query_timeout_ms` (600 s by default); an admin can raise it "
-                "in Instance settings\n"
+                "  • when the server runs the job through bigquery_query(), it is also cut off at the BigQuery "
+                "query timeout (`data_source.bigquery.query_timeout_ms`, 600 s by default), which an admin "
+                "can raise in Instance settings\n"
                 f"Full traceback: {log}"
             )
         else:

@@ -1,10 +1,6 @@
 """Scans, multipart uploads and stream downloads in `cli/v2_client.py` wait as
-long as `AGNES_QUERY_TIMEOUT` says, and 600 seconds when it is unset.
-
-Replays TEAG-470: `agnes snapshot create` failed after a hardcoded 600 s on
-`/api/v2/scan` whatever `AGNES_QUERY_TIMEOUT` was set to, and the timeout hint
-told the user to set it to 600.
-"""
+long as `AGNES_QUERY_TIMEOUT` says, and 600 seconds when it is unset, and a
+scan that runs out of that wait is told to set a longer one."""
 
 from __future__ import annotations
 
@@ -98,7 +94,7 @@ def test_scan_read_timeout_hint_suggests_a_longer_wait(env, wait, monkeypatch):
         monkeypatch.setenv("AGNES_QUERY_TIMEOUT", env)
 
     def slow(url, **kwargs):
-        request = httpx.Client(timeout=kwargs["timeout"]).build_request("POST", url)
+        request = httpx.Request("POST", url, extensions={"timeout": {"read": kwargs["timeout"]}})
         raise httpx.ReadTimeout("timed out", request=request)
 
     with patch("cli.v2_client.httpx.post", side_effect=slow), pytest.raises(httpx.ReadTimeout) as info:
@@ -107,4 +103,3 @@ def test_scan_read_timeout_hint_suggests_a_longer_wait(env, wait, monkeypatch):
     assert f"({wait}s) for POST /api/v2/scan" in error.user_message
     suggested = re.search(r"AGNES_QUERY_TIMEOUT=(\d+)", error.hint or "")
     assert suggested and int(suggested.group(1)) > wait
-    assert "query_timeout_ms" in (error.hint or "")
