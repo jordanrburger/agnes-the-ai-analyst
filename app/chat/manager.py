@@ -225,6 +225,8 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 
+_CRASH_PUMP_DRAIN_SEC = 5.0
+
 # How many times a spawn may free a slot and try again before giving up
 # (`_spawn_with_capacity_reclaim`). Each attempt reclaims exactly one
 # sandbox, so this bounds how much of a full host one attach may evict —
@@ -10601,11 +10603,10 @@ class ChatManager:
         ordered ``parts`` of whatever tool calls the turn had already made
         (#1973), so the row still reflects real work alongside the note.
 
-        The ONE call site ``_partial_save`` (a forced teardown — any of
-        ``kill()``'s several independent triggers), ``_save_crashed_lifetime``
-        (a runner that exited mid-turn) and the ``error``-frame handler below
-        (a graceful in-turn stop — QuestionGate/ApprovalGate's own timeout)
-        go through, so a turn cut short by ANY of them renders
+        The ONE call site both ``_partial_save`` (a forced teardown — any of
+        ``kill()``'s several independent triggers) and the ``error``-frame
+        handler below (a graceful in-turn stop — QuestionGate/ApprovalGate's
+        own timeout) go through, so a turn cut short by EITHER path renders
         through the identical marker shape on reload — ``_isInterruptedRow``
         in chat.js is the one client-side reader of it (#2834 / TEAG-215).
 
@@ -10654,10 +10655,15 @@ class ChatManager:
     async def _save_crashed_lifetime(self, live: LiveSession) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
             return
+        pump = live.current_pump
+        if pump is not None and not pump.done() and pump is not asyncio.current_task():
+            await asyncio.wait({pump}, timeout=_CRASH_PUMP_DRAIN_SEC)
+        if not live.turn_in_flight and not live.turn_buffer:
+            return
         turn_id = self._interrupted_turn_id(live)
         if turn_id:
             live.turn_sandbox_restarts[turn_id] = live.turn_sandbox_restarts.get(turn_id, 0) + 1
-        if not live.turn_buffer or self._durable.tracks(live, turn_id):
+        if self._durable.tracks(live, turn_id):
             return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
         if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
