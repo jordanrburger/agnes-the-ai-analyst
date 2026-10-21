@@ -33,7 +33,7 @@ its CLI, MCP, docs and smoke coverage; CI reports misses one shard at a time.
    credential writes are never MCP-exposed. Check:
    `tests/test_documentation_api_triple_surface.py`, `tests/test_mcp_tool_parity.py`.
 6. Add the path to `docs/api-reference.md`, smoke it on both backends in
-   `tests/db_pg/test_endpoints_smoke.py` (or a justified `KNOWN_UNTESTED`), and
+   `tests/db_pg/test_endpoints_smoke.py` (no smoke: say why in the PR), and
    run `make update-openapi-snapshot` (it also regenerates `schema.d.ts`).
    Check: `tests/test_api_docs_coverage.py`, that smoke file, `verify_syncmap.py`.
 

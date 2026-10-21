@@ -1,5 +1,5 @@
 ---
-paths: ["src/artifacts/**", "app/artifacts/**", "app/api/artifacts*.py", "app/web/**/*artifact*", "web/src/**/*artifact*", "cli/commands/*artifact*.py", "src/repositories/*artifact*", "src/models/artifacts.py"]
+paths: ["src/artifacts/**", "app/artifacts/**", "app/api/artifacts*.py", "app/api/artifact_*.py", "app/web/**/*artifact*", "web/src/**/*artifact*", "cli/commands/*artifact*.py", "src/repositories/*artifact*", "src/models/artifacts.py"]
 ---
 
 # Artifacts
@@ -17,7 +17,9 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
    publishing actor as author (an agent publishes as its human owner). A clone,
    import or hand-over is authored by the target owner, who must be an approved
    author, and the copy needs a fresh security review before viewer data
-   reaches it (ART-2). Check: `tests/test_artifacts_invariants.py` guards the
+   reaches it (ART-2): the copy is a new version, so it starts with no
+   `code_review_state` of its own; never copy the source version's review
+   state or findings onto it. Check: `tests/test_artifacts_invariants.py` guards the
    write path; which actor you pass is review.
 3. Decide viewer data with `version_author_approved`
    (`src/artifacts/viewer_authors.py`) on every read, failing closed, so
