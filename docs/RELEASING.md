@@ -495,8 +495,17 @@ The alternative to the cut PR, for when the merge queue must not hold the releas
    approves and a person queues like any cut PR. Nothing in the release waits for it, and its
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
-A run that stops after step 5 leaves a published release and no back-merge: open the PR from
-`release-cut/vYYYY.W.P` by hand once `tag-release.yml` is repaired.
+While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
+(`scripts/ci/unreconciled_release_cuts.sh`: a `v*` tag that `main` does not contain, on a commit
+whose parent `main` does). Never close a back-merge PR: its fragments would ship again.
+
+A run that stops after creating the release branch cannot be re-run (the branch exists).
+`release/YYYY.W` and `release-cut/vYYYY.W.P` both point at the cut commit: repair the tag with
+`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<that commit>` (and the image as
+under Post-merge below), then open the back-merge by hand:
+`gh pr create --base main --head release-cut/vYYYY.W.P --title "release: YYYY.W.P" --label release-cut`.
+`release-cut-approve.yml` approves only a bot-authored PR, so a hand-opened one needs a person's
+approval.
 
 ### Post-merge: tag + Release
 

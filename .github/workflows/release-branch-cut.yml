@@ -50,6 +50,9 @@ jobs:
           C="${COMMIT:-$(git rev-parse origin/main)}"
           [[ "$C" =~ ^[0-9a-f]{40}$ ]] || C="$(git rev-parse --verify "${C}^{commit}")"
           git merge-base --is-ancestor "$C" origin/main || { echo "::error::$C is not on main"; exit 1; }
+          version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
+          [ "$(version_at "$C")" = "$(version_at origin/main)" ] \
+            || { echo "::error::$C is at version $(version_at "$C") but main is at $(version_at origin/main): it predates main's last cut, whose fragments it would ship again"; exit 1; }
 
           green() {
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$C&status=completed&per_page=100" \
@@ -84,9 +87,13 @@ jobs:
             echo "::error::$BRANCH exists already: one cut from main per week; a later fix of this week is a patch on that branch (release_cut.py --patch)"
             exit 1
           fi
+          if ! unreconciled="$(scripts/ci/unreconciled_release_cuts.sh origin/main)"; then
+            echo "::error::$(tr '\n' ' ' <<< "$unreconciled")is released but not merged back into main; merge its back-merge PR first, so no fragment ships twice"
+            exit 1
+          fi
           open="$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number --jq '[.[].number | tostring] | join(", ")')"
           if [ -n "$open" ]; then
-            echo "::error::release-cut PR #$open is still open; merge or close it first, so no fragment ships twice"
+            echo "::error::release-cut PR #$open is still open; merge it first (close it only if its version was never tagged), so no fragment ships twice"
             exit 1
           fi
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
@@ -137,10 +144,12 @@ jobs:
         env:
           CUT: ${{ steps.cut.outputs.sha }}
           BRANCH: ${{ steps.branch.outputs.branch }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           git push origin "$CUT:refs/heads/$BRANCH"
-          echo "Created $BRANCH at $CUT" >> "$GITHUB_STEP_SUMMARY"
+          git push --force origin "$CUT:refs/heads/release-cut/v${VERSION}"
+          echo "Created $BRANCH and release-cut/v${VERSION} at $CUT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tag, publish and build the release
         timeout-minutes: ${{ fromJSON(env.TAG_RELEASE_TIMEOUT_MINUTES) }}
@@ -168,7 +177,6 @@ jobs:
         run: |
           set -euo pipefail
           HEAD_BRANCH="release-cut/v${VERSION}"
-          git push --force origin "$CUT:refs/heads/$HEAD_BRANCH"
           gh label create release-cut --color 0e8a16 \
             --description "Version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it" \
             2>/dev/null || true
