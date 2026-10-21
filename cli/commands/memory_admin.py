@@ -205,9 +205,14 @@ def proposals_approve(
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
     text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you reviewed; the approval is refused if someone changed it since"
+    ),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if expected is not None:
+        body["expected_statement"] = expected
     if text:
         body["new_text"] = text
     if statement:

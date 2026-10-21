@@ -44,7 +44,7 @@ from src.corporate_memory.source_gap_promotion import (
     promote_to_memory,
     promote_to_semantic_model,
 )
-from src.corporate_memory.review import ReviewError, decide, edit_statement, retire_item
+from src.corporate_memory.review import ReviewError, close_retire_proposals, decide, edit_statement, retire_item
 from src.corporate_memory.sharing import DomainSharing
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.repositories import (
@@ -262,6 +262,7 @@ class MemoryItemOut(BaseModel):
         description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
     )
     updated_at: str | None
+    retired_at: str | None
 
 
 class MemoryRevisionOut(BaseModel):
@@ -275,9 +276,22 @@ class MemoryRevisionOut(BaseModel):
     created_at: str | None
 
 
+class MemoryItemOpenProposalOut(BaseModel):
+    id: str
+    action: str
+    title: str
+    statement: str
+    role: Literal["target", "conflict"] = Field(
+        description="`target`: the proposal changes or retires this item; `conflict`: it names this item as conflicting."
+    )
+
+
 class MemoryItemDetailOut(MemoryItemOut):
     revisions: list[MemoryRevisionOut]
     evidence: list[MemoryEvidenceOut]
+    open_proposals: list[MemoryItemOpenProposalOut] = Field(
+        description="The open proposals the reader may see that target or name this item."
+    )
 
 
 class MemoryItemUsageOut(BaseModel):
@@ -385,6 +399,16 @@ class MemoryProposalDecisionIn(BaseModel):
     )
     domain_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
     new_text: str | None = Field(None, max_length=4000)
+    expected_statement: str | None = Field(
+        None,
+        max_length=4000,
+        description="The statement the approver was looking at; a different current one is `409 statement_changed`.",
+    )
+    expected_title: str | None = Field(
+        None,
+        max_length=200,
+        description="The title the approver was looking at; a different current one is `409 statement_changed`.",
+    )
 
     @model_validator(mode="after")
     def _scope_from_audience(self) -> MemoryProposalDecisionIn:
@@ -805,9 +829,25 @@ def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) 
             "audience": scope,
             "shared_with": shared,
             "disputed": bool(row.get("disputed")),
+            "retired_at": _iso(row.get("retired_at")),
         }
     )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
+
+
+def _open_proposals(item_id: str, reviewer: _Reviewer) -> list[MemoryItemOpenProposalOut]:
+    rows = improvement_proposals_repo().open_for_item(item_id, reader=MemoryReader.organisation())
+    return [
+        MemoryItemOpenProposalOut(
+            id=row["id"],
+            action=row["action"],
+            title=str((row.get("payload") or {}).get("title") or row["subject"]),
+            statement=str((row.get("payload") or {}).get("statement") or ""),
+            role="target" if row.get("target_id") == item_id else "conflict",
+        )
+        for row in rows
+        if reviewer.sees_proposal(row)
+    ]
 
 
 def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -> set[str]:
@@ -1005,8 +1045,14 @@ def decide_memory_proposal(
     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
     and `new_text` is the one field an approval may edit.
+
+    `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
+    approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
+    nothing is applied. An update or conflict resolution whose current item was retired meanwhile adds the
+    statement as a new item; a retire proposal whose item is already retired closes without changing it.
     """
-    edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True) if body.decision == "approve" else {}
+    guard = {"expected_statement", "expected_title"}
+    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
     try:
         result = decide(
             proposal_id,
@@ -1016,6 +1062,8 @@ def decide_memory_proposal(
             edits=edits,
             curated=reviewer.curated,
             owned_metric_ids=reviewer.owned,
+            expected_statement=body.expected_statement,
+            expected_title=body.expected_title,
         )
     except ReviewError as exc:
         if exc.code == "volatile_count":
@@ -1150,6 +1198,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden) for r in revisions],
             "evidence": _evidence_list(evidence, names, reviewer),
+            "open_proposals": _open_proposals(item_id, reviewer),
         }
     )
 
@@ -1180,20 +1229,23 @@ def get_memory_item_usage(
 
 
 @router.post("/items/{item_id}/retire", response_model=MemoryItemOut)
+@refreshes_admin_queue
 def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryItemOut:
     """Retire a memory item so it is no longer delivered. Its history is kept.
 
-    A curator retires only an item whose domains are all domains they curate.
+    A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
+    close as applied, since what they propose is done; other open proposals stay in Review.
     """
     try:
         retired = retire_item(item_id, curated=reviewer.curated)
     except ReviewError as exc:
         raise _review_error(exc) from exc
+    closed = close_retire_proposals(item_id, actor_id=reviewer.id, curated=reviewer.curated)
     log_safe(
         user_id=reviewer.id,
         action="memory.item_retire",
         resource=f"memory_item:{item_id}",
-        params={"note": body.note},
+        params={"note": body.note, "closed_proposals": closed},
         result="success",
     )
     return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]), DomainSharing.load())

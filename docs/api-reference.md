@@ -8709,9 +8709,13 @@ Memory Scope: `all` or `group:<group id>` (a group by its id). `audience` is its
 name: it is returned with the same value and still accepted on input for one more release.
 A scope that does not parse, names an unknown group, or names a person or an agent is
 refused with `422 invalid_scope`. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
-"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?}` (or the deprecated `audience`) and returns
-`{proposal, item}`; an approval applies the proposal in one transaction, and a
-decided proposal answers `409 proposal_not_open`. An unknown body field is a
+"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?, "expected_statement"?, "expected_title"?}` (or the
+deprecated `audience`) and returns `{proposal, item}`; an approval applies the proposal in one transaction, and a
+decided proposal answers `409 proposal_not_open`. `expected_statement` and `expected_title` are the wording the
+approver was looking at: when someone edited the statement meanwhile, the approval answers `409 statement_changed`
+and applies nothing. An `update` or `resolve_conflict` whose current item was retired meanwhile adds its statement
+as a new item (a `resolve_conflict` still retires the other items it names), and a `retire` whose item is already
+retired closes as applied without changing the item. An unknown body field is a
 `422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
 `{"detail": {"error": <code>}}`; a caller with no curation gets
 `403 not_a_curator`, and an admin who paused their admin elevation and holds no
@@ -8774,7 +8778,10 @@ owner is an admin, so an agent never decides what goes into its own memory.
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
 `GET /api/memory/items/{item_id}` (with its `revisions` and `evidence`, the
 evidence rows of the proposals behind those revisions, newest first, at most 50;
-both carry `disputed`, true while an open proposal contradicts the item),
+both carry `disputed`, true while an open proposal contradicts the item, and
+`retired_at`; the single item also carries `open_proposals`, `[{id, action, title,
+statement, role}]`, the open proposals the reader may see whose `role` is
+`target` (it changes or retires the item) or `conflict` (it names the item as conflicting)),
 `GET /api/memory/items/{item_id}/usage` (`limit`, 1-200, default 50: the chat
 conversations that were delivered or retrieved the item, newest first, as
 `{usage: [{source, thread_id, revision, kind, user_id, first_seen_at,
@@ -8786,7 +8793,8 @@ counts distinct conversations) and
 `422`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
-all curate. A retired
+all curate. Retiring an item also closes its open `retire` proposals as applied, decided by
+the person who retired it. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
