@@ -122,7 +122,7 @@ def _rounded(value: Any) -> Any:
 _TAXONOMY_FINDING_FIELDS = ("id", "node_id", "level", "kind", "status", "window_start", "window_end", "detected_at")
 
 
-_TAXONOMY_FINDINGS_LIMIT = 1000
+_TAXONOMY_FINDINGS_LIMIT = 200
 
 
 def _taxonomy_findings_aggregate(listing: dict) -> dict:
@@ -5958,8 +5958,8 @@ def register_foundation_tools(
         being missed (``recurring_missing_knowledge``) or people keep teaching
         the assistant (``repeated_teaching``). It carries ``counts`` by status
         and kind and the ``open`` and acted-on findings with ``node_id``,
-        ``level``, ``kind``, ``status`` and their window (``truncated`` past
-        1000), never the conversations behind them (join ``node_id`` against the tree for names
+        ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
+        like the tree (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
         and health). While Topic Findings are off, ``findings`` is
         ``{"available": false}`` with nothing in it.
 
@@ -6001,12 +6001,12 @@ def register_foundation_tools(
                 _raise_for_status_with_detail(e)
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
             if findings:
-                f = await c.get(
-                    f"{root}/findings",
-                    params={"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT},
-                    headers=headers_fn(),
-                    timeout=30,
-                )
+                finding_params: dict = {"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT}
+                if node_id:
+                    finding_params["node_id"] = node_id
+                elif level in ("topic", "category"):
+                    finding_params["level"] = level
+                f = await c.get(f"{root}/findings", params=finding_params, headers=headers_fn(), timeout=30)
                 if f.status_code == 404:
                     result["findings"] = {"counts": {}, "available": False, "open": []}
                 else:
