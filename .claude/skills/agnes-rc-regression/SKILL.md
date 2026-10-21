@@ -237,9 +237,10 @@ copy the token anywhere.
   leaf left in an overlay is drift too: the script overwrites it only where
   the profile declares that exact path, and otherwise reports it and leaves
   it in place. Show the operator the printed plan before `--apply`;
-  convergence never changes the instances' chat model: when the profile's
-  `ai.model` differs from what both instances run, stop and fix the profile
-  instead. A setting the save marks restart-bound takes effect only after a
+  convergence never changes a model setting: when the plan would change
+  `ai.model` (or `chat.llm.model`) on either instance, stop and fix the
+  profile to the value the instances already have; when the two instances
+  disagree, stop and ask the operator. A setting the save marks restart-bound takes effect only after a
   restart of the processes the save response's `restart_targets` names
   (none named while the save still says a restart is required: Telegram has
   no restart through the API, so the operator restarts it or its checks are
