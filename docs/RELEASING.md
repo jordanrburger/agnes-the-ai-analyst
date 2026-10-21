@@ -502,8 +502,9 @@ the first push of a new branch whose tip is not the cut commit, tag nothing:
 dispatch it from `main` instead
 (`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<cut commit>`). The version, CHANGELOG and first-parent
 checks are the same as on `main`; the tag's image build pushes only
-`:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge stays with the
-highest version. Release branches have no ruleset yet, so anyone who can push
+`:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge goes to the
+highest version whose tag passed `smoke-test`, which may be the patch while a
+newer release has not passed it. Release branches have no ruleset yet, so anyone who can push
 to one can have a commit tagged: until one exists, push to `release/**` only
 through a reviewed pull request.
 
