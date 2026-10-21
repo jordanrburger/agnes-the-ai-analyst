@@ -20,6 +20,7 @@
   "tests/test_chat_runtime_host_reconcile.py": "non_obvious_logic",
   "tests/test_chat_user_memory_rules.py": "bug",
   "tests/test_claude_md_router.py": "whole_surface_sweep",
+  "tests/test_devin_clean_approves_workflow.py": "security",
   "tests/test_documentation_api_triple_surface.py": "whole_surface_sweep",
   "tests/test_facts_provider_limit.py": "bug",
   "tests/test_knowledge_repository_pack_scan.py": "non_obvious_logic",
