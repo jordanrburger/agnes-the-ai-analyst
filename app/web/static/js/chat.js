@@ -5610,6 +5610,8 @@ const PREFETCH_MESSAGE = "agnes:prefetch";
 const IDLE_PREFETCH_MAX_AGENTS = 8;
 const IDLE_PREFETCH_SETTLE_MS = 2000;
 const IDLE_PREFETCH_IDLE_TIMEOUT_MS = 3000;
+const IDLE_PREFETCH_MAX_ATTEMPTS = IDLE_PREFETCH_MAX_AGENTS * 3;
+const IDLE_PREFETCH_FALLBACK_MS = 100;
 const IDENTITY_CHANNEL = "agnes-identity";
 
 function _stableStringify(value) {
@@ -5906,7 +5908,7 @@ function _idlePrefetchBlocked() {
 
 function _whenIdle(run) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: IDLE_PREFETCH_IDLE_TIMEOUT_MS });
-  else setTimeout(run, IDLE_PREFETCH_SETTLE_MS);
+  else setTimeout(run, IDLE_PREFETCH_FALLBACK_MS);
 }
 
 function _startIdlePrefetch() {
@@ -5920,20 +5922,42 @@ function _startIdlePrefetch() {
   const input = $("chat-input");
   if (input) input.addEventListener("input", stop, { once: true });
   const tried = new Set();
+  let fetched = 0;
+  let waits = 0;
+  const foregroundIds = () => {
+    const refs = [_agentLanding && _agentLanding.agentRef, _agentConvDetail && _agentConvDetail.agentId];
+    const painted = _sessionsCache.find((x) => x.id === window.__agnesPaintedChat);
+    if (painted) refs.push(painted.agent_id);
+    const params = new URLSearchParams(window.location.search);
+    refs.push(params.get("open"), params.get("agent"));
+    const ids = new Set();
+    for (const ref of refs) {
+      if (!ref) continue;
+      ids.add(ref);
+      const agent = _agentFromRef(ref);
+      if (agent) {
+        ids.add(agent.id);
+        if (agent.slug) ids.add(agent.slug);
+      }
+    }
+    return ids;
+  };
   const step = async () => {
     if (_idlePrefetchBlocked() || epoch !== _snapshots.epoch()) return;
-    if (_prefetching.size) {
+    if (_prefetching.size || (currentChatId && window.__agnesPaintedChat !== currentChatId)) {
+      if ((waits += 1) > 30) return;
       await Promise.allSettled([..._prefetching.values()]);
-      return _whenIdle(step);
+      return setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
     }
-    if (tried.size >= IDLE_PREFETCH_MAX_AGENTS) return;
+    if (fetched >= IDLE_PREFETCH_MAX_AGENTS || tried.size >= IDLE_PREFETCH_MAX_ATTEMPTS) return;
+    const foreground = foregroundIds();
     const next = _rankByRecency(_agentsCache.filter((a) => a.slug && a.mine === true))
-      .map((a) => a.id)
-      .filter((id) => !tried.has(id) && id !== _agentConvDetail?.agentId)[0];
+      .filter((a) => !tried.has(a.id) && !foreground.has(a.id) && !foreground.has(a.slug))[0];
     if (!next) return;
-    tried.add(next);
-    const outcome = await _prefetchAgent(next);
+    tried.add(next.id);
+    const outcome = await _prefetchAgent(next.id);
     if (outcome === false) return;
+    if (outcome === true) fetched += 1;
     _whenIdle(step);
   };
   setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
