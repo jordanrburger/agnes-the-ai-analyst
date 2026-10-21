@@ -1244,17 +1244,17 @@ def _hold_semantic_model_apply_lease(
             raise SemanticModelApplyLeaseUnavailable(
                 f"opening a lease connection for semantic model '{slug}' used up the wait budget"
             )
-        conn.exec_driver_sql(f"SET lock_timeout = {max(int(_remaining_seconds(deadline) * 1000), 1)}")
         try:
+            conn.exec_driver_sql(f"SET lock_timeout = {max(int(_remaining_seconds(deadline) * 1000), 1)}")
             conn.execute(
                 sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
                 {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
             )
+            conn.commit()
         except sa.exc.DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) == "55P03":
                 raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease") from None
-            raise
-        conn.commit()
+            raise SemanticModelApplyLeaseUnavailable(f"could not take the lease for semantic model '{slug}'") from exc
         yield
 
 
