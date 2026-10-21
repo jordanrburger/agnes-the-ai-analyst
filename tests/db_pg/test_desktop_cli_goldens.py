@@ -29,7 +29,9 @@ VOLATILE = [
 ]
 JSON_TYPES = {
     "string": lambda v: isinstance(v, str),
-    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "integer": lambda v: (
+        isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer() and abs(v) <= 2**53
+    ),
     "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
     "boolean": lambda v: isinstance(v, bool),
     "null": lambda v: v is None,
@@ -265,6 +267,10 @@ def test_the_contract_check_ignores_additions_text_and_order_and_refuses_a_missi
     kept = {"items": [{"id": "b", "title": "new text"}, {"id": "a", "seen": True, "extra": 1}], "next_cursor": None}
     assert _contract_violations(kept, contract, 2) == []
     assert _contract_violations({**kept, "items": kept["items"][::-1], "added": {}}, contract, 2) == []
+    counted = {"rows": None, "fields": [{"path": "seq", "type": "integer", "required": True}]}
+    assert _contract_violations({"seq": 1.0}, counted, 0) == []
+    assert _contract_violations({"seq": 1.5}, counted, 0) == ["seq is float, expected integer"]
+    assert _contract_violations({"seq": 2**54}, counted, 0) == ["seq is int, expected integer"]
     assert _contract_violations({"items": [{"title": "x"}], "next_cursor": 3}, contract, 2) == [
         "items[].id is missing",
         "next_cursor is int, expected string|null",
