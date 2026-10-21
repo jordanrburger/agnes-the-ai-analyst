@@ -885,7 +885,8 @@ copies any of the four. In the command line the Knowledge map is
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
-  document menu.
+  document menu. A deck that runs its own slide controls opens as its
+  author built it, and *Present as slides* still works.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

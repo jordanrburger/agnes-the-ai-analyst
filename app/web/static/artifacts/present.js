@@ -54,7 +54,6 @@
  */
 
 html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
-html.agnes-presenting [data-agnes-slide-current] { display: block !important; }
 
 /* The toolbar OVERLAYS the slide (fixed, on top) rather than reserving
    space at the bottom of the layout — a slide sized to exactly fill the
@@ -441,20 +440,37 @@ html.agnes-presenting.agnes-present-scroll body {
     for (var i = 0; i < marked.length; i++) { marked[i].removeAttribute("data-agnes-slide-hidden"); }
   }
 
+  var forcedDisplay = [];
+
   function clearCurrent() {
-    var marked = document.querySelectorAll("[data-agnes-slide-current]");
-    for (var i = 0; i < marked.length; i++) { marked[i].removeAttribute("data-agnes-slide-current"); }
+    forcedDisplay.forEach(function (f) {
+      var s = f.el.style;
+      if (s.getPropertyValue("display") === "block" && s.getPropertyPriority("display") === "important") {
+        if (f.value) { s.setProperty("display", f.value, f.priority); } else { s.removeProperty("display"); }
+      }
+    });
+    forcedDisplay = [];
   }
 
   function isAuthorHidden(el) {
     return typeof window.getComputedStyle === "function" && window.getComputedStyle(el).display === "none";
   }
 
+  function hiddenOnPath(el) {
+    var out = [];
+    for (var node = el; node && node.nodeType === 1; node = node.parentNode) {
+      if (isAuthorHidden(node)) { out.push(node); }
+      if (node === document.body) { break; }
+    }
+    return out;
+  }
+
   function documentHidesItsOwnSlides() {
-    var marks = document.querySelectorAll("[data-slide], .slide");
+    var root = pickContentRoot();
+    var marks = root.querySelectorAll("[data-slide], .slide");
     if (marks.length < 2) { return false; }
     for (var i = 0; i < marks.length; i++) {
-      if (isAuthorHidden(marks[i])) { return true; }
+      if (hiddenOnPath(marks[i]).length) { return true; }
     }
     return false;
   }
@@ -712,7 +728,14 @@ html.agnes-presenting.agnes-present-scroll body {
     applyHtmlClasses(false);
     if (detection.rule === "explicit") {
       var markNow = elements[slide.nodeIndexes[0]];
-      if (markNow && isAuthorHidden(markNow)) { markNow.setAttribute("data-agnes-slide-current", ""); }
+      hiddenOnPath(markNow).forEach(function (el) {
+        forcedDisplay.push({
+          el: el,
+          value: el.style.getPropertyValue("display"),
+          priority: el.style.getPropertyPriority("display")
+        });
+        el.style.setProperty("display", "block", "important");
+      });
     }
     window.scrollTo(0, 0);
     refitCurrent();
