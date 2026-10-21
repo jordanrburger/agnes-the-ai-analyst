@@ -301,7 +301,19 @@ def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "prefix", ["rcqa-", "", "prod-", "rcqa-run1-b-", "rcqa-run_1-", "rcqa-gh-1-", "rcqa-gh-1-1-2-", "rcqa-gh-x-1-"]
+    "prefix",
+    [
+        "rcqa-",
+        "",
+        "prod-",
+        "rcqa-run1-b-",
+        "rcqa-run_1-",
+        "rcqa-gh-1-",
+        "rcqa-gh-1-1-2-",
+        "rcqa-gh-x-1-",
+        "rcqa-gh-",
+        "rcqa-GH-",
+    ],
 )
 def test_a_prefix_that_is_not_a_run_is_refused(prefix):
     admin = FakeAdmin()
@@ -318,10 +330,17 @@ def test_main_needs_an_explicit_run_id(monkeypatch, capsys):
     assert "AGNES_RC_RUN_ID must name the run" in capsys.readouterr().err
 
 
-def test_a_workflow_run_prefix_is_purged():
+def test_a_workflow_run_prefix_purges_its_own_users_only():
     admin = FakeAdmin()
-    assert purge(admin, "rcqa-gh-39374047592-1-").leftovers == []
-    assert purge(admin, "rcqa-gh-39374047592-1-baseline-").leftovers == []
+    admin.users += [
+        {"id": "w1", "email": "rcqa-gh-39374047592-1-analyst_a@example.com"},
+        {"id": "w2", "email": "rcqa-gh-39374047592-2-analyst_a@example.com"},
+        {"id": "w3", "email": "rcqa-gh-3937404759-1-analyst_a@example.com"},
+    ]
+    result = purge(admin, "rcqa-gh-39374047592-1-")
+    assert result.leftovers == []
+    assert any("/w1" in d for d in admin.deleted)
+    assert not any("/w2" in d or "/w3" in d or "/u1" in d for d in admin.deleted)
 
 
 def test_main_refuses_a_run_id_another_run_could_extend(monkeypatch, capsys):

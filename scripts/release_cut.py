@@ -6,6 +6,7 @@ import datetime as _dt
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -599,6 +600,19 @@ def plan_release_cut(
 # ---------------------------------------------------------------------------
 
 
+def _patch_branch_refusal(version: str, checkout: Path) -> str | None:
+    if not _CALENDAR_VERSION_RE.fullmatch(version):
+        return f"version {version!r} is not YYYY.W.P"
+    new = parse_version(version)
+    wanted = f"release/{new.major}.{new.minor}"
+    branch = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if branch != wanted:
+        return f"--patch cuts {version} only on {wanted}, but the checkout is on {branch or 'no branch'}"
+    return None
+
+
 def _today() -> _dt.date:
     return _dt.datetime.now(CUT_TIMEZONE).date()
 
@@ -717,7 +731,8 @@ def main(argv: list[str] | None = None) -> int:
         "--version",
         default=None,
         help="the version this cut ships, YYYY.W.P: the ISO year and week of today in Europe/Prague and the cut "
-        "number in that week from 0; required unless --rebaseline",
+        "number in that week from 0 (with --patch: the next patch of pyproject.toml's version); required unless "
+        "--rebaseline",
     )
     parser.add_argument(
         "--date", default=None, help="CHANGELOG heading date, YYYY-MM-DD, default: today (Europe/Prague)"
@@ -725,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--patch",
         action="store_true",
-        help="cut the next patch of the version pyproject.toml carries, in its own week; for a release/YYYY.W branch",
+        help="cut the next patch of the version pyproject.toml carries, in its own week; only on its release/YYYY.W branch",
     )
     parser.add_argument("--dry-run", action="store_true", help="compute and print the plan, write nothing")
     parser.add_argument("--json", action="store_true", help="machine-readable plan on stdout")
@@ -749,6 +764,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.version is None:
         parser.error("--version is required unless --rebaseline")
+
+    if args.patch:
+        refusal = _patch_branch_refusal(args.version, args.pyproject.parent)
+        if refusal:
+            print(f"release_cut: {refusal}", file=sys.stderr)
+            return 1
 
     today = _today()
     date = args.date or today.isoformat()

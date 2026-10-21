@@ -54,7 +54,7 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-RUN_PREFIX_RE = re.compile(r"^rcqa-(?:[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline)?)-$")
+RUN_PREFIX_RE = re.compile(r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline)?)-$")
 
 
 class PurgeError(RuntimeError):
@@ -398,7 +398,7 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
             f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, or a "
-            "workflow's gh-<run id>-<attempt>, so that no other run's prefix starts with it"
+            "workflow's gh-<run id>-<attempt>[-baseline] (never gh alone), so that no other run's prefix starts with it"
         )
     result = PurgeResult()
     deferred: dict[str, str] = {}

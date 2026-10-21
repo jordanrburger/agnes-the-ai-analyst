@@ -631,6 +631,29 @@ def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, cap
     assert pyproject.read_text(encoding="utf-8") == _PYPROJECT
 
 
+def test_main_refuses_a_patch_cut_outside_its_release_branch(tmp_path, capsys):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--patch",
+            "--version",
+            "2026.43.2",
+        ]
+    )
+    assert rc == 1
+    assert "only on release/2026.43" in capsys.readouterr().err
+    assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
+
+
 def test_main_rebaseline_rewrites_the_checksum_without_cutting(tmp_path):
     changelog = tmp_path / "CHANGELOG.md"
     pyproject = tmp_path / "pyproject.toml"
