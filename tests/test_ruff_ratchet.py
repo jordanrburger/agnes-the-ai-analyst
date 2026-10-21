@@ -37,6 +37,7 @@ def test_renames_compare_against_the_old_path_and_new_or_deleted_files_have_no_b
         "C075\tapp/src.py\tapp/copy.py\n"
         "A\tapp/added.py\n"
         "D\tapp/gone.py\n"
+        "R100\tnotes/example.txt\tnotes/example.py\n"
         "M\tREADME.md\n"
     )
     assert [(f.path, f.base_path) for f in changed_python_files(name_status)] == [
@@ -44,6 +45,7 @@ def test_renames_compare_against_the_old_path_and_new_or_deleted_files_have_no_b
         ("app/new.py", "app/old.py"),
         ("app/copy.py", None),
         ("app/added.py", None),
+        ("notes/example.py", None),
     ]
 
 

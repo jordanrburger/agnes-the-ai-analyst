@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,8 +47,8 @@ class Regression:
     violations: tuple[Violation, ...]
 
 
-def git(*args: str) -> str:
-    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+def git(*args: str, env: dict[str, str] | None = None) -> str:
+    result = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False, env=env)
     if result.returncode != 0:
         raise RatchetError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout
@@ -88,7 +90,7 @@ def changed_python_files(name_status: str) -> list[ChangedFile]:
         else:
             path, base_path = fields[1], None if status == "A" else fields[1]
         if path.endswith(".py"):
-            changed.append(ChangedFile(path, base_path))
+            changed.append(ChangedFile(path, base_path if base_path and base_path.endswith(".py") else None))
     return changed
 
 
@@ -145,11 +147,20 @@ def source_at(ref: str | None, path: str) -> str:
     return git("show", f"{ref}:{path}")
 
 
+def working_tree_name_status(merge_base: str) -> str:
+    index = Path(git("rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch_index = Path(scratch) / "index"
+        if index.is_file():
+            shutil.copyfile(index, scratch_index)
+        env = {**os.environ, "GIT_INDEX_FILE": str(scratch_index)}
+        git("add", "--all", env=env)
+        return git("diff", "--cached", "-M", "--name-status", merge_base, env=env)
+
+
 def changed_files(merge_base: str, head: str | None) -> list[ChangedFile]:
     if head is None:
-        name_status = git("diff", "-M", "--name-status", merge_base)
-        untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
-        name_status += "".join(f"A\t{path}\n" for path in untracked)
+        name_status = working_tree_name_status(merge_base)
     else:
         name_status = git("diff", "-M", "--name-status", merge_base, head)
     return changed_python_files(name_status)
