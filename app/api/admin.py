@@ -6462,6 +6462,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "mcp_passthrough_cap": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_passthrough_cap", False),
+            "hint": (
+                "Shorten a tool result from a registered MCP source that is larger than "
+                "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
+                "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
@@ -6564,12 +6573,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "passthrough_max_chars": {
             "kind": "int",
-            "default": 0,
+            "default": 100000,
             "hint": (
                 "Largest tool result, in characters, that a registered MCP source's tool "
                 "may hand to the model. A bigger result is cut to this size and says so. "
-                "0 (the default) disables the cap; 100000 is the recommended value to turn it on. "
-                "Read per call, so a change applies to the next one."
+                "Used when the MCP result cap switch is on; at least 1000 (a smaller value is raised "
+                "to 1000). Read per call, so a change applies to the next one."
             ),
         },
         "session_pool": {

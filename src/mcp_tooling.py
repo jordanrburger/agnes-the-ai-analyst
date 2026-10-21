@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from typing import Any
 
 import pydantic_core
@@ -1162,42 +1162,21 @@ def progressive_tool(
     return tool
 
 
-DEFAULT_PASSTHROUGH_MAX_CHARS = 0
+DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
+MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
+    from app.switches import switch_value
 
+    if not switch_value("mcp_passthrough_cap"):
+        return 0
     try:
-        return int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
+        configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):
         return DEFAULT_PASSTHROUGH_MAX_CHARS
-
-
-_LISTING_PREFIXES = ("list_", "search_", "find_", "get_")
-
-
-def detail_tool_for(tool_name: str, sibling_names: Callable[[], Sequence[str]] | None) -> str | None:
-    base = next((tool_name[len(p) :] for p in _LISTING_PREFIXES if tool_name.startswith(p)), "")
-    if not base:
-        return None
-    singulars = [base[:-3] + "y"] if base.endswith("ies") else []
-    if base.endswith("s"):
-        singulars.append(base[:-1])
-    if sibling_names is None:
-        return None
-    available = set(sibling_names()) - {tool_name}
-    for singular in singulars:
-        for candidate in (
-            f"get_{singular}",
-            f"read_{singular}",
-            f"fetch_{singular}",
-            f"get_{singular}_by_id",
-            f"get_{singular}_details",
-        ):
-            if candidate in available:
-                return candidate
-    return None
+    return max(configured, MIN_PASSTHROUGH_MAX_CHARS) if configured > 0 else 0
 
 
 def _largest_list_key(payload: Any) -> str | None:
@@ -1249,14 +1228,6 @@ def _shorten_listing(
     return text, candidate, lo, total
 
 
-def sibling_tool_names(source_id: str | None) -> list[str]:
-    if not source_id:
-        return []
-    from src.repositories import tool_registry_repo
-
-    return [row["original_name"] for row in tool_registry_repo().list_for_source(source_id) if row.get("original_name")]
-
-
 def _wire_size(text: str, data: Any) -> int:
     if data is None:
         return len(text)
@@ -1294,25 +1265,17 @@ def _fit_with_note(text: str, note: str, cap: int) -> str:
     return (text if len(text) + len(note) <= cap else text[: max(0, cap - len(note))]) + note
 
 
-def cap_passthrough_result(
-    text: str,
-    data: Any,
-    *,
-    tool_name: str,
-    sibling_names: Callable[[], Sequence[str]] | None = None,
-) -> tuple[str, Any]:
+def cap_passthrough_result(text: str, data: Any, *, tool_name: str) -> tuple[str, Any]:
     cap = passthrough_max_chars()
     if cap <= 0:
         return text, data
     wrapper = _wrapper_key(text, data)
-    size = len(text) if wrapper else _wire_size(text, data)
-    if size <= cap:
+    if _wire_size(text, data) <= cap:
         return text, data
-    detail_tool = detail_tool_for(tool_name, sibling_names)
+    size = len(text) if wrapper else _wire_size(text, data)
     next_step = (
-        "List only identifiers or names first, then request detail for the specific ids needed"
-        + (f" with `{detail_tool}`" if detail_tool else "")
-        + ". Narrow the request (a filter, a smaller page, specific ids) to see the rest."
+        "List only identifiers or names first, then request detail for the specific ids needed. "
+        "Narrow the request (a filter, a smaller page, specific ids) to see the rest."
     )
 
     def listing_note(kept: int, total: int) -> str:
