@@ -51,7 +51,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -145,7 +145,7 @@ class ProvisionState:
 
 @dataclass
 class LoginPacer:
-    """Keeps `POST /auth/token` calls under the endpoint's own rate limit."""
+    """Keeps `POST /auth/token` and `/auth/password/reset/confirm` calls under their own rate limits."""
 
     stamps: deque = field(default_factory=deque)
 
@@ -374,16 +374,18 @@ def create_user_identity(
 ) -> Identity:
     """Fallback for a build with no service-account route: an ordinary user.
 
-    Four calls, because a PAT can only be minted from an interactive
-    session and only the account itself can hold one: create the user, set
-    a password, exchange it for a session JWT, mint the PAT. The password
-    exists only inside this function — it is generated, used twice and
-    dropped, never written to the state file, so the durable credential
-    left behind is the PAT alone (revoked by deactivating the account).
+    A PAT can only be minted from an interactive session and only the
+    account itself can hold one: create the user, issue a reset token, set
+    the password through ``/auth/password/reset/confirm``, exchange it for a
+    session JWT, mint the PAT. The password exists only inside this
+    function — it is generated, used twice and dropped, never written to the
+    state file, so the durable credential left behind is the PAT alone
+    (revoked by deactivating the account).
 
-    ``POST /api/users/{id}/set-password`` sets ``must_change_password``,
-    which ``/auth/password/login`` refuses but ``/auth/token`` does not
-    check — that asymmetry is what makes this path work without a browser.
+    The reset flow, not ``POST /api/users/{id}/set-password``: an admin-set
+    password carries ``must_change_password``, which every password sign-in
+    route, ``/auth/token`` included, refuses until the account chooses its
+    own password.
     """
     slug = f"{prefix}-{idx:02d}"
     email = f"{slug}@{email_domain}"
@@ -415,9 +417,8 @@ def create_user_identity(
         staged.append(Identity(idx=idx, slug=slug, account_id=user_id, email=email, token=""))
 
     password = secrets.token_urlsafe(32)
-    pw_status, pw_body = api.request("POST", f"/api/users/{user_id}/set-password", json_body={"password": password})
-    if pw_status not in (200, 204):
-        raise SystemExit(f"set-password {email} -> {pw_status}: {json.dumps(pw_body)[:300]}")
+    reset_body = api.expect("POST", f"/api/users/{user_id}/reset-password", ok=(200,))
+    reset_token = parse_qs(urlparse(reset_body["reset_url"]).query)["token"][0]
 
     member_status, member_body = api.request(
         "POST", f"/api/admin/groups/{group_id}/members", json_body={"email": email}
@@ -426,6 +427,14 @@ def create_user_identity(
         raise SystemExit(f"add member {email} -> {member_status}: {json.dumps(member_body)[:400]}")
 
     pacer.wait()
+    confirm = httpx.post(
+        f"{api.base_url}/auth/password/reset/confirm",
+        data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        timeout=30.0,
+        follow_redirects=False,
+    )
+    if confirm.status_code != 302:
+        raise SystemExit(f"reset confirm {email} -> {confirm.status_code}: {confirm.text[:300]}")
     login_status, login_body = api.request("POST", "/auth/token", json_body={"email": email, "password": password})
     if login_status == 429:
         raise SystemExit(f"login for {email} rate-limited (429) despite pacing — retry the run")

@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).with_name("smoke-route-sweep.json")
@@ -51,6 +52,21 @@ def _call(
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(host + path, data=data, headers=headers, method=method)
+    started = time.monotonic()
+    try:
+        with _OPENER.open(request, timeout=timeout) as response:
+            return Answer(response.status, response.read(), time.monotonic() - started)
+    except urllib.error.HTTPError as error:
+        return Answer(error.code, error.read(), time.monotonic() - started)
+
+
+def _post_form(host: str, path: str, timeout: float, form: dict) -> Answer:
+    request = urllib.request.Request(
+        host + path,
+        data=urlencode(form).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
     started = time.monotonic()
     try:
         with _OPENER.open(request, timeout=timeout) as response:
@@ -102,17 +118,20 @@ def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> s
     else:
         raise RuntimeError(f"POST /api/users answered {created.status}")
     password = secrets.token_urlsafe(24)
-    set_password = _call(
+    reset = _call(host, "POST", f"/api/users/{user_id}/reset-password", admin_token, timeout, "application/json")
+    if reset.status != 200:
+        raise RuntimeError(f"POST /api/users/<id>/reset-password answered {reset.status}")
+    reset_token = parse_qs(urlsplit(_json(reset)["reset_url"]).query)["token"][0]
+    confirmed = _post_form(
         host,
-        "POST",
-        f"/api/users/{user_id}/set-password",
-        admin_token,
+        "/auth/password/reset/confirm",
         timeout,
-        "application/json",
-        {"password": password},
+        {"email": email, "token": reset_token, "password": password, "confirm_password": password},
     )
-    if set_password.status != 204:
-        raise RuntimeError(f"POST /api/users/<id>/set-password answered {set_password.status}")
+    if confirmed.status == PROVIDER_NOT_OFFERED_STATUS:
+        return None
+    if confirmed.status != 302:
+        raise RuntimeError(f"POST /auth/password/reset/confirm answered {confirmed.status}")
     issued = _call(host, "POST", "/auth/token", "", timeout, "application/json", {"email": email, "password": password})
     if issued.status == PROVIDER_NOT_OFFERED_STATUS:
         return None

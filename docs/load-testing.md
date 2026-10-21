@@ -56,8 +56,9 @@ On a build without the service-account route, `--identity-kind user` creates ord
 password users instead. Read the trade-off before using it: these accounts *can* sign in.
 The script narrows the exposure — addresses land in a `.invalid` domain (RFC 2606, no
 mail, and it can never appear in an SSO allowlist), the password exists only inside the
-function that mints the PAT and is never stored, and `/auth/token` calls are paced under
-that endpoint's own rate limit.
+function that mints the PAT and is never stored (it is set through the admin reset link,
+since an admin-set password is refused by `/auth/token` until rotated), and the reset and
+`/auth/token` calls are paced under those endpoints' own rate limits.
 
 The state file holds raw PATs. It is written `0600` and never echoed.
 
