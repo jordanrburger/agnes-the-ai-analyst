@@ -1191,6 +1191,11 @@ def _warn_token(spec: dict[str, Any]) -> str | None:
     return warning
 
 
+def _record_synced_manifest_dir(repo: Any, spec: dict[str, Any], manifest_dir: str | None) -> None:
+    if (spec.get("synced_manifest_dir") or None) != manifest_dir:
+        repo.set_synced_manifest_dir(spec["id"], manifest_dir)
+
+
 def sync_one(marketplace_id: str) -> Dict[str, Any]:
     """Sync a single marketplace by id. Updates registry row with result.
 
@@ -1234,6 +1239,7 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 commit_sha=result["commit"],
                 manifest_dir=result.get("manifest_dir"),
             )
+            _record_synced_manifest_dir(repo, spec, result.get("manifest_dir"))
             result["token_warning"] = token_warning
             _invalidate_served_caches()
             return result
@@ -1290,6 +1296,7 @@ def sync_marketplaces() -> Dict[str, Any]:
                     commit_sha=result["commit"],
                     manifest_dir=result.get("manifest_dir"),
                 )
+                _record_synced_manifest_dir(repo, spec, result.get("manifest_dir"))
                 synced.append(result)
             except (RuntimeError, ValueError) as e:
                 err = {"id": slug, "error": str(e)}

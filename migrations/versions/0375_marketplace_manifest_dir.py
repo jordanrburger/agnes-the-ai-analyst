@@ -23,7 +23,12 @@ def upgrade() -> None:
         "marketplace_registry",
         sa.Column("manifest_dir", sa.String(), nullable=True),
     )
+    op.add_column(
+        "marketplace_registry",
+        sa.Column("synced_manifest_dir", sa.String(), nullable=True),
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("marketplace_registry", "synced_manifest_dir")
     op.drop_column("marketplace_registry", "manifest_dir")

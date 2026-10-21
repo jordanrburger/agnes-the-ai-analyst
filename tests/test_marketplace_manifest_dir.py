@@ -161,16 +161,14 @@ def test_switched_off_folder_marketplaces_are_not_served(monkeypatch):
 
     class _Registry:
         def list_non_builtin(self):
-            return [{"id": "scoutmkt", "manifest_dir": "plugin"}, {"id": "plain", "manifest_dir": None}]
+            return [
+                {"id": "scoutmkt", "manifest_dir": None, "synced_manifest_dir": "plugin"},
+                {"id": "fresh", "manifest_dir": "plugin", "synced_manifest_dir": None},
+                {"id": "plain", "manifest_dir": None, "synced_manifest_dir": None},
+            ]
 
     monkeypatch.setattr(marketplace_filter, "marketplace_registry_repo", lambda: _Registry())
     monkeypatch.setattr(switches, "switch_value", lambda name: False)
-    off = marketplace_filter._folder_marketplaces_while_switched_off()
-    assert off == {"scoutmkt": "plugin"}
-    assert marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin"})
-    assert marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin/x"})
-    assert not marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugins/rooted"})
-    assert not marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin-other"})
-    assert not marketplace_filter._synced_from_switched_off_folder(off, "plain", {"source": "./plugin"})
+    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset({"scoutmkt"})
     monkeypatch.setattr(switches, "switch_value", lambda name: True)
-    assert marketplace_filter._folder_marketplaces_while_switched_off() == {}
+    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset()

@@ -60,6 +60,7 @@ class MarketplaceRegistry(Base):
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     manifest_dir: Mapped[str | None] = mapped_column(String, nullable=True)
+    synced_manifest_dir: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class MarketplacePlugin(Base):

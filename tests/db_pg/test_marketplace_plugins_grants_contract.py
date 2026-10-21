@@ -807,8 +807,11 @@ class TestManifestDirStorage:
             from src.repository_errors import RequiresPostgresBackend
 
             reg.set_manifest_dir("md-a", None)
+            reg.set_synced_manifest_dir("md-a", None)
             with pytest.raises(RequiresPostgresBackend):
                 reg.set_manifest_dir("md-a", "agnes")
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_synced_manifest_dir("md-a", "agnes")
             assert reg.get("md-a").get("manifest_dir") is None
             return
         reg.set_manifest_dir("md-a", "agnes")
@@ -817,3 +820,7 @@ class TestManifestDirStorage:
         assert reg.get("md-a")["manifest_dir"] == "agnes"
         reg.set_manifest_dir("md-a", None)
         assert reg.get("md-a")["manifest_dir"] is None
+        reg.set_synced_manifest_dir("md-a", "agnes")
+        assert reg.get("md-a")["synced_manifest_dir"] == "agnes"
+        reg.set_synced_manifest_dir("md-a", None)
+        assert reg.get("md-a")["synced_manifest_dir"] is None

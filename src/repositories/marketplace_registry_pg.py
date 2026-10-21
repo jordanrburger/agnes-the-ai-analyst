@@ -169,6 +169,13 @@ class MarketplaceRegistryPgRepository:
                 {"md": manifest_dir, "id": marketplace_id},
             )
 
+    def set_synced_manifest_dir(self, marketplace_id: str, manifest_dir: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE marketplace_registry SET synced_manifest_dir = :md WHERE id = :id"),
+                {"md": manifest_dir, "id": marketplace_id},
+            )
+
     def clear_sync_error(self, marketplace_id: str) -> None:
         """Null out ``last_error`` without pretending a sync happened.
 

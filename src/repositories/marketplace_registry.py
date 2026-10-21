@@ -179,6 +179,13 @@ class MarketplaceRegistryRepository:
 
         raise RequiresPostgresBackend("marketplace.manifest_dir")
 
+    def set_synced_manifest_dir(self, marketplace_id: str, manifest_dir: str | None) -> None:
+        if manifest_dir is None:
+            return
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("marketplace.manifest_dir")
+
     def clear_sync_error(self, marketplace_id: str) -> None:
         """Null out ``last_error`` without pretending a sync happened.
 
