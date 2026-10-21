@@ -378,6 +378,48 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
     assert hmac.compare_digest(header, expected)
 
 
+def test_a_url_digest_carries_the_auth_header_and_is_held_back_when_it_cannot_be_opened(env, monkeypatch, caplog):
+    import app.chat.webhook_delivery as wd
+    import src.artifacts.watches as w
+    from app.artifacts.watch_delivery import deliver_digest
+    from cryptography.fernet import Fernet
+    from src.repositories import artifact_watches_repo
+
+    credential = "Bearer synthetic-test-credential-4722"
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    seen = []
+    monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: seen.append(extra_headers) or True)
+    pub = _artifact(env)
+    ch = w.create_channel(
+        READER,
+        name="hook",
+        target_kind="url",
+        url="https://example.com/hook",
+        auth_header={"name": "Authorization", "value": credential},
+    )
+    env.create_watch(actor={"id": READER}, artifact_id=pub["id"], channel="hook")
+    _new_version(env, pub["id"], "# x\n\nv2\n", 1)
+
+    deliver_digest({"channel_id": ch["id"]})
+    assert seen == [{"Authorization": credential}]
+
+    _new_version(env, pub["id"], "# x\n\nv3\n", 2)
+    repo = artifact_watches_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_watch_channels SET url = 'https://example.com/moved' WHERE id = :id"),
+            {"id": ch["id"]},
+        )
+    with pytest.raises(RuntimeError) as exc:
+        deliver_digest({"channel_id": ch["id"]})
+
+    row = repo.get_channel(ch["id"])
+    assert len(seen) == 1 and row["pending_count"] == 1
+    assert row["last_error"] == "auth header could not be decrypted"
+    assert credential not in str(exc.value) and credential not in caplog.text
+
+
 def test_revoked_access_and_trash_are_skipped_and_recorded(env, monkeypatch):
     import src.artifacts.watches as w
     from app.artifacts.watch_delivery import deliver_digest
