@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.helpers.auth import mint_mcp_oauth_token
+
 pytestmark = pytest.mark.pg_only
 
 OWNER = "owner@test.com"
@@ -21,9 +23,7 @@ def _auth(token: str) -> dict:
 
 
 def _chat_credential(user_id: str, email: str, session_id: str) -> str:
-    from app.auth.jwt import create_access_token
-
-    return create_access_token(user_id, email, extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id})
+    return mint_mcp_oauth_token(user_id, email, chat_session_id=session_id)
 
 
 @pytest.fixture

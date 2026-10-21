@@ -150,12 +150,16 @@ def carrier_group_id() -> str | None:
     """
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_groups_repo
+    from src.request_memo import memoized
 
-    try:
-        row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
-    except Exception:  # noqa: BLE001 - a missing carrier is not a crash
-        return None
-    return row["id"] if row else None
+    def _lookup() -> str | None:
+        try:
+            row = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        except Exception:  # noqa: BLE001 - a missing carrier is not a crash
+            return None
+        return row["id"] if row else None
+
+    return memoized(("carrier_group_id",), _lookup)
 
 
 #: What an audience IS, on the wire: a group, or the scope that is not one.

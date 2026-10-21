@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -25,45 +24,11 @@ ACTIONS = [
 ]
 
 
-class FakeManager:
-    def __init__(self, fail_send: bool = False) -> None:
-        self.created: list[dict] = []
-        self.sent: list[tuple[str, str]] = []
-        self.sinks: list = []
-        self.fail_send = fail_send
-
-    async def create_action_session(self, **kwargs):
-        self.created.append(kwargs)
-        return SimpleNamespace(id=f"sess-{len(self.created)}")
-
-    async def attach(self, session_id, sink, is_primary=True):
-        self.sinks.append(sink)
-
-    async def detach_sink(self, session_id, sink):
-        self.sinks.remove(sink)
-
-    async def send_user_message(self, session_id, text, sender_email=None):
-        if self.fail_send:
-            raise RuntimeError("runner down")
-        self.sent.append((session_id, text))
-
-
-class FakeJobs:
-    def __init__(self) -> None:
-        self.rows: list[dict] = []
-
-    def enqueue(self, kind, payload, *, max_attempts=3, idempotency_key=None):
-        if idempotency_key and any(r["key"] == idempotency_key for r in self.rows):
-            return None
-        row = {"kind": kind, "payload": payload, "key": idempotency_key}
-        self.rows.append(row)
-        return row
-
-
 @pytest.fixture
 def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     from app import switches
     from src.repositories.agents_pg import AgentsPgRepository
+    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
     from src.repositories.report_action_runs_pg import ReportActionRunsPgRepository
 
     real = switches.switch_value
@@ -71,19 +36,13 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "report_actions" else real(name))
     agents = AgentsPgRepository(pg_engine)
     agents.create(id="agent-linear", owner_user_id=OWNER, name="Linear", slug="linear", system_prompt="Open one issue.")
-    from src.repositories.agent_action_policy_pg import AgentActionPolicyPgRepository
-
-    policies = AgentActionPolicyPgRepository(pg_engine)
-    monkeypatch.setattr("src.repositories.agent_action_policy_repo", lambda: policies)
-    stack["policies"] = policies
     runs = ReportActionRunsPgRepository(pg_engine)
-    policies.replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
+    dispatches = ReportActionDispatchesPgRepository(pg_engine)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
-    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
-
+    monkeypatch.setattr("app.api.chat.agents_repo", lambda: agents)
     monkeypatch.setattr("src.repositories.report_action_runs_repo", lambda: runs)
-    dispatch_repo = ReportActionDispatchesPgRepository(pg_engine)
-    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatch_repo)
+    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatches)
+    monkeypatch.setattr("app.auth.run_identity.agent_is_paused", lambda agent_id: False)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
     with pg_engine.begin() as conn:
         conn.execute(
@@ -101,26 +60,19 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
                 {"u": uid},
             )
     ResourceGrantsPgRepository(pg_engine).create("grp-readers", "agent", "agent-linear", assigned_by=OWNER)
-    jobs = FakeJobs()
-    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
-    stack["action_jobs"] = jobs
     stack["state"] = state
     stack["agents"] = agents
     stack["runs"] = runs
     return stack
 
 
-def _starts(env):
-    return [row for row in env["action_jobs"].rows if row["kind"] == "report-action-start"]
-
-
-def _publish(env, actions_payload=ACTIONS, **extra):
+def _publish(env, actions_payload=ACTIONS, base_version=1, **extra):
     version = env["service"].submit_version(
         actor={"id": OWNER},
         artifact_id=env["artifact"]["id"],
         content={"html": "<p>v2</p>"},
         note=None,
-        base_version=1,
+        base_version=base_version,
         title=None,
         design_system_ref=None,
         actions=actions_payload,
@@ -230,29 +182,15 @@ def _prepared(env, reader=None, results=None):
     return action_runs.prepare(env["artifact"], reader or _reader(), "file-issue", results)
 
 
-def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_second_confirm(actions_env):
+def test_prepare_freezes_a_private_preview_that_the_reader_can_read_back(actions_env):
     env = actions_env
     _publish(env)
-    manager = FakeManager()
-    prepared = _prepared(env)
-    run = prepared["run"]
-    assert prepared["state"] == "prepared"
-    assert '{"query"' not in run["task"] and "{braces}" in run["task"] and "{braces}" in run["task"]
-
-    first = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    second = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    assert first["state"] == "started" and second["state"] == "already_started"
-    assert [row["payload"] for row in _starts(env)] == [{"run_id": run["id"]}]
-
-    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "started"
-    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "skipped"
-    assert manager.sent == [("sess-1", run["task"])]
-    shown = action_runs.status(env["artifact"], _reader(), run["id"])
-    assert shown["status"] == "running" and shown["session_id"] == "sess-1"
-    again = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
-    assert again["state"] == "already_started" and again["run"]["id"] == run["id"]
-    action_runs.record_outcome(run["id"], "succeeded", external_link="https://tracker.example/1")
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["external_link"] == "https://tracker.example/1"
+    preview = _prepared(env)
+    assert preview["agent"]["id"] == "agent-linear" and preview["action_id"] == "file-issue"
+    assert "{braces}" in preview["task"] and "rows" not in preview["inputs"][0]
+    again = action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert again["id"] == preview["id"] and again["status"] == "prepared"
+    assert action_runs.preview_view(again, env["artifact"])["task"] == preview["task"]
 
 
 def test_a_prepare_from_a_stale_report_version_is_refused(actions_env):
@@ -263,152 +201,89 @@ def test_a_prepare_from_a_stale_report_version_is_refused(actions_env):
     with pytest.raises(ArtifactError) as refused:
         action_runs.prepare(env["artifact"], _reader(), "file-issue", None, expected_version=head - 1)
     assert refused.value.status == 409 and refused.value.code == "action_version_changed"
-    current = action_runs.prepare(env["artifact"], _reader(), "file-issue", None, expected_version=head)
-    assert current["state"] == "prepared"
+    assert action_runs.prepare(env["artifact"], _reader(), "file-issue", None, expected_version=head)["id"]
 
 
-def test_the_reader_is_told_once_per_outcome_and_again_when_unknown_turns_into_success(actions_env, monkeypatch):
-    env = actions_env
-    told: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        "app.notifications.publish_notification", lambda user, payload, **kw: told.append((user, payload))
-    )
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    action_runs.record_outcome(run["id"], "unknown", error_code="write_result_uncertain")
-    action_runs.record_outcome(run["id"], "succeeded", external_link="https://tracker.example/1")
-    assert action_runs.record_outcome(run["id"], "succeeded") is None
-    assert [user for user, _ in told] == [READER, READER]
-    assert [payload["event_key"] for _, payload in told] == [
-        f"report_action_outcome:{run['id']}:unknown",
-        f"report_action_outcome:{run['id']}:succeeded",
-    ]
-    assert told[1][1]["url"] == f"/artifacts/{env['artifact']['id']}/actions/file-issue?run={run['id']}"
-
-
-def test_a_task_that_cannot_be_delivered_fails_the_run_and_frees_the_slot(actions_env):
+def test_a_preview_is_refused_to_another_reader_for_another_action_and_once_it_expired(actions_env):
     env = actions_env
     _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    assert asyncio.run(action_runs.start_run(FakeManager(fail_send=True), run["id"])) == "failed"
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "failed"
-    retry = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
-    assert retry["state"] == "prepared" and retry["run"]["id"] != run["id"]
+    preview = _prepared(env)
+    with pytest.raises(ArtifactError) as foreign:
+        action_runs.load_preview(env["artifact"], _reader(OTHER), "file-issue", preview["id"])
+    assert foreign.value.status == 404 and foreign.value.code == "action_preview_not_found"
+    with pytest.raises(ArtifactError) as mismatched:
+        action_runs.load_preview(env["artifact"], _reader(), "another-action", preview["id"])
+    assert mismatched.value.code == "action_preview_not_found"
+    with pytest.raises(ArtifactError) as unknown:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", "arn_missing")
+    assert unknown.value.code == "action_preview_not_found"
 
-
-def test_concurrent_confirms_queue_exactly_one_start(actions_env):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
-    with ThreadPoolExecutor(8) as pool:
-        results = list(
-            pool.map(
-                lambda _: action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"]), range(8)
-            )
-        )
-    assert [r["state"] for r in results].count("started") == 1
-    assert len(_starts(env)) == 1
-
-
-def test_a_newer_preview_supersedes_the_open_one_and_the_old_run_cannot_start(actions_env):
-    env = actions_env
-    _publish(env)
-    old = _prepared(env)["run"]
-    new = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
-    assert new["id"] != old["id"]
-    with pytest.raises(ArtifactError) as raised:
-        action_runs.confirm(env["artifact"], _reader(), old["id"], old["payload_hash"])
-    assert raised.value.code == "action_prepare_expired"
-    assert _starts(env) == []
-    assert env["runs"].reserve(new["id"], READER, "1" * 64) == ("not_prepared", None)
-    assert action_runs.confirm(env["artifact"], _reader(), new["id"], new["payload_hash"])["state"] == "started"
-
-
-def test_an_overdue_preview_reads_as_expired(actions_env):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
     with env["runs"]._engine.begin() as conn:
         conn.execute(sa.text("UPDATE report_action_runs SET prepared_expires_at = now() - interval '1 minute'"))
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "expired"
+    with pytest.raises(ArtifactError) as expired:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert expired.value.status == 409 and expired.value.code == "action_preview_expired"
 
 
-def test_confirm_fails_closed_for_an_agent_without_an_action_policy(actions_env):
+def test_a_newer_preview_replaces_the_open_one_and_the_old_one_is_refused(actions_env):
     env = actions_env
     _publish(env)
-    run = _prepared(env)["run"]
-    env["policies"].delete_for_agent("agent-linear")
+    old = _prepared(env)
+    new = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert new["id"] != old["id"]
+    with pytest.raises(ArtifactError) as replaced:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", old["id"])
+    assert replaced.value.code == "action_preview_expired"
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", new["id"])["id"] == new["id"]
+
+
+def test_a_preview_is_refused_once_the_report_is_republished(actions_env):
+    env = actions_env
+    version = _publish(env)
+    preview = _prepared(env)
+    _publish(env, None, base_version=version["number"])
+    with pytest.raises(ArtifactError) as republished:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert republished.value.status == 409 and republished.value.code == "action_version_changed"
+
+
+def test_concurrent_prepares_leave_one_open_preview(actions_env):
+    env = actions_env
+    _publish(env)
+    env["live"].refresh_shared(env["artifact"], actor_user_id=READER)
+    with ThreadPoolExecutor(6) as pool:
+        previews = list(
+            pool.map(lambda _: action_runs.prepare(env["artifact"], _reader(), "file-issue", None), range(6))
+        )
+    assert len({p["id"] for p in previews}) == 6
+    with env["runs"]._engine.connect() as conn:
+        open_rows = conn.execute(
+            sa.text("SELECT count(*) FROM report_action_runs WHERE status = 'prepared'")
+        ).scalar_one()
+    assert open_rows == 1
+
+
+def _viewer_stack(env, monkeypatch):
+    env["repo"].set_data_settings(env["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    env["artifact"] = env["repo"].get(env["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        env["artifact"], number=None, decision="approve", reason="checked", admin_id=OWNER, repo=env["repo"]
+    )
+    return env["live"].refresh_viewer(env["artifact"], viewer=_reader())["results"]["revenue"]["result_id"]
+
+
+def test_another_readers_viewer_result_id_is_refused(actions_env, monkeypatch):
+    env = actions_env
+    _publish(env)
+    result_id = _viewer_stack(env, monkeypatch)
+    own = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+    assert own["id"]
     with pytest.raises(ArtifactError) as raised:
-        action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    assert raised.value.code == "action_mode_unavailable" and raised.value.status == 409
-    assert _starts(env) == []
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "prepared"
-
-
-def test_publishing_refuses_an_agent_without_a_policy_and_a_policy_change_stops_the_action(actions_env):
-    env = actions_env
-    env["policies"].delete_for_agent("agent-linear")
-    with pytest.raises(ArtifactError) as bare:
-        _publish(env)
-    assert bare.value.code == "invalid_actions"
-    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
-    _publish(env)
-    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "OPS"}}}, OWNER)
-    with pytest.raises(ArtifactError) as changed:
-        action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
-    assert changed.value.code == "action_template_changed"
-
-
-class _Provider:
-    def __init__(self, enforcing: bool) -> None:
-        self.enforces_action_mode = enforcing
-
-
-class _ManagerCore:
-    def __init__(self, enforcing: bool) -> None:
-        self._provider = _Provider(enforcing)
-        self.created: list[dict] = []
-
-    async def create_session(self, **kwargs):
-        self.created.append(kwargs)
-        return SimpleNamespace(id="sess-real")
-
-    async def create_action_session(self, **kwargs):
-        from app.chat.manager import ChatManager
-
-        return await ChatManager.create_action_session(self, **kwargs)
-
-    async def attach(self, session_id, sink, is_primary=True):
-        return None
-
-    async def send_user_message(self, session_id, text, sender_email=None):
-        return None
-
-
-def test_the_session_is_created_in_action_mode_and_refused_on_a_provider_that_cannot_enforce_it(actions_env):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    enforcing = _ManagerCore(True)
-    assert asyncio.run(action_runs.start_run(enforcing, run["id"])) == "started"
-    created = enforcing.created[0]
-    assert created["profile"] == "agent-action"
-    assert created["profile_context_json"] == {"agent_id": "agent-linear"}
-    assert created["agent_id"] == "agent-linear"
-
-    again = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
-    assert again["state"] == "already_started"
-    env["runs"].finish(run["id"], "failed", from_statuses=("running",))
-    second = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
-    action_runs.confirm(env["artifact"], _reader(), second["id"], second["payload_hash"])
-    weak = _ManagerCore(False)
-    assert asyncio.run(action_runs.start_run(weak, second["id"])) == "failed"
-    assert weak.created == []
-    shown = action_runs.status(env["artifact"], _reader(), second["id"])
-    assert shown["status"] == "failed" and shown["error_code"] == "action_mode_unsupported_provider"
+        action_runs.prepare(env["artifact"], _reader(OTHER), "file-issue", {"revenue": result_id})
+    assert raised.value.code == "action_input_unavailable"
 
 
 def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, monkeypatch):
@@ -441,60 +316,129 @@ def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, m
     assert runs.action_result(artifact, "res-1", _reader()) is not None
 
 
-def test_a_second_reader_of_the_same_shared_numbers_gets_the_run_that_holds_the_slot(actions_env):
+def test_a_preview_is_refused_once_viewer_data_authorization_is_gone(actions_env, monkeypatch):
     env = actions_env
     _publish(env)
-    mine = _prepared(env)["run"]
-    other = action_runs.prepare(env["artifact"], _reader(OTHER), "file-issue", None)
-    action_runs.confirm(env["artifact"], _reader(), mine["id"], mine["payload_hash"])
-    outcome = action_runs.confirm(env["artifact"], _reader(OTHER), other["run"]["id"], other["run"]["payload_hash"])
-    assert outcome["state"] == "already_started" and outcome["run"]["id"] == mine["id"]
-    assert "session_id" not in outcome["run"] and not outcome["run"]["mine"]
-    assert len(_starts(env)) == 1
+    result_id = _viewer_stack(env, monkeypatch)
+    preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    with pytest.raises(ArtifactError) as withheld:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert withheld.value.code == "action_input_unavailable"
 
 
-def test_a_confirm_for_a_different_payload_or_a_foreign_run_is_refused(actions_env):
+def test_a_preview_is_refused_to_a_reader_who_lost_the_table_grant_after_preparing(actions_env, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import chat as chat_mod
+
     env = actions_env
     _publish(env)
-    run = _prepared(env)["run"]
-    with pytest.raises(ArtifactError) as bad_hash:
-        action_runs.confirm(env["artifact"], _reader(), run["id"], "0" * 64)
-    assert bad_hash.value.code == "action_payload_changed"
-    with pytest.raises(ArtifactError) as foreign:
-        action_runs.confirm(env["artifact"], _reader(OTHER), run["id"], run["payload_hash"])
-    assert foreign.value.code == "action_run_not_found"
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    result_id = _viewer_stack(env, monkeypatch)
+    with monkeypatch.context() as drift:
+        drift.setattr(env["live"], "_policy_revision", lambda table_id, viewer: "revision-after-the-result")
+        with pytest.raises(ArtifactError) as drifted:
+            action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+        assert drifted.value.code == "action_input_unavailable"
+    preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
+    monkeypatch.setattr(env["live"], "_table_access", lambda user, table_id: False)
+    with pytest.raises(ArtifactError) as lost:
+        action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])
+    assert lost.value.code == "action_input_unavailable"
+    ref = chat_mod.ActionPreviewRef(artifact=env["artifact"]["id"], action="file-issue", preview=preview["id"])
+    with pytest.raises(HTTPException) as refused:
+        chat_mod._action_preview_for_create(ref, _reader(), SimpleNamespace(state=SimpleNamespace()))
+    assert refused.value.status_code == 409
 
 
-def test_a_changed_agent_stops_the_action_until_it_is_republished(actions_env):
+def test_a_viewer_action_without_inputs_opens(actions_env, monkeypatch):
+    env = actions_env
+    _publish(env, [{**ACTIONS[0], "task": "Say hello.", "inputs": {}}])
+    _viewer_stack(env, monkeypatch)
+    preview = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert action_runs.load_preview(env["artifact"], _reader(), "file-issue", preview["id"])["id"] == preview["id"]
+
+
+def test_a_chat_session_for_a_preview_runs_the_agent_the_action_names(actions_env, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api import chat as chat_mod
+
     env = actions_env
     _publish(env)
-    env["agents"].update("agent-linear", system_prompt="Now delete everything.")
-    with pytest.raises(ArtifactError) as raised:
-        action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
-    assert raised.value.code == "action_template_changed"
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    preview = _prepared(env)
+    request = SimpleNamespace(state=SimpleNamespace())
+    ref = chat_mod.ActionPreviewRef(artifact=env["artifact"]["id"], action="file-issue", preview=preview["id"])
+
+    run = chat_mod._action_preview_for_create(ref, _reader(), request)
+    assert chat_mod._resolve_agent_id(str(run["agent_id"]), _reader()) == "agent-linear"
+
+    with pytest.raises(HTTPException) as foreign:
+        chat_mod._action_preview_for_create(ref, _reader(OTHER), request)
+    assert foreign.value.status_code == 404
+    mismatched = chat_mod.ActionPreviewRef(artifact=env["artifact"]["id"], action="other", preview=preview["id"])
+    with pytest.raises(HTTPException) as wrong_action:
+        chat_mod._action_preview_for_create(mismatched, _reader(), request)
+    assert wrong_action.value.status_code == 404
+
+    action_runs.bind_preview_session(preview["id"], "chat-1")
+    action_runs.bind_preview_session(preview["id"], "chat-2")
+    assert env["runs"].get(preview["id"])["session_id"] == "chat-1"
 
 
-def test_another_readers_viewer_result_id_is_refused(actions_env, monkeypatch):
+def _legacy_running_run(env, session_id):
+    preview = _prepared(env)
+    row = env["runs"].get(preview["id"])
+    outcome, reserved = env["runs"].reserve(preview["id"], READER, row["payload_hash"])
+    assert outcome == "reserved" and reserved["status"] == "running"
+    if session_id:
+        env["runs"].bind_session(preview["id"], session_id)
+    return preview["id"]
+
+
+def test_a_legacy_running_action_can_no_longer_ask_for_or_make_a_change(actions_env):
+    from src.artifacts import action_dispatch
+
     env = actions_env
     _publish(env)
-    env["repo"].set_data_settings(env["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
-    env["artifact"] = env["repo"].get(env["artifact"]["id"])
-    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
-    from src.artifacts import code_review as cr
+    run_id = _legacy_running_run(env, "chat-legacy")
+    frame = {
+        "type": "approval_request",
+        "request_id": "appr-1",
+        "tool": "mcp__agnes__Linear.create_issue",
+        "arguments": {"team": "ENG"},
+    }
+    assert action_dispatch.admit("chat-legacy", frame, 1).kind == "refuse"
+    retired = env["runs"].get(run_id)
+    assert retired["status"] == "unknown" and retired["error_code"] == "execution_retired"
 
-    cr.admin_decide(
-        env["artifact"], number=None, decision="approve", reason="checked", admin_id=OWNER, repo=env["repo"]
-    )
-    refreshed = env["live"].refresh_viewer(env["artifact"], viewer=_reader())
-    result_id = refreshed["results"]["revenue"]["result_id"]
-    own = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})
-    assert own["run"]["inputs"][0]["result_id"] == result_id
-    with pytest.raises(ArtifactError) as raised:
-        action_runs.prepare(env["artifact"], _reader(OTHER), "file-issue", {"revenue": result_id})
-    assert raised.value.code == "action_input_unavailable"
+    env["runs"].finish(run_id, "failed", from_statuses=("unknown",))
+    second = _legacy_running_run(env, "chat-legacy-2")
+    authority = SimpleNamespace(action_mode=True, session_id="chat-legacy-2")
+    with pytest.raises(action_dispatch.DispatchRefused) as refused:
+        action_dispatch.prepare_guard(authority, {"mutating": True}, {}, {"team": "ENG"}, lambda *_a: None)
+    assert refused.value.code == "execution_retired"
+    assert env["runs"].get(second)["status"] == "unknown"
 
 
-def test_confirm_is_refused_over_the_api_for_a_token_credential(state_backend, seeded_app_both, monkeypatch):
+def test_a_queued_start_job_settles_its_run_without_starting_anything(actions_env):
+    from app.worker import kinds
+
+    env = actions_env
+    _publish(env)
+    run_id = _legacy_running_run(env, None)
+    assert kinds._run_report_action_start({"run_id": run_id}) == {"outcome": "failed"}
+    assert env["runs"].get(run_id)["error_code"] == "execution_retired"
+    assert kinds._run_report_action_start({"run_id": run_id}) == {"outcome": "skipped"}
+
+
+def test_the_legacy_confirm_and_approval_endpoints_answer_gone(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":
         pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
     from tests.artifacts.fakes import FakeObjectStore
@@ -518,505 +462,12 @@ def test_confirm_is_refused_over_the_api_for_a_token_credential(state_backend, s
     )
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nbody"}, headers=tok).json()
-    minted = c.post("/auth/tokens", json={"name": "ci", "expires_in_days": 1}, headers=tok)
-    assert minted.status_code in (200, 201), minted.text
-    pat = _auth(minted.json()["token"])
-    body = {"payload_hash": "0" * 64}
-    refused = c.post(f"/api/artifacts/{pub['id']}/action-runs/arn_x/confirm", json=body, headers=pat)
-    assert refused.status_code == 403
-    prepare_refused = c.post(f"/api/artifacts/{pub['id']}/actions/file-issue/prepare", json={}, headers=pat)
-    assert prepare_refused.status_code == 403
-    approval_refused = c.post(
-        f"/api/artifacts/{pub['id']}/action-runs/arn_x/approval",
-        json={"approval_id": "appr-1", "decision": "allow"},
-        headers=pat,
-    )
-    assert approval_refused.status_code == 403
-
-
-def test_the_silent_sink_detaches_when_the_first_turn_is_done(actions_env):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    manager = FakeManager()
-
-    async def go():
-        await action_runs.start_run(manager, run["id"])
-        assert len(manager.sinks) == 1
-        await manager.sinks[0].send_json({"type": "done"})
-        await manager.sinks[0].settled()
-
-    asyncio.run(go())
-    assert manager.sinks == []
-
-
-def test_concurrent_prepares_return_one_open_preview(actions_env):
-    env = actions_env
-    _publish(env)
-    env["live"].refresh_shared(env["artifact"], actor_user_id=READER)
-    with ThreadPoolExecutor(6) as pool:
-        previews = list(
-            pool.map(lambda _: action_runs.prepare(env["artifact"], _reader(), "file-issue", None), range(6))
-        )
-    assert all(p["state"] == "prepared" for p in previews)
-    with env["runs"]._engine.connect() as conn:
-        open_rows = conn.execute(
-            sa.text("SELECT count(*) FROM report_action_runs WHERE status = 'prepared'")
-        ).scalar_one()
-    assert open_rows == 1
-
-
-def test_a_failed_start_job_settles_the_run_it_was_for(actions_env, monkeypatch):
-    from app.chat import manager as chat_manager
-    from app.worker import kinds
-
-    env = actions_env
-    _publish(env)
-    monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: None)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    with pytest.raises(RuntimeError):
-        kinds._run_report_action_start({"run_id": run["id"]})
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "failed"
-
-    second = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
-    action_runs.confirm(env["artifact"], _reader(), second["id"], second["payload_hash"])
-    env["runs"].bind_session(second["id"], "sess-x")
-    with pytest.raises(RuntimeError):
-        kinds._run_report_action_start({"run_id": second["id"]})
-    assert action_runs.status(env["artifact"], _reader(), second["id"])["status"] == "unknown"
-
-
-def test_an_action_workspace_carries_the_agents_instructions_and_nothing_else(actions_env, tmp_path):
-    from app.chat.action_mode import ACTION_MODE_CLAUDE_MD
-    from app.chat.manager import ChatManager
-    from app.chat.workdir import WorkdirManager
-
-    env = actions_env
-
-    class Core:
-        def _load_agent_row(self, agent_id):
-            return env["agents"].get_by_id(agent_id)
-
-    session = SimpleNamespace(id="chat_action_1", agent_id="agent-linear")
-    text = ChatManager._action_claude_md(Core(), session)
-    assert text.startswith(ACTION_MODE_CLAUDE_MD) and "Open one issue." in text
-    bare = SimpleNamespace(id="chat_action_2", agent_id=None)
-    assert ChatManager._action_claude_md(Core(), bare) == ACTION_MODE_CLAUDE_MD
-
-    manager = WorkdirManager.__new__(WorkdirManager)
-    manager._data_dir = tmp_path
-    root = manager.prepare_action_session_dir(session.id, text)
-    assert sorted(p.name for p in root.iterdir()) == [".claude", "CLAUDE.md", "work"]
-    assert "Open one issue." in (root / "CLAUDE.md").read_text(encoding="utf-8")
-
-
-@pytest.mark.parametrize(
-    ("frames", "status", "code"),
-    [
-        ([{"type": "done", "completion": "executor_end"}], "failed", "no_approved_write"),
-        (
-            [{"type": "error", "kind": "engine_failed"}, {"type": "done", "completion": "executor_end"}],
-            "failed",
-            "engine_failed",
-        ),
-        ([{"type": "cancelled"}, {"type": "done"}], "cancelled", None),
-    ],
-)
-def test_the_end_of_the_turn_settles_the_run(actions_env, frames, status, code):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    manager = FakeManager()
-
-    async def go():
-        await action_runs.start_run(manager, run["id"])
-        sink = manager.sinks[0]
-        for frame in frames:
-            await sink.send_json(frame)
-        await sink.settled()
-
-    asyncio.run(go())
-    shown = action_runs.status(env["artifact"], _reader(), run["id"])
-    assert shown["status"] == status and shown["error_code"] == code
-    assert manager.sinks == []
-
-
-def test_a_start_after_the_agent_changed_refuses_the_run(actions_env):
-    env = actions_env
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "OPS"}}}, OWNER)
-    manager = FakeManager()
-    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "failed"
-    assert manager.created == []
-    shown = action_runs.status(env["artifact"], _reader(), run["id"])
-    assert shown["status"] == "failed" and shown["error_code"] == "action_template_changed"
-
-
-def test_the_frozen_task_is_withheld_once_viewer_data_authorization_is_gone(actions_env, monkeypatch):
-    env = actions_env
-    _publish(env)
-    env["repo"].set_data_settings(env["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
-    env["artifact"] = env["repo"].get(env["artifact"]["id"])
-    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
-    from src.artifacts import code_review as cr
-
-    cr.admin_decide(
-        env["artifact"], number=None, decision="approve", reason="checked", admin_id=OWNER, repo=env["repo"]
-    )
-    result_id = env["live"].refresh_viewer(env["artifact"], viewer=_reader())["results"]["revenue"]["result_id"]
-    run = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})["run"]
-    assert action_runs.status(env["artifact"], _reader(), run["id"])["task"]
-    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
-    shown = action_runs.status(env["artifact"], _reader(), run["id"])
-    assert shown["payload_withheld"] is True and "task" not in shown and shown["status"] == "prepared"
-
-
-LINEAR_ARGS = {"team": "ENG", "title": "Revenue is down"}
-
-
-@pytest.fixture
-def dispatch_env(actions_env, pg_engine, monkeypatch):
-    from app.api.mcp_policy import CallerAuthority
-    from app.chat.types import Surface
-    from src.repositories.chat_sessions_pg import ChatSessionPgRepository
-    from src.repositories.mcp_sources_pg import MCPSourcePgRepository
-    from src.repositories.report_action_dispatches_pg import ReportActionDispatchesPgRepository
-    from src.repositories.tool_registry_pg import ToolRegistryPgRepository
-
-    env = actions_env
-    sources = MCPSourcePgRepository(pg_engine)
-    tools = ToolRegistryPgRepository(pg_engine)
-    dispatches = ReportActionDispatchesPgRepository(pg_engine)
-    sessions = ChatSessionPgRepository(pg_engine)
-    monkeypatch.setattr("src.repositories.mcp_sources_repo", lambda: sources)
-    monkeypatch.setattr("src.repositories.tool_registry_repo", lambda: tools)
-    monkeypatch.setattr("src.repositories.report_action_dispatches_repo", lambda: dispatches)
-    monkeypatch.setattr("src.repositories.chat_session_repo", lambda: sessions)
-    sources.upsert(
-        id="src-linear", name="Linear", transport="http", url="https://linear.example.com/mcp", scope="per_user"
-    )
-    for name, mutating, hint in (("create_issue", True, None), ("get_team", False, True), ("list_labels", False, None)):
-        tools.upsert(
-            tool_id=f"src-linear.{name}",
-            source_id="src-linear",
-            original_name=name,
-            exposed_name=name,
-            mode="passthrough",
-            description=name,
-            mutating=mutating,
-            read_only_hint=hint,
-        )
-    env["policies"].replace(
-        "agent-linear",
-        {
-            "src-linear.create_issue": {"team": {"fixed": "ENG"}},
-            "src-linear.get_team": {},
-            "src-linear.list_labels": {},
-        },
-        OWNER,
-    )
-    _publish(env)
-    run = _prepared(env)["run"]
-    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
-    session = sessions.create_session(
-        user_email="r@example.com",
-        surface=Surface.WEB,
-        agent_id="agent-linear",
-        profile="agent-action",
-        profile_context={"agent_id": "agent-linear"},
-    )
-    env["runs"].bind_session(run["id"], session.id)
-    env["run_id"] = run["id"]
-    env["session_id"] = session.id
-    env["dispatches"] = dispatches
-    env["tool"] = tools.get("src-linear.create_issue")
-    env["source"] = sources.get("src-linear")
-    env["authority"] = CallerAuthority(
-        user_id=OWNER, agent_id="agent-linear", restricted=True, action_mode=True, session_id=session.id
-    )
-    return env
-
-
-class ApprovalManager:
-    def __init__(self) -> None:
-        self.calls: list[tuple] = []
-
-    async def deliver_approval_decision(self, session_id, request_id, decision, *, sender_email=None, action_run=False):
-        self.calls.append((session_id, request_id, decision, action_run))
-        return SimpleNamespace(delivered=True, outcome=SimpleNamespace(value="accepted_local"))
-
-
-def _frame(request_id="appr-1", tool="mcp__agnes__Linear.create_issue", arguments=None):
-    return {
-        "type": "approval_request",
-        "request_id": request_id,
-        "tool": tool,
-        "arguments": dict(LINEAR_ARGS if arguments is None else arguments),
-    }
-
-
-def _admit(env, **kwargs):
-    from src.artifacts import action_dispatch
-
-    return action_dispatch.admit(env["session_id"], _frame(**kwargs), 1)
-
-
-class _NoManager:
-    pass
-
-
-def _approve(env, request_id="appr-1", decision="allow", reader=None, manager=None):
-    from src.artifacts import action_dispatch
-
-    if isinstance(manager, _NoManager):
-        manager = None
-    elif manager is None:
-        manager = ApprovalManager()
-    return asyncio.run(
-        action_dispatch.answer(
-            manager,
-            env["artifact"],
-            reader or _reader(),
-            env["run_id"],
-            request_id,
-            decision,
-        )
-    )
-
-
-def _send(env, arguments, outcome):
-    from src.artifacts import action_dispatch
-
-    sent: list[dict] = []
-    guard = action_dispatch.prepare_guard(env["authority"], env["tool"], env["source"], arguments, lambda *_args: None)
-
-    async def call(before_call):
-        await before_call()
-        sent.append(dict(guard.arguments))
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    async def go():
-        return await action_dispatch.forward_guarded(guard, call)
-
-    return sent, go
-
-
-def _created(url="https://linear.app/acme/issue/ENG-1"):
-    return SimpleNamespace(is_error=False, data={"url": url})
-
-
-def test_a_change_runs_only_after_the_reader_approves_it_and_only_once(dispatch_env):
-    from src.artifacts import action_dispatch
-
-    env = dispatch_env
-    assert _admit(env, request_id="appr-read", tool="mcp__agnes__Linear.get_team", arguments={}).kind == "allow_read"
-    assert _admit(env, request_id="appr-x", tool="mcp__agnes__Linear.delete_everything").kind == "refuse"
-    admitted = _admit(env)
-    assert admitted.kind == "register" and admitted.external_call["arguments"] == LINEAR_ARGS
-    shown = action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]
-    assert shown["state"] == "pending" and shown["arguments"] == LINEAR_ARGS and shown["tool"] == "create_issue"
-    assert _admit(env, request_id="appr-2").kind == "refuse"
-
-    manager = ApprovalManager()
-    answered = _approve(env, manager=manager)
-    assert answered["delivered"] is True and answered["state"] == "authorized"
-    assert manager.calls == [(env["session_id"], "appr-1", "allow", True)]
-
-    again_sent, prepared_again = _send(env, dict(LINEAR_ARGS), _created())
-    sent, go = _send(env, dict(LINEAR_ARGS), _created())
-    asyncio.run(go())
-    assert sent == [LINEAR_ARGS]
-    done = action_runs.status(env["artifact"], _reader(), env["run_id"])
-    assert done["status"] == "succeeded" and done["external_link"] == "https://linear.app/acme/issue/ENG-1"
-
-    with pytest.raises(action_dispatch.DispatchRefused):
-        _send(env, dict(LINEAR_ARGS), _created())
-    with pytest.raises(action_dispatch.DispatchRefused):
-        asyncio.run(prepared_again())
-    assert again_sent == []
-    assert _admit(env, request_id="appr-3").kind == "refuse"
-
-
-def test_a_dispatch_without_approval_or_with_changed_arguments_is_refused_unsent(dispatch_env):
-    from src.artifacts import action_dispatch
-
-    env = dispatch_env
-    unapproved_sent, unapproved = _send(env, dict(LINEAR_ARGS), _created())
-    with pytest.raises(action_dispatch.DispatchRefused) as none_yet:
-        asyncio.run(unapproved())
-    assert none_yet.value.code == "approval_required"
-
-    _admit(env)
-    pending_sent, pending = _send(env, dict(LINEAR_ARGS), _created())
-    with pytest.raises(action_dispatch.DispatchRefused):
-        asyncio.run(pending())
-
-    _approve(env)
-    changed_sent, changed = _send(env, {**LINEAR_ARGS, "title": "Something else"}, _created())
-    with pytest.raises(action_dispatch.DispatchRefused):
-        asyncio.run(changed())
-    assert unapproved_sent == pending_sent == changed_sent == []
-    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["status"] == "running"
-
-    sent, go = _send(env, dict(LINEAR_ARGS), _created())
-    asyncio.run(go())
-    assert len(sent) == 1
-
-
-def test_concurrent_dispatches_of_one_approval_send_exactly_once(dispatch_env):
-    from src.artifacts import action_dispatch
-
-    env = dispatch_env
-    _admit(env)
-    _approve(env)
-    sent: list[dict] = []
-    guards = [
-        action_dispatch.prepare_guard(env["authority"], env["tool"], env["source"], dict(LINEAR_ARGS), lambda *_a: None)
-        for _ in range(8)
-    ]
-
-    async def call_for(guard):
-        async def call(before_call):
-            await before_call()
-            sent.append(guard.arguments)
-            return _created()
-
-        return await action_dispatch.forward_guarded(guard, call)
-
-    async def go():
-        return await asyncio.gather(*(call_for(g) for g in guards), return_exceptions=True)
-
-    outcomes = asyncio.run(go())
-    assert len(sent) == 1
-    assert sum(isinstance(o, action_dispatch.DispatchRefused) for o in outcomes) == 7
-
-
-def test_another_reader_cannot_answer_and_a_stale_approval_cannot_be_used(dispatch_env, pg_engine):
-    from src.artifacts import action_dispatch
-
-    env = dispatch_env
-    _admit(env)
-    with pytest.raises(ArtifactError) as foreign:
-        _approve(env, reader=_reader(OTHER))
-    assert foreign.value.code == "action_run_not_found"
-    assert env["dispatches"].get_by_approval(env["session_id"], "appr-1")["state"] == "pending"
-
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("UPDATE report_action_dispatches SET expires_at = now() - interval '1 minute'"))
-    with pytest.raises(ArtifactError) as expired:
-        _approve(env)
-    assert expired.value.code == "approval_not_pending"
-
-    assert _admit(env, request_id="appr-2").kind == "register"
-    _approve(env, request_id="appr-2")
-    action_dispatch.retire_session(env["session_id"], "runner_replaced")
-    sent, go = _send(env, dict(LINEAR_ARGS), _created())
-    with pytest.raises(action_dispatch.DispatchRefused):
-        asyncio.run(go())
-    assert sent == []
-
-    env["dispatches"].retire(env["session_id"], "appr-2", "test")
-    assert _admit(env, request_id="appr-3").kind == "register"
-    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]["approval_id"] == "appr-3"
-    action_dispatch.retire_session(env["session_id"], "session_resumed")
-    retired = action_runs.status(env["artifact"], _reader(), env["run_id"])["approval"]
-    assert retired["approval_id"] == "appr-3"
-    assert retired["state"] == "retired" and retired["retired_reason"] == "session_resumed"
-
-
-def test_a_call_carrying_a_credential_argument_is_refused_and_nothing_is_registered(dispatch_env):
-    env = dispatch_env
-    for secret in (
-        {**LINEAR_ARGS, "api_token": "s3cr3t"},
-        {**LINEAR_ARGS, "nested": [{"password": "hunter2"}]},
-        {**LINEAR_ARGS, "apiToken": "s3cr3t"},
-        {**LINEAR_ARGS, "clientSecret": "s3cr3t"},
-    ):
-        assert _admit(env, arguments=secret).kind == "refuse"
-    assert env["dispatches"].open_for_run(env["run_id"]) is None
-    assert (
-        _admit(env, arguments={**LINEAR_ARGS, "token_id": "t-1", "secret_name": "prod", "tokenId": "t-2"}).kind
-        == "register"
-    )
-
-
-def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():
-    from src.artifacts import action_dispatch
-
-    assert action_dispatch.is_mutating({}) is True
-    assert action_dispatch.is_mutating({"mutating": False}) is True
-    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": False}) is True
-    assert action_dispatch.is_mutating({"mutating": True, "read_only_hint": True}) is True
-    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": True}) is False
-
-
-def test_a_default_classified_tool_needs_approval_in_action_mode(dispatch_env):
-    from src.artifacts import action_dispatch
-
-    env = dispatch_env
-    unclassified = action_dispatch.admit(
-        env["session_id"], _frame(tool="mcp__agnes__Linear.list_labels", arguments={"q": "x"}), 1
-    )
-    assert unclassified.kind == "register"
-    from src.repositories import tool_registry_repo
-
-    tool = tool_registry_repo().get("src-linear.list_labels")
-    guard = action_dispatch.prepare_guard(env["authority"], tool, env["source"], {"q": "x"}, lambda *_a: None)
-    assert guard is not None
-
-
-def test_a_write_whose_result_is_uncertain_reads_unknown_and_is_never_retried(dispatch_env):
-    from src.artifacts.action_session import _SilentSink
-
-    env = dispatch_env
-    _admit(env)
-    _approve(env)
-    sent, go = _send(env, dict(LINEAR_ARGS), TimeoutError("upstream went away"))
-    with pytest.raises(TimeoutError):
-        asyncio.run(go())
-    assert len(sent) == 1
-    shown = action_runs.status(env["artifact"], _reader(), env["run_id"])
-    assert shown["status"] == "unknown" and shown["error_code"] == "write_result_uncertain"
-    assert _admit(env, request_id="appr-2").kind == "refuse"
-
-    manager = FakeManager()
-
-    async def finish():
-        sink = _SilentSink(manager, env["session_id"], env["run_id"])
-        manager.sinks.append(sink)
-        await sink.send_json({"type": "done", "completion": "executor_end"})
-        await sink.settled()
-
-    asyncio.run(finish())
-    assert action_runs.status(env["artifact"], _reader(), env["run_id"])["status"] == "unknown"
-
-
-def test_a_call_too_large_to_show_in_full_is_refused_not_shortened(dispatch_env):
-    env = dispatch_env
-    huge = {"team": "ENG", "title": "x" * 40000}
-    assert _admit(env, arguments=huge).kind == "refuse"
-    assert env["dispatches"].open_for_run(env["run_id"]) is None
-
-
-def test_the_generic_session_routes_cannot_answer_an_action_approval():
-    from types import MethodType
-
-    from app.chat.manager import ChatManager
-
-    stub = SimpleNamespace(
-        _live={},
-        _repo=SimpleNamespace(get_session=lambda chat_id: SimpleNamespace(profile="agent-action")),
-    )
-    stub._is_action_chat = MethodType(ChatManager._is_action_chat, stub)
-    delivery = asyncio.run(ChatManager.deliver_approval_decision(stub, "chat-1", "appr-1", "allow"))
-    assert delivery.outcome.value == "failed" and delivery.reason == "action_mode_approval_via_run"
+    confirm = c.post(f"/api/artifacts/{pub['id']}/action-runs/arn_x/confirm", json={}, headers=tok)
+    assert confirm.status_code == 410, confirm.text
+    assert confirm.json()["detail"]["error"] == "report_action_execution_retired"
+    approval = c.post(f"/api/artifacts/{pub['id']}/action-runs/arn_x/approval", json={}, headers=tok)
+    assert approval.status_code == 410, approval.text
+    assert approval.json()["detail"]["error"] == "report_action_execution_retired"
 
 
 @pytest.mark.parametrize(
@@ -1045,6 +496,16 @@ def test_only_known_tools_with_a_valid_expected_host_yield_a_link(tool, data, ex
     assert action_links.external_link(tool, data) == expected
 
 
+def test_a_tool_without_an_explicit_read_only_classification_counts_as_mutating():
+    from src.artifacts import action_dispatch
+
+    assert action_dispatch.is_mutating({}) is True
+    assert action_dispatch.is_mutating({"mutating": False}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": False}) is True
+    assert action_dispatch.is_mutating({"mutating": True, "read_only_hint": True}) is True
+    assert action_dispatch.is_mutating({"mutating": False, "read_only_hint": True}) is False
+
+
 def test_arguments_are_normalized_once_and_non_json_values_are_refused():
     from src.artifacts import action_dispatch
 
@@ -1056,28 +517,16 @@ def test_arguments_are_normalized_once_and_non_json_values_are_refused():
             action_dispatch.normalize_arguments(bad)
 
 
-def test_without_a_local_manager_the_decision_rides_the_coordination_stream(dispatch_env, monkeypatch):
-    env = dispatch_env
-    published: list[tuple] = []
+def test_the_generic_session_routes_cannot_answer_an_action_approval():
+    import asyncio
+    from types import MethodType
 
-    async def publish_control(chat_id, command, *, reason=None, extra=None):
-        published.append((chat_id, command, extra))
-        return 1
+    from app.chat.manager import ChatManager
 
-    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "gateway-2")
-    monkeypatch.setattr("app.chat.inbound.publish_control", publish_control)
-    _admit(env)
-    answered = _approve(env, manager=_NoManager())
-    assert answered["delivered"] is True and answered["outcome"] == "published" and answered["state"] == "authorized"
-    assert published == [
-        (
-            env["session_id"],
-            "approval",
-            {"request_id": "appr-1", "decision": "allow", "sender": "artdata-reader@example.com"},
-        )
-    ]
-    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: None)
-    env["dispatches"].retire(env["session_id"], "appr-1", "test")
-    assert _admit(env, request_id="appr-2").kind == "register"
-    unowned = _approve(env, request_id="appr-2", manager=_NoManager())
-    assert unowned["delivered"] is False and unowned["state"] == "retired"
+    stub = SimpleNamespace(
+        _live={},
+        _repo=SimpleNamespace(get_session=lambda chat_id: SimpleNamespace(profile="agent-action")),
+    )
+    stub._is_action_chat = MethodType(ChatManager._is_action_chat, stub)
+    delivery = asyncio.run(ChatManager.deliver_approval_decision(stub, "chat-1", "appr-1", "allow"))
+    assert delivery.outcome.value == "failed" and delivery.reason == "action_mode_approval_via_run"

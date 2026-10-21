@@ -712,7 +712,12 @@ It also counts:
   entries of the same document still count. Each one is written to the log
   with the site, library, item and permission ids; a person's login is
   masked there (`i:0#.f|membership|j***@example.com`), and the full value is
-  kept with the entry.
+  kept with the entry. An entry of the kind `siteUser:login` is usually a
+  person whose account was deleted in Entra (often a former site collection
+  admin, whose entry is then on every item) or a guest who has not accepted
+  the invitation yet. That person cannot open the document in SharePoint
+  either, so nothing is missing. You do not need to do anything; to clean it
+  up, remove the old permission or site collection admin in SharePoint.
 - **Redeemed organization links**: files and folders in SharePoint whose
   organization-wide link someone has opened, the {{ brand }} documents those
   links cover (a link on a folder covers the documents that inherit its

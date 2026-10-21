@@ -103,7 +103,9 @@ def _runner_jwt(session_id: str) -> str:
 
 
 def _mcp_oauth_jwt(session_id: str) -> str:
-    return create_access_token(user_id=_USER_ID, email=_EMAIL, extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    return mint_mcp_oauth_token(_USER_ID, _EMAIL)
 
 
 @pytest.mark.parametrize(

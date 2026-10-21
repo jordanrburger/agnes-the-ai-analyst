@@ -33,7 +33,7 @@ def world(pg_engine, monkeypatch, tmp_path):
     return agents_repo().get_or_create_default("u1")
 
 
-def _store(thread, *statements):
+def _store(thread, *statements, source="analyst"):
     from src.corporate_memory.personal_capture import content_hash
     from src.repositories import memory_signals_repo
 
@@ -57,7 +57,7 @@ def _store(thread, *statements):
     for row in rows:
         row["content_hash"] = content_hash(row["statement"])
     memory_signals_repo().record_personal_signals(
-        source="analyst", thread_id=thread, conversation_end=END, prompt_version=4, rows=rows
+        source=source, thread_id=thread, conversation_end=END, prompt_version=4, rows=rows
     )
 
 
@@ -142,6 +142,51 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     _store("t4", "The user prefers figures in thousands of euros.")
     assert route_personal("u1")["refused"] == 1
     assert route_personal("u1") == {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+
+
+def test_a_reworded_statement_the_conversation_already_remembered_is_not_noted_again(world, pg_engine):
+    import sqlalchemy as sa
+
+    from app.chat.user_memory import set_personal_mode
+    from src.corporate_memory.personal_capture import route_personal
+    from tests._notebook import add_note
+    from tests._notebook import notes as notebook
+    from tests._stub_llm import stub_extractor
+
+    remembered = "Took over vendor onboarding for the Brno office."
+    reworded = "The user is responsible for vendor onboarding at the Brno office."
+    new = "The user works on the pricing team."
+    unjudged = "The user is moving to Prague in November."
+    verdicts = {reworded: {"states_claim": True, "reason": "same"}, new: {"states_claim": False, "reason": "absent"}}
+
+    def answer(prompt):
+        if prompt.startswith("NOTE:"):
+            return {"kind": "fact", "about": "the_user", "sensitive": False}
+        claim = prompt.split("EXPECTED CLAIM:\n", 1)[1].split("\n", 1)[0]
+        return verdicts.get(claim, "not json")
+
+    set_personal_mode("u1", "auto")
+    add_note(world, "remembered", remembered, status="active", origin="stated", source_session_id="c1")
+    _store("c1", reworded, new, source="chat")
+    model = stub_extractor(answer)
+    assert route_personal("u1", extractor=model) == {
+        "written": 1, "duplicate": 1, "declined": 0, "refused": 0, "deferred": 0
+    }
+    assert sorted(note["content"] for note in notebook(world)) == sorted([remembered, new])
+    with pg_engine.connect() as conn:
+        fate = conn.execute(
+            sa.text("SELECT consumed_at, capture_id FROM memory_signals WHERE statement = :s"), {"s": reworded}
+        ).one()
+        assert fate.consumed_at is not None and fate.capture_id == "remembered"
+        covered = conn.execute(
+            sa.text("SELECT session_id, subject_id FROM llm_calls WHERE purpose = 'personal_capture_covered'")
+        ).all()
+    assert covered and all(row.session_id is None for row in covered)
+
+    _store("c1", reworded, source="chat")
+    _store("c1", unjudged, source="chat")
+    assert route_personal("u1", extractor=model)["deferred"] == 1
+    assert len(notebook(world)) == 2
 
 
 def test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion(world, pg_engine):

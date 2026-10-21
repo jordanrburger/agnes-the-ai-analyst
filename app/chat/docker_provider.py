@@ -50,7 +50,7 @@ from app.chat.config import sandbox_can_reach_directly
 # StreamReader shim ChatManager's pump expects, and its readline() buffering is
 # subtle enough that a second copy would drift.
 from app.chat.provider import SANDBOX_WORKDIR, SandboxCapacityError, _StreamReaderAdapter
-from app.chat.sandbox_runner_client import SandboxRunnerClient
+from app.chat.sandbox_runner_client import SandboxRunnerClient, SandboxRunnerError
 from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 from src.agent_runs import COMPLETION_EXECUTOR_END
 
@@ -625,6 +625,7 @@ class DockerSandboxProvider:
             "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
             "network": self._network_name(),
             "owner_network": self._network,
+            "max_total_sandboxes": self._max_total_sandboxes,
             "internal_network": self._egress_mode in ("none", "allowlist"),
             # Passed through verbatim — see the module docstring. The
             # allowlist-mode proxy vars ride along; the spawn env stays
@@ -638,7 +639,12 @@ class DockerSandboxProvider:
             "pids_limit": self._pids_limit,
             "mounts": self._mounts(workdir),
         }
-        await self._client.up(name, spec)
+        try:
+            await self._client.up(name, spec)
+        except SandboxRunnerError as exc:
+            if exc.status_code == 503 and exc.detail == "sandbox_capacity_exceeded":
+                raise SandboxCapacityError("docker_max_total_sandboxes reached") from exc
+            raise
         try:
             # replay=True: the runner can emit `runner_ready` (or a whole first
             # frame) in the milliseconds between container start and this attach.

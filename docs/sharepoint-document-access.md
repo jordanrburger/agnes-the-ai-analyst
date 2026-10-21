@@ -115,6 +115,27 @@ stale, adds no one, but the other entries of the same ACL Set still count.
   owner. The rest of the ACL Set still counts, because SharePoint item
   permissions only grant and never deny. The panel counts ignored entries by
   reason; each is logged with site, library, item and permission ids.
+- **A person entry without its Entra user (`siteUser:login`).** Graph returns
+  a person entry with only the SharePoint site-user part
+  (`grantedToV2.siteUser`, login `i:0#.f|membership|<upn>`) and without the
+  Entra user (`grantedToV2.user`). Agnes matches people by their Entra id, so
+  it cannot map the entry and ignores it with reason `unmapped_shape`. Two
+  causes are known, both verified on a test tenant:
+  - **The Entra account was deleted.** SharePoint keeps its own site-user
+    record and the old permissions. Graph drops the `user` part about 4
+    minutes after the deletion and returns it about 3.5 minutes after a
+    restore. A disabled account keeps its `user` part. A deleted site
+    collection admin is a common case: its entry then appears on every item
+    of the site.
+  - **A guest who has not accepted the invitation yet** (the login contains
+    `#ext#`).
+
+  The effect only takes access away: the person cannot sign in to SharePoint
+  either, so Agnes hides nothing that SharePoint would show them. Agnes
+  deliberately does not match the entry by UPN, because a UPN can later be
+  given to a new person, who would then get the old person's access. An
+  admin does not need to do anything. To clean the entry up, remove the old
+  permission, or the site collection admin entry, in SharePoint.
 - **Restricted site access and restricted content discovery** (SharePoint
   Advanced Management) cannot be read with read-only consent, so a site counts
   as not restricted. Custom permission levels without "Open Items" may be
