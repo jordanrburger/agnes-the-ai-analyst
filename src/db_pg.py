@@ -1176,7 +1176,7 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
     lease_engine = sa.create_engine(get_engine().url, poolclass=sa.pool.NullPool)
     try:
         with lease_engine.connect() as conn:
-            conn.exec_driver_sql(f"SET lock_timeout = {int(wait_seconds * 1000)}")
+            conn.exec_driver_sql(f"SET lock_timeout = {max(int(wait_seconds * 1000), 1)}")
             try:
                 conn.execute(
                     sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
