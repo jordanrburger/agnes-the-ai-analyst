@@ -22163,7 +22163,7 @@ export interface paths {
         put?: never;
         /**
          * Acquire Lease
-         * @description Take the writer lease of your repository for `lease_ttl_minutes`. Granted when the lease is free or expired (a new token, and `generation` grows) and renewed with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.
+         * @description Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.
          */
         post: operations["acquire_lease_api_me_knowledge_repository_lease_post"];
         /**
@@ -109630,8 +109630,17 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The same holder renewed the lease it already held */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseGrant"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
