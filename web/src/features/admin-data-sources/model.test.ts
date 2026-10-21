@@ -107,7 +107,10 @@ describe('sourceStatus', () => {
       'needs-you',
     ],
   ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
-    expect(sourceStatus(sharepoint({ ...cell }))?.tone).toBe(tone)
+    expect(
+      sourceStatus(sharepoint({ ...cell, extraction_ready: true, facts_extraction_ready: true }))
+        ?.tone,
+    ).toBe(tone)
   })
 })
 

@@ -80258,6 +80258,49 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "extraction_ready": {
+            "default": false,
+            "title": "Extraction Ready",
+            "type": "boolean"
+          },
+          "extraction_unready_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Unready Reason"
+          },
+          "facts_extraction_ready": {
+            "default": false,
+            "title": "Facts Extraction Ready",
+            "type": "boolean"
+          },
+          "facts_extraction_unready_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Extraction Unready Switch"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
           }
         },
         "required": [
