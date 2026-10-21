@@ -5418,6 +5418,55 @@
         "title": "AgentPromptBindingsResponse",
         "type": "object"
       },
+      "AgentQuestionCard": {
+        "description": "A question an agent put to this reader, and whether it is still open.",
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "answered_late": {
+            "title": "Answered Late",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "state",
+          "paused",
+          "answered",
+          "answered_late"
+        ],
+        "title": "AgentQuestionCard",
+        "type": "object"
+      },
       "AgentReachResponse": {
         "properties": {
           "acts_as_owner": {
@@ -21459,6 +21508,16 @@
       "ChatMessage": {
         "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
         "properties": {
+          "agent_question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentQuestionCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "artifacts": {
             "anyOf": [
               {

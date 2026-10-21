@@ -354,6 +354,17 @@ class ConversationArtifact(BaseModel):
     comment_url: str | None = None
 
 
+class AgentQuestionCard(BaseModel):
+    """A question an agent put to this reader, and whether it is still open."""
+
+    question_id: str
+    state: str
+    paused: bool
+    expires_at: ChatStamp | None = None
+    answered: bool
+    answered_late: bool
+
+
 class ChatMessage(BaseModel):
     """One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only."""
 
@@ -368,6 +379,7 @@ class ChatMessage(BaseModel):
     client_msg_id: str | None = None
     sources: MessageSources | None = None
     files: list[MessageFile] | None = None
+    agent_question: AgentQuestionCard | None = None
     artifacts: list[ConversationArtifact] | None = None
 
 

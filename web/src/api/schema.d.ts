@@ -35908,6 +35908,24 @@ export interface components {
             /** Iwt Configured */
             iwt_configured: boolean;
         };
+        /**
+         * AgentQuestionCard
+         * @description A question an agent put to this reader, and whether it is still open.
+         */
+        AgentQuestionCard: {
+            /** Answered */
+            answered: boolean;
+            /** Answered Late */
+            answered_late: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Question Id */
+            question_id: string;
+            /** State */
+            state: string;
+        };
         /** AgentReachResponse */
         AgentReachResponse: {
             /**
@@ -40783,6 +40801,7 @@ export interface components {
          * @description One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.
          */
         ChatMessage: {
+            agent_question?: components["schemas"]["AgentQuestionCard"] | null;
             /** Artifacts */
             artifacts?: components["schemas"]["ConversationArtifact"][] | null;
             /** Client Msg Id */

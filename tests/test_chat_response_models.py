@@ -115,6 +115,14 @@ def test_a_message_row_keeps_every_field_the_projection_emits():
     cache = ArtifactResolver(USER, resolver=_resolve)
     files = {"turn_1": [{"path": "outputs/q3.csv", "name": "q3.csv", "size_bytes": 12}]}
     row = _message_row(m, USER, artifact_cache=cache, files_by_turn=files)
+    row["agent_question"] = {
+        "question_id": "q_1",
+        "state": "open",
+        "paused": False,
+        "expires_at": STARTED,
+        "answered": False,
+        "answered_late": False,
+    }
     row["artifacts"] = conversation_artifacts([parts], USER, subject_ref="art_1", cache=cache)
 
     assert row["sources"]["claims"] and row["files"] and row["artifacts"]
