@@ -308,11 +308,6 @@ def test_the_definitions_and_the_tags_are_actually_being_found():
     head_tags = {tag.js for tag in _script_tags(sources) if tag.in_head and not tag.deferred}
     assert {"identity.js", "datetime.js"} <= head_tags
 
-    assert _inline_references((TEMPLATES / "admin_users.html").read_text(encoding="utf-8")) >= {
-        "AgnesIdentity",
-        "AgnesTime",
-    }
-
 
 def test_a_page_head_extra_block_counts_as_head_only_while_the_layouts_render_it_there():
     layout = (

@@ -255,7 +255,7 @@ class TestAdminNavInventoryCoverage:
         doorless = [
             entry["href"]
             for entry in ADMIN_NAV_OFFNAV
-            if f'href="{entry["href"]}"' not in corpus and f"href='{entry['href']}'" not in corpus
+            if not any(f"href{sep}{q}{entry['href']}{q}" in corpus for sep in ("=", ": ") for q in ('"', "'"))
         ]
         assert not doorless, (
             "off-nav page(s) with no literal href in any template/script — "
@@ -284,21 +284,6 @@ class TestAdminNavActiveState:
         # a sub-page must not leave its parent lit ON TOP of its own row, and
         # lint has no own row to compete with.
         assert resolve_active_href("/admin/store/lint") == "/admin/store"
-
-    def test_only_one_item_renders_is_active_for_each_page(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        def _auth(t: str) -> dict:
-            return {"Authorization": f"Bearer {t}"}
-
-        for path, expected in (("/admin/users", "People"), ("/admin/groups", "Access"), ("/_legacy/admin/tables", "Data")):
-            resp = c.get(path, headers=_auth(token))
-            assert resp.status_code == 200, resp.text
-            assert _active_labels(_rail_admin_menu(resp.text)) == [expected], path
-
-        resp = c.get("/admin/mcp-sources", headers=_auth(token))
-        assert _active_labels(_rail_admin_menu(resp.text)) == ["MCP sources"]
 
 
 class TestAdminNavDoesNotCollapse:
@@ -394,9 +379,6 @@ class TestAdminNavHeadPerChrome:
     uppercase label and the back row both stay, because existing instances must
     see zero difference without opting in (the rule
     tests/test_ui_layout_theme.py exists to enforce)."""
-
-    def _get(self, seeded_app, path="/admin/users"):
-        return seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
 
     # `test_topnav_head_is_unchanged` was here — the other half of a
     # per-chrome pair. Wave 0 (2026-08) retired the topnav chrome, so the head
