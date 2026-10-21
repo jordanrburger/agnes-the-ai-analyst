@@ -394,7 +394,7 @@ class MemoryNotesPgRepository:
         return True
 
     def rescope(self, id: str, *, permit: ScopeMovePermit, reader: MemoryReader) -> bool:
-        from src.corporate_memory.scope_moves import ScopeMovePermit
+        from src.corporate_memory.scope_moves import ScopeMovePermit, refuse_leaving
 
         if not isinstance(permit, ScopeMovePermit) or permit.note_id != id:
             raise ValueError("a note changes scope only through scope_moves")
@@ -409,6 +409,15 @@ class MemoryNotesPgRepository:
             if scope.kind not in (KIND_AGENT, KIND_AGENT_USER) or scope.agent_id != item.scope_agent_id:
                 raise ValueError("a note changes scope only between its agent's two scopes")
             shared = scope.kind == KIND_AGENT
+            if shared:
+                refuse_leaving(
+                    {
+                        "scope": str(current),
+                        "source_kind": item.source_kind,
+                        "private_source_at": item.private_source_at,
+                    },
+                    permit.target,
+                )
             now = datetime.now(UTC)
             self._add_revision(conn, item, now=now, scope=str(scope))
             if not shared:

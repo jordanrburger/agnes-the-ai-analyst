@@ -632,9 +632,12 @@ decision made it. The payload is unchanged, so the proposal carries no
 
 One module, `src/corporate_memory/scope_moves.py`, is the only code that moves a
 note: `move(note_id, "share" | "unshare", *, reader)` shares an agent's note with
-every caller or takes it back. The repository's `rescope` takes a
-`ScopeMovePermit` that only `scope_moves` can issue, so no caller changes a
-note's scope without its checks. The refusals:
+every caller or takes it back. The repository's `rescope` accepts only a
+`ScopeMovePermit`, which `scope_moves` issues after its checks, and it repeats
+the provenance checks under the note's row lock, so a note made private while it
+is being shared stays put. `MemoryItemsPgRepository.add_revision`, the review
+path's writer, refuses any item outside the organisation's scopes, so a proposal
+can never rescope a note. The refusals:
 
 - `409 memory_not_shareable`: the note is not in one of an agent's two scopes (a
   person's own note never moves);
@@ -646,9 +649,15 @@ note's scope without its checks. The refusals:
   its repository source cannot be confirmed as not private.
 
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
-note written with `replaces` keeps the provenance of the note it replaces. The
-agent-capture router shares its lessons through `move`. `private_source_at` is
-set once and never cleared.
+note written with `replaces` keeps the provenance of the note it replaces.
+`suggest_memory_note` refuses a pending note the same way, whichever route calls
+it. The agent-capture router shares its lessons through `move`, and a capture
+`Notebook` passes `source="personal_repo"` through to `write_memory`.
+`private_source_at` is set once and never cleared. Nothing marks notes yet: the
+Personal Knowledge Repository capture (Scout slice A7) is the first writer, so
+until it ships these refusals guard only notes that already carry provenance. A
+repository note counts as private for promotion until the repository index can
+confirm its label.
 
 ## What is out of scope here
 

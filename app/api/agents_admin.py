@@ -57,7 +57,7 @@ from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, ScopeMoveRefused, move, refuse_leaving
+from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.product_events import emit as product_events
@@ -2543,7 +2543,7 @@ _SUGGEST_REFUSALS = {
 _SCOPE_MOVE_REFUSALS = {
     "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
     "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
-    "private_source_note": "This note comes from a private source, so it stays with you",
+    "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
 }
 
 
@@ -2851,14 +2851,14 @@ async def update_agent_memory(
         from app.api.agent_memory import current_memory_config
 
         try:
-            refuse_leaving(target, ORGANISATION_REVIEW)
-        except ScopeMoveRefused as exc:
-            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
-        try:
             signal = suggest_memory_note(
                 note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
             )
         except SuggestRefused as exc:
+            if exc.code in _SCOPE_MOVE_REFUSALS:
+                raise _scope_move_refused(
+                    user["id"], payload.action, memory_id, agent_id, ScopeMoveRefused(exc.status_code, exc.code)
+                ) from exc
             raise _err(exc.status_code, exc.code, _SUGGEST_REFUSALS[exc.code]) from exc
         audit_params["signal_id"] = signal["id"]
         if payload.content is not None:

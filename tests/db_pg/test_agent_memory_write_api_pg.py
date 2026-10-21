@@ -679,10 +679,12 @@ def test_write_memory_keeps_repository_and_private_notes_with_their_owner(env, r
         ({"content": "Vendor X gets 8%.", "private_source": True}, "private_source_note"),
         ({"content": "Vendor X gets 8%.", "private_source": True, "scope": "organization"}, "private_source_note"),
         ({"content": "Vendor X gets 9%.", "replaces": "pinned"}, "private_source_note"),
+        ({"content": "Vendor X gets 8%.", "source_kind": "personal_repo", "scope": "organization"}, "repository_derived_note"),
     ):
         with pytest.raises(MemoryWriteRefused) as exc:
             _write(agent, session, **kwargs)
         assert (exc.value.status_code, exc.value.code) == (422, code)
+    assert [n["id"] for n in notes(agent)] == ["pinned"]
 
 
 def test_write_memory_in_auto_mode_creates_a_replacing_note_active_with_its_replacement(

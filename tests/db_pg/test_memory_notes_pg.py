@@ -181,6 +181,8 @@ def test_a_note_leaves_its_scope_only_through_scope_moves(repo):
         assert (after["scope"], after["current_revision"]) == (before["scope"], before["current_revision"])
     with pytest.raises(TypeError):
         ScopeMovePermit(note_id="repo", source="agent:a1/user:u1", target="agent:a1", issuer=object())
+    with pytest.raises(ValueError):
+        repo.rescope("repo", permit=object(), reader=curator)
     assert repo.pin_private("repo", reader=curator) is True
     assert repo.get("repo", reader=curator)["private_source_at"] is not None
 

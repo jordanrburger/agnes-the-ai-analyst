@@ -72,6 +72,7 @@ class Notebook:
     on_written: Callable[[dict, dict], None]
     on_deferred: Callable[[dict, str], None] = lambda row, code: None
     refused: Callable[[dict], bool] = lambda row: False
+    source: SignalSource = "conversation"
 
 
 def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
@@ -106,6 +107,7 @@ def route_batch(rows: list[dict], notebook: Notebook, cfg: Any, counts: dict[str
                 origin="observed",
                 reason=notebook.reason.format(when=when),
                 captured_signal_id=row["id"],
+                source_kind=notebook.source if notebook.source in PERSONAL_ONLY_SOURCES else None,
                 apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(
                     statement, f"{notebook.check_key}/{signal_id}"
                 ),
