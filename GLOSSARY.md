@@ -537,6 +537,26 @@ _Avoid_: Chat history (the list of conversations), session search (the admin sea
 A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
 _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), rule (the earlier Personal agent word), preference, system prompt, memory (that is Memory Note)
 
+## Personal Knowledge
+
+A person's own notes, kept by their Scout engine and hosted by Agnes for that person alone. Interface text says Scout where it means the Scout product (its engine, its runs, its plugin); the thing Agnes stores is the Personal Knowledge Repository.
+
+**Personal Knowledge Repository** _(not built yet)_:
+A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session; admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Scout calls the same thing the vault.
+_Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
+
+**Local-Only Path** _(not built yet)_:
+A folder or file of a person's Scout vault that never reaches Agnes: by default only machine files, and trading wherever the vault has it. Personal notes are not Local-Only; they sync and are private to the person. The person may add paths, and Agnes refuses any change that would bring one of them in.
+_Avoid_: Excluded path, ignored path, private folder (a private note is a different marking)
+
+**Repository Writer Lease** _(not built yet)_:
+The right to write a Personal Knowledge Repository, held by one place at a time, the person's own computer or Agnes, for a bounded time, so two Scout Runs never write it at once. Reading needs no lease, and a holder that lost the lease cannot write afterwards.
+_Avoid_: Lock, sync lock, Lease (alone; a durable turn's lease is a different thing)
+
+**Scout Run** _(not built yet)_:
+One unattended run of the Scout engine in one mode (briefing, consolidation, dreaming or research) over a Personal Knowledge Repository, on the person's computer or in Agnes as a run of the person's own agent. In Agnes it holds the Repository Writer Lease for its whole length and is paid from Agnes's budgets.
+_Avoid_: Scout session (a session is one chat's runtime), Scout job (a job is one unit of background work)
+
 ## Decisions
 
 What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
@@ -584,6 +604,10 @@ _Avoid_: User token, personal token (that is a personal access token), source lo
 **Session Origin**:
 The kind of credential that started a chat conversation, or later drove it: a person, a person's own token, a schedule, an agent API key, a channel-wide Slack thread, or someone other than its starter. It only ever moves toward refused, and decides whether Passthrough reads may run in the conversation.
 _Avoid_: Session source, channel
+
+**Private Session**:
+A chat session that only its starter can read, drive or receive results from, made so by the first read in it that only that person may see, such as a Passthrough read, and never made shared again. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis.
+_Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 ## Agent Wallet
 
@@ -768,12 +792,16 @@ A recurring kind of request on one instance, found by grouping similar conversat
 _Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
 
 **Conversation Category**:
-A group of related Conversation Topics on one instance, named for the work they share.
-_Avoid_: Category (alone), task category, subtheme
+A group of related Conversation Topics on one instance, named for the work they share. On the Session analysis page, where nothing else competes for the words, Theme, Category and Topic are used alone; everywhere else they take their full names.
+_Avoid_: Category (alone, outside the Session analysis page), task category, subtheme
 
 **Conversation Theme**:
 The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
-_Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
+_Avoid_: Theme (alone, outside the Session analysis page; that is the Agnes UI's colour scheme), domain, area
+
+**Unplaced**:
+An analysed conversation that has no Conversation Category: it fell in no Topic of the latest grouping, has not been grouped yet, or its Topic has not been placed in a Category yet. Unplaced conversations are counted as one line, never folded into a Theme. Probe and test conversations are counted on their own and are never Unplaced.
+_Avoid_: Uncategorised, unclassified, other, not placed
 
 **Conversation Taxonomy**:
 The tree of Conversation Themes, Categories and Topics on one instance, and the history of how it changed. It lasts across regroupings. An admin can rename, move, merge or retire any part of it, and every change is recorded with who or what made it.

@@ -1696,12 +1696,25 @@ plus the management surface that page's strip drives. Postgres-only: on a
 DuckDB app-state instance these answer a typed `501
 requires_postgres_backend`.
 
+`summary` groups conversations by the instance's discovered Conversation
+Theme (`by_theme`) and Conversation Category (`by_category`, each row with its
+`category_id`, `category_name` and parent `theme_id`/`theme_name`), read
+through the `session_conversation_paths` view. Conversations without one
+(the miscellaneous bucket, not yet assigned, or a Topic that has no Category
+yet) form one row whose ids are `null`, shown as "Unplaced"; probes are never
+in it. `taxonomy` says whether the breakdown can be read: `available` is false
+until the instance has a named Category, and `reason` then gives the
+clustering gate's reason (clustering off, the embeddings extra missing) or
+says no topic refit has placed Topics in Categories yet. Until then
+`category=__unplaced__` matches every analysed conversation, as the single
+`null` row does. A name matches every Category that carries it; the page
+always filters by id.
+
 `audit` runs the Stage-1 quality checks — the share of verdicts the model
 was unsure of, the share that contradict the sentiment the same extraction
-produced, the share the category vocabulary could not place (both the
-catch-all `other` and the rows carrying no category at all — `task_category`
-is nullable, and either way the taxonomy failed to place the conversation),
-and the share
+produced, the share `unplaced` (the conversations in `summary`'s Unplaced
+row: no Conversation Category, probes excluded; counted only once the
+taxonomy is available, which `audit` reports as `taxonomy` too), and the share
 resting on the model's unaided opinion rather than user feedback or a
 recorded error. It answers whether the aggregates are worth reading, which
 is a different question from what they say. `tools` sums tool usage across
@@ -1713,6 +1726,14 @@ never has to re-derive them and cannot disagree with the counts. `flag`
 narrows a request to one check, or `any` for the union.
 Each row also carries `agent_id`, the agent profile that drove the
 conversation (`null` for a plain chat or an analyst upload), and `agent_id` narrows a request to one agent.
+Each row carries its path too: `placement` (`placed`, `unplaced` or `probe`),
+`topic_id`/`topic_name`, `category_id`/`category_name` and
+`theme_id`/`theme_name`. `category` narrows a request to one Conversation
+Category, matched by id or by name (case-insensitive); `__unplaced__` selects
+the analysed conversations with none, probes excluded. The same `category`
+parameter on `/api/admin/sessions/list`, `/search` and `/kpis` (`agnes admin
+sessions … --category`) means the same thing, and a session's `outcome` there
+carries the Category as `category` (its name) and `category_id`.
 
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,

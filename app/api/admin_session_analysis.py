@@ -85,13 +85,27 @@ class DailyTrendRow(BaseModel):
     succeeded: int
 
 
-class CategoryRow(BaseModel):
-    task_category: str | None
+class Breakdown(BaseModel):
     total: int
     succeeded: int
     tokens: int
     cost: float
     tool_errors: int
+
+
+class ThemeRow(Breakdown):
+    theme_id: str | None
+    theme_name: str | None
+
+
+class CategoryRow(ThemeRow):
+    category_id: str | None
+    category_name: str | None
+
+
+class TaxonomyAvailability(BaseModel):
+    available: bool
+    reason: str | None
 
 
 class FailureTypeRow(BaseModel):
@@ -119,13 +133,15 @@ class SessionAnalysisSummary(BaseModel):
     technical_failures: int
     behavioral_failures: int
     probes: int
+    taxonomy: TaxonomyAvailability
+    by_theme: list[ThemeRow]
     by_category: list[CategoryRow]
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
     by_source: list[SourceRow]
 
 
-FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabelled"]
+FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
 
 
 class FacetRow(BaseModel):
@@ -153,7 +169,13 @@ class FacetRow(BaseModel):
     is_probe: bool = False
     task_summary: str | None = None
     task_label: str | None = None
-    task_category: str | None = None
+    placement: str | None = None
+    topic_id: str | None = None
+    topic_name: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    theme_id: str | None = None
+    theme_name: str | None = None
     outcome_type: str | None = None
     improvement_suggestion: str | None = None
     conversation_completed: bool = False
@@ -194,11 +216,12 @@ class SessionAnalysisAudit(BaseModel):
     total: int
     low_confidence: int
     contradictions: int
-    uncategorised: int
+    unplaced: int
     unlabelled: int
     verdict_only: int
     flagged: int
     low_confidence_below: float
+    taxonomy: TaxonomyAvailability
 
 
 class ToolUsageRow(BaseModel):
@@ -342,7 +365,6 @@ class TopicConversation(BaseModel):
     assigned_by: str | None = None
     task_label: str | None = None
     task_summary: str | None = None
-    task_category: str | None = None
     task_succeeded: bool | None = None
     conversation_start: datetime | None = None
 
@@ -556,6 +578,16 @@ def _repo() -> Any:
     return session_facets_repo()
 
 
+def _taxonomy(repo: Any) -> dict:
+    if repo.taxonomy_live():
+        return {"available": True, "reason": None}
+    _cfg, reason = _clustering_availability(needs_embedder=False)
+    return {
+        "available": False,
+        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+    }
+
+
 @router.get("/summary", response_model=SessionAnalysisSummary)
 def summary(
     days: int = Query(default=30, ge=1, le=365),
@@ -586,13 +618,17 @@ def summary(
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
+    return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
 
 
 @router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
-    category: str | None = Query(default=None),
+    category: str | None = Query(
+        default=None,
+        description="Conversation Category, matched by id or name; `__unplaced__` selects analysed "
+        "conversations with none.",
+    ),
     succeeded: bool | None = Query(default=None),
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
@@ -610,7 +646,7 @@ def facets(
     ),
     flag: str | None = Query(
         default=None,
-        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
         description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
     ),
     limit: int = Query(default=50, ge=1, le=500),
@@ -666,6 +702,7 @@ def audit(
     cfg = get_session_analysis_config()
     repo = _repo()
     result = repo.audit(since=_since(days), source=source)
+    result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
     return result

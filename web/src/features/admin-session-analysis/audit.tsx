@@ -10,7 +10,8 @@ import {
   type SessionAnalysisApi,
 } from './api'
 import { OutcomeChip, Pager, QUALITY_LABELS, rowKey } from './conversations'
-import { fmtN, humanize, pct } from './format'
+import { fmtN, pct, placementLabel } from './format'
+import { NO_CATEGORIES } from './overview'
 import { FLAGS, hrefFor, type SaSearch } from './search'
 
 export function auditTiles(audit: Audit): KpiTile[] {
@@ -27,9 +28,11 @@ export function auditTiles(audit: Audit): KpiTile[] {
       footnote: `${fmtN(audit.contradictions)} where the verdict fights the sentiment`,
     },
     {
-      label: 'Not placed',
-      value: share(audit.uncategorised),
-      footnote: `${fmtN(audit.uncategorised)} in "other" or no category — the vocabulary may not fit`,
+      label: 'Unplaced',
+      value: audit.taxonomy.available ? share(audit.unplaced) : '—',
+      footnote: audit.taxonomy.available
+        ? `${fmtN(audit.unplaced)} not in any Conversation Category yet`
+        : NO_CATEGORIES,
     },
     {
       label: 'Missing label or summary',
@@ -51,14 +54,14 @@ export function AuditTiles({ audit }: { audit: Audit }) {
 const CHECK_COUNTS: Record<FacetFlag, keyof Audit> = {
   low_confidence: 'low_confidence',
   contradiction: 'contradictions',
-  uncategorised: 'uncategorised',
+  unplaced: 'unplaced',
   unlabelled: 'unlabelled',
 }
 
 const FLAG_TONE: Record<FacetFlag, string> = {
   low_confidence: 'low confidence',
   contradiction: 'contradiction',
-  uncategorised: 'not placed',
+  unplaced: 'unplaced',
   unlabelled: 'no label',
 }
 
@@ -74,7 +77,7 @@ function flaggedColumns(): Column<FacetRow>[] {
         </span>
       ),
     },
-    { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category, '—') },
+    { id: 'category', header: 'Category', cell: placementLabel },
     {
       id: 'confidence',
       header: 'Conf.',
