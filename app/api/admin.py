@@ -1894,7 +1894,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
-    allowed_top = {"object_store", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
+    allowed_top = {"object_store", "internal_url", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
     if unknown:
         raise HTTPException(
@@ -1903,7 +1903,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
-                "data_apps.host_memory_reserve_bytes are. "
+                "data_apps.host_memory_reserve_bytes and data_apps.internal_url are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -1919,6 +1919,15 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             value = patch[key]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+    if patch.get("internal_url") is not None:
+        from src.data_apps.spec import internal_url
+
+        if not isinstance(patch["internal_url"], str):
+            raise HTTPException(status_code=422, detail="data_apps.internal_url must be a string")
+        try:
+            internal_url(patch)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     if "object_store" not in patch:
         return
     store = patch["object_store"]
