@@ -19,12 +19,18 @@ or tags.
 Throughout, `<rc-instance>` is the base URL of the test instance that runs the
 release candidate, `<baseline-instance>` the base URL of a second test instance
 that runs the release customers run now, `<rc>` the release candidate
-(e.g. `1.5.0-rc1`), `<prev>` the previous release tag (e.g. `v1.4.0`) and `$RUN`
+(e.g. `2026.43.0`), `<prev>` the commit the baseline instance's build was made from and `$RUN`
 the run directory, **outside the repository**
 (e.g. `~/agnes-rc-runs/<date>-<rc>`). The directory `$RUN/baseline/` and the
 charter `baseline` mean the deterministic suite run, not the baseline instance.
 Nothing from a run is committed except the
 ratchet tests (step 10).
+
+`<prev>` is a `v*` tag only when the baseline runs exactly that tag's commit; otherwise it is the
+commit of the baseline's build. Resolve it from the baseline's `/api/version`: the last field of
+the version's local segment (`1.6.0+2026.10.38395569225`) is the Release run id, and
+`gh run view <run id> -R keboola/agnes-the-ai-analyst --json headSha --jq .headSha` names the
+commit; its `build_tag` (`stable-*`) is a tag on the same commit.
 
 ## 0. One operator, two modes
 
@@ -134,6 +140,12 @@ copy the token anywhere.
    `/api/admin/users/<id>/activity` for activity in the last 30 minutes. If
    another run is active, stop and ask the operator: two runs on one instance
    measure each other, and flags one run toggles break the other's checks.
+   Upstream's suites write to the same instances: nothing is written until
+   neither runs (`gh run list -R keboola/agnes-the-ai-analyst --workflow rc-nightly.yml --status in_progress`,
+   the same for `rc-baseline.yml` and `--status queued`). The release session
+   dispatches them first; this run starts writing after both finished. The
+   `rcqa-gh-<run id>-*` users a finished suite left behind are not activity;
+   leave them to the release's cleanup.
 4. The guarded state is recorded on both instances before any agent writes
    to them, after the profile convergence below (the converged state is the
    run's reference): the operator account, the Admin group members and every
@@ -174,6 +186,14 @@ copy the token anywhere.
      --out $RUN/baseline/summary.md
    ```
 
+   When upstream's `rc-nightly.yml` and `rc-baseline.yml` ran for this
+   candidate's commit, use their results instead of a serial run of your own
+   (several hours on a stack-scoped PAT). Without a junit (a timeout, or the
+   secret scanner deleted it), recover failure names from the `-q` progress
+   lines against `pytest --collect-only -q`, and re-run only those tests. When
+   the UI sign-in harness itself is broken, deselect `tests/remote/ui` and say
+   so in the summary.
+
    Run the suite serially (`-p no:xdist`) with a fresh `AGNES_RC_RUN_ID` per
    instance and per run: under `-n` every xdist worker seeds with the same run
    id and all but one fail with `collection_slug_conflict`. Do not start it
@@ -208,7 +228,13 @@ copy the token anywhere.
   the profile; it reports them as blocked instead of changing them. A `null`
   leaf left in an overlay is drift too: the script overwrites it only where
   the profile declares that exact path, and otherwise reports it and leaves
-  it in place.
+  it in place. Show the operator the printed plan before `--apply`;
+  convergence never changes the instances' chat model: when the profile's
+  `ai.model` differs from what both instances run, stop and fix the profile
+  instead. Restart-bound settings (chat concurrency and rate limits, daily
+  spend, `max_session_tokens`) take effect only after a restart:
+  `POST /api/admin/processes/restart`, once per instance, with the
+  operator's OK and recorded in the report.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
