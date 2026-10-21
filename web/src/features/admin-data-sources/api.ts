@@ -25,6 +25,13 @@ import type {
 } from './types'
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { Confirmations } from './snowflake'
+import {
+  spStatusFrom,
+  type SpRunDetail,
+  type SpRunOptions,
+  type SpRuns,
+  type SpStatus,
+} from './spOps'
 
 function packageOption(raw: Record<string, unknown>): PackageOption | null {
   const id = typeof raw.id === 'string' ? raw.id : ''
@@ -309,6 +316,88 @@ export function adminDataSourcesApi(api: ApiClient) {
           body: { table_id },
         }),
       ),
+    spStatus: async (id: string): Promise<SpStatus> =>
+      spStatusFrom(
+        await unwrap(
+          api.GET('/api/admin/sharepoint/connections/{connection_id}/extraction/status', {
+            params: { path: { connection_id: id } },
+          }),
+        ),
+      ),
+    spRuns: (id: string): Promise<SpRuns> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/extraction/runs', {
+          params: { path: { connection_id: id }, query: { limit: 10 } },
+        }),
+      ),
+    spRunDetail: (id: string, runId: string): Promise<SpRunDetail> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/extraction/runs/{run_id}', {
+          params: { path: { connection_id: id, run_id: runId } },
+        }),
+      ),
+    spExtract: async (id: string, body: SpRunOptions | null): Promise<string | null> => {
+      const raw = await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/extract', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      )
+      const job = (raw as { job_id?: unknown } | null)?.job_id
+      return typeof job === 'string' ? job : null
+    },
+    spRetryEmpty: async (id: string): Promise<number | null> => {
+      const raw = await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/extraction/retry-empty', {
+          params: { path: { connection_id: id } },
+        }),
+      )
+      const n = (raw as { queued_count?: unknown } | null)?.queued_count
+      return typeof n === 'number' ? n : null
+    },
+    spStop: async (id: string): Promise<string | null> => {
+      const raw = await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/extraction/stop', {
+          params: { path: { connection_id: id } },
+        }),
+      )
+      const note = (raw as { note?: unknown } | null)?.note
+      return typeof note === 'string' && note ? note : null
+    },
+    spCancel: async (runId: string): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/sharepoint/extraction/runs/{run_id}/cancel', {
+          params: { path: { run_id: runId } },
+        }),
+      )
+    },
+    spFactsExtract: async (id: string): Promise<string | null> => {
+      const raw = await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/facts-extract', {
+          params: { path: { connection_id: id } },
+        }),
+      )
+      const job = (raw as { job_id?: unknown } | null)?.job_id
+      return typeof job === 'string' ? job : null
+    },
+    spFactsCounts: async (id: string): Promise<{ facts: number | null; edges: number | null }> => {
+      const raw = (await unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts', {
+          params: { path: { connection_id: id } },
+        }),
+      )) as { facts?: unknown; edges?: unknown } | null
+      const n = (v: unknown) => (typeof v === 'number' ? v : null)
+      return { facts: n(raw?.facts), edges: n(raw?.edges) }
+    },
+    spCertificate: async (id: string): Promise<{ ok: boolean; reason: string | null }> => {
+      const raw = (await unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/certificate', {
+          params: { path: { connection_id: id } },
+        }),
+      )) as { certificate?: unknown; reason?: unknown } | null
+      const reason = typeof raw?.reason === 'string' ? raw.reason : null
+      return { ok: raw?.certificate != null || reason === 'client_secret_auth', reason }
+    },
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
       unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),

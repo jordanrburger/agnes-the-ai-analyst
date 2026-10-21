@@ -19058,6 +19058,11 @@ class SourceFileCell(BaseModel):
     certificate_status: str | None
     crawl_status: str | None
     collections_no_group: int
+    extraction_ready: bool = False
+    extraction_unready_reason: str | None = None
+    facts_extraction_ready: bool = False
+    facts_extraction_unready_switch: str | None = None
+    next_run_at: str | None = None
 
 
 class SourceNextStep(BaseModel):
@@ -19114,10 +19119,16 @@ class DataSourcesOverview(BaseModel):
 
 
 def _file_source_cell(cell: dict) -> SourceFileCell:
+    in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
         collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+        extraction_ready=bool(in_agnes.get("extraction_ready")),
+        extraction_unready_reason=in_agnes.get("extraction_unready_reason"),
+        facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
+        facts_extraction_unready_switch=in_agnes.get("facts_extraction_unready_switch"),
+        next_run_at=in_agnes.get("next_run_at"),
     )
 
 
