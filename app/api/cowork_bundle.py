@@ -64,8 +64,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.api.tokens import disable_push_devices
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.jwt import create_access_token
+from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
     audit_repo,
@@ -1565,7 +1567,12 @@ def revoke_setup_token(
     if not repo.mark_used(token_id):
         raise HTTPException(status_code=404, detail="Setup token not found")
     repo.delete(token_id)
-    _audit(conn, user["id"], "cowork_bundle.revoke", token_id, {"bundle_pat_revoked": bundle_pat_revoked})
+    log_safe(
+        user_id=user["id"],
+        action="setup_token.revoke",
+        resource=f"setup_token:{token_id}",
+        params={"bundle_pat_revoked": bundle_pat_revoked},
+    )
 
 
 def _revoke_bundle_pat(setup_token_id: str, user_id: str) -> bool:
@@ -1574,6 +1581,7 @@ def _revoke_bundle_pat(setup_token_id: str, user_id: str) -> bool:
     if not pat or pat["user_id"] != user_id or pat.get("revoked_at") is not None:
         return False
     tokens.revoke(setup_token_id)
+    disable_push_devices(setup_token_id, "token_revoked")
     return True
 
 
