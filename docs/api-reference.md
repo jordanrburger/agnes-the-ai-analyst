@@ -5286,15 +5286,15 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
 - Mentions: `POST …/comments` and `…/replies` accept `mentions` — user ids or emails, at most 20, each an active person who can read the thread, else `422 mention_not_allowed` naming them and nothing is written. The sender is skipped. Threads and replies return `mentions: [{user_id, name}]`. Each mention queues one `artifact-mention-deliver` job (email + live hint, access re-checked at delivery, deduplicated).
 - /api/artifacts/{artifact_id}/reads — manage-only (the detail page's *Access analytics*): recent reads, a `{readers, unique_readers, anonymous, total, last_read_at, by_version}` summary, and `readers` — one row per reader with `kind` (`user`/`anonymous`), `name`, `email`, `opens`, `last_read_at` and the `version_number` of their latest open (wave 2 Task 5, spec §3).
-- /api/artifacts/{artifact_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once.
+- /api/artifacts/{artifact_id}/webhooks — `GET`/`POST` (manage), ≤5 per artifact; `POST` returns the signing secret once. `POST` takes an optional `auth_header: {name, value}` (`Authorization` or `X-<Name>`; added to every delivery and test send, stored encrypted, never returned): rows carry `auth_header_name` and `auth_header_set`; `422 invalid_auth_header`, `409 vault_key_not_configured` / `vault_key_invalid`.
 - /api/artifacts/{artifact_id}/webhooks/{webhook_id} — `DELETE` (manage).
-- /api/artifacts/{artifact_id}/webhooks/test-url — `POST {url}` (manage): one signed `kinds: ["test"]` delivery to a URL that is not a webhook yet — the detail page's *Send test* next to the URL field. Same SSRF validation (`400 invalid_content` when refused) and body as a real delivery, signed with a throwaway key; `{status_code, ok, error, duration_ms}` (`200` whatever the receiver answered); `429 quota_exceeded` past `artifacts.limits.max_webhook_tests_per_hour` (default 20) per caller. Audited `artifact.webhook.test_url` (outcome only, never the URL).
+- /api/artifacts/{artifact_id}/webhooks/test-url — `POST {url, auth_header?}` (manage; the header is sent with the test and never stored): one signed `kinds: ["test"]` delivery to a URL that is not a webhook yet — the detail page's *Send test* next to the URL field. Same SSRF validation (`400 invalid_content` when refused) and body as a real delivery, signed with a throwaway key; `{status_code, ok, error, duration_ms}` (`200` whatever the receiver answered); `429 quota_exceeded` past `artifacts.limits.max_webhook_tests_per_hour` (default 20) per caller. Audited `artifact.webhook.test_url` (outcome only, never the URL).
 - /api/artifacts/{artifact_id}/webhooks/{webhook_id}/test — `POST` (manage): delivers one signed `kinds: ["test"]` notification synchronously through the same SSRF-pinned transport as real deliveries and answers `{status_code, ok, error, duration_ms}` (`200` even when the receiver fails — that is the answer). Never counts toward the failure/auto-disable counter.
 - /api/artifacts/{artifact_id}/watches — readers' watches (any READ level). `POST {channel, events?}` routes this artifact into one of the caller's own watch channels (by id or name; `events` ⊆ version|comment, default `["version"]`; one watch per (artifact, channel) → `409 watch_exists`). `GET` lists the caller's OWN watches (`scope: "own"`) — an owner or manager never sees who watches; `GET ?all=true` lists every user's, admin only (`403` otherwise; audited `artifact.watch.list_all`). Restricted (in-sandbox agent) principals may not create or delete a watch (`403 watch_requires_user_credential`).
 - /api/artifacts/{artifact_id}/watches/{watch_id} — `DELETE` your own watch (`404` for anyone else's).
 - /api/me/artifact-watches — `GET` every artifact the caller watches, each with `artifact_title`, `channel_name`, `events` and its last `last_status`/`last_error` (`skipped` when access was revoked or the artifact trashed).
-- /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `artifacts.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15)}` → `201`; a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
-- /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?}` (`active: true` also clears the failure streak); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
+- /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `artifacts.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15), auth_header?: {name, value}}` → `201` (`auth_header` is for `url` channels only and is never returned: rows carry `auth_header_name` and `auth_header_set`); a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
+- /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?, auth_header?}` (`active: true` also clears the failure streak; `auth_header` omitted keeps it, an object replaces it, `null` removes it); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
 - /api/me/artifact-watch-channels/{channel_id}/test — `POST`: a url channel gets one signed `artifacts.changed` POST with `test: true` now (`{ok, status_code, error, duration_ms}`); an agent channel runs the agent once with a test notice (`{ok, job_id, run_id}`) and relays its answer like a real one. Never counts toward auto-disable.
 - /api/me/artifact-follows — the caller's follow list. `GET` returns `{follows: [{artifact_id, title, url, source, state, expires_at}], count, limit, skipped}`; `skipped` holds automatic follows refused at the cap (`artifacts.follows.max_per_user`, default 500). Artifacts the caller can no longer read are left out. `POST {artifact}` (id or share id; `404 artifact_not_found` when unreadable) follows by hand and clears an earlier unfollow (`409 follow_limit_reached` at the cap). Every `/api/me/artifact-follows`, `/api/me/artifact-events` and `/api/me/personal-agent/settings` route answers `409 personal_artifact_agent_disabled` while the `personal_artifact_agent` switch is off, `409 personal_artifact_agent_not_available` (`reason: "audience"`) to a person outside the groups set by `personal_agent.include_groups` / `exclude_groups`, and `403 follow_requires_user_credential` to an agent credential, reads included. Audited `artifact.follow.add`. CLI `agnes artifact follow list|add`, MCP `artifact_follow_list` / `artifact_follow_add`.
 - /api/me/artifact-follows/{artifact_id} — `DELETE` unfollows (`204`): undelivered events for the artifact are cancelled and automatic following stays off for it until a manual follow. Audited `artifact.follow.remove`. CLI `agnes artifact follow remove`, MCP `artifact_follow_remove`.
@@ -8797,9 +8797,14 @@ Memory Scope: `all` or `group:<group id>` (a group by its id). `audience` is its
 name: it is returned with the same value and still accepted on input for one more release.
 A scope that does not parse, names an unknown group, or names a person or an agent is
 refused with `422 invalid_scope`. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
-"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?}` (or the deprecated `audience`) and returns
-`{proposal, item}`; an approval applies the proposal in one transaction, and a
-decided proposal answers `409 proposal_not_open`. An unknown body field is a
+"title"?, "statement"?, "entities"?, "scope"?, "domain_ids"?, "expected_statement"?, "expected_title"?, "as_new_item"?}` (or the
+deprecated `audience`) and returns `{proposal, item}`; an approval applies the proposal in one transaction, and a
+decided proposal answers `409 proposal_not_open`. `expected_statement` and `expected_title` are the wording the
+approver was looking at: when someone edited the statement meanwhile, the approval answers `409 statement_changed`
+and applies nothing. An `update` or `resolve_conflict` whose current item was retired answers `409 target_not_active`
+unless the approval sends `"as_new_item": true`, which adds its statement as a new item instead (a
+`resolve_conflict` still retires the other items it names); a `retire` whose item is already retired closes as
+applied without changing the item. An unknown body field is a
 `422`, and `entities` and `domain_ids` take at most 50 entries. Errors are
 `{"detail": {"error": <code>}}`; a caller with no curation gets
 `403 not_a_curator`, and an admin who paused their admin elevation and holds no
@@ -8862,7 +8867,10 @@ owner is an admin, so an agent never decides what goes into its own memory.
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
 `GET /api/memory/items/{item_id}` (with its `revisions` and `evidence`, the
 evidence rows of the proposals behind those revisions, newest first, at most 50;
-both carry `disputed`, true while an open proposal contradicts the item),
+both carry `disputed`, true while an open proposal contradicts the item, and
+`retired_at`; the single item also carries `open_proposals`, `[{id, action, title,
+statement, role}]`, the open proposals the reader may see whose `role` is
+`target` (it changes or retires the item) or `conflict` (it names the item as conflicting)),
 `GET /api/memory/items/{item_id}/usage` (`limit`, 1-200, default 50: the chat
 conversations that were delivered or retrieved the item, newest first, as
 `{usage: [{source, thread_id, revision, kind, user_id, first_seen_at,
@@ -8874,8 +8882,9 @@ counts distinct conversations) and
 `422`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
-all curate. A retired
-item answers `409 target_not_active` on a second retire, and an unknown one
+all curate. Retiring an item also closes its open `retire` proposals as applied, decided by
+the person who retired it. A retired
+item answers `409 target_not_active` on a second retire (which still closes a retire proposal left open), and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 

@@ -1,7 +1,7 @@
 """session analysis: the skill-or-memory routing decision on a Topic Finding
 
-Revision ID: 0376_topic_finding_routing
-Revises: 0375_session_topic_findings
+Revision ID: 0377_topic_finding_routing
+Revises: 0376_session_topic_findings
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0376_topic_finding_routing"
-down_revision: str | Sequence[str] | None = "0375_session_topic_findings"
+revision: str = "0377_topic_finding_routing"
+down_revision: str | Sequence[str] | None = "0376_session_topic_findings"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

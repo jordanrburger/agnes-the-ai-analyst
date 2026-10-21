@@ -147,6 +147,14 @@ def _taxonomy_event_aggregate(event: dict) -> dict:
     return out
 
 
+def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[str, str] | None:
+    if header_name is None and header_value is None:
+        return None
+    if header_name is None or header_value is None:
+        raise ValueError("pass `header_name` and `header_value` together")
+    return {"name": header_name, "value": header_value}
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -11999,6 +12007,8 @@ def register_foundation_tools(
         artifact_id: str,
         url: str,
         events: list[Literal["read", "version", "comment", "expiry"]] | None = None,
+        header_name: str | None = None,
+        header_value: str | None = None,
     ) -> dict:
         """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
 
@@ -12014,13 +12024,23 @@ def register_foundation_tools(
                              ``read``, ``version``, ``comment`` (a comment of
                              either kind, or a change to one); ``expiry``
                              (opt-in) adds the scheduled expiry reminder.
+            header_name, header_value: One request header (``Authorization`` or
+                             ``X-<Name>``) the receiver needs, added to every
+                             delivery and test send alongside the signature.
+                             Use only a value the user gave you and never
+                             repeat it in chat. Stored encrypted, never
+                             returned; the response shows ``auth_header_name``
+                             and ``auth_header_set``.
 
         Returns ``{"id", "url", "events", "secret", ...}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks`` and
         ``agnes artifact webhook add``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {"url": url, "events": events or ["read", "version", "comment"]}
+        payload: dict[str, Any] = {"url": url, "events": events or ["read", "version", "comment"]}
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks",
@@ -12073,7 +12093,9 @@ def register_foundation_tools(
         return f"{base_url}{_WATCH_CHANNELS}/{_path_segment(channel)}"
 
     @tool(read_only=False, title="Test Artifact Webhook URL")
-    async def artifact_webhook_test_url(artifact_id: str, url: str) -> dict:
+    async def artifact_webhook_test_url(
+        artifact_id: str, url: str, header_name: str | None = None, header_value: str | None = None
+    ) -> dict:
         """Send one signed test delivery to a URL BEFORE adding it as a webhook — owner or manager only.
 
         Same SSRF rules and body shape as a real delivery (``kinds:
@@ -12084,16 +12106,23 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver to try.
+            header_name, header_value: One request header to add to the test
+                             send, as for ``artifact_webhook_add``. Nothing is
+                             stored. Never repeat the value in chat.
 
         Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks/test-url`` and
         ``agnes artifact webhook test-url``.
         """
         artifact_id = await _artifact_id(artifact_id)
+        test_payload: dict[str, Any] = {"url": url}
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            test_payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks/test-url",
-                json={"url": url},
+                json=test_payload,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -12109,6 +12138,8 @@ def register_foundation_tools(
         instruction: str | None = None,
         deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
         digest_minutes: int = 15,
+        header_name: str | None = None,
+        header_value: str | None = None,
     ) -> dict:
         """Create one of YOUR artifact watch channels — a notification destination (an agent run or a URL) for changes to artifacts you watch.
 
@@ -12138,6 +12169,12 @@ def register_foundation_tools(
                              linked (``artifact_watch_channel_list`` →
                              ``surfaces``).
             digest_minutes: 0-1440; 0 delivers every change on its own.
+            header_name, header_value: url channels only: one request header
+                             (``Authorization`` or ``X-<Name>``) the receiver
+                             needs, added to every delivery and test send.
+                             Use only a value the user gave you and never
+                             repeat it in chat. Stored encrypted, never
+                             returned.
 
         Returns the channel; a url channel's ``secret`` is shown ONCE.
         Mirrors ``POST /api/me/artifact-watch-channels`` and
@@ -12152,10 +12189,15 @@ def register_foundation_tools(
         for key, value in (("url", url), ("agent", agent), ("instruction", instruction)):
             if value is not None:
                 payload[key] = value
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{_WATCH_CHANNELS}", json=payload, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            from src.artifacts.watches import public_channel
+
+            return public_channel(r.json())
 
     @tool(read_only=True, title="List Artifact Watch Channels")
     async def artifact_watch_channel_list() -> dict:
@@ -12184,6 +12226,9 @@ def register_foundation_tools(
         deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
         digest_minutes: int | None = None,
         active: bool | None = None,
+        header_name: str | None = None,
+        header_value: str | None = None,
+        clear_header: bool = False,
     ) -> dict:
         """Rename, retune or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
 
@@ -12193,11 +12238,17 @@ def register_foundation_tools(
                              ``artifact_watch_channel_add``; omit to keep.
             active:         ``false`` pauses it; ``true`` resumes it and
                              clears a failure streak that disabled it.
+            header_name, header_value: url channels only: replace the request
+                             header, as in ``artifact_watch_channel_add``;
+                             omit both to keep it. Never repeat the value in
+                             chat.
+            clear_header:   Remove the request header. Not with
+                             ``header_name`` / ``header_value``.
 
         Mirrors ``PATCH /api/me/artifact-watch-channels/{channel_id}`` and
         ``agnes artifact channel update``.
         """
-        payload = {
+        payload: dict[str, Any] = {
             k: v
             for k, v in {
                 "name": name,
@@ -12208,6 +12259,13 @@ def register_foundation_tools(
             }.items()
             if v is not None
         }
+        header = _auth_header_arg(header_name, header_value)
+        if clear_header:
+            if header is not None:
+                raise ValueError("pass either `clear_header` or `header_name` and `header_value`, not both")
+            payload["auth_header"] = None
+        elif header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.patch(_channel_path(channel), json=payload, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
