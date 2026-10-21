@@ -358,11 +358,6 @@ EXEMPT_WITH_REASON: dict[str, str] = {
 EXEMPT: frozenset[str] = frozenset(
     {
         # ── the chat citation panel (app/api/chat_citation.py, #2258) ──
-        # `table_parent_packages_and_access` is the RBAC gate `/catalog/t/{id}`
-        # and the citation panel's `_table` both call: `can_access_table` plus
-        # the Data Package check. It reads no rows, parquet or stored profile;
-        # the column list both callers show comes from
-        # `app/web/catalog_view.py::table_columns`, a COVERED node above.
         "app/api/catalog.py::table_parent_packages_and_access",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
