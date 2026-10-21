@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, DialogShell, StateView, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -73,10 +73,15 @@ export function configOf(connection: SourceConnection | undefined): Record<strin
 
 const VAULT_MISSING = 'Server vault key missing — set AGNES_VAULT_KEY first.'
 
-export function addTablesHref(source: DataSource): string {
+const DEFAULT_ONLY_WIZARDS = new Set(['bigquery', 'snowflake', 'databricks'])
+
+export function addTablesHref(source: DataSource): string | null {
   const base = `/admin/data-sources?source=${encodeURIComponent(source.id)}&add=`
+  if (source.source_type === 'sharepoint') return null
   if (source.source_type === 'keboola' && !source.derived)
     return base + encodeURIComponent(`project:${source.id}`)
+  if (!source.derived && !source.is_default && DEFAULT_ONLY_WIZARDS.has(source.source_type))
+    return null
   return base + encodeURIComponent(source.source_type === 'local' ? 'csv' : source.source_type)
 }
 
@@ -117,6 +122,14 @@ export function useSourceActions(
     queryFn: client.groups,
     enabled: dialog?.kind === 'grant',
   })
+
+  const sourceId = source?.id
+  useEffect(() => {
+    setDialog(null)
+    setError(null)
+    setSecret('')
+    setChosenGroups({})
+  }, [sourceId])
 
   const mismatch =
     coverage.data?.sources
@@ -256,8 +269,8 @@ export function useSourceActions(
   }
 
   const saveSecret = (kind: SecretKind) => {
-    const value = secret.trim()
-    if (!value) {
+    const value = secret
+    if (!value.trim()) {
       setError('Paste a token first.')
       return
     }
@@ -371,19 +384,19 @@ export function useSourceActions(
     )
   }
 
+  const addHref = source ? addTablesHref(source) : null
+  const addItem: OverflowMenuItem[] = addHref ? [{ label: 'Add tables…', href: addHref }] : []
   const menu: OverflowMenuItem[] = !source
     ? []
     : source.derived
       ? [
-          { label: 'Add tables…', href: addTablesHref(source) },
+          ...addItem,
           { label: 'Open its tables', href: '/admin/tables' },
           { label: '', separator: true },
           { label: source.settings_label || 'Settings', href: source.settings_href || '/admin' },
         ]
       : [
-          ...(source.source_type === 'sharepoint'
-            ? []
-            : [{ label: 'Add tables…', href: addTablesHref(source) }]),
+          ...addItem,
           {
             label: 'Rename…',
             onSelect: () => {

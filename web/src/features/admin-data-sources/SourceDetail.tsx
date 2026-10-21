@@ -11,6 +11,7 @@ import {
 } from '../../patterns'
 import { ENFORCEMENT_MODES, connectionMode } from './bigquery'
 import { sourcePipeline } from './model'
+import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
 import type { DataSource, SourceConnection } from './types'
 
@@ -71,12 +72,17 @@ function pipelineFacts(s: DataSource, actions: SourceActions): Fact[] {
   return sourcePipeline(s).map((f) => {
     const title = typeof f.hint === 'string' ? f.hint : undefined
     if (f.label === 'Tables') {
+      const addHref = addTablesHref(s)
       const empty = !s.tables?.count && !s.tables?.unlinked
       return {
         label: f.label,
         title,
         value: empty ? (
-          <AppLink href={addTablesHref(s)}>Add the first tables</AppLink>
+          addHref ? (
+            <AppLink href={addHref}>Add the first tables</AppLink>
+          ) : (
+            f.value
+          )
         ) : (
           <AppLink href="/admin/tables">{f.value}</AppLink>
         ),
@@ -124,6 +130,16 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
           if (next !== mode) actions.setEnforcement(next as typeof mode)
         },
       },
+    })
+  } else if (s.source_type === 'snowflake' && storedAuth(c) === 'key_pair') {
+    facts.push({
+      label: 'Private key',
+      value: withActions(
+        c.has_secret ? 'Stored in the vault' : 'Not stored',
+        c.is_default && (
+          <AppLink href="/admin/data-sources?add=snowflake">Change in the Snowflake setup</AppLink>
+        ),
+      ),
     })
   } else if (s.source_type !== 'sharepoint') {
     facts.push({
@@ -265,7 +281,9 @@ function DerivedSection({ source, actions }: { source: DataSource; actions: Sour
                   label: 'Enforcement',
                   value: withActions(
                     `Service: ${ENFORCEMENT_MEANING.service}`,
-                    <AppLink href={addTablesHref(source)}>Store a connection to change it</AppLink>,
+                    <AppLink href="/admin/data-sources?add=bigquery">
+                      Store a connection to change it
+                    </AppLink>,
                   ),
                 },
               ]
