@@ -4,6 +4,7 @@ import json
 import logging
 import zlib
 
+import anyio
 from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
@@ -188,7 +189,8 @@ async def _push(request: Request, path: str, user: dict, user_id: str):
             logger.exception("git http-backend failed for a knowledge repository push")
             return _server_error()
     finally:
-        await run_in_threadpool(fence.exit)
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(fence.exit)
     pushed = await run_in_threadpool(service.record_push, user_id, verdict.new_head)
     _audit(
         user_id,

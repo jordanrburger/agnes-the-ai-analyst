@@ -199,7 +199,7 @@ def get_lease(user: dict = Depends(own_person)) -> LeaseState:
     responses={200: {"model": LeaseGrant, "description": "The same holder renewed the lease it already held"}},
 )
 def acquire_lease(body: LeaseRequest, response: Response, user: dict = Depends(own_person)) -> LeaseGrant:
-    """Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease."""
+    """Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it, which ends the old token, so a second process of one holder reuses the first one's token; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease."""
     user_id = str(user["id"])
     try:
         grant = lease.acquire(

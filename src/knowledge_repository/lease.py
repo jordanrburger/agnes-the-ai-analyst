@@ -12,6 +12,7 @@ import sqlalchemy as sa
 
 from src.knowledge_repository import settings
 from src.knowledge_repository.reader import RepositoryReader
+from src.knowledge_repository.receive import BUSY, LEASE_LOST, LEASE_NOT_HELD
 from src.knowledge_repository.service import RepositoryRefusal
 
 HOLDER_KINDS = ("laptop", "agnes")
@@ -19,8 +20,6 @@ TOKEN_HEADER = "X-Agnes-Lease-Token"
 GENERATION_HEADER = "X-Agnes-Lease-Generation"
 
 LEASE_HELD = "repository_lease_held"
-LEASE_NOT_HELD = "repository_lease_not_held"
-LEASE_LOST = "repository_lease_lost"
 REPOSITORY_NOT_FOUND = "knowledge_repository_not_found"
 
 _TOKEN_PREFIX = "kprl_"
@@ -76,7 +75,7 @@ def _lost() -> RepositoryRefusal:
 
 
 def _busy() -> RepositoryRefusal:
-    return RepositoryRefusal("repository_busy", 409, "A write to this repository is running; try again")
+    return RepositoryRefusal(BUSY, 409, "A write to this repository is running; try again")
 
 
 def _is_lock_timeout(exc: sa.exc.OperationalError) -> bool:
@@ -223,7 +222,7 @@ class PushFence:
         except sa.exc.OperationalError as exc:
             stack.close()
             if _is_lock_timeout(exc):
-                return "repository_busy"
+                return BUSY
             raise
         self._stack = stack
         if locked is None:

@@ -207,7 +207,9 @@ def lease_status(as_json: bool = typer.Option(False, "--json", help="Emit raw JS
 
 @lease_app.command("acquire")
 def lease_acquire(
-    holder_ref: str = typer.Option(None, "--holder-ref", help="Who holds it, stable across runs; defaults to this computer"),
+    holder_ref: str = typer.Option(
+        None, "--holder-ref", help="Who holds it, stable across runs; defaults to this computer"
+    ),
     label: str = typer.Option(None, "--label", help="A name you recognise, shown to you when the lease is held"),
     holder_kind: str = typer.Option("laptop", "--holder-kind", help="laptop or agnes"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -237,7 +239,7 @@ def lease_acquire(
 
 @lease_app.command("renew")
 def lease_renew(
-    token: str = typer.Option(..., "--token", help="The token `lease acquire` printed"),
+    token: str = typer.Option(..., "--token", help="The token that lease acquire printed"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Extend the lease you hold."""
@@ -253,7 +255,7 @@ def lease_renew(
 
 @lease_app.command("release")
 def lease_release(
-    token: str = typer.Option(None, "--token", help="The token `lease acquire` printed"),
+    token: str = typer.Option(None, "--token", help="The token that lease acquire printed"),
     force: bool = typer.Option(
         False, "--force", help="Free a wedged lease without its token; its old holder can never push again"
     ),
@@ -262,7 +264,9 @@ def lease_release(
     if not token and not force:
         typer.echo("Pass the lease --token, or --force to free a lease you no longer have the token of.", err=True)
         raise typer.Exit(2)
-    resp = api_delete(_LEASE_PATH, headers={_TOKEN_HEADER: token} if token else None, params={"force": force} if force else None)
+    resp = api_delete(
+        _LEASE_PATH, headers={_TOKEN_HEADER: token} if token else None, params={"force": force} if force else None
+    )
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("The writer lease is free." if not force else "The writer lease is free; its old holder is fenced.")
