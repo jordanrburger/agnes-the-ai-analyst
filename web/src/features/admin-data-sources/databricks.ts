@@ -93,6 +93,7 @@ export async function saveDatabricks(
   form: DbxForm,
   row: SourceConnection | undefined,
   confirm: Confirmations,
+  savedId: string | null = null,
 ): Promise<DbxSaved> {
   const host = normalizeHost(form.host)
   if (host.problem) throw new ConnectionSaveError(host.problem)
@@ -103,8 +104,9 @@ export async function saveDatabricks(
   }
   let id: string
   try {
-    id = row
-      ? (await client.updateConnection(row.id, { config }, confirm)).id
+    const existing = row?.id ?? savedId
+    id = existing
+      ? (await client.updateConnection(existing, { config }, confirm)).id
       : (await client.createDefaultConnection('databricks', 'databricks', config, confirm)).id
   } catch (error) {
     const refusal = connectionRefusal(error, 'Databricks')
@@ -119,6 +121,8 @@ export async function saveDatabricks(
     } catch (error) {
       throw new ConnectionSaveError(
         `Databricks settings were saved, but the token was not (${detailOf(error)}). Paste it again and continue.`,
+        null,
+        id,
       )
     }
   }
@@ -129,6 +133,8 @@ export async function saveDatabricks(
   if (!probe.ok)
     throw new ConnectionSaveError(
       `Connection saved, but the test failed: ${probe.error ?? probe.detail ?? 'unknown error'}`,
+      null,
+      id,
     )
   const waitNote = probe.wait
     ? (probe.detail ??

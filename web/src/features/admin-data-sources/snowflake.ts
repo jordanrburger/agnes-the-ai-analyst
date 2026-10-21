@@ -156,6 +156,7 @@ export class ConnectionSaveError extends Error {
   constructor(
     message: string,
     readonly refusal: SfRefusal | null = null,
+    readonly connectionId: string | null = null,
   ) {
     super(message)
     this.name = 'ConnectionSaveError'

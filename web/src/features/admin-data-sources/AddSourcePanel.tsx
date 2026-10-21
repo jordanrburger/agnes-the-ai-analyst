@@ -491,11 +491,11 @@ export function AddSourcePanel({
     enabled: open && choice === 'databricks',
   })
   const dbxConnection = defaultConnection(dbxConnections.data ?? [])
-  if (dbxConnections.data && !dbxSeeded) {
+  if (dbxConnections.isSuccess && !dbxConnections.isFetching && !dbxSeeded) {
     setDbxSeeded(true)
     setDbxForm(dbxFormFrom(dbxConnection))
   }
-  if (sfConnections.data && !sfSeeded) {
+  if (sfConnections.isSuccess && !sfConnections.isFetching && !sfSeeded) {
     setSfSeeded(true)
     setSfForm(sfFormFrom(sfConnection))
   }
@@ -842,20 +842,21 @@ export function AddSourcePanel({
           : pending.length
 
   const saveDatabricksStep = async (): Promise<string | null> => {
-    if (dbxConnections.isPending)
+    if (!dbxSeeded && !dbxConnections.isError)
       return 'Still loading the Databricks connection — try again in a moment.'
     const invalid = checkDbxForm(dbxForm, dbxConnection)
     if (invalid) return invalid
     const run = generation.current
     let saved
     try {
-      saved = await saveDatabricks(client, dbxForm, dbxConnection, dbxConfirm)
+      saved = await saveDatabricks(client, dbxForm, dbxConnection, dbxConfirm, dbxConnId)
     } catch (error) {
       await queryClient.invalidateQueries({
         queryKey: ['admin-data-sources', 'databricks-connections'],
       })
       if (error instanceof ConnectionSaveError) {
         setDbxRefusal(error.refusal)
+        if (error.connectionId) setDbxConnId(error.connectionId)
         return error.refusal
           ? `${error.refusal.kind === 'repoint' ? 'This change repoints registered tables' : 'This change widens access'}. Tick the confirmation to save it, or change the settings back.`
           : error.message
@@ -883,7 +884,7 @@ export function AddSourcePanel({
   }
 
   const saveSnowflakeStep = async (): Promise<string | null> => {
-    if (sfConnections.isPending)
+    if (!sfSeeded && !sfConnections.isError)
       return 'Still loading the Snowflake connection — try again in a moment.'
     const invalid = checkSfForm(sfForm, sfConnection)
     if (invalid) return invalid
@@ -1401,7 +1402,11 @@ export function AddSourcePanel({
             setSfConfirm(NO_CONFIRMATIONS)
           }
         }}
-        connection={{ ...sfConnections, data: sfConnection }}
+        connection={{
+          ...sfConnections,
+          isPending: !sfSeeded && !sfConnections.isError,
+          data: sfConnection,
+        }}
         refusal={sfRefusal}
         confirm={sfConfirm}
         onConfirm={setSfConfirm}
@@ -1424,7 +1429,11 @@ export function AddSourcePanel({
             setDbxConfirm(NO_CONFIRMATIONS)
           }
         }}
-        connection={{ ...dbxConnections, data: dbxConnection }}
+        connection={{
+          ...dbxConnections,
+          isPending: !dbxSeeded && !dbxConnections.isError,
+          data: dbxConnection,
+        }}
         refusal={dbxRefusal}
         confirm={dbxConfirm}
         onConfirm={setDbxConfirm}
