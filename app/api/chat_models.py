@@ -272,6 +272,17 @@ class PrepareStarted(BaseModel):
     started: bool
 
 
+class SessionRuntimeUnavailableDetail(BaseModel):
+    error: Literal["session_runtime_unavailable", "session_plugins_changed"]
+    message: str
+
+
+class SessionRuntimeUnavailableError(BaseModel):
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began."""
+
+    detail: SessionRuntimeUnavailableDetail
+
+
 class MessageTextPart(_StoredRecord):
     type: Literal["text"]
     text: str

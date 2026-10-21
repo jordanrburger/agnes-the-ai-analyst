@@ -31,6 +31,7 @@ from app.api.chat_models import (
     MessagesPage,
     NextActionRecorded,
     PrepareStarted,
+    SessionRuntimeUnavailableError,
     StatusStreamTicket,
 )
 from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_chat
@@ -3122,7 +3123,12 @@ def _require_own_session(request: Request, chat_id: str, user_email: str) -> Non
         raise HTTPException(404)
 
 
-@router.post("/sessions/{chat_id}/prepare", status_code=202, response_model=PrepareStarted)
+@router.post(
+    "/sessions/{chat_id}/prepare",
+    status_code=202,
+    response_model=PrepareStarted,
+    responses={409: {"model": SessionRuntimeUnavailableError}},
+)
 async def prepare_session(
     chat_id: str,
     request: Request,

@@ -59497,6 +59497,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SessionRuntimeUnavailableDetail */
+        SessionRuntimeUnavailableDetail: {
+            /**
+             * Error
+             * @enum {string}
+             */
+            error: "session_runtime_unavailable" | "session_plugins_changed";
+            /** Message */
+            message: string;
+        };
+        /**
+         * SessionRuntimeUnavailableError
+         * @description The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began.
+         */
+        SessionRuntimeUnavailableError: {
+            detail: components["schemas"]["SessionRuntimeUnavailableDetail"];
+        };
         /** SessionSavedView */
         SessionSavedView: {
             /** Created At */
@@ -98482,6 +98499,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRuntimeUnavailableError"];
+                };
             };
             /** @description Validation Error */
             422: {
