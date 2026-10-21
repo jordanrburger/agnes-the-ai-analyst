@@ -55,7 +55,7 @@ schedule only some rows use) is `EditableRows` from the barrel: `choice`
 options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
-`onSubmit`; `add` appends rows the page creates (with a unique `rowKey`),
+`onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
 `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
