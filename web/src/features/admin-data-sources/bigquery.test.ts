@@ -29,7 +29,7 @@ describe('bigquery', () => {
     })
   })
 
-  it('refuses a half-filled row and drops duplicates', () => {
+  it('refuses a half-filled row and a duplicate', () => {
     const row = (dataset: string, table: string, key = `${dataset}.${table}`) => ({
       key,
       dataset,
@@ -41,8 +41,8 @@ describe('bigquery', () => {
       row('analytics', 'events', 'dup'),
       row('', ''),
     ])
-    expect(check.problem).toBeNull()
-    expect(check.ready).toHaveLength(1)
+    expect(check.problem).toContain('listed twice')
+    expect(checkBqRows([row('analytics', 'events'), row('', '')]).ready).toHaveLength(1)
   })
 
   it('names a widening refusal and words the others', () => {

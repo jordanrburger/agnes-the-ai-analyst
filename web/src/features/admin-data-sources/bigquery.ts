@@ -116,13 +116,18 @@ export function checkBqRows(rows: readonly BqRow[]): BqRowsCheck {
       problem: `“${invalid.table.trim()}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter. Register it from Tables with another name.`,
     }
   const seen = new Set<string>()
-  const ready = filled.filter((r) => {
+  const twice = filled.find((r) => {
     const key = bqRowKey(r)
-    if (seen.has(key)) return false
+    if (seen.has(key)) return true
     seen.add(key)
-    return true
+    return false
   })
-  return { ready, problem: null }
+  if (twice)
+    return {
+      ready: [],
+      problem: `“${twice.dataset.trim()}.${twice.table.trim()}” is listed twice. Remove one of the rows.`,
+    }
+  return { ready: filled, problem: null }
 }
 
 export function bqRegisterBody(row: BqRow): RegisterTableBody {

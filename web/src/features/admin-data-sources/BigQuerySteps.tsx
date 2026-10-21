@@ -33,6 +33,13 @@ export interface BigQueryConnectBodyProps {
 }
 
 function Credentials({ secrets }: { secrets: Listing<SecretsStatus> }) {
+  if (secrets.isError)
+    return (
+      <Note tone="warn">
+        Could not check the BigQuery service account right now. Its status is on{' '}
+        <AppLink href="/admin/datasource-credentials">Instance secrets</AppLink>.
+      </Note>
+    )
   if (secrets.isPending)
     return <StateView state="loading" message="Checking the service account…" />
   const account = secrets.data?.secrets.find((s) => s.name === BQ_SERVICE_ACCOUNT)

@@ -97,10 +97,19 @@ const NOTHING_REGISTERED: Registered = {
   syncError: null,
 }
 
-function rebuildError(row: RegisteredTable): string {
-  const errors = (row as { errors?: { error?: unknown }[] }).errors
-  const first = errors?.find((e) => typeof e.error === 'string')?.error
-  return typeof first === 'string' ? first : (row.message ?? 'The view could not be built.')
+const SHARED_FAILURES = new Set(['<auth>'])
+
+function rebuildError(row: RegisteredTable): string | null {
+  const errors = (row as { errors?: { table?: unknown; error?: unknown }[] }).errors ?? []
+  const own = errors.find(
+    (e) =>
+      typeof e.error === 'string' &&
+      (e.table === row.id ||
+        e.table === row.view_name ||
+        (typeof e.table === 'string' && SHARED_FAILURES.has(e.table))),
+  )
+  if (own && typeof own.error === 'string') return own.error
+  return errors.length === 0 ? (row.message ?? 'The view could not be built.') : null
 }
 
 export interface AddSourcePanelProps {
@@ -546,8 +555,8 @@ export function AddSourcePanel({
     for (const item of items) {
       try {
         const row = await client.register(item.body)
-        if (row.status === 'rebuild_failed')
-          outcome.unqueryable.push({ name: item.name, error: rebuildError(row) })
+        const unbuilt = row.status === 'rebuild_failed' ? rebuildError(row) : null
+        if (unbuilt) outcome.unqueryable.push({ name: item.name, error: unbuilt })
         fresh.push(row.id)
         settle(item, row.id)
       } catch (error) {
@@ -643,6 +652,8 @@ export function AddSourcePanel({
   const newCount = choice === 'bigquery' ? bqPending.length : pending.length
 
   const saveBigQuery = async (): Promise<string | null> => {
+    if (bqConnections.isError)
+      return 'Could not load the BigQuery connection, so the mode cannot be checked or saved. Close the wizard and try again.'
     if (bqConnections.isPending)
       return 'Still loading the BigQuery connection — try again in a moment.'
     const save = planBigQuerySave(bqConnection, bqModeShown, bqProject)
