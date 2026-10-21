@@ -737,6 +737,7 @@ def install_passthrough(
                 caller_in_artifact_chat_fn,
                 caller_graph_disabled_fn,
                 caller_may_search_fn,
+                caller_may_read_repository_fn,
             )
 
         if isinstance(result, ListToolsResult):
