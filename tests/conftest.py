@@ -57,6 +57,8 @@ if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_d
     os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
+os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
+os.environ["UV_TOOL_BIN_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools-bin")
 
 # ---------------------------------------------------------------------------
 # Local worker cap
@@ -378,9 +380,10 @@ def _sweep_leaked_scratch(session) -> None:
     tmp_root = Path(_tf.gettempdir())
     reaped: list[Path] = []
     try:
-        from tests.db_pg.pgserver_reaper import reap_orphaned_pgserver_dirs
+        from tests.db_pg.pgserver_reaper import pgdata_roots, reap_orphaned_pgserver_dirs
 
-        reaped.extend(reap_orphaned_pgserver_dirs(tmp_root))
+        for pg_root in pgdata_roots():
+            reaped.extend(reap_orphaned_pgserver_dirs(pg_root))
     except Exception:
         pass  # psutil missing, permissions, racing session — never break a run
     try:
@@ -1325,6 +1328,7 @@ from tests.fixtures.analyst_bootstrap import (  # noqa: E402,F401
     test_pat_no_grants,
     web_session,
 )
+from tests.fixtures.chat_response_guard import chat_responses_keep_every_field  # noqa: F401
 
 
 @pytest.fixture

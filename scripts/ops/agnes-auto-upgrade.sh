@@ -15,6 +15,11 @@
 set -euo pipefail
 cd /opt/agnes
 
+if [ -f runtime-control/chat-runtime-host.json ] || [ -f runtime-control/chat-runtime-host.pending.json ]; then
+  logger -t agnes-auto-upgrade "managed chat runtime requires an explicit maintenance reconciliation"
+  exit 0
+fi
+
 # Single-instance guard. GCE live migration / clock-jump events make
 # cron deliver several catch-up ticks in a single second (saw 4 ticks
 # in ≤2s on a freshly-migrated VM), and parallel runs of this script

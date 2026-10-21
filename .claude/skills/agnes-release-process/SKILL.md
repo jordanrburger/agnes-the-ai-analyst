@@ -5,11 +5,11 @@ description: Rules for opening a PR, the CHANGELOG fragment, the release-cut PR,
 
 # Agnes release process
 
-Source of truth for the rules in `CLAUDE.md § Release process` and
-`docs/RELEASING.md`. This skill is invoked by the main agent during planning,
-by `agnes-reviewer-rules` during review, and by `agnes-releaser` during a
-manual/emergency release-cut. When the rules below conflict with the master
-documents above, the master documents win — update this skill.
+Working summary of the rules in `docs/RELEASING.md`, the master document.
+This skill is invoked by the main agent during planning, by
+`agnes-reviewer-rules` during review, and by `agnes-releaser` during a
+manual/emergency release-cut. When the rules below conflict with
+`docs/RELEASING.md`, that document wins — update this skill.
 
 ## When this skill applies
 
@@ -108,7 +108,9 @@ Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
 `scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
 version that is not `YYYY.W.P`, whose year and week are not today's in
 Europe/Prague, or that is not above the current `pyproject.toml` version. The
-cut ships the entire current `[Unreleased]` content and every fragment.
+cut ships the entire current `[Unreleased]` content and every fragment. A
+hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
+the branch's version, in its own week, refused on any other branch.
 
 ## Landing PRs: the merge queue
 
@@ -169,7 +171,14 @@ version is a no-op, a tag without its Release gets the Release, and a tag
 pointing at a different commit refuses. The no-op includes the image: when
 only `:vX.Y.Z` is missing, dispatch `gh workflow run release.yml --ref vX.Y.Z`
 (only for a tag whose own `release.yml` has the version tag build) and check
-its `smoke-test`.
+its `smoke-test`. When the image exists and only `smoke-test` failed, re-run
+that run's failed jobs (`gh run rerun <run id> --failed`) instead; a new build
+is refused by the existing image. The Latest badge goes only to a release whose
+tag has a `release.yml` run with a passed `smoke-test`: once it passed, dispatch
+`tag-release.yml` again as above; the badge goes to the highest calendar version
+whose tag passed, so the repaired one only if none higher did.
+When `build-image` timed out, the `release.yml` run it started (linked in its
+summary) is still running: wait for it rather than dispatching another.
 
 Never tag or release before merge.
 

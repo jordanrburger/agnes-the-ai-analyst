@@ -1,7 +1,0 @@
-### Added
-- The macOS app now carries its own copy of the `agnes` CLI (Python runtime and dependencies for both Apple Silicon and Intel), so a fresh Mac downloads the app, opens it, chooses **Sign in…** and is ready, with no separate CLI install. When the CLI does not know an instance yet, the app first asks for its address; sign-in is still the CLI's browser flow and the app never holds a token.
-- The **macOS app** block on How it works has an **Open in the Agnes app** link (`agnes://connect?server=<this instance>`) for a Mac that already has the app. The app validates the whole link, never acts silently and asks for confirmation; when the CLI profile is already signed in to a different instance it names the profile, the current account and both instances before replacing the sign-in, and a cancelled or failed sign-in keeps the old one.
-
-### Changed
-- The macOS app download is much larger because it now contains the CLI runtime for both architectures; the size on How it works is the exact one. The app resolves its CLI in a fixed order: the path chosen in Settings (an invalid path is an error, not a silent fallback), then the bundled CLI, and a search of the shell's directories only for builds that ship none. The bundled CLI is updated by downloading a newer app.
-- The macOS app is now signed inside-out (every embedded native binary, then the app) and CI smoke-tests the bundled CLI natively and under Rosetta before the app is packaged.

@@ -392,3 +392,23 @@
   text-transform: uppercase;
   color: var(--ds-text-secondary);
 }
+
+.prose-view__inline-body {
+  font-size: inherit;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: left;
+  contain: inline-size;
+}
+
+.prose-view__inline-body > div > * {
+  margin-block: 0 8px;
+}
+
+.prose-view__inline-body > div > :last-child {
+  margin-bottom: 0;
+}
+
+.prose-view__inline-body img {
+  display: none;
+}

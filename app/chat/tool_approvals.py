@@ -61,6 +61,8 @@ KAI_HOST_MCP_SERVER = "host"
 
 GRANT_KINDS = ("tool", "source", "agnes")
 
+AUTO_ALLOWED_TOOL_NAMES = frozenset({"agent_schedule_propose"})
+
 #: One grant key: ``<kind>:<ref>`` with a printable, whitespace-free ref.
 _KEY_RE = re.compile(r"\A(tool|source|agnes):([A-Za-z0-9_.:@/-]{1,200})\Z")
 

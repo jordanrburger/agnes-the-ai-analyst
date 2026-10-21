@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The rail's two conversation lists (spec 3.1 item 4). Pure functions so

@@ -1,20 +1,18 @@
 {
   "path": "/admin/tables",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Tables",
     "chrome": "admin",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/tables",
+    "flipped": "2026-10-20",
     "heads": {
       "jinja": [
         "app/web/templates/admin_tables.html",
@@ -40,5 +38,22 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".page-header",
+      ".note:has(a, button)",
+      ".index-toolbar",
+      "#tbl-assign-to-strip",
+      "#adminTablesConnectorNotice",
+      "#adminTablesRefreshModeNudge",
+      ".fbar",
+      "#tbl-chips",
+      "#adminTablesBulk",
+      ".data-table-wrap",
+      "footer.footer"
+    ],
+    "reason": "The React page is a rebuild on the IndexPage archetype, so only the section tabs and the sharing note are compared. Header: React has an eyebrow, the title Tables, the new subtitle and a Register table menu; the twin's title is Data with the old subtitle. Notices: React shows cache freshness, the Keboola-not-connected warning, the refresh-mode nudge (dismissed with Not now) and the assign-to strip as design-system Notes with their action; the twin draws them as apg strips, with cache freshness inside its toolbar. Toolbar: React has the shared search, Filter and Display menus; the twin has a count, a Sort dropdown and the + Register new table split button. Table: React's IndexPage table renames the Package and Access columns, puts each row's actions in a menu instead of linked names and inline chips, and has a select-all checkbox named Select all shown; the twin's bulk bar and filter chips have no React counterpart outside the table. The twin's own footer with Back to Dashboard has no React counterpart."
   }
 }

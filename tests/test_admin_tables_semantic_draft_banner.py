@@ -58,7 +58,7 @@ def file_suggestion():
 
 
 def _tables_html(seeded_app) -> str:
-    resp = seeded_app["client"].get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+    resp = seeded_app["client"].get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     return resp.text
 
@@ -152,6 +152,6 @@ def test_an_unreadable_queue_never_breaks_the_page(seeded_app, monkeypatch):
 
     monkeypatch.setattr("src.repositories.authoring_suggestions_repo", _boom)
 
-    resp = seeded_app["client"].get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+    resp = seeded_app["client"].get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert _strip(resp.text) == ""

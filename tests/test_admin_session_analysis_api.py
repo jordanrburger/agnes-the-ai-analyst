@@ -52,10 +52,11 @@ def test_summary_reports_disabled_without_failing(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
-    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo(taxonomy_live=False))
     resp = seeded_app["client"].get("/api/admin/session-analysis/summary", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert resp.json()["enabled"] is False
+    assert resp.json()["taxonomy"] == {"available": False, "reason": "session analysis is not enabled"}
 
 
 def test_summary_returns_aggregates(seeded_app, monkeypatch):
@@ -74,7 +75,9 @@ def test_summary_returns_aggregates(seeded_app, monkeypatch):
     assert body["enabled"] is True
     assert body["total"] == 2
     assert body["succeeded"] == 1
-    assert body["by_category"][0]["task_category"] == "data-analysis"
+    assert body["taxonomy"] == {"available": True, "reason": None}
+    assert body["by_category"][0]["category_name"] == "Data analysis"
+    assert body["by_theme"][0]["theme_name"] == "Analytics"
 
 
 def test_days_parameter_is_bounded(seeded_app, monkeypatch):
@@ -122,6 +125,9 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         # conversation's facets, and nothing else passes it.
         "thread_id": None,
         "agent_id": "agent-sales",
+        "q": None,
+        "theme": None,
+        "topic": None,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -174,7 +180,8 @@ def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
     assert body["total"] == 10
     assert body["low_confidence"] == 3
     assert body["contradictions"] == 1
-    assert body["uncategorised"] == 2
+    assert body["unplaced"] == 2
+    assert body["taxonomy"]["available"] is True
     assert body["verdict_only"] == 8
     assert body["low_confidence_below"] == 0.6
 
@@ -254,8 +261,12 @@ _CFG = {
 
 
 class _FakeRepo:
-    def __init__(self):
+    def __init__(self, *, taxonomy_live=True):
         self.last_list = None
+        self._taxonomy_live = taxonomy_live
+
+    def taxonomy_live(self):
+        return self._taxonomy_live
 
     def summary(self, since, source):
         return {
@@ -264,9 +275,23 @@ class _FakeRepo:
             "technical_failures": 1,
             "behavioral_failures": 0,
             "probes": 0,
+            "by_theme": [
+                {
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
             "by_category": [
                 {
-                    "task_category": "data-analysis",
+                    "category_id": "cat-1",
+                    "category_name": "Data analysis",
+                    "theme_id": "th-1",
+                    "theme_name": "Analytics",
                     "total": 2,
                     "succeeded": 1,
                     "tokens": 0,
@@ -299,6 +324,9 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         self.last_list = {
             "source": source,
@@ -312,6 +340,9 @@ class _FakeRepo:
             "flag": flag,
             "thread_id": thread_id,
             "agent_id": agent_id,
+            "q": q,
+            "theme": theme,
+            "topic": topic,
         }
         return []
 
@@ -327,6 +358,9 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         return 7
 
@@ -335,7 +369,7 @@ class _FakeRepo:
             "total": 10,
             "low_confidence": 3,
             "contradictions": 1,
-            "uncategorised": 2,
+            "unplaced": 2,
             "unlabelled": 0,
             "verdict_only": 8,
             "flagged": 5,

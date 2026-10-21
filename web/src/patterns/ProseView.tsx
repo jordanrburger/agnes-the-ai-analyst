@@ -24,6 +24,7 @@ import './patterns.css'
 import './ProseView.css'
 
 export { useScrollToHash }
+export { ProseInline, type ProseInlineProps } from './ProseInline'
 export type { ProseDocBlock } from './ProseBlocks'
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>

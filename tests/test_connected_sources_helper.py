@@ -167,7 +167,7 @@ class TestAdminTablesRouteContext:
         _patch_credential_probes(monkeypatch, router_module, snowflake=True)
 
         c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
 
         ctx = captured["ctx"]
@@ -186,7 +186,7 @@ class TestAdminTablesRouteContext:
         _patch_credential_probes(monkeypatch, router_module)
 
         c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "registered_tables" not in captured["ctx"]
 
@@ -213,7 +213,7 @@ class TestAdminTablesRouteContext:
         )
 
         c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
 
 

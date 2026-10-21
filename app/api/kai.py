@@ -7,7 +7,9 @@ host to supply exactly three things; this module is all three:
 
 - **A session token.** ``POST /api/kai/sessions`` mints the short-lived HS256
   JWT the engine verifies on every call. Its claims *are* the principal the
-  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` →
+  engine runs under (``sub`` → user, ``tenant`` → deployment, ``scope_id`` → the
+  engine's key for the chat (``runtime_handoff.engine_chat_key``: the session id, or
+  its uuid alias for a docker-born ``chat_<hex>`` one) →
   this chat session), plus a ``downstream_credential`` the engine hands back
   to us when it needs per-turn tickets. Agnes owns the chat-session id, so the
   same call creates the ``chat_sessions`` row and returns its id — the caller
@@ -74,7 +76,6 @@ import threading
 import time
 import uuid
 from base64 import urlsafe_b64encode
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -84,11 +85,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.broker import _require_scope, require_broker_ticket
+from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.api.kai_channel import build_channel_workspace_archive, handle_channel_mcp, is_channel_seat
 from app.chat import channel_turns, sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -98,6 +99,7 @@ from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
+from src.memory_rules import AGENT_NOTES_PATH, USER_NOTES_PATH
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
@@ -371,10 +373,12 @@ def mint_engine_session_token(user_email: str, session_id: str) -> tuple[str, in
     credential = ticket_repo().mint(session_id, _CREDENTIAL_SCOPE, ttl_seconds=_SESSION_TTL_SECONDS)
     now = int(time.time())
     expires_at = now + _SESSION_TTL_SECONDS
+    from app.chat.runtime_handoff import engine_chat_key
+
     claims: dict[str, Any] = {
         "sub": user_email,
         "tenant": _tenant_id(),
-        "scope_id": session_id,
+        "scope_id": engine_chat_key(session_id),
         "downstream_credential": credential,
         # The engine reads this as its `isReadOnly` turn gate; Agnes has
         # no read-only chat mode, so every session is read-write.
@@ -1188,8 +1192,6 @@ def _workspace_source() -> tuple[Path, bool]:
 #: `WorkdirManager` writes on a native sandbox (`app/chat/workdir.py`), which
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
-#: Where an agent's active memories land — kept for a profiled session too.
-_AGENT_MEMORY_ARCNAME = f"{RULES_SUBDIR}/agent_memory.md"
 _STANDING_INSTRUCTIONS_ARCNAME = f"{RULES_SUBDIR}/standing_instructions.md"
 
 
@@ -1309,11 +1311,12 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     by arcname — empty for a session with no (live) agent.
 
     The native providers deliver an agent by materializing it into the
-    session workdir (``ChatManager._spawn_live`` → ``build_profile`` /
-    ``materialize_memories`` → ``WorkdirManager._materialize_profile``),
-    which this provider never uploads — the engine reads THIS tarball
-    instead. So the same three artifacts are synthesized here, at the same
-    paths the native workdir carries them:
+    session workdir (``ChatManager._spawn_live`` → ``build_profile`` →
+    ``WorkdirManager._materialize_profile``), which this provider never
+    uploads — the engine reads THIS tarball instead. So the same two
+    artifacts are synthesized here, at the same paths the native workdir
+    carries them; the agent's notes come with the session's memory
+    (``_session_memory_members``):
 
     - ``CLAUDE.md`` — the persona + :data:`~app.chat.agent_profile.
       DATA_ACCESS_RAILS`, REPLACING the rendered Workspace Prompt exactly as
@@ -1326,8 +1329,6 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
       channel to the remember endpoint (no ``agnes-api`` broker scope, no
       ``$AGNES_SERVER`` env), so the curl recipe the native skill carries
       would only ever fail there.
-    - the in-budget active memories, rendered by the same helper the native
-      seam writes through (``agent_profile.render_memories``), persona or not.
 
     Deterministic for a given agent row + memory set, preserving the
     archive's byte-stability contract: a persona or memory edit is a
@@ -1366,13 +1367,6 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(
-            agent,
-            agent_profile.memory_reader_ids(session),
-            shared_only=agent_profile.memory_audience_is_public(session),
-        )
-        if memories:
-            members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
@@ -1427,98 +1421,58 @@ def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None
         return {}
 
 
-def _memory_rule_members(
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
+def _session_memory_members(
     session: Any,
     conn: Any = None,
     owner: dict[str, Any] | None = None,
 ) -> dict[str, bytes]:
-    """The corporate-memory rules for this session's tarball, keyed by arcname
-    — ``.claude/rules/km_*.md``, the directory Claude Code loads as project
-    rules.
+    """The session's memory for this tarball, keyed by arcname: the
+    organisation's ``.claude/rules/km_*.md``, the person's
+    ``agnes_memory.md`` and the agent's ``agent_memory.md``.
 
-    The native providers get these from the session workdir, which
-    ``ChatManager`` converges before spawn (``app/chat/workdir.py`` for the
-    user's own workspace, ``_narrow_session_memory_rules`` for a session whose
-    identity narrows). This provider mounts nothing — the tarball IS its
-    project scope — so without this the same admin-granted, *required* item
-    would reach a docker sandbox and not this one. That asymmetry is the bug
-    class #1552 was, and #2293 is the same bug one directory over: before it,
-    the item reached NEITHER chat surface.
-
-    Resolved for the session's EFFECTIVE identity, exactly as the marketplace
-    overlay beside it is (``app.chat.session_identity.content_principal``): a
-    plain solo session gets its user's own grants, while a scoped agent or a
-    co-session resolves through a restricted principal. An agent scoped to one
-    memory domain must not begin its turn holding every rule its caller can
-    reach — the tool seams would still refuse the wider authority at call
-    time, but the rules file IS the delivered content, and text its scope
-    exists to withhold has already been handed over by the time anything is
-    called. (Devin Review on #2552, against a first version that shipped the
-    caller's own set to every session kind.)
-
-    Fail-closed like ``_marketplace_components``: an identity that cannot be
-    resolved (deleted agent, unresolvable owner, a co-session with no live
-    participants) ships NO memory rules, never the un-narrowed caller's.
-
-    The clock is PINNED to the session's start for the same reason the prompt
-    render is: the approved tier is confidence×recency-ranked, and the engine
-    re-fetches this archive on every SDK respawn, so an unpinned rank could
-    reorder the rollup at a UTC date rollover and churn the whole sandbox tree
-    over it.
-
-    ``conn`` is the route's own request-scoped DuckDB connection (``None`` on
-    Postgres, where the repository factory resolves instead) — threaded like
-    ``_marketplace_components``'s rather than opening a second one mid-request.
-
-    Best-effort like every other overlay here — the renderer never raises, and
-    an empty bundle contributes nothing.
+    The three are one selection cut by one budget
+    (``app.chat.session_memory.select_session_memory``), the same one the
+    native workdir writes, so both providers ship the same bytes at the same
+    paths. Organisation items resolve for the session's effective identity
+    (``content_principal``) and fail closed when it cannot be resolved; a
+    co-session receives no organisation files and no personal notes. The
+    clock is pinned to the session's start, because the engine re-fetches
+    this archive on every SDK respawn.
     """
-    if session is None or getattr(session, "is_co_session", False):
-        # A co-drive session links no personal workspace on the native side by
-        # design, and "the caller's granted memory" has no single answer for a
-        # session several people drive. Kept OUT here too rather than shipping
-        # the participant intersection, so the two surfaces agree; they reach
-        # the library through the intersection-gated `knowledge_search`.
+    if session is None:
         return {}
-    user_email = getattr(session, "user_email", None)
-    if not user_email:
-        return {}
-
-    from app.chat.memory_rules import RULES_SUBDIR, render_check_session_rules, render_memory_rule_files
-    from app.chat.session_identity import content_principal, narrows_the_caller
-
-    check_files = render_check_session_rules(session)
-    if check_files is not None:
-        return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
-
-    principal = None
-    if getattr(session, "agent_id", None):
-        if owner is None:
-            # No identity to narrow AGAINST. Falling back to the session
-            # user's own grants here is the precise shape of the bug this
-            # branch exists to prevent, so ship nothing instead.
-            return {}
-        principal = content_principal(session, owner)
-        if not narrows_the_caller(principal, owner):
-            principal = None  # a passthrough agent of its own owner
-        elif principal is None:
-            return {}  # deleted agent / unresolvable owner — fail closed
-
-    files = render_memory_rule_files(
-        user_email,
-        principal=principal,
-        conn=conn,
-        now=getattr(session, "started_at", None),
+    from app.chat.memory_rules import (
+        RULES_SUBDIR,
+        decisions_payload,
+        record_session_decision_delivery,
+        record_session_memory_delivery,
+        render_check_session_rules,
     )
-    if files:
-        from app.chat.memory_rules import record_session_decision_delivery, record_session_memory_delivery
-        from src.memory_rules import DECISIONS_FILENAME
+    from app.chat.session_memory import organisation_rule_files, select_session_memory, session_memory_members
+    from src.memory_rules import DECISIONS_FILENAME
 
-        record_session_memory_delivery(session, owner=owner)
-        record_session_decision_delivery(
-            session, principal or owner, owner, rendered=files.get(DECISIONS_FILENAME)
-        )
-    return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+    if not getattr(session, "is_co_session", False) and getattr(session, "user_email", None):
+        check_files = render_check_session_rules(session)
+        if check_files is not None:
+            return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
+    selection = select_session_memory(session, owner)
+    decisions = (
+        None
+        if selection.subject is None
+        else decisions_payload(selection.subject, session.user_email, getattr(session, "started_at", None))
+    )
+    members = session_memory_members(session, owner, decisions, selection=selection)
+    files = organisation_rule_files(selection, decisions)
+    if files:
+        record_session_memory_delivery(session, owner=owner, selection=selection)
+        record_session_decision_delivery(session, selection.subject, owner, rendered=files.get(DECISIONS_FILENAME))
+    return members
 
 
 def _data_overview_arcname() -> str:
@@ -1633,88 +1587,6 @@ def _paths_without_replaced_semantic(paths: dict[str, Path], members: dict[str, 
     }
 
 
-def _user_memory_arcname() -> str:
-    from app.chat.user_memory_rules import USER_MEMORY_FILENAME
-
-    return f"{RULES_SUBDIR}/{USER_MEMORY_FILENAME}"
-
-
-def _chat_user_memory_available() -> bool:
-    from app.chat.user_memory import chat_user_memory_available
-
-    return chat_user_memory_available()
-
-
-def _agent_row(agent_id: str) -> dict[str, Any] | None:
-    from src.repositories import agents_repo
-
-    return agents_repo().get_by_id(agent_id)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
-def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, select_in_budget
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_notes_repo
-    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
-
-    owner = str(agent.get("owner_user_id") or "")
-    readers = memory_reader_ids(session)
-    if not agent.get("is_default") or readers != [owner]:
-        return []
-    notes = memory_notes_repo().list_active(reader=MemoryReader.notebook_of_user(owner))
-    notes = readable_agent_memories(reader_scopes(readers), notes)
-    as_of = getattr(session, "started_at", None)
-    if as_of is not None:
-        cutoff = _as_utc(as_of)
-        notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
-    in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
-    return in_budget
-
-
-def _user_memory_agent(session: Any, owner: dict[str, Any] | None) -> dict[str, Any] | None:
-    from app.chat.user_memory import session_agent_in_scope
-
-    if not _chat_user_memory_available():
-        return None
-    agent_id = getattr(session, "agent_id", None)
-    if session is None or not agent_id:
-        return None
-    try:
-        agent = _agent_row(agent_id)
-    except Exception:
-        logger.exception("kai workspace: user memory agent lookup failed")
-        return None
-    if not session_agent_in_scope(session, agent, owner.get("id") if owner else None):
-        return None
-    return agent
-
-
-def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes]:
-    from app.chat.user_memory import memory_on_for
-
-    if not memory_on_for(session, agent):
-        return {}
-    from app.chat.user_memory import write_mode_of
-    from app.services.memory_auto_default_notify import notify_memory_auto_default
-
-    notify_memory_auto_default(agent)
-    try:
-        from app.chat.user_memory_rules import render_user_memory_rules
-
-        text = render_user_memory_rules(
-            _active_notes_in_budget(agent, session),
-            write_mode=write_mode_of(agent),
-        )
-    except Exception:
-        logger.exception("kai workspace: user memory rule file failed")
-        return {}
-    return {_user_memory_arcname(): text.encode("utf-8")}
-
-
 def _uploads_dir_for(session: Any) -> Path | None:
     """Where this session's chat uploads live, or ``None`` for a session that
     has none. They are packed at ``uploads/<name>``, the path the composer's
@@ -1741,7 +1613,7 @@ def _uploads_dir_for(session: Any) -> Path | None:
     each other's work or contradicting each other about what the sandbox
     holds.
 
-    Skipped for a co-session, matching ``_memory_rule_members`` beside it and
+    Skipped for a co-session, matching ``_session_memory_members`` beside it and
     the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
     workspace entries at all, so a co-drive sandbox has never had the owner's
     uploads and must not start now.
@@ -1759,6 +1631,92 @@ def _uploads_dir_for(session: Any) -> Path | None:
     from app.chat.workdir import user_uploads_dir
 
     return user_uploads_dir(user_email)
+
+
+_SESSION_OUTPUTS_MAX_FILES = 2000
+
+
+def _session_outputs_members(session: Any, *, budget_bytes: int) -> dict[str, Path]:
+    if session is None:
+        return {}
+    from app.chat import runtime_handoff
+    from app.chat.runtime_workspace import workspace_dir
+    from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+
+    if not runtime_handoff.runtime_state(session.id) or not runtime_handoff.engine_seed_pending(session.id):
+        return {}
+    root = workspace_dir(session)
+    if root.is_symlink() or not root.is_dir():
+        raise HTTPException(status_code=409, detail="runtime_workspace_missing")
+    excluded = set(WORKSPACE_LINK_ENTRIES) | {".claude", ".agnes", "CLAUDE.md", "CLAUDE.local.md"}
+    excluded.discard("outputs")
+    members = {}
+    remaining = budget_bytes
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        parent = Path(directory)
+        dirs[:] = [name for name in dirs if not (parent == root and name in excluded)]
+        if any((parent / name).is_symlink() for name in dirs):
+            raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_link")
+        for name in sorted(dirs):
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            path = parent / name
+            members[path.relative_to(root).as_posix()] = path
+        for name in sorted(names):
+            path = parent / name
+            if parent == root and name in excluded:
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise HTTPException(status_code=409, detail="runtime_workspace_unsupported_entry")
+            relative = path.relative_to(root).as_posix()
+            size = path.stat().st_size
+            if len(members) >= _SESSION_OUTPUTS_MAX_FILES or size > remaining:
+                raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+            remaining -= size
+            members[relative] = path
+    return members
+
+
+def _build_channel_handoff_archive(session: Any, conn: Any = None) -> bytes:
+    members = _runtime_history_member(session, conn)
+    if not members:
+        return build_channel_workspace_archive(session)
+    from app.chat.channel_turns import channel_claude_md
+
+    members["CLAUDE.md"] = channel_claude_md(session).encode("utf-8")
+    budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - sum(map(len, members.values()))
+    if budget < 0:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    files = _session_outputs_members(session, budget_bytes=budget)
+    members.update({name: b"" if path.is_dir() else path.read_bytes() for name, path in files.items()})
+    buffer = io.BytesIO()
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
+        for name, data in sorted(members.items()):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = files[name].stat().st_mode & 0o777 if name in files else 0o644
+            if name in files and files[name].is_dir():
+                info.type = tarfile.DIRTYPE
+            tar.addfile(info, io.BytesIO(data))
+    archive = buffer.getvalue()
+    if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    return archive
+
+
+def _runtime_history_member(session: Any, conn: Any = None) -> dict[str, bytes]:
+    from types import SimpleNamespace
+
+    from app.chat import runtime_handoff
+    from src.repositories import chat_message_repo, chat_session_participants_repo
+
+    if session is None or not runtime_handoff.engine_seed_pending(session.id):
+        return {}
+    repo = SimpleNamespace(
+        list_messages=chat_message_repo().list_messages,
+        get_session_participants=chat_session_participants_repo().get_session_participants,
+    )
+    return {".agnes/history.md": runtime_handoff.history_archive(repo, session).encode("utf-8")}
 
 
 def _visible_upload_names_for(session: Any) -> dict[str, Path]:
@@ -2037,7 +1995,7 @@ def _build_workspace_archive_once(
     active memories.
 
     Every solo session also gets the caller's corporate memory as
-    ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
+    ``.claude/rules/km_*.md`` (:func:`_session_memory_members`) — the same files
     ``agnes pull`` writes on a laptop and ``WorkdirManager`` now converges into
     a native sandbox's workspace, so an item marked *required* is required on
     every surface (#2293).
@@ -2113,12 +2071,8 @@ def _build_workspace_archive_once(
         # overlay (B1): not the memories either. The session's agent is the
         # reader's default agent — editable, possibly populated — and the
         # pinned agent contributes instructions only, through the profile.
-        agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
-        agent_members.update(profile_members)
+        agent_members = dict(profile_members)
     overview_members = {} if profile_members else _data_overview_members(session, conn, owner)
-    memory_agent = None if profile_members else _user_memory_agent(session, owner)
-    if memory_agent is not None:
-        agent_members.pop(_AGENT_MEMORY_ARCNAME, None)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(
@@ -2193,18 +2147,16 @@ def _build_workspace_archive_once(
     # than shipped alongside: the native surface prunes that namespace on every
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
-    paths.pop(_AGENT_MEMORY_ARCNAME, None)
+    paths.pop(AGENT_NOTES_PATH, None)
+    if _chat_user_memory_available():
+        paths.pop(USER_NOTES_PATH, None)
     paths.pop(_STANDING_INSTRUCTIONS_ARCNAME, None)
-    synthesized.update(_memory_rule_members(session, conn, owner))
+    synthesized.update(_session_memory_members(session, conn, owner))
     if not companion and not profile_members:
         synthesized.update(_standing_instruction_members(session))
     paths.pop(_data_overview_arcname(), None)
     paths = _paths_without_replaced_semantic(paths, overview_members)
     synthesized.update(overview_members)
-    if _chat_user_memory_available():
-        paths.pop(_user_memory_arcname(), None)
-    if memory_agent is not None:
-        synthesized.update(_user_memory_members(session, memory_agent))
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         # Whatever the CLAUDE.md is — the render, or the template's own file
         # shipped verbatim in override mode — it must ask for the ```sources
@@ -2234,7 +2186,7 @@ def _build_workspace_archive_once(
 
         root_members = _plugin_root_members(plugin_roots, overlay, paths, synthesized)
         if _chat_user_memory_available():
-            root_members.pop(_user_memory_arcname(), None)
+            root_members.pop(USER_NOTES_PATH, None)
         budget = _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES
         if _workspace_member_bytes(paths, {**synthesized, **root_members}) > budget:
             logger.warning("kai workspace: plugin roots do not fit the archive, shipping flattened components only")
@@ -2297,8 +2249,16 @@ def _build_workspace_archive_once(
     # they win any collision with a template or marketplace member spelled
     # `uploads/...`.
     paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
+    synthesized.update(_runtime_history_member(session, conn))
+    used = _workspace_member_bytes(paths, synthesized)
+    if used > _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES:
+        raise HTTPException(status_code=409, detail="runtime_workspace_too_large")
+    runtime_files = _session_outputs_members(
+        session, budget_bytes=_MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - used
+    )
+    paths.update(runtime_files)
 
-    names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
+    names = sorted(n for n in {*paths, *synthesized} if n in runtime_files or not _is_workspace_junk(n))
 
     buffer = io.BytesIO()
     members = 0
@@ -2326,7 +2286,7 @@ def _build_workspace_archive_once(
             else:
                 path = paths[arcname]
                 info = tar.gettarinfo(str(path), arcname=arcname)
-                body = path.open("rb")
+                body = io.BytesIO() if info.isdir() else path.open("rb")
             info.mtime = 0
             info.uid = info.gid = 0
             info.uname = info.gname = ""
@@ -2464,7 +2424,7 @@ async def kai_workspace(
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
     if is_channel_seat(row["session"]):
-        seat_archive = await asyncio.to_thread(build_channel_workspace_archive, row["session"])
+        seat_archive = await asyncio.to_thread(_build_channel_handoff_archive, row["session"], conn)
         return Response(content=seat_archive, media_type="application/gzip")
     try:
         archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))

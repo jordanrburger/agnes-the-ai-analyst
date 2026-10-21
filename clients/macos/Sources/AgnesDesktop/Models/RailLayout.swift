@@ -1,3 +1,4 @@
+import AgnesCore
 import Foundation
 
 enum RailTarget: Equatable {

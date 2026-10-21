@@ -1,2 +1,0 @@
-### Added
-- **Standing instructions in the web.** With the `standing_instructions` switch on, a line under your message in the web chat says what an agent remembered, updated or removed for you, with Undo and Edit. Opening an agent on `/agents` shows **Your standing instructions** (add, edit, remove with Undo; the agent's owner can Share and Unshare their own, and everyone else sees the ones the owner shared, read only), and `/me/personal-agent` replaces **Rules** with **Standing instructions**, with the confirm and reject buttons gone. Off, every page looks as before.

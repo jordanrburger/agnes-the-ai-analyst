@@ -25,6 +25,7 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
+from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
     _configured_bq_data_project,
     _merge_frequency,
@@ -237,17 +238,23 @@ def _summary_params(summary: dict, processor_version: int) -> dict:
     }
 
 
+_INSERT_EVENT_SQL = sa.text(
+    f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) "
+    f"VALUES ({','.join(f':{c}' for c in _EVENT_COLS)}) ON CONFLICT (id) DO NOTHING"
+)
+
+
 def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int) -> None:
     if not rows:
         return
-    placeholders = ",".join(f":{c}" for c in _EVENT_COLS)
-    sql = f"INSERT INTO usage_events ({','.join(_EVENT_COLS)}) VALUES ({placeholders}) ON CONFLICT (id) DO NOTHING"
+    params = []
     for r in rows:
-        params = {c: r.get(c) for c in _EVENT_COLS}
-        if params.get("is_error") is None:
-            params["is_error"] = False
-        params["processor_version"] = processor_version
-        conn.execute(sa.text(sql), params)
+        row = {c: r.get(c) for c in _EVENT_COLS}
+        if row.get("is_error") is None:
+            row["is_error"] = False
+        row["processor_version"] = processor_version
+        params.append(row)
+    conn.execute(_INSERT_EVENT_SQL, params)
 
 
 class UsagePgRepository:
@@ -891,8 +898,11 @@ class UsagePgRepository:
                     f"f.source = {corpus}",
                 ]
                 if facet_category:
-                    terms.append("f.task_category = :facet_category")
-                    params["facet_category"] = facet_category
+                    category_sql, category_params = category_filter_sql(
+                        facet_category, facet="f", param="facet_category"
+                    )
+                    terms.append(category_sql)
+                    params.update(category_params)
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"

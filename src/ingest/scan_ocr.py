@@ -1006,6 +1006,8 @@ class _PermanentProviderRefusal(RuntimeError):
 #: piece of module-level run state this file publishes).
 _RUN_DISABLED: Optional[dict[str, str]] = None
 
+_RUN_ANSWERED_PROVIDER: Optional[str] = None
+
 #: Whether :func:`_log_provider_once` has already logged for this run —
 #: reset alongside :data:`_RUN_DISABLED` by :func:`reset_run_usage`.
 _PROVIDER_LOGGED = False
@@ -1271,6 +1273,7 @@ class ScanTranscriber:
                 continue
 
             self._record(response)
+            _note_provider_answered(self._resolved_provider or "anthropic")
             return _reply_text(response).strip()
 
         if last_error is not None:
@@ -1675,6 +1678,7 @@ class ScanTranscriber:
 _NON_ADDITIVE_USAGE = frozenset({"concurrency"})
 
 _USAGE_LOCK = threading.Lock()
+_CONDITION_LOCK = threading.Lock()
 _LAST_USAGE: dict[str, int | str] = dict(_empty_usage())
 _RUN_USAGE: dict[str, int] = _empty_usage()
 
@@ -1801,28 +1805,52 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
     so the prefix would only be noise there.
     """
     global _RUN_DISABLED
-    with _USAGE_LOCK:
-        if _RUN_DISABLED is not None:
-            return
-        _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
-    logger.warning(
-        "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
-        reason,
-        message,
-    )
-    try:
-        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
-
-        record_provider_limit_condition(
-            reason=f"ocr_{reason}",
-            provider=provider,
-            model=model,
-            region=region,
-            message=message,
-            retry_after_s=None,
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_DISABLED is not None:
+                return
+            _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
+        logger.warning(
+            "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
+            reason,
+            message,
         )
-    except Exception:  # noqa: BLE001 — observability, never load-bearing
-        logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+        try:
+            from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+
+            record_provider_limit_condition(
+                reason=f"ocr_{reason}",
+                provider=provider,
+                model=model,
+                region=region,
+                message=message,
+                retry_after_s=None,
+            )
+        except Exception:  # noqa: BLE001 — observability, never load-bearing
+            logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+
+
+def _note_provider_answered(provider: str) -> None:
+    global _RUN_ANSWERED_PROVIDER
+    with _USAGE_LOCK:
+        if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+            return
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+                return
+        try:
+            from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
+
+            try:
+                extraction_conditions_repo().clear_for_provider(provider, reason_prefix="ocr_")
+            except RequiresPostgresBackend:
+                pass
+        except Exception:  # noqa: BLE001
+            logger.debug("scan OCR: could not clear the provider_limit conditions — retrying", exc_info=True)
+            return
+        with _USAGE_LOCK:
+            _RUN_ANSWERED_PROVIDER = provider
 
 
 def _log_provider_once(*, provider: str, model: str, region: Optional[str]) -> None:
@@ -1843,12 +1871,13 @@ def reset_run_usage() -> None:
     """Zero the run totals (token/call usage, triage decision counters, AND
     the permanent-refusal pause state). A crawl calls this once, before its
     first file."""
-    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED
+    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED, _RUN_ANSWERED_PROVIDER
     with _USAGE_LOCK:
         _RUN_USAGE = _empty_usage()
         _LAST_USAGE = dict(_empty_usage())
         _TRIAGE_RUN = _empty_triage_usage()
         _RUN_DISABLED = None
+        _RUN_ANSWERED_PROVIDER = None
         _PROVIDER_LOGGED = False
 
 

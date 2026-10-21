@@ -116,6 +116,29 @@ class TestAccessPage:
         assert "Admins can always reach everything" in body
 
 
+class TestResourceView:
+    @pytest.mark.parametrize(
+        "legacy, target",
+        [
+            (
+                "/admin/access?by=bundle&reach=nobody,group&tier=required&q=sales",
+                "/admin/access/resources?q=sales&reach=Nobody%2CGroups&tier=Automatic",
+            ),
+            ("/admin/access?resource=table:orders", "/admin/access/resources?resource=table%3Aorders"),
+        ],
+    )
+    def test_the_resource_lens_moves_to_its_own_page(self, seeded_app, legacy, target):
+        c = seeded_app["client"]
+        resp = c.get(legacy, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
+        assert resp.status_code == 308
+        assert resp.headers["location"] == target
+
+    def test_the_resource_page_is_admin_only(self, seeded_app):
+        c = seeded_app["client"]
+        assert c.get("/admin/access/resources", headers=_auth(seeded_app["analyst_token"])).status_code in (401, 403)
+        assert 'id="agnes-spa"' in c.get("/admin/access/resources", headers=_auth(seeded_app["admin_token"])).text
+
+
 class TestLegacyGrantsUrl:
     def test_it_redirects_to_the_access_page(self, seeded_app):
         c = seeded_app["client"]

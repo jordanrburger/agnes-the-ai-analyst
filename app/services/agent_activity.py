@@ -69,7 +69,9 @@ class OwnerSchedules:
     lapsed_connections: list[dict[str, Any]] = field(default_factory=list)
 
 
-def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime) -> datetime | None:
+def next_run_at(
+    schedule: str | None, last_run_at: Any, *, enabled: bool, now: datetime, timezone: str | None = None
+) -> datetime | None:
     """When this schedule fires next, or ``None`` when that has no answer.
 
     ``None`` for a DISABLED schedule by construction rather than by the
@@ -82,7 +84,7 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     if not enabled:
         return None
     anchor = last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at
-    return next_due_at(schedule, anchor, now=now, report_missed=True)
+    return next_due_at(schedule, anchor, now=now, report_missed=True, tz=timezone)
 
 
 def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
@@ -122,14 +124,7 @@ def owner_schedules(
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
 ) -> OwnerSchedules:
-    """Assemble the activity view's rows for one owner.
-
-    One query for the schedules (joined to their agents in the repository) and
-    one per schedule for its newest run. That second read is per-row on
-    purpose: an owner's schedule count is small and bounded by a per-agent cap
-    of 20, and the alternative — a window function over ``agent_runs`` — has no
-    DuckDB-side meaning on an instance where the table does not exist at all.
-    """
+    """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
     rows = agent_schedules_repo().list_for_owner(owner_user_id)
     # One agent's rows only (the builder's schedule list): the per-row reads
@@ -179,10 +174,7 @@ def owner_schedules(
     runs_available = True
     try:
         repo = agent_runs_repo()
-        for row in rows:
-            found = repo.latest_for_trigger("schedule", row["id"])
-            if found is not None:
-                latest[row["id"]] = found
+        latest = repo.latest_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
             # The repository already narrows to runs a row here can carry; the
             # membership check only guards against a schedule deleted between
@@ -594,14 +586,21 @@ def _row(
     # than stored on the schedule: `status` is a toggle both ways, and a stored
     # copy would be stale the moment someone marks the agent Ready.
     is_draft = (row.get("agent_status") or "") == "draft"
-    upcoming = next_run_at(row.get("schedule"), last_run_at, enabled=enabled and not is_draft, now=now)
+    upcoming = next_run_at(
+        row.get("schedule"),
+        last_run_at,
+        enabled=enabled and not is_draft,
+        now=now,
+        timezone=row.get("timezone"),
+    )
     return {
         "id": row["id"],
         "name": row["name"],
         "schedule": row["schedule"],
         # The cadence as a person says it ("Weekdays at 06:00 UTC"); the raw
         # expression above stays the tooltip and the thing you edit.
-        "schedule_label": describe_schedule(row["schedule"]),
+        "schedule_label": describe_schedule(row["schedule"], row.get("timezone")),
+        "timezone": row.get("timezone"),
         "prompt": row["prompt"],
         "enabled": enabled,
         "agent_id": row["agent_id"],

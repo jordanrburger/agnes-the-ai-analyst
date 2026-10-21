@@ -120,17 +120,19 @@ class ExtractionConditionsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def clear_for_provider(self, provider: str) -> int:
+    def clear_for_provider(self, provider: str, *, reason_prefix: Optional[str] = None) -> int:
         """Mark every active condition for ``provider`` cleared — called
         once a pass for that provider completes without hitting one.
         Returns how many rows were cleared (0 is the common case: nothing
         was active)."""
+        prefix_clause = " AND starts_with(reason, :reason_prefix)" if reason_prefix else ""
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    f"UPDATE extraction_conditions SET cleared_at = current_timestamp WHERE provider = :provider AND {_ACTIVE}"
+                    "UPDATE extraction_conditions SET cleared_at = current_timestamp "
+                    f"WHERE provider = :provider AND {_ACTIVE}{prefix_clause}"
                 ),
-                {"provider": provider},
+                {"provider": provider, "reason_prefix": reason_prefix},
             )
         return int(result.rowcount or 0)
 

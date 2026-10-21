@@ -12,6 +12,7 @@
     "first-time-setup.tsx",
     "agents/index.tsx",
     "features/index.tsx",
-    "features/$slug.tsx"
+    "features/$slug.tsx",
+    "home.tsx"
   ]
 }

@@ -140,7 +140,10 @@ def reply(
     text: str = typer.Argument(..., metavar="TEXT", help="Reply text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Reply to a user's issue report — the same comment thread `agnes issue show` reads."""
+    """Reply to a user's issue report.
+
+    Posts to the same comment thread `agnes issue show` reads.
+    """
     ref = _ref(issue_id)
     resp = api_post(f"{_ISSUES_PATH}/{ref}/comments", json={"body": text}, headers=_CLIENT_HEADER)
     if resp.status_code != 201:

@@ -27,6 +27,7 @@ from scripts.verify_syncmap import (
     check_entity_scoped_authz,
     check_label_exemptions,
     check_openapi_spa_types,
+    check_product_event_attrs,
     check_remote_attach,
     check_resource_type_registry,
     check_scope_flags,
@@ -839,3 +840,33 @@ def test_label_exemptions_only_shrink(base: str, head: str, blocked: bool):
     findings = check_label_exemptions(base, head)
     assert bool(findings) == blocked
     assert all(f.severity == BLOCKING and f.rule == "label-pattern-exemptions-only-shrink" for f in findings)
+
+
+_ATTR_SCHEMA = 'ATTR_KEYS = frozenset({"outcome", "model"})\n'
+
+
+def test_product_event_attrs_rejects_a_key_outside_the_closed_list():
+    src = (
+        "from src.product_events.emit import record\n\n"
+        'record("chat.answer_ended", attrs={"outcome": "x", "prompt": "y"})\n'
+    )
+    findings = check_product_event_attrs(_added_for(src, "app/api/foo.py"), {"app/api/foo.py": src}, _ATTR_SCHEMA)
+    assert [(f.line, f.severity) for f in findings] == [(3, BLOCKING)]
+    assert "prompt" in findings[0].message
+
+
+def test_product_event_attrs_ignores_known_keys_dynamic_dicts_tests_and_untouched_lines():
+    src = textwrap.dedent(
+        """\
+        record("a", attrs={"outcome": "x", "model": None})
+        record("b", attrs=extra)
+        record("c", attrs={**extra})
+        emit.record("d", attrs={"prompt": 1})
+        """
+    )
+    path = "app/api/foo.py"
+    assert check_product_event_attrs({path: [(1, ""), (2, ""), (3, "")]}, {path: src}, _ATTR_SCHEMA) == []
+    assert check_product_event_attrs(_added_for(src, "tests/t.py"), {"tests/t.py": src}, _ATTR_SCHEMA) == []
+    assert len(check_product_event_attrs(_added_for(src, path), {path: src}, _ATTR_SCHEMA)) == 1
+    unreadable = check_product_event_attrs(_added_for(src, path), {path: src}, "ATTR_KEYS = build()\n")
+    assert unreadable and {f.severity for f in unreadable} == {BLOCKING}

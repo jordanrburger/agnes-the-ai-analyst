@@ -86,6 +86,8 @@ from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
+from src.models.knowledge_repositories import KnowledgeRepository
+from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -147,7 +149,7 @@ from src.models.memory_items import (
     MemoryItemRevision,
     MemoryItemUsage,
 )
-from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -180,6 +182,8 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
+from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
 from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
@@ -354,6 +358,8 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "KnowledgeRepository",
+    "KnowledgeRepositoryLease",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",
@@ -421,6 +427,7 @@ __all__ = [
     "MemoryItemRevision",
     "MemoryItemUsage",
     "MemoryOpenQuestion",
+    "MemoryOpenQuestionGroup",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
@@ -525,6 +532,11 @@ __all__ = [
     "UserWorkdir",
     "ViewOwnership",
     "WebJourneySample",
+    "McpClientName",
+    "ProductEvent",
+    "ProductEventsState",
+    "PushDelivery",
+    "PushDevice",
     "AgentInstructionArtifact",
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",

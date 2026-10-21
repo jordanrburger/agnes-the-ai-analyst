@@ -7,15 +7,17 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions.
-- `/chats` — every conversation the user has had: search, filter, sort,
-  rename, pin, bulk cleanup. "Where did our conversation from last week go?"
+- `/chats` — every conversation the user has had: tabs (Active, Pinned,
+  Shared, Archived, All), search, filter, ordering under Display, rename,
+  pin, bulk cleanup. "Where did our conversation from last week go?"
   → here. *Archive* (also the only removal the "⋮" menu offers in the rail
   and on `/chat`) takes a conversation out of the list but keeps it:
-  *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
+  the *Archived* tab shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
   already has. It opens on **Overview** (one search across everything,
-  connections that need the user's sign-in, one card per kind) beside the
+  connections that need the user's sign-in, a count per kind that opens
+  a card on hover or tap) beside the
   tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
   opens a details panel beside the list. Agent templates are not here: they
   live in the Agents page's *Templates* view. What the Library holds depends
@@ -24,11 +26,13 @@ user sees there, and when to send them.
   user's files, generated outputs, collections and hosted data apps; the
   other kinds live on the three named pages below, an old
   `/library?section=…` link forwards to the right one, and a connection link
-  (`/library?view=connections…`) opens My connections. Either way: the
+  (`/library?view=connections…`) opens Settings › Connections. Either way: the
   *Agents use it* filter (in the Filter menu) narrows the list to *Added*,
-  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *+ Add*
-  menu is for creating things — build a skill or plugin, new
-  data package (admin), upload a file. Rows open detail pages:
+  *Always on* or *Not added*, and each row's *Add* button subscribes it. The *Add*
+  menu on Overview is for creating things: build a skill, upload files, and for
+  admins connect a data source, new data package, add an app from a tool,
+  connect a tool. Each tab shows only its own options, as a single button when
+  there is one (Files also has *New folder*). Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
@@ -184,15 +188,18 @@ user sees there, and when to send them.
 
 ## Account & help (user menu)
 
-- `/me/profile` — profile (including the editable display name), API tokens,
-  group memberships, and (for admins) the admin-mode toggle. When voice
-  calls are on, *Phone numbers* registers a number by a verification call
-  (a phone call to an agent is accepted only from one of them) and lists
-  *Recent phone calls* with *I did not make this call*.
-- `/auth/password/change` — self-serve password change (user menu →
-  *Change password*); only present when password sign-in is enabled.
-- `/me/connections` — the user's own data-source and MCP connections.
-- `/me/activity` — the Activity center (a rail row when
+- `/settings` — Settings, one place for personal things, with a side nav:
+  `/settings/profile` (name, email, password, member since, role, linked
+  identity), `/settings/notifications` (notification channels and, when voice
+  calls are on, *Phone numbers* — a phone call to an agent is accepted only
+  from a registered one — plus *Recent phone calls* with *I did not make this
+  call*), `/settings/connections`, `/settings/memory`, `/settings/access`
+  (group memberships, effective access, table rules and, for admins, the
+  admin-mode switch) and `/settings/api` (personal access tokens and
+  session troubleshooting).
+- `/auth/password/change` — self-serve password change (Settings › Profile →
+  *Change password*); only for password accounts, not SSO.
+- `/me/activity` — the Activity center (user menu → *Your activity*; a rail row when
   `named_browse_destinations` is on): a "Your activity" strip — active days,
   sessions, tools per session, data read, 5/10/20-day milestones, their own
   prompt counts — over 7/30/90 days (`?days=`), then the Sessions, Token
@@ -200,11 +207,10 @@ user sees there, and when to send them.
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
   tokens and participation; it never shows anyone's prompt text.
-- `/me/memories` — see, add, edit, remove and restore the notes Agnes remembers about them, and turn memory on or off.
-- `/me/personal-agent` — Your artifact agent (account menu, when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
+- `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
-- `/me/issues` — the reports they've filed with "Report a problem" (rail foot
-  button or account menu): status, replies and age at a glance, and a detail
+- `/me/issues` — the reports they've filed with "Report a problem" (Help menu →
+  *My reports*): status, replies and age at a glance, and a detail
   view with the auto-captured context, the screenshot when there is one, and
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
@@ -222,7 +228,7 @@ user sees there, and when to send them.
   release's first 15 changes with the rest behind "Show more", breaking and
   removed changes labelled; changes not yet in a numbered release open the
   page as "This build". Linked from the version in the page footer and from
-  the account menu ("What's new"). Send anyone asking "what's new / what
+  the Help menu ("What's new"). Send anyone asking "what's new / what
   changed / did X ship yet" here.
 - `/features` — **Agnes features** (Help menu), shown only when the instance
   turned `features.agnes_features` on; otherwise it answers 404 and Help keeps
@@ -239,9 +245,9 @@ user sees there, and when to send them.
   explains it. Same switch as `/features`. `/whats-new` stays the formal
   changelog of the running build.
 - `/news` — in-app news and announcements. **Hidden by default**
-  (`features.news_enabled`) — it redirects home, and the account menu shows no
+  (`features.news_enabled`) — it redirects home, and the Help menu shows no
   News item, unless the instance turned it back on.
-- `/documentation` — the product's user documentation (account menu →
+- `/documentation` — the product's user documentation (Help menu →
   *Documentation*): getting started, asking good questions, finding data,
   metrics, connecting tools, the CLI, agents, skills, privacy,
   troubleshooting and an admin guide, with a search box. Each page lives at

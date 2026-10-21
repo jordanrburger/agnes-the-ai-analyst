@@ -78,7 +78,10 @@ back in.
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there.
+reaches and what it can use, and add or remove grants there. To start from
+the resource instead, open [Access by resource](/admin/access/resources): it
+lists everything that can be granted with the groups that hold it. Open one to
+change a group's tier, revoke a grant or share it with more groups.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
@@ -177,11 +180,23 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
@@ -204,7 +219,7 @@ only through the grants of your other groups.
   on their own.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
-  [Profile](/me/profile) to avoid using admin powers by accident.
+  [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
 - **Simulate before you promise.** Run [Simulate a
   person](/admin/access?lens=simulate) before you tell anyone they have
   access, and again when they report that something is missing.

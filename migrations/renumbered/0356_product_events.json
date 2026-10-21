@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0356_agent_notify_outbox",
+    "0357_agent_pauses",
+    "0358_agent_tasks",
+    "0359_agent_contacts_questions"
+  ],
+  "stamp": "0360_product_events"
+}

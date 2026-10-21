@@ -57,6 +57,8 @@ handles, routes, commands and required state.
   rows into an app-owned table; deploying needs the runner and fails locally.
 - [Library](./library.md) — list what your agents can draw on and add or
   remove a plugin from the CLI and the page.
+- [Personal Knowledge Repository](./knowledge-repository.md) — create a private
+  git copy of a Scout vault, push with git, see refusals and the admin erase.
 - [Access administration](./access-admin.md) — create a person, a group, a
   membership and a grant, and see them on `/admin/access`.
 - [Issue reporting](./issue-reporting.md) — report a problem from the Help

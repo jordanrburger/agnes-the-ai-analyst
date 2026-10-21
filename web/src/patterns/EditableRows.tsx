@@ -50,12 +50,13 @@ export interface EditableRowsProps<R> {
   describe?: { header: string; cell: (row: R) => ReactNode }
   columns: EditableColumn[]
   initial: (row: R) => RowValues
-  submitLabel: string
+  submitLabel?: string
   busyLabel?: string
   empty?: ReactNode
   add?: EditableRowsAdd<R>
   removable?: boolean
-  onSubmit: (entries: EditableRowEntry<R>[]) => Promise<unknown>
+  onSubmit?: (entries: EditableRowEntry<R>[]) => Promise<unknown>
+  onChange?: (entries: EditableRowEntry<R>[], invalid: number) => void
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
 }
@@ -182,6 +183,7 @@ export function EditableRows<R>({
   add,
   removable = false,
   onSubmit,
+  onChange,
   onDirtyChange,
   disabled = false,
 }: EditableRowsProps<R>) {
@@ -212,6 +214,15 @@ export function EditableRows<R>({
       return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
     })
   useReportDirty(dirty, onDirtyChange)
+  const live = submitted(columns, entries)
+  const liveErrors = errorCount(errorsOf(columns, entries, rowKey))
+  const report = useRef(onChange)
+  report.current = onChange
+  const liveKey = JSON.stringify(live.map((entry) => [rowKey(entry.row), entry.values]))
+  useEffect(() => {
+    report.current?.(live, liveErrors)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey, liveErrors])
   const locked = busy || disabled
   const addButton = add && (
     <div>
@@ -238,7 +249,9 @@ export function EditableRows<R>({
     ) : (
       <div className="editable-rows__empty">{empty}</div>
     )
-  const shown = errors && errorsOf(columns, entries, rowKey)
+  const shown = onSubmit
+    ? errors && errorsOf(columns, entries, rowKey)
+    : errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))
     setSubmitError(null)
@@ -257,6 +270,7 @@ export function EditableRows<R>({
     setErrors(found)
     setSubmitError(null)
     if (errorCount(found) > 0) return
+    if (!onSubmit) return
     setBusy(true)
     try {
       await onSubmit(submitted(columns, entries))
@@ -416,17 +430,19 @@ export function EditableRows<R>({
         </div>
       )}
       {addButton}
-      {invalid > 0 && (
+      {onSubmit && invalid > 0 && (
         <Alert variant="error">
           {invalid === 1 ? 'Fix 1 field before saving.' : `Fix ${invalid} fields before saving.`}
         </Alert>
       )}
       {submitError && <Alert variant="error">{submitError}</Alert>}
-      <div className="form-page__actions">
-        <Button type="button" disabled={locked} onClick={() => void submit()}>
-          {busy && busyLabel ? busyLabel : submitLabel}
-        </Button>
-      </div>
+      {onSubmit && (
+        <div className="form-page__actions">
+          <Button type="button" disabled={locked} onClick={() => void submit()}>
+            {busy && busyLabel ? busyLabel : submitLabel}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

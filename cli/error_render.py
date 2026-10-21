@@ -235,7 +235,7 @@ def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | N
     except Exception:
         return lines[0]
     if code == "stack_surface_credential":
-        lines.append(f"  Create the token at {base}/me/profile, then run: agnes auth import-token --server {base}")
+        lines.append(f"  Create the token at {base}/settings/api, then run: agnes auth import-token --server {base}")
     elif code == "agent_pat_not_allowed":
         lines.append(f"  The owner can do this at {base}{web_path or ''}")
     elif code == "interactive_session_required":

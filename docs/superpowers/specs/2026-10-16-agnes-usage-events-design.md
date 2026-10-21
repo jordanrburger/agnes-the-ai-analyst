@@ -713,3 +713,57 @@ Each with the chosen default:
 - The C4 descriptions and the five relationship lines in the words of the
   model.
 - The changelog fragment and the PR description naming each test's exception.
+
+## Implementation notes
+
+Where the implementation (PR #4799, plan
+[`2026-10-18-product-events-plan.md`](../plans/2026-10-18-product-events-plan.md))
+departs from the text above, and why:
+
+- **§2 `record` signature** gains `actor_kind` (names the kind when `actor`
+  is `None`: `schedule` / `agent` / `system` / `anonymous`), `upsert` (the
+  `session.ended` and `chat.answer_rated` re-records) and `ok: bool | None`
+  (the backfill's unknown outcome). An upsert that changes nothing returns
+  `None` and leaves `sent_at` alone. A principal actor with no stamped request
+  context defaults to `client_kind='agent'`.
+- **§3 revision id** is `0360_product_events` (0331 and 0354 were taken on
+  `main` while the branch was open). `mcp_client_names` rows are pruned with
+  `retention_days` by the same job as the outbox.
+- **§4 flush**: HTTP 401 and 403 from the receiver are deferred and counted
+  toward the pause like a 5xx, because they mean a wrong or rotated
+  credential and dropping the batch would lose valid events; 408 and 429
+  likewise; every other 4xx drops as written. `product_events.endpoint`
+  refuses a URL with credentials, a query string or a fragment (a receiver
+  secret is the vault row). `_KNOWN_FIELDS["product_events"]` declares
+  `enabled` too (a registry guard requires it). `status` answers
+  `delivery: "stalled", reason: "disabled"` while the switch is off and rows
+  are queued.
+- **§5 `POST /api/me/product-events`** lives in `app/api/me_product_events.py`
+  (router `/api/me`). A client-reported `client_name` outside the closed map
+  is dropped (no `other:<name>` on that path; the server-observed capture
+  keeps `other:<name>`); the normalised `client_version` is kept only on
+  `mcp_client_names` for the caller's credential. `POST …/backfill` answers
+  `422 not_live_yet` while `live_since` is NULL; the first flush that finds
+  `live_since` NULL also sets it. The two hourly quotas count on the
+  existing `artifact_counters` table. The endpoint secret must be 8 to 128
+  characters so the send-error scrub always covers it. The vault
+  `PUT`/`DELETE` routes and the `/api/me` route are also listed in the
+  mutation parity sweep's Postgres-only exemptions, because every route
+  resolves `product_events_repo()`.
+- **§9b MCP Client Name capture** acts only on the MCP transport paths, takes
+  the first `Authorization` header (as the SDK does), re-resolves the token
+  before writing and runs only while the switch is on; the `mcp.tool_call`
+  audit therefore carries `params.client` only on a reporting instance.
+- **§1.2 `session.ended`** is emitted from both writers of
+  `usage_session_summary`: the upload processor and
+  `src/session_telemetry/projection.py` (store-held sessions), through one
+  helper, `src/product_events/sessions.py`.
+- **§1.2 `artifact.shared`** is recorded only when the share state changed
+  and at least one group or person remains; `share_kind` is `groups` or
+  `people` on this route. The backfill keys it by `artifact_id:actor:second`
+  because `share_generation` cannot be recovered from history, so a live and
+  a backfilled row for the same share differ in `event_id` (bounded by
+  `live_since`, as `tool.called` is).
+- **§1.2 `chat.answer_ended`** uses the turn's ratcheted outcome; a `done`
+  with no noted outcome records nothing.
+- **§13** `tests/test_product_events_backfill.py` lives under `tests/db_pg/`.

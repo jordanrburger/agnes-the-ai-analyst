@@ -83,6 +83,42 @@ and start from `--template`; `agnes agent show` includes the prompt and warns
 when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
 for the options and status validation.
 
+## Agent profiles: authority model
+
+An agent profile is a named, scoped agent layered over its owner's own stack. It is
+managed at `/api/v1/agents*` (create, update, scope, PAT issuance), with `agnes agent …` and
+the `/agents` builder as clients, and run one-shot with
+`POST /api/v1/agents/{slug}/responses`. Design:
+[`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
+
+- **Authority is enforced per request, not computed once.** A `'selected'`-scoped agent's
+  effective authority is its owner's current grants intersected with the agent's scope, and
+  with the caller's own grants when someone other than the owner runs a shared agent,
+  resolved live on every brokered request through a restricted `AgentPrincipal`
+  (`app/auth/session_principal.py`). The agent, and any PAT issued for it, never reaches
+  beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
+  an item a different admin granted to the agent directly, which is the agent's own
+  authority.
+- **The broker enforces model and budget.** The secret broker holds each agent to its
+  pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
+  exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+- **Private memory.** Each agent keeps a memory notebook, written according to
+  `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
+  spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
+  runs wrote and the ones the owner shared (`written_by_user_id` / `shared_at`, Postgres
+  only). Owners inspect, approve, archive and delete entries through
+  `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
+  no memory panel yet.
+- **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
+  It is a plain `/api/v1` caller with no privileged backchannel.
+- **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
+  another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
+  `POST /api/v1/agents/{slug}/delegate`, and `ChatManager.handle_delegation` spawns the
+  delegate as a fresh child session under the original caller's identity, never either
+  agent owner's. Row-level access policies therefore bind to the caller, so a delegation
+  cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
+  limited to one per turn.
+
 ## Inbound triggers
 
 A **trigger** lets an external system start one run of an agent by sending it

@@ -318,9 +318,9 @@ class TestEveryChatRouteRefusesARestrictedPrincipal:
         bodies = src.split("\n@router.")[1:]
         missing = set()
         for body in bodies:
-            if "async def " not in body:
+            if "def " not in body:
                 continue
-            name = body.split("async def ", 1)[-1].split("(", 1)[0]
+            name = body.split("def ", 1)[-1].split("(", 1)[0]
             guarded = "_reject_restricted_principal(user" in body or "_hide_restricted_principal(user" in body
             if 'user["' in body and not guarded:
                 missing.add(name)

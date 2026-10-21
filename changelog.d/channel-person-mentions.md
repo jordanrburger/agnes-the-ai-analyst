@@ -1,2 +1,0 @@
-### Added
-- Mentioning a colleague in a team channel: choose a member from the @ menu (or type their @name, also from `agnes channel post`) and they get an inbox notification that opens the team topic, and the channel shows an @ on its row in the navigation until they have read the message. A mention of a colleague never asks the agent; mentioning yourself, or someone who is not in the channel, does nothing. `GET /api/v1/chat-channels/rail` gains `mentioned` per channel. Needs Postgres app-state.

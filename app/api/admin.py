@@ -22,7 +22,7 @@ from typing import Any, Literal, NamedTuple, Self
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
@@ -307,8 +307,8 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
     if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
         raise HTTPException(
             status_code=422,
-            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
-            "Open the SVG file in a text editor and paste everything in it.",
+            detail="Square logo mark takes SVG code or an <img> tag with an embedded image, not a web address. "
+            "Upload the file in Instance settings.",
         )
 
 
@@ -323,16 +323,24 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
 # save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
 # nothing to confirm, an unusable one is something to refuse.
 def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
-    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
-    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
-    merged into; a value equal to the stored one, blank or ``null`` is never refused.
-    """
     from app.instance_config import (
+        FAVICON_MAX_BYTES,
         THEME_CSS_VAR_MAP,
         clean_css_value,
         is_safe_link_href,
         is_safe_workspace_dir_name,
+        is_usable_favicon_data_uri,
     )
+
+    value = _changed_patch_value(before, sections, "instance", "favicon")
+    if value is not None and (
+        not isinstance(value, str)
+        or (value.strip().lower().startswith("data:") and not is_usable_favicon_data_uri(value))
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Browser tab icon takes an image up to {FAVICON_MAX_BYTES // 1024} KB, a web address or a path.",
+        )
 
     value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
@@ -1882,6 +1890,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
@@ -1893,7 +1902,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -2142,6 +2152,88 @@ def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
                 "message": ("Classifying SharePoint documents by origin has started. Retry the save in a few minutes."),
             },
         )
+
+
+_PRODUCT_EVENTS_KEYS = (
+    "enabled",
+    "endpoint",
+    "instance_slug",
+    "crm_account_id",
+    "domain_accounts",
+    "include_person",
+    "batch_size",
+    "flush_interval_s",
+    "retention_days",
+)
+
+
+def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "product_events" not in sections:
+        return
+    from app.chat.webhook_delivery import validate_and_resolve
+    from src.product_events import sink
+
+    patch = sections["product_events"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="product_events must be an object")
+    unknown = sorted(key for key in patch if key not in _PRODUCT_EVENTS_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown product_events key(s): {', '.join(unknown)}. Editable: {', '.join(_PRODUCT_EVENTS_KEYS)}",
+        )
+    for key in ("enabled", "include_person"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a boolean")
+    for key in ("endpoint", "instance_slug", "crm_account_id"):
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"product_events.{key} must be a string")
+    endpoint = (patch.get("endpoint") or "").strip()
+    if endpoint:
+        try:
+            validate_and_resolve(endpoint)
+            parts = _urlsplit(endpoint)
+            if parts.username or parts.password or parts.query or parts.fragment:
+                raise ValueError(
+                    "no credentials, query or fragment in the URL; a receiver secret goes to the vault "
+                    "(PUT /api/admin/product-events/endpoint-secret)"
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"product_events.endpoint is not acceptable: {exc}") from exc
+    slug = (patch.get("instance_slug") or "").strip()
+    if slug and not sink.INSTANCE_SLUG_RE.fullmatch(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "product_events.instance_slug must be lower-case letters, digits and hyphens, starting with a "
+                f"letter or digit, at most 63 characters, got {slug!r}"
+            ),
+        )
+    accounts = patch.get("domain_accounts")
+    if accounts is not None:
+        if not isinstance(accounts, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="product_events.domain_accounts must be a mapping of an e-mail domain to a CRM account id",
+            )
+        normalised: dict[str, str] = {}
+        for domain, account in accounts.items():
+            key = domain.strip().lower() if isinstance(domain, str) else ""
+            if not key or "@" in key or any(ch.isspace() for ch in key) or not isinstance(account, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"product_events.domain_accounts entry {domain!r} must map a bare e-mail domain to a string",
+                )
+            normalised[key] = account
+        patch["domain_accounts"] = normalised
+    for key, (_default, low, high) in sink.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(
+                status_code=422, detail=f"product_events.{key} must be an integer between {low} and {high}"
+            )
 
 
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -2908,6 +3000,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "auth",
     "ai",
     "materialize",
+    "memory",
     "marketplace",
     "connectors",
     # `extraction` carries no switch of its own since the SharePoint feature
@@ -2938,6 +3031,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "artifacts",
     "wallet",
     "voice",
+    "push",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2964,7 +3058,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
         "only data_apps.object_store.* (where hosted apps store their files), "
-        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -3013,6 +3108,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -3205,6 +3301,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "voice": "live",
+    "push": "live",
     "data_apps": "live",
     "agents": "live",
     "personal_agent": "live",
@@ -3228,6 +3325,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
+    "memory": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -3239,6 +3337,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
+    "product_events": "live",
+    "knowledge_repository": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -3514,6 +3614,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
                 "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+        "purge_lock_timeout_seconds": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+                "another operation holds, after which the background job runs again a minute later, and how "
+                "long each delete statement of the final step may run, after which the job uses up one of its "
+                "attempts (that statement limit is twice this value). Read on every purge."
             ),
         },
     },
@@ -3858,6 +3968,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 2,
                     "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
                 },
+                "membership_refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Hours between scheduled refreshes of each person's group memberships (1 to 24). "
+                        "With 20% jitter it must stay below max_age_hours."
+                    ),
+                },
                 "reconcile_interval_hours": {
                     "kind": "int",
                     "default": 3,
@@ -3919,6 +4037,76 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "mirror on for the first time, is retried on the new footing within about a "
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
+        },
+    },
+    "product_events": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("product_events", "enabled", False),
+            "hint": (
+                "Off by default. Turning this on starts recording product events and sending them to "
+                "`endpoint`. Off: nothing is recorded and nothing leaves the instance. Needs the Postgres "
+                "app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address that receives product events as JSON batches. Empty = nothing is sent. "
+                "https only, SSRF-guarded like webhooks, re-validated on every send. A secret path segment "
+                "and an auth header go in the vault (`agnes admin product-events endpoint-secret` and "
+                "`auth-header`), never in a field here."
+            ),
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Short name this instance reports under: lower-case letters, digits and hyphens. Empty = "
+                "the host of the instance's public URL; with neither, nothing is sent."
+            ),
+        },
+        "crm_account_id": {
+            "kind": "string",
+            "default": "",
+            "hint": "The CRM account every event of this instance is attributed to. Empty = none.",
+        },
+        "domain_accounts": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                "CRM account per e-mail domain, for an instance shared by several accounts. A person whose "
+                "domain is listed is attributed to that account instead of the one above."
+            ),
+        },
+        "include_person": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. When off, hashed person ids, e-mail domains and who a user event is about are "
+                "left out of what is sent and exported. Read right before each send."
+            ),
+        },
+        "batch_size": {
+            "kind": "int",
+            "default": 200,
+            "hint": "Events per request, 1 to 1000. A request is also split before it passes 1 MiB.",
+        },
+        "flush_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between sends, 60 to 3600. The scheduler re-reads this every minute, so a change "
+                "applies without a restart."
+            ),
+        },
+        "retention_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Days events are kept before the daily prune deletes them, sent or not. 7 to 365.",
         },
     },
     "group_sources": {
@@ -4016,6 +4204,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "host_memory_reserve_bytes": {
+            "kind": "int",
+            "default": 0,
+            "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -4242,6 +4435,55 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "knowledge_repository": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("knowledge_repository", "enabled", False),
+            "hint": (
+                "Off by default. On: members of the groups below may create a Personal Knowledge Repository, a "
+                "private git copy of their Scout vault that only they fetch and push. Admins see counts and can "
+                "erase one, never read it. Needs the Postgres app-state backend."
+            ),
+        },
+        "include_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members may create a Personal Knowledge Repository. Empty means nobody. Names "
+                "are case-insensitive; a name with no matching group is ignored. Read on every call."
+            ),
+        },
+        "max_repository_mb": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Largest a repository may grow, in MB. A push past it is refused. Read on every push.",
+        },
+        "max_blob_mb": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Largest single file a push may carry, in MB. Read on every push.",
+        },
+        "default_local_only_paths": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Extra Local-Only Paths a new repository starts with, on top of the machine plumbing that never "
+                "reaches Agnes (.scout-logs/, .scout-cache/, .scout-state/, .claude/, .venv/, .obsidian/, "
+                ".pytest_cache/, .mcp.json, .env*). Folders end in /. Empty by default: notes, including private "
+                "ones, sync. Each person can add paths afterwards. Read when a repository is created."
+            ),
+        },
+        "lease_ttl_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "How long a Repository Writer Lease lasts without a renewal, in minutes; at most 1440. A lease "
+                "past it can be taken by another place. Read on every acquire and renew."
             ),
         },
     },
@@ -5053,6 +5295,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "hierarchy": {
+            "kind": "object",
+            "hint": (
+                "The Conversation Theme, Category and Topic hierarchy on /admin/session-analysis, "
+                "with each node's health, what changed, the drill-through and its admin edits, and "
+                "the Theme, Topic and text search filters on the Conversations tab."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "hierarchy", "enabled"), False),
+                    "hint": "Off by default. Applies on the next page load, no restart.",
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -5094,6 +5351,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "memory": {
+        "rules_budget_tokens": {
+            "kind": "int",
+            "default": 15000,
+            "hint": (
+                "Total size, in tokens (about four characters each), of the memory delivered to one chat "
+                "session: the organisation's items, the person's notes and the agent's notes together. "
+                "Between 0 and 200000. Applies to the next chat session, no restart."
+            ),
+        },
+        "rules_share_organisation": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the organisation's items, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_personal": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the person's own notes, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_agent": {
+            "kind": "float",
+            "default": 0.2,
+            "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
     },
     "company_decisions": {
@@ -5350,6 +5633,52 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "push": {
+        "apns": {
+            "kind": "object",
+            "hint": "Push notifications to the Agnes iPhone app through Apple's push service.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
+                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                    ),
+                },
+                "team_id": {
+                    "kind": "string",
+                    "hint": "Apple Developer team ID that owns the signing keys. Read on every send.",
+                },
+                "topic": {
+                    "kind": "string",
+                    "default": "com.keboola.agnes.ios",
+                    "hint": (
+                        "Bundle ID of the iPhone app build your devices run. A push is delivered only to a build "
+                        "signed with this bundle ID."
+                    ),
+                },
+                "sandbox_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for development builds. Its .p8 key goes in the vault.",
+                },
+                "production_key_id": {
+                    "kind": "string",
+                    "hint": "Key ID of the APNs signing key used for App Store and TestFlight builds. Its .p8 key goes in the vault.",
+                },
+            },
+        },
+        "max_devices_per_user": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most iPhones one person can have registered for push notifications at once.",
+        },
+        "registrations_per_hour": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most device registrations one person can make per hour.",
         },
     },
     "voice": {
@@ -6156,6 +6485,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "mcp_passthrough_cap": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_passthrough_cap", False),
+            "hint": (
+                "Shorten a tool result from a registered MCP source that is larger than "
+                "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
+                "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
@@ -6254,6 +6592,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
                 "connection snippet Agnes hands out is header-based already."
+            ),
+        },
+        "passthrough_max_chars": {
+            "kind": "int",
+            "default": 100000,
+            "hint": (
+                "Largest tool result, in characters, that a registered MCP source's tool "
+                "may hand to the model. A bigger result is cut to this size and says so. "
+                "Used when the MCP result cap switch is on; at least 1000 (a smaller value is raised "
+                "to 1000). Read per call, so a change applies to the next one."
             ),
         },
         "session_pool": {
@@ -6409,7 +6757,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "favicon": {
             "kind": "string",
-            "hint": "Favicon href — static path, data: URI, or absolute URL.",
+            "hint": "Favicon href: an uploaded image (a data: URI, up to 50 KB), a static path or an absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
         # The hint documents the per-item shape so the
@@ -8680,6 +9028,7 @@ def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_product_events_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
@@ -8790,6 +9139,14 @@ def update_server_config(
         from src.artifacts.usage_telemetry import resume as _resume_usage_telemetry
 
         _resume_usage_telemetry()
+
+    product_events_patch = scrubbed_sections.get("product_events")
+    if isinstance(product_events_patch, dict):
+        from src.product_events import sink as _product_events_sink
+
+        _product_events_sink.resume()
+        if product_events_patch.get("enabled") is True:
+            _product_events_sink.mark_live()
 
     # Audit entry — diff is computed on RAW values then `_diff_dicts`
     # redacts each row whose leaf key matches `_is_secret_key`. Pre-
@@ -10632,7 +10989,41 @@ def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
     return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
-@router.get("/discover-tables")
+class DiscoveredTable(BaseModel):
+    """One table or dataset the configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    name: str | None = None
+    bucket_id: str | None = None
+    bucket_name: str | None = None
+    row_count: int | None = None
+
+
+class DiscoveredDataset(BaseModel):
+    """One BigQuery dataset the configured project offers for browsing."""
+
+    model_config = ConfigDict(extra="allow")
+
+    dataset_id: str
+    full_id: str | None = None
+
+
+class DiscoveredTables(BaseModel):
+    """What the instance's configured data source offers for registration."""
+
+    model_config = ConfigDict(extra="allow")
+
+    tables: list[DiscoveredTable] | None = None
+    datasets: list[DiscoveredDataset] | None = None
+    dataset: str | None = None
+    count: int
+    source: str | None = None
+    error: str | None = None
+
+
+@router.get("/discover-tables", response_model=DiscoveredTables, response_model_exclude_unset=True)
 async def discover_tables(
     user: dict = Depends(require_admin),
     dataset: str | None = None,
@@ -11488,12 +11879,33 @@ def _run_bigquery_materialize_with_timeout(
     return {"status": "timeout"}
 
 
+class RegisteredTable(BaseModel):
+    """The registry row a registration created, and what happens to it next."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    name: str | None = None
+    status: str | None = None
+    view_name: str | None = None
+    message: str | None = None
+    detail: str | None = None
+    warnings: list[Any] | None = None
+
+
 @router.post(
     "/register-table",
+    response_model=RegisteredTable,
     responses={
         200: {"description": "BigQuery row registered + materialized synchronously"},
-        201: {"description": "Non-BigQuery row registered (no post-insert materialize)"},
-        202: {"description": "BigQuery row registered; materialize continues in background"},
+        201: {
+            "model": RegisteredTable,
+            "description": "Non-BigQuery row registered (no post-insert materialize)",
+        },
+        202: {
+            "model": RegisteredTable,
+            "description": "BigQuery row registered; materialize continues in background",
+        },
         409: {"description": "Table id or view name already in use"},
         500: {"description": "BigQuery row registered but post-insert rebuild failed"},
     },
@@ -14307,7 +14719,79 @@ def _policy_preview_run_persona(
     }
 
 
-@router.post("/registry/{table_id}/policy/preview")
+class PolicyPreviewColumn(BaseModel):
+    name: str
+    hidden: bool = False
+
+
+class PolicyTranspiled(BaseModel):
+    dialect: str
+    relation_sql: str
+
+
+class PolicyPreviewResponse(BaseModel):
+    columns: list[PolicyPreviewColumn]
+    sample_rows: list[dict[str, Any]]
+    base_sample_rows: list[dict[str, Any]]
+    base_sample_comparable: bool
+    rows_visible: int | None = None
+    rows_total: int | None = None
+    transpiled: PolicyTranspiled | None = None
+    mapping_warning: str | None = None
+
+
+class PolicyGroupPreview(BaseModel):
+    group: str
+    rows_visible: int | None = None
+    error: str | None = None
+
+
+class PolicyPreviewGroupsResponse(BaseModel):
+    rows_total: int | None = None
+    groups: list[PolicyGroupPreview]
+    mapping_warning: str | None = None
+
+
+class PolicyRevision(BaseModel):
+    id: str | int
+    saved_at: datetime
+    saved_by: str | None = None
+    policy_sql: str | None = None
+    policy_note: str | None = None
+    policy_mapping: bool = False
+    cleared: bool
+
+
+class PolicyRevisionsResponse(BaseModel):
+    table_id: str
+    count: int
+    limit: int
+    revisions: list[PolicyRevision]
+
+
+class PolicyBuilderColumn(BaseModel):
+    name: str
+    type: str
+    samples: list[str] = []
+    distinct: int | None = None
+    pii: bool = False
+
+
+class PolicyBuilderColumnsResponse(BaseModel):
+    columns: list[PolicyBuilderColumn]
+    mapping_tables: list[str] = []
+    eligible: bool
+    schema_available: bool
+    columns_error: str | None = None
+    profiling: bool = False
+
+
+class PolicyCompileResponse(BaseModel):
+    sql: str
+    warnings: list[str] = []
+
+
+@router.post("/registry/{table_id}/policy/preview", response_model=PolicyPreviewResponse)
 # Both preview handlers are plain `def` on purpose: they run synchronous
 # DuckDB (and, for a remote table, engine-attached) COUNT/sample queries --
 # the all-groups sweep once per group -- so as `async def` they would block
@@ -14626,7 +15110,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     sql: str | None = None
 
 
-@router.post("/registry/{table_id}/policy/preview-groups")
+@router.post("/registry/{table_id}/policy/preview-groups", response_model=PolicyPreviewGroupsResponse)
 def preview_table_policy_all_groups(
     table_id: str,
     request: PolicyPreviewGroupsRequest,
@@ -15383,8 +15867,8 @@ def _policy_builder_looks_like_pii(col_name: str, profile_col: dict) -> bool:
     )
 
 
-@router.get("/registry/{table_id}/policy/revisions")
-async def list_access_policy_revisions(
+@router.get("/registry/{table_id}/policy/revisions", response_model=PolicyRevisionsResponse)
+def list_access_policy_revisions(
     table_id: str,
     limit: int = Query(10, ge=1, le=50),
     user: dict = Depends(require_admin_all_surface),
@@ -15528,8 +16012,8 @@ def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | Non
             _ON_DEMAND_PROFILE_INFLIGHT.discard(table_id)
 
 
-@router.get("/registry/{table_id}/policy/columns")
-async def policy_builder_columns(
+@router.get("/registry/{table_id}/policy/columns", response_model=PolicyBuilderColumnsResponse)
+def policy_builder_columns(
     table_id: str,
     background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
@@ -15674,8 +16158,8 @@ class PolicyCompileRequest(BaseModel):
     column_masks: dict[str, Any] = Field(default_factory=dict)
 
 
-@router.post("/registry/{table_id}/policy/compile")
-async def policy_builder_compile(
+@router.post("/registry/{table_id}/policy/compile", response_model=PolicyCompileResponse)
+def policy_builder_compile(
     table_id: str,
     request: PolicyCompileRequest,
     user: dict = Depends(require_admin),
@@ -16352,6 +16836,13 @@ def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    if request.data_source == "keboola":
+        from app.connections_seed import point_setup_keboola_connection
+
+        try:
+            point_setup_keboola_connection(request.keboola_url)
+        except Exception:
+            logger.exception("Could not point the Keboola source connection at the configured stack")
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
@@ -18590,6 +19081,15 @@ class SourceFileCell(BaseModel):
     certificate_status: str | None
     crawl_status: str | None
     collections_no_group: int
+    collections_total: int = 0
+    groups_matched: int = 0
+    group_names: list[str] = []
+    document_permissions: bool = False
+    extraction_ready: bool = False
+    extraction_unready_reason: str | None = None
+    facts_extraction_ready: bool = False
+    facts_extraction_unready_switch: str | None = None
+    next_run_at: str | None = None
 
 
 class SourceNextStep(BaseModel):
@@ -18612,6 +19112,11 @@ class SourceFeedsCell(BaseModel):
     next: SourceNextStep | None = None
 
 
+class KeboolaImport(BaseModel):
+    stack_url: str
+    token_env: str | None = None
+
+
 class DataSourceCard(BaseModel):
     """One card on /admin/data-sources: a connection row or a derived source."""
 
@@ -18629,21 +19134,47 @@ class DataSourceCard(BaseModel):
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
     feeds: SourceFeedsCell | None = None
+    keboola_import: KeboolaImport | None = None
 
 
 class DataSourcesOverview(BaseModel):
     """Every source on this instance, connection rows first, derived ones last."""
 
     can_store_secrets: bool
+    admin_uploads_shared: bool = False
     sources: list[DataSourceCard]
 
 
 def _file_source_cell(cell: dict) -> SourceFileCell:
+    in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
+    identity = cell.get("identity") or {}
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
-        collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
+        collections_no_group=identity.get("collections_no_group") or 0,
+        collections_total=identity.get("collections_total") or 0,
+        groups_matched=identity.get("groups_matched") or 0,
+        group_names=[str(name) for name in identity.get("group_names") or []],
+        document_permissions=bool(cell.get("document_permissions")),
+        extraction_ready=bool(in_agnes.get("extraction_ready")),
+        extraction_unready_reason=in_agnes.get("extraction_unready_reason"),
+        facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
+        facts_extraction_unready_switch=in_agnes.get("facts_extraction_unready_switch"),
+        next_run_at=in_agnes.get("next_run_at"),
     )
+
+
+def _keboola_import(row: dict) -> KeboolaImport | None:
+    importable = (
+        row.get("derived")
+        and row.get("source_type") == "keboola"
+        and row.get("stack_url")
+        and row.get("credentialed")
+        and row.get("token_env_allowlisted")
+    )
+    if not importable:
+        return None
+    return KeboolaImport(stack_url=row["stack_url"], token_env=row.get("token_env") or None)
 
 
 def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
@@ -18663,6 +19194,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
         feeds=cells.get("feeds"),
+        keboola_import=_keboola_import(row),
     )
 
 
@@ -18677,6 +19209,7 @@ def get_data_sources_overview(
     - Plain ``def``: every call below is blocking I/O, so it runs in the thread pool.
     """
     from app.secrets_vault import can_store_secrets
+    from app.switches import switch_value
     from app.web.router import _source_inventory
 
     inventory = _source_inventory(user=user)
@@ -18684,12 +19217,13 @@ def get_data_sources_overview(
     rows = [*inventory["connections"], *inventory["derived"]]
     return DataSourcesOverview(
         can_store_secrets=can_store_secrets(),
+        admin_uploads_shared=bool(switch_value("library_auto_share_admin_uploads")),
         sources=[_data_source_card(row, pipelines.get(str(row["id"]), {})) for row in rows],
     )
 
 
 @router.get("/source-pipelines")
-async def get_source_pipelines(
+def get_source_pipelines(
     user: dict = Depends(require_admin),
 ):
     """The per-source pipeline strip — tables → sync → semantic → feeds.

@@ -1,7 +1,7 @@
 import { AppLink } from '../../patterns'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
-import type { Dialog } from './addMenu'
+import { UPLOAD_LABEL, type Dialog } from './addMenu'
 import type { LibraryPage } from './types'
 
 const actions = (children: ReactNode) => (
@@ -13,13 +13,20 @@ export interface EmptyArgs {
   isAdmin: boolean
   emptyLibrary: boolean
   openDialog: (dialog: Dialog) => void
+  headerUploads: boolean
 }
 
-export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyArgs): ReactNode {
+export function emptyMessage({
+  data,
+  isAdmin,
+  emptyLibrary,
+  openDialog,
+  headerUploads,
+}: EmptyArgs): ReactNode {
   const upload = (variant: 'primary' | 'secondary') =>
-    data?.add_menu.upload ? (
+    data?.add_menu.upload && !headerUploads ? (
       <Button type="button" variant={variant} onClick={() => openDialog({ type: 'upload' })}>
-        Upload a file
+        {UPLOAD_LABEL}
       </Button>
     ) : null
   if (!emptyLibrary) return 'Nothing in this view yet.'
@@ -61,8 +68,8 @@ export function emptyMessage({ data, isAdmin, emptyLibrary, openDialog }: EmptyA
     )
   return (
     <>
-      Your library is empty. Use Add to upload a file, keep it on its own or group several in a
-      folder, or to build a skill or a plugin. Everything you make lands here, ready to share.
+      Your library is empty. Upload files or build a skill to get started. Everything you make lands
+      here, ready to share.
       {actions(upload('primary'))}
     </>
   )

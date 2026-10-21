@@ -17,20 +17,16 @@ from urllib.parse import quote, urlencode, urlsplit
 import duckdb
 import jinja2
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.api.me_debug import (
-    _decoded_claims,
-    _last_sync_summary,
-    _read_session_token,
-    _token_fingerprint,
-    require_debug_auth_enabled,
-)
+from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
+from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.instance_config import (
@@ -121,7 +117,6 @@ from src.repositories import (
     memory_domains_repo,
     metric_repo,
     news_template_repo,
-    notifications_telegram_repo,
     resource_grants_repo,
     semantic_model_repo,
     store_entities_repo,
@@ -1535,16 +1530,12 @@ async def index(request: Request, user: dict | None = Depends(get_optional_user)
 
 
 def instance_initialized() -> bool:
-    """Whether a user other than the scheduler service user exists.
-
-    - The scheduler user is provisioned at startup whenever `SCHEDULER_API_TOKEN` is set.
-    - Counts through the repo factory, so a Postgres instance counts its PG users.
-    """
-    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_EMAILS
 
     repo = users_repo()
-    return repo.count_all() > (1 if repo.get_by_email(SCHEDULER_USER_EMAIL) else 0)
+    seeded = sum(1 for email in SYSTEM_IDENTITY_EMAILS if repo.get_by_email(email))
+    return repo.count_all() > seeded
 
 
 @router.get("/first-time-setup", response_class=HTMLResponse)
@@ -1888,8 +1879,9 @@ def _time_of_day_greeting(hour: int | None = None) -> str:
     return "Good evening"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/home", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/home", response_class=HTMLResponse)
-async def home_page(
+def home_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -4839,6 +4831,19 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _memory_review_nav_enabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    try:
+        from app.auth.access import is_admin_session
+        from src.corporate_memory.curation import memory_review_reachable
+
+        return not is_admin_session(user) and memory_review_reachable(user)
+    except Exception:
+        logger.warning("memory review nav visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _agent_panel_nav_enabled() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -4861,6 +4866,7 @@ def rail_capabilities(user: dict | None) -> dict[str, bool]:
         "can_artifacts": bool(_artifacts_nav_enabled()),
         "can_wallet": bool(_wallet_nav_enabled(user)),
         "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+        "can_review_memory": _memory_review_nav_enabled(user),
     }
 
 
@@ -5616,7 +5622,50 @@ async def view_as_enter(
     """
     if not _web_csrf_ok(request, csrf_token):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
+    ticket = _begin_view_as(request, user, user_id, return_to)
 
+    from app.auth.view_as import safe_internal_path
+
+    response = RedirectResponse(url=safe_internal_path(next, "/"), status_code=303)
+    _attach_view_as_cookie(response, request, ticket)
+    return response
+
+
+class ViewAsStartRequest(BaseModel):
+    user_id: str
+    next: str = ""
+    return_to: str = ""
+
+
+class ViewAsStartResponse(BaseModel):
+    redirect: str
+
+
+@router.post("/api/admin/view-as", response_model=ViewAsStartResponse)
+async def view_as_enter_json(
+    request: Request,
+    payload: ViewAsStartRequest,
+    user: dict = Depends(require_admin),
+):
+    """Begin a read-only view-as session for ``user_id`` from the React admin pages.
+
+    The JSON twin of ``POST /admin/view-as``: the same gate, the same
+    ``view_as.start`` audit row and the same ticket cookie, with the web CSRF
+    token taken from the ``X-CSRF-Token`` header. Returns the page to open;
+    the browser navigates there itself.
+    """
+    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+        raise HTTPException(status_code=403, detail="csrf_check_failed")
+    ticket = _begin_view_as(request, user, payload.user_id, payload.return_to)
+
+    from app.auth.view_as import safe_internal_path
+
+    response = JSONResponse({"redirect": safe_internal_path(payload.next, "/")})
+    _attach_view_as_cookie(response, request, ticket)
+    return response
+
+
+def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -> str:
     from app.auth.dependencies import non_interactive_credential_kind
 
     credential = non_interactive_credential_kind(request)
@@ -5650,8 +5699,7 @@ async def view_as_enter(
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 
-    from app.auth.public_url import cookie_secure
-    from app.auth.view_as import VIEW_AS_COOKIE, safe_internal_path, sign_ticket
+    from app.auth.view_as import sign_ticket
     from src.audit_helpers import log_safe
 
     # `next` is where the mode OPENS (the page whose answer differs most
@@ -5682,9 +5730,13 @@ async def view_as_enter(
     from app.artifacts.reader_auth import note_view_as_change
 
     note_view_as_change(str(user["id"]))
+    return ticket
 
-    destination = safe_internal_path(next, "/")
-    response = RedirectResponse(url=destination, status_code=303)
+
+def _attach_view_as_cookie(response: Response, request: Request, ticket: str) -> None:
+    from app.auth.public_url import cookie_secure
+    from app.auth.view_as import VIEW_AS_COOKIE
+
     response.set_cookie(
         VIEW_AS_COOKIE,
         ticket,
@@ -5698,7 +5750,6 @@ async def view_as_enter(
     # Guarantee the banner's exit form has a token to submit even if the
     # caller reached here without one in their jar.
     _refresh_web_csrf_cookie(response, request, _get_or_mint_web_csrf(request))
-    return response
 
 
 @router.post("/admin/view-as/exit")
@@ -8723,6 +8774,31 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
+_RESOURCE_VIEW_FACET_WORDS = {
+    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
+    "tier": {"required": "Automatic", "available": "Optional"},
+    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
+}
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    params = request.query_params
+    by = params.get("by")
+    resource = params.get("resource") or ""
+    if by not in ("resource", "bundle") and not resource.startswith("table:"):
+        return None
+    carried: dict[str, str] = {}
+    for key in ("q", "resource", "kind"):
+        if params.get(key):
+            carried[key] = params[key]
+    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
+        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
+        if values:
+            carried[key] = ",".join(values)
+    query = urlencode(carried)
+    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+
+
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8760,9 +8836,12 @@ async def admin_access_page(request: Request, user: dict = Depends(require_admin
     this one.
 
     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-    which is how /admin/tables' "Manage access" arrives.
+    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
     """
+    redirect = _resource_view_redirect(request)
+    if redirect is not None:
+        return redirect
     ctx = _build_context(request, user=user)
     # Inviting from a group's People search completes an address rather than
     # asking for one. The instance's configured sign-in domains are the only
@@ -9443,111 +9522,29 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/profile", response_class=HTMLResponse)
-def profile_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """User profile — self-service view of identity and group memberships.
+def _redirect_keeping_query(request: Request, target: str) -> RedirectResponse:
+    query = request.url.query
+    return RedirectResponse(url=f"{target}?{query}" if query else target, status_code=302)
 
-    Renders the user's account info plus a list of group memberships joined
-    against ``user_groups`` (with the source label so users can tell which
-    were added by an admin, by Google sync, or seeded at deploy).
-    """
-    memberships = user_group_members_repo().list_groups_with_meta_for_user(user["id"])
-    # Project the same chip metadata the /admin/users/{id} page derives:
-    # origin (single source of truth via app.api.access._derive_origin),
-    # plus a display_name that shortens raw Workspace emails for
-    # google_sync rows (`grp_acme_legal@workspace.example.com` → `Legal`). The
-    # Jinja template just renders these without env lookups.
-    from app.api.access import _derive_origin, google_group_display_name
 
-    for m in memberships:
-        m["origin"] = _derive_origin(m)
-        m["display_name"] = google_group_display_name(m["name"], m["origin"])
+@router.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+async def settings_root_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/profile")
 
-    # Session-diagnostics context (formerly the /me/debug page). The
-    # troubleshooting section renders the caller's OWN decoded JWT +
-    # Google-sync snapshot — their own data, no debug gate on the read.
-    _SENSITIVE_USER_COLUMNS = ("password_hash", "setup_token", "reset_token")
-    user_record_safe = {k: v for k, v in user.items() if k not in _SENSITIVE_USER_COLUMNS}
-    raw_token = _read_session_token(request)
-    # Double-submit CSRF token for the refetch-groups POST below (F2); the
-    # troubleshooting partial sends it back as the X-CSRF-Token header.
-    csrf_token = _get_or_mint_web_csrf(request)
 
-    from app.auth.elevation import elevation_paused
+@router.get("/me/profile", response_class=HTMLResponse, include_in_schema=False)
+async def me_profile_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/profile")
 
-    # Notification channels (moved off the retired /dashboard landing, #896).
-    # Telegram link state is read for real via the backend-aware repo factory
-    # (the dashboard rendered a hardcoded not-linked stub); desktop stays a
-    # static private-beta row until it grows a self-serve link flow.
-    try:
-        _tg_link = notifications_telegram_repo().get_link(user["id"])
-    except Exception:
-        _tg_link = None
-    telegram_status = {"linked": bool(_tg_link)}
-    desktop_status = {"linked": False}
 
-    # Linked external identity (design 2026-08-28) — PG-only feature; on a
-    # DuckDB-backed instance (or any read failure) the row simply reads as
-    # not-linked so the profile never 501s over one aside line.
-    external_identity = None
-    try:
-        from src.repositories import user_external_identities_repo
+@router.get("/me/connections", response_class=HTMLResponse, include_in_schema=False)
+async def me_connections_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/connections")
 
-        external_identity = user_external_identities_repo().get_by_user_id(user["id"])
-    except Exception:
-        external_identity = None
 
-    try:
-        from src.voice.config import voice_config
-
-        voice_enabled = voice_config().enabled
-    except Exception:
-        voice_enabled = False
-    preferred_language = None
-    if voice_enabled:
-        try:
-            from src.repositories import user_preferences_repo
-
-            preferred_language = user_preferences_repo().get_language(str(user["id"]))
-        except Exception:
-            preferred_language = None
-
-    ctx = _build_context(
-        request,
-        user=user,
-        memberships=memberships,
-        voice_enabled=voice_enabled,
-        preferred_language=preferred_language,
-        is_admin=is_user_admin(user["id"], conn),
-        # Subject-scoped, not the bare no-argument form (task-13 brief parked
-        # item, aligning with `app.auth_context.build_auth_context`'s own
-        # `elevation_paused(uid)` call): this page always renders the
-        # request's OWN caller (`user` here, never another admin being
-        # viewed), so the subject-scoped and request-scoped answers coincide
-        # today — but naming the subject explicitly is what keeps this
-        # correct if that ever stops being true, per `elevation_paused`'s own
-        # docstring ("the pause is a person pausing THEIR OWN god-mode").
-        elevation_paused=elevation_paused(user["id"]),
-        user_record=user_record_safe,
-        claims=_decoded_claims(raw_token),
-        token_fingerprint=_token_fingerprint(raw_token),
-        sync_summary=_last_sync_summary(user["id"]),
-        telegram_status=telegram_status,
-        desktop_status=desktop_status,
-        external_identity=external_identity,
-        # Display-only — keep original case (no .lower()), unlike the
-        # refetch-groups handler below which lowercases for set comparison.
-        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip(),
-        csrf_token=csrf_token,
-    )
-    response = templates.TemplateResponse(request, "profile.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
+@router.get("/me/memories", response_class=HTMLResponse, include_in_schema=False)
+async def me_memories_redirect(request: Request):
+    return _redirect_keeping_query(request, "/settings/memory")
 
 
 @router.post("/me/profile/refetch-groups", name="me_profile_refetch_groups")
@@ -9777,6 +9774,28 @@ async def chat_page(
     tags render with empty href and the nav block short-circuits on
     ``{% if session.user %}``.
     """
+    return await run_in_threadpool(_chat_page_response, request, user, conn)
+
+
+def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from src.request_memo import request_memo
+
+    with request_memo():
+        clock = _PhaseClock() if is_user_admin(user["id"], conn) else None
+        token = _phase_clock.set(clock)
+        try:
+            response = _chat_page_render(request, user, conn)
+        finally:
+            _phase_clock.reset(token)
+    if clock is not None:
+        response.headers["Server-Timing"] = clock.header()
+    return response
+
+
+def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _lap
+
     if not request.app.state.chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
@@ -9850,6 +9869,7 @@ async def chat_page(
     # Resolved by the shared helper, not re-derived here: this used to be the
     # only page that understood `?preview=`, which is exactly why the switch
     # worked nowhere else.
+    _lap("gate")
     _dev_preview = _resolve_dev_preview(request)
     _forced = _dev_preview_tokens(_dev_preview)
 
@@ -9929,6 +9949,7 @@ async def chat_page(
     # but the state that decides whether anything needs saying at all —
     # `user_journey_state`, which the product has recorded per user all along
     # and this page never read.
+    _lap("admin_notice")
     _journey: dict = {}
     try:
         from src.repositories import user_journey_repo
@@ -9994,7 +10015,9 @@ async def chat_page(
     # lifecycle needs the number too and computing it twice would let the
     # heading and the suggestions disagree about whether this reader can
     # reach anything.
+    _lap("journey")
     _caps = _chat_capability_snapshot(conn, user)
+    _lap("capabilities")
     # MEMBERS only. An admin looking at an instance with nothing in it gets
     # `admin_notice` and a button; an admin who somehow has zero reach without
     # it still must not be told to "ask your admin", which is the one sentence
@@ -10106,6 +10129,7 @@ async def chat_page(
     # each call is a full member scan plus a three-way join plus a vault
     # query — paying that twice for an identical answer is the landing page's
     # own N+1. Same for the tool floor, which is a module import.
+    _lap("build_context")
     _pkg_status = _chat_package_status()
     _ready = _chat_ready_packages(_pkg_status)
     _tools = _chat_tool_floor()
@@ -10120,6 +10144,7 @@ async def chat_page(
     ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
         conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
+    _lap("reach")
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -10187,6 +10212,15 @@ async def chat_page(
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    from app.auth.identity_fingerprint import fingerprint, identity_parts
+
+    chat_parts = identity_parts(user) or ("", "", False)
+    ctx["chat_identity"] = {
+        "viewer": chat_parts[0],
+        "reader": chat_parts[1],
+        "view_as": chat_parts[2],
+        "ident": fingerprint(user) or "",
+    }
     # The media dialog's `accept` list and its visible hint come from the SAME
     # allowlist the upload endpoint validates against. Hand-written copies are
     # what let the browse picker hide a format the server had started
@@ -10203,8 +10237,9 @@ async def chat_page(
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
 
     from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
 
-    ctx["chat_user_memory"] = composer_state(str(user["id"]))
+    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB
@@ -10222,7 +10257,24 @@ async def chat_page(
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
-    return templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("ctx_rest")
+    ctx["chat_inline_open"] = _chat_inline_open(request, user)
+    _lap("inline_open")
+    response = templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("template")
+    return response
+
+
+def _chat_inline_open(request: Request, user: dict) -> dict | None:
+    from app.middleware.frame_embedding import embedded_page
+
+    params = request.query_params
+    agent_ref = params.get("agent")
+    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
+        return None
+    from app.web.chat_inline_open import inline_agent_open
+
+    return inline_agent_open(request, user, agent_ref)
 
 
 def _artifact_public_links_enabled() -> bool:
@@ -10329,7 +10381,7 @@ def _chat_package_status() -> dict[str, str] | None:
         from src.repositories import data_packages_repo
 
         repo = data_packages_repo()
-        members = repo.list_member_ids_bulk()
+        members = memoized(("package_member_ids_bulk",), repo.list_member_ids_bulk)
         pinned = repo.list_connection_ids_bulk()
         readable = readable_connection_ids()
     except Exception:
@@ -10934,7 +10986,10 @@ def _chat_default_starters(
         # stack-first sort below could bring the reader's own packages to the
         # front, and while `_chat_package_status` (unbounded) had already read
         # every one. Asked for explicitly so the two reads see the same set.
-        packages = data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP)
+        packages = memoized(
+            ("registry_scan", "data_package", CHAT_PACKAGE_SCAN_CAP),
+            lambda: data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP),
+        )
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
         out["state"] = "unknown"
@@ -10961,7 +11016,7 @@ def _chat_default_starters(
         try:
             from src.repositories import data_packages_repo as _dpr
 
-            _members = _dpr().list_member_ids_bulk()
+            _members = memoized(("package_member_ids_bulk",), _dpr().list_member_ids_bulk)
             usable = [
                 p
                 for p in usable
@@ -11046,7 +11101,7 @@ def _chat_default_starters(
         _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
-        for index, m in enumerate(metric_repo().list() or []):
+        for index, m in enumerate(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or []))):
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
@@ -11191,6 +11246,14 @@ def _chat_agent_reach(
     # …and one `agent_scope` read per agent at most, shared by both hydration
     # helpers below rather than one each.
     _scope_cache: dict = {}
+    try:
+        _agent_ids = [r["id"] for r in rows if r.get("id")]
+        _batched_scopes = agents_repo().get_scope_for_agents(_agent_ids) if _agent_ids else {}
+        for _agent_id in _agent_ids:
+            _scope_cache[_agent_id] = _batched_scopes.get(_agent_id, [])
+    except Exception:
+        logger.debug("chat empty state: batched agent scopes unavailable", exc_info=True)
+        _scope_cache.clear()
     # `(granter_id, axis) -> ids that granter can reach`, for the delegated
     # rows above. Several scope rows commonly name one granter.
     _granter_reach: dict = {}
@@ -11210,7 +11273,7 @@ def _chat_agent_reach(
     def _metrics():
         if not _metrics_cache:
             try:
-                _metrics_cache.append(list(metric_repo().list() or []))
+                _metrics_cache.append(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or [])))
             except Exception:
                 logger.exception("chat empty state: metric list read failed")
                 _metrics_cache.append([])
@@ -11344,7 +11407,13 @@ def _chat_agent_reach(
             ("collection", file_corpora_repo),
         ):
             try:
-                for row in factory().list(limit=CHAT_PACKAGE_SCAN_CAP) or []:
+                for row in (
+                    memoized(
+                        ("registry_scan", kind, CHAT_PACKAGE_SCAN_CAP),
+                        lambda factory=factory: factory().list(limit=CHAT_PACKAGE_SCAN_CAP),
+                    )
+                    or []
+                ):
                     rid = row.get("id")
                     # First kind wins, which is the probe order this replaces.
                     if rid and rid not in _index:
@@ -12741,6 +12810,12 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
         row = agents_repo().get_by_id(session.agent_id)
         if not row or row.get("is_default"):
             return None
+        from app.chat.agent_conversations import is_topic, topics_enabled
+
+        if is_topic(session) and topics_enabled() and agents_repo().get_runnable_by_slug(user["id"], str(row["id"])):
+            return f"/agents?open={quote(str(row['id']), safe='')}&session={quote(session.id, safe='')}" + _ask_param(
+                params.get("q")
+            )
         rows = _conversation_sessions(repo, user, str(row["id"]))
         if not any(s.id == session.id for s in rows):
             return None

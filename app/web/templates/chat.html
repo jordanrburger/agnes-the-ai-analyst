@@ -16,7 +16,7 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-agent-conversations="{{ '1' if can_agent_conversations else '0' }}" data-agent-topics="{{ '1' if can_agent_topics else '0' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}" data-user-memory="{{ '1' if chat_user_memory is defined and chat_user_memory.on else '0' }}" data-user-memory-notes="{{ chat_user_memory.notes if chat_user_memory is defined else 0 }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-viewer-id="{{ chat_identity.viewer if chat_identity is defined else '' }}" data-reader-id="{{ chat_identity.reader if chat_identity is defined else '' }}" data-ident="{{ chat_identity.ident if chat_identity is defined else '' }}" data-view-as="{{ '1' if chat_identity is defined and chat_identity.view_as else '0' }}" data-initial-session="{{ initial_session_id or '' }}" data-agent-conversations="{{ '1' if can_agent_conversations else '0' }}" data-agent-topics="{{ '1' if can_agent_topics else '0' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}" data-artifact-reader-origin="{{ artifact_reader_origin or '' }}" data-user-memory="{{ '1' if chat_user_memory is defined and chat_user_memory.on else '0' }}" data-user-memory-notes="{{ chat_user_memory.notes if chat_user_memory is defined else 0 }}" data-user-memory-agent="{{ chat_user_memory.agent_id or '' if chat_user_memory is defined else '' }}" data-user-memory-auto-noted='{{ (chat_user_memory.auto_noted if chat_user_memory is defined else [])|tojson }}'{% endblock %}
 
 {% block head_extra %}
   {# Shared markdown typography (.msg-body) — before chat.css, whose later
@@ -42,11 +42,11 @@
   <script src="{{ static_url('js/voice_call.js') }}"></script>
   <script type="application/json" id="ag-voice-config">{{ {'available': voice_state.available if voice_state is defined and voice_state else false, 'ready': voice_state.ready if voice_state is defined and voice_state else false, 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
   {% endif %}
-  <script src="{{ static_url('vendor/marked.min.js') }}"></script>
+  <script src="{{ static_url('vendor/marked.min.js') }}" defer></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
      before chat.js, which is a module and so runs after every classic script. #}
-  <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
-  <script src="{{ static_url('vendor/highlight.min.js') }}"></script>
+  <script src="{{ static_url('js/components/markdown_safe.js') }}" defer></script>
+  <script src="{{ static_url('vendor/highlight.min.js') }}" defer></script>
   {# The anti-FOUC pre-paint for the chat sidebar's mini state was here. It
      stamped `data-chat-sidebar="mini"` on <html> before first render, and
      already skipped the rail — "rail has no mini-collapse; a stored flag from
@@ -1319,6 +1319,11 @@
   <script id="chat-agent-reach-data" type="application/json">
     {{ chat_agent_reach | tojson }}
   </script>
+  {% if chat_inline_open %}
+  <script id="chat-inline-open-data" type="application/json">
+    {{ chat_inline_open | tojson }}
+  </script>
+  {% endif %}
   {# window.chatRowMenu — shared "⋮" row menu (Pin/Unpin · Rename · Delete),
      also loaded by _app_rail.html; the component self-guards against running
      twice. Classic + defer so it is defined before chat.js builds any row. #}
@@ -1338,11 +1343,11 @@
   {# window.GroundedSelection — a user row copied from an artifact companion
      carries the server's grounded selection block; chat.js shows it as the
      quote chip + the question. Classic script, defined before the module. #}
-  <script src="{{ static_url('js/grounded_selection.js') }}"></script>
-  <script src="{{ static_url('js/chat_conversion_badge.js') }}"></script>
-  <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
-  <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
-  <script src="{{ static_url('js/artifact_dock.js') }}"></script>
+  <script src="{{ static_url('js/grounded_selection.js') }}" defer></script>
+  <script src="{{ static_url('js/chat_conversion_badge.js') }}" defer></script>
+  <script src="{{ static_url('js/chat_artifact_picker.js') }}" defer></script>
+  <script src="{{ static_url('js/artifact_selection_panel.js') }}" defer></script>
+  <script src="{{ static_url('js/artifact_dock.js') }}" defer></script>
 
   {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
      script, before chat.js, which reads window.suggestedQuestionChips. #}
@@ -1361,5 +1366,6 @@
   {{ spa_island_tags('src/islands/run-cards/main.tsx') }}
   {% if can_agent_panel %}
   {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
+  {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
   {% endif %}
 {% endblock %}

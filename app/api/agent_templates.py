@@ -41,8 +41,12 @@ class AgentTemplateItem(BaseModel):
     category: str | None = None
     schedule_text: str | None = None
     shared_with: list[str] = Field(default_factory=list, description="Names of the groups that can use it.")
-    waiting_for: list[str] = Field(default_factory=list, description="Groups whose share waits for an admin.")
-    declined_for: list[str] = Field(default_factory=list, description="Groups an admin declined.")
+    waiting_for: list[str] = Field(
+        default_factory=list, description="Groups whose share waits for an admin. Empty while everyone can use it."
+    )
+    declined_for: list[str] = Field(
+        default_factory=list, description="Groups an admin declined. Empty while everyone can use it."
+    )
     source_agent_id: str | None = None
     source_agent_name: str | None = None
     pending_review: bool = False
@@ -169,6 +173,7 @@ class ShareView:
         waiting = self.pending.get(entity["id"], set()) - granted
         declined = self.declined.get(entity["id"], set()) - granted - waiting
         if EVERYONE_TARGET_ID in granted:
+            waiting, declined = set(), set()
             access = "everyone"
         elif granted:
             access = "groups"

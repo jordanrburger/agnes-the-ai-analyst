@@ -41,6 +41,12 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
+function activeView() {
+  return within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
+    current: 'page',
+  })
+}
+
 function artifact(id: string, title: string, status: 'final' | 'draft' | 'trashed', extra = {}) {
   return {
     id,
@@ -145,7 +151,7 @@ describe('ArtifactsFiltersPage', () => {
   it('opens on All I can see as one list, sorted by last edited, with a status on every row', async () => {
     mount()
     await screen.findByText('Rough notes')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent('All I can see')
     const query = listRequests().find((p) => p.get('view') === 'all' && p.get('limit') === '200')
     expect(query?.get('sort')).toBe('updated')
     expect(query?.get('status')).toBeNull()
@@ -222,7 +228,7 @@ describe('ArtifactsFiltersPage', () => {
   it('restores the view and filters from the URL, including old live=1 and status links', async () => {
     const { history } = mount({}, '/artifacts?view=mine&agent=Research%20agent&live=1')
     await screen.findByText('Pricing sketch')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My work')
+    expect(activeView()).toHaveTextContent('My work')
     expect(screen.getByRole('link', { name: 'My work' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
     expect(
@@ -294,19 +300,21 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByText('Pricing for you')).toBeInTheDocument()
     expect(screen.queryByText('Company handbook')).not.toBeInTheDocument()
     expect(screen.queryByText('Finance only')).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sent to me')
+    expect(activeView()).toHaveTextContent('Sent to me')
     expect(listRequests().some((p) => p.get('view') === 'shared' && p.get('limit') === '200')).toBe(
       true,
     )
   })
 
-  it('the sidebar moves between places', async () => {
+  it('the sidebar moves between places under the same page title', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
+    const title = screen.getByRole('heading', { level: 1 }).textContent
     await user.click(screen.getAllByRole('link', { name: /^Watching/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Watching')
+    expect(activeView()).toHaveTextContent('Watching')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('Back returns to the previous place', async () => {
@@ -317,7 +325,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent('All I can see')
   })
 
   it('Design systems open inside the page, and a new one is created from a side panel', async () => {
@@ -824,7 +832,7 @@ describe('ArtifactsFiltersPage', () => {
   it('offers All on instance only to admins, and falls back for everyone else', async () => {
     mount({}, '/artifacts?view=instance')
     await screen.findByText('Rough notes')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All I can see')
+    expect(activeView()).toHaveTextContent('All I can see')
     expect(screen.queryByRole('link', { name: /All on instance/ })).not.toBeInTheDocument()
     cleanup()
     mount({}, '/artifacts', true)
@@ -1032,7 +1040,7 @@ describe('ArtifactsFiltersPage', () => {
     const tabs = screen.getByRole('navigation', { name: 'Views' })
     const tab = await within(tabs).findByRole('link', { name: 'Pricing work' })
     expect(tab).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Pricing work')
+    expect(activeView()).toHaveTextContent('Pricing work')
     expect(history.location.search).toMatch(/v=v/)
     const stored = JSON.parse(
       window.localStorage.getItem('agnes.artifacts-filters.views.u-me') ?? '[]',
