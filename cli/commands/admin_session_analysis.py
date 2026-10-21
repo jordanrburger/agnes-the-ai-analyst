@@ -381,7 +381,10 @@ def findings_dismiss(
     finding: str = typer.Argument(..., help="Finding id, or a unique prefix of one."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Dismiss an open finding. Its node is flagged again only after the condition clears for a full window and returns."""
+    """Dismiss an open or acted-on finding.
+
+    Its node is flagged again only after the condition clears for a full window and then returns.
+    """
     finding_id = _resolve_finding(finding)
     resp = api_post(f"{_ROOT}/findings/{finding_id}/dismiss", json={})
     if resp.status_code != 200:
