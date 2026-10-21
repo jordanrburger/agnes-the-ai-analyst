@@ -145,19 +145,22 @@ class ProvisionState:
 
 @dataclass
 class LoginPacer:
-    """Keeps `POST /auth/token` and `/auth/password/reset/confirm` calls under their own rate limits."""
+    """Keeps `POST /auth/token` calls under the endpoint's own rate limit."""
 
     stamps: deque = field(default_factory=deque)
 
-    def wait(self) -> None:
+    def _drop_expired(self) -> None:
         now = time.monotonic()
         while self.stamps and now - self.stamps[0] > _LOGIN_WINDOW_S:
             self.stamps.popleft()
-        if len(self.stamps) >= _LOGIN_PER_WINDOW:
-            sleep_for = _LOGIN_WINDOW_S - (now - self.stamps[0]) + 0.5
+
+    def wait(self) -> None:
+        self._drop_expired()
+        while len(self.stamps) >= _LOGIN_PER_WINDOW:
+            sleep_for = _LOGIN_WINDOW_S - (time.monotonic() - self.stamps[0]) + 0.5
             print(f"[pace] {sleep_for:.0f}s to stay under the login rate limit", file=sys.stderr)
             time.sleep(sleep_for)
-            self.stamps.clear()
+            self._drop_expired()
         self.stamps.append(time.monotonic())
 
 
@@ -372,21 +375,7 @@ def create_user_identity(
     pacer: LoginPacer,
     staged: Optional[list] = None,
 ) -> Identity:
-    """Fallback for a build with no service-account route: an ordinary user.
-
-    A PAT can only be minted from an interactive session and only the
-    account itself can hold one: create the user, issue a reset token, set
-    the password through ``/auth/password/reset/confirm``, exchange it for a
-    session JWT, mint the PAT. The password exists only inside this
-    function — it is generated, used twice and dropped, never written to the
-    state file, so the durable credential left behind is the PAT alone
-    (revoked by deactivating the account).
-
-    The reset flow, not ``POST /api/users/{id}/set-password``: an admin-set
-    password carries ``must_change_password``, which every password sign-in
-    route, ``/auth/token`` included, refuses until the account chooses its
-    own password.
-    """
+    """Fallback for a build with no service-account route: an ordinary user."""
     slug = f"{prefix}-{idx:02d}"
     email = f"{slug}@{email_domain}"
 
