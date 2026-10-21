@@ -157,6 +157,34 @@ def test_topic_health_counts_window_outcomes_signals_and_attribution(w):
     assert _health("theme")["theme"]["conversations"] == 4
 
 
+def _unplaced(since=SINCE, until=NOW):
+    from src.repositories import session_taxonomy_repo
+
+    return session_taxonomy_repo().unplaced_health(since=since, until=until)
+
+
+def test_a_topic_without_a_category_counts_as_unplaced_so_every_level_adds_up(w):
+    w.node("orphan", "topic")
+    w._exec(
+        "INSERT INTO session_topics (run_id, topic_id, size, centroid, node_id) "
+        "VALUES ('run1', 3, 1, ARRAY[0.0]::real[], 'orphan')"
+    )
+    w.conversation("c1", cluster=1)
+    w.conversation("c2", cluster=3, user="u2", ok=False, failure="misunderstanding")
+    w.conversation("c3", cluster=3, user="u3")
+    w.conversation("c4", cluster=99, user="u4")
+    w.signal("c2", "knowledge_missing")
+
+    topics = _health("topic")
+    assert topics["orphan"]["conversations"] == 2
+    unplaced = _unplaced()
+    assert (unplaced["conversations"], unplaced["users"], unplaced["failures"]) == (2, 2, 1)
+    assert unplaced["failure_types"] == {"misunderstanding": 1} and unplaced["knowledge_missing"] == 1
+    total = sum(row["conversations"] for row in topics.values())
+    for level in ("category", "theme"):
+        assert sum(row["conversations"] for row in _health(level).values()) + unplaced["conversations"] == total
+
+
 def test_an_empty_window_lists_every_live_node_with_no_rates(w):
     w.conversation("c1", cluster=1, days_ago=45)
     topics = _health("topic")
@@ -196,6 +224,8 @@ def test_the_health_route_serves_admins_only_within_its_window_bounds(seeded_app
     body = client.get(url, params={"level": "category", "days": 7}, headers=_h(seeded_app_both["admin_token"])).json()
     assert (body["level"], body["days"]) == ("category", 7)
     assert [(n["node_id"], n["conversations"], n["success_rate"]) for n in body["nodes"]] == [("billing", 1, 1.0)]
+    assert body["unplaced"]["conversations"] == 0
+    assert client.get(url, headers=_h(seeded_app_both["admin_token"])).json()["unplaced"] is None
     assert client.get(url, headers=_h(seeded_app_both["analyst_token"])).status_code == 403
     assert client.get(url, params={"days": 0}, headers=_h(seeded_app_both["admin_token"])).status_code == 422
 
