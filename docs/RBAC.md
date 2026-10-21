@@ -27,8 +27,9 @@ To limit what an *agent* can reach, use agent scopes (an agent's effective autho
 ### Table grants: agent-scope and co-session ceilings
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
-analyst visibility into that table — ordinary analyst access is entirely
-Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
+analyst visibility into that table. Ordinary analyst access goes through data
+packages, plus the collection-derived and app-owned paths below
+(`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
 resolve_agent_authority`) and **co-session** grant intersection
@@ -56,6 +57,11 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`resolve_caller_authority`) and both sides of a data-app viewer
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
+A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
+the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+these two paths, admins included: an admin there reads the tables derived from the
+collections they created or are granted, not every collection's. The collections
+and their files still follow admin god-mode on that credential.
 
 A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
