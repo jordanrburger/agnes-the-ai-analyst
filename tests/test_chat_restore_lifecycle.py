@@ -1073,7 +1073,7 @@ class TestConcurrentOpensCannotClobberEachOther:
         # The success path, the error path, and (TEAG-158/Devin Review on
         # #2814) a third check after `await _agentsLoaded` — the empty-
         # history branch's own await, which a newer open can also outlive.
-        assert body.count("gen !== _openGeneration") == 4, "envelope fetch, success, error, and post-greeting lookup"
+        assert body.count("gen !== _openGeneration") == 5, "envelope fetch, success, error, post-greeting lookup, and the parent paint signal"
         fetch = body.index("envelope = await _sharedGet(")
         first_render = body.index("_renderHistoryTail(")
         assert fetch < body.index("gen !== _openGeneration") < first_render

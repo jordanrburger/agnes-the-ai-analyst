@@ -10,8 +10,12 @@ import type {
   RegisterTableBody,
   RegisteredTable,
   RegistryRow,
+  SecretsStatus,
   SourceConnection,
+  SourceTablesListing,
 } from './types'
+import { semanticSourcesApi } from '../semantic-sources/api'
+import type { Confirmations } from './snowflake'
 
 function packageOption(raw: Record<string, unknown>): PackageOption | null {
   const id = typeof raw.id === 'string' ? raw.id : ''
@@ -54,15 +58,51 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     updateConnection: (
       id: string,
-      body: { name?: string; config?: Record<string, unknown> },
+      body: { name?: string; config?: Record<string, unknown>; enforcement_mode?: string },
+      confirm: Partial<Confirmations> = {},
     ): Promise<SourceConnection> =>
       unwrap(
         api.PUT('/api/admin/source-connections/{connection_id}', {
           params: { path: { connection_id: id } },
-          body: { ...body, confirm_connection_change: false, confirm_widen: false },
+          body: {
+            ...body,
+            confirm_connection_change: confirm.repoint ?? false,
+            confirm_widen: confirm.widen ?? false,
+          },
         }),
       ),
-    storeSecret: async (id: string, value: string, kind: 'storage' | 'master'): Promise<void> => {
+    createDefaultConnection: (
+      source_type: string,
+      name: string,
+      config: Record<string, unknown>,
+      confirm: Partial<Confirmations> = {},
+    ): Promise<SourceConnection> =>
+      unwrap(
+        api.POST('/api/admin/source-connections', {
+          body: {
+            name,
+            source_type,
+            config,
+            is_default: true,
+            seed_from_instance_credentials: false,
+            confirm_connection_change: confirm.repoint ?? false,
+            confirm_widen: confirm.widen ?? false,
+          },
+        }),
+      ),
+    sourceTables: (source_type: string): Promise<SourceTablesListing> =>
+      unwrap(
+        api.GET('/api/admin/data-sources/{source_type}/tables', {
+          params: { path: { source_type } },
+        }),
+      ),
+    semantic: semanticSourcesApi(api),
+    secrets: (): Promise<SecretsStatus> => unwrap(api.GET('/api/admin/datasource-secrets')),
+    storeSecret: async (
+      id: string,
+      value: string,
+      kind: 'storage' | 'master' | 'passphrase',
+    ): Promise<void> => {
       await unwrap(
         api.PUT('/api/admin/source-connections/{connection_id}/secret', {
           params: { path: { connection_id: id } },
@@ -89,8 +129,17 @@ export function adminDataSourcesApi(api: ApiClient) {
           params: { path: { connection_id: id } },
         }),
       ),
-    register: (body: RegisterTableBody): Promise<RegisteredTable> =>
-      unwrap(api.POST('/api/admin/register-table', { body })),
+    register: async (body: RegisterTableBody): Promise<RegisteredTable> => {
+      const result = await api.POST('/api/admin/register-table', { body })
+      const kept = result.error as Partial<RegisteredTable> | undefined
+      if (
+        result.response.status === 500 &&
+        kept?.status === 'rebuild_failed' &&
+        typeof kept.id === 'string'
+      )
+        return kept as RegisteredTable
+      return unwrap(Promise.resolve(result))
+    },
     registry: async (): Promise<RegistryRow[]> =>
       (await unwrap(api.GET('/api/admin/registry'))).tables,
     sync: (tables: string[]) => unwrap(api.POST('/api/sync/trigger', { body: { tables } })),

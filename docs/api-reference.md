@@ -6019,6 +6019,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/certified-queries/{query_id}
 - /api/certified-queries/{query_id}/certification
 - /api/certified-queries/{query_id}/certification/revoke
+- /api/certified-queries/{query_id}/refresh-policy
 - /api/admin/certified-query-owners/{query_id}
 - /api/admin/certified-queries/{query_id}/check
 
@@ -6034,6 +6035,10 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
   the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
   `definition_hash`; delete revokes the certifications and keeps them as history.
+- `PUT /api/certified-queries/{query_id}/refresh-policy` takes `{refresh_on_open}` (owner
+  or admin) and sets whether reports refresh the query's numbers when a reader opens
+  them. It sits outside the `definition_hash`, so it never touches the certification; a
+  refresh happens only while the certification is current and its daily check is healthy.
 - Placeholders are `$name`, declared in `parameters` as `{name, type, required, default,
   allowed | min/max}` with `type` one of `string`, `int`, `float`, `bool`, `date`. A
   placeholder stands for a value only: a comparison operand, an IN list item, a BETWEEN

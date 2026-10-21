@@ -332,7 +332,7 @@ A Verified number whose run was narrowed by the reader's own access, an access p
 _Avoid_: Partially verified, restricted number
 
 **Refresh on open**:
-A metric owner's live switch that lets Artifacts refresh that metric's verified numbers when a signed-in reader opens a report, only for numbers that are due. It is outside the approval and never changes it.
+A metric owner's or certified query owner's live switch that lets Artifacts refresh that metric's or query's verified numbers when a signed-in reader opens a report, only for numbers that are due and, for a certified query, only while its certification is current and its daily check is healthy. It is outside the approval or certification and never changes it.
 _Avoid_: Auto-refresh, auto-update
 
 **Filtered run**:
@@ -393,7 +393,7 @@ _Avoid_: Agent artifacts, bot artifacts
 
 **UI preview**:
 An opt-in alternative version of a page that an admin can switch on, which people try beside the current page and rate with a thumbs up or down and an optional comment. The Artifacts list preview is the first one; the current page stays available throughout.
-_Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the rating is part of it)
+_Avoid_: Beta, experiment, feature switch (a UI preview is one page, and the rating is part of it)
 
 **Mention**:
 A named person in an artifact comment or reply, or in a Channel Thread message, stored as data so they can be notified; only someone who can read that thread can be mentioned. Naming a Chat Channel's agent is not a Mention: it asks the agent and notifies nobody.
@@ -874,6 +874,26 @@ How an admin shapes the instance itself, apart from who may reach what.
 **Instance settings**:
 The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
 _Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page
+
+**Feature switch**:
+The umbrella term for an on/off control, set per instance by an admin in Instance settings, that turns a capability on or off. Every feature switch is a Rollout switch, a Kill switch or a Configuration switch.
+_Avoid_: Feature flag, toggle
+
+**Rollout switch**:
+The Feature switch that gates one Feature while it is New and until it is Done. It starts off, is turned on by each instance's admin, and is meant to disappear: it is removed after the Feature is Done. It names the issue the Feature came from and the date it was added.
+_Avoid_: Beta switch, release flag
+
+**Kill switch**:
+A permanent Feature switch for a capability that has shipped, on by default, that an admin turns off in an emergency. A Rollout switch becomes one only by a deliberate decision when it is removed.
+_Avoid_: Emergency flag, circuit breaker
+
+**Configuration switch**:
+A permanent Feature switch that an admin sets per instance as a choice of how that instance works, such as a mode, a limit, an integration or a security posture. It is not part of a Feature's rollout and is never removed on a schedule.
+_Avoid_: Setting flag, option flag
+
+**Feature**:
+A change that a person, an admin or an agent can newly see or use, or that changes how an existing capability behaves for them: a page, an API endpoint, a command, a tool, an agent behaviour, an integration, or a background job with a visible effect. A Feature is New while its Rollout switch is off by default, Done once it has run switched on across every instance of the managed fleet for 14 days with no regression attributed to it (its Rollout switch then turns on by default), and Removed from the switch when, within 30 days, the Rollout switch is deleted or turned into a Kill switch. Not Features: a bug fix that restores intended behaviour, a security fix, a copy change, a refactor, internal tooling, tests, documentation, and a performance change that behaves the same. When in doubt, it is a Feature.
+_Avoid_: Enhancement, improvement (for a change that is a Feature)
 
 ## Metrics
 

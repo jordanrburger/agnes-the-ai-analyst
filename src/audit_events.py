@@ -2035,6 +2035,11 @@ CATALOG: dict[str, AuditEvent] = {
     "certified_query.update": AuditEvent(
         "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
     ),
+    "certified_query.refresh_policy_update": AuditEvent(
+        "certified_query.refresh_policy_update",
+        "mutation",
+        "The owner or an admin changed whether reports refresh a certified query's numbers when a reader opens them.",
+    ),
     "certified_query.delete": AuditEvent(
         "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
     ),

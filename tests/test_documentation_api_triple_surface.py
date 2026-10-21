@@ -1483,6 +1483,11 @@ _EXEMPT: dict[str, str] = {
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
         "certify, so there is no MCP tool"
     ),
+    "/api/certified-queries/{query_id}/refresh-policy": (
+        "the owner's refresh-on-open switch for a certified query, reached by `agnes certified-query "
+        "refresh-policy`; an agent reads it in `certified_query_get` and it is never agent-callable, so there is "
+        "no MCP tool"
+    ),
     "/api/certified-queries/{query_id}/certification/revoke": (
         "revoking a certification is an owner/admin decision, reached by `agnes certified-query revoke`; "
         "it is never agent-callable, so there is no MCP tool"

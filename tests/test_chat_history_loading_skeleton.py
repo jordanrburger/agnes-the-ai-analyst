@@ -63,7 +63,8 @@ def _node(script: str) -> dict:
         "const events = [];\n"
         "const _chatMessages = { innerHTML: '', classList: { toggle() {} }, removeAttribute() {}, setAttribute() {} };\n"
         # The redraw announces itself so the file chips can come back on it.
-        "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
+        "const dispatched = [];\nconst document = { documentElement: { dataset: {} }, dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
+        "const _afterNextPaint = () => {};\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
         "const window = {};\n"
         "const _endToolGroup = () => {};\n"
@@ -71,6 +72,7 @@ def _node(script: str) -> dict:
         "const _resetUserNoteIndex = () => {};\n"
         "let _provisional = null;\n"
         "let _progressive = null;\n"
+        "const _takeInlineHistory = () => null;\n"
         "const _snapshotsEligible = () => false;\n"
         "const _snapshots = { put: () => null };\n"
         "const _snapshotFailed = () => {};\n"

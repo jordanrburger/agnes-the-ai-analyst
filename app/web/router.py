@@ -8774,6 +8774,31 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
+_RESOURCE_VIEW_FACET_WORDS = {
+    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
+    "tier": {"required": "Automatic", "available": "Optional"},
+    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
+}
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    params = request.query_params
+    by = params.get("by")
+    resource = params.get("resource") or ""
+    if by not in ("resource", "bundle") and not resource.startswith("table:"):
+        return None
+    carried: dict[str, str] = {}
+    for key in ("q", "resource", "kind"):
+        if params.get(key):
+            carried[key] = params[key]
+    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
+        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
+        if values:
+            carried[key] = ",".join(values)
+    query = urlencode(carried)
+    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+
+
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8811,9 +8836,12 @@ async def admin_access_page(request: Request, user: dict = Depends(require_admin
     this one.
 
     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-    which is how /admin/tables' "Manage access" arrives.
+    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
     """
+    redirect = _resource_view_redirect(request)
+    if redirect is not None:
+        return redirect
     ctx = _build_context(request, user=user)
     # Inviting from a group's People search completes an address rather than
     # asking for one. The instance's configured sign-in domains are the only
@@ -10230,9 +10258,23 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
     _lap("ctx_rest")
+    ctx["chat_inline_open"] = _chat_inline_open(request, user)
+    _lap("inline_open")
     response = templates.TemplateResponse(request, "chat.html", ctx)
     _lap("template")
     return response
+
+
+def _chat_inline_open(request: Request, user: dict) -> dict | None:
+    from app.middleware.frame_embedding import embedded_page
+
+    params = request.query_params
+    agent_ref = params.get("agent")
+    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
+        return None
+    from app.web.chat_inline_open import inline_agent_open
+
+    return inline_agent_open(request, user, agent_ref)
 
 
 def _artifact_public_links_enabled() -> bool:
@@ -11059,7 +11101,7 @@ def _chat_default_starters(
         _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
-        for index, m in enumerate(metric_repo().list() or []):
+        for index, m in enumerate(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or []))):
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
@@ -11231,7 +11273,7 @@ def _chat_agent_reach(
     def _metrics():
         if not _metrics_cache:
             try:
-                _metrics_cache.append(list(metric_repo().list() or []))
+                _metrics_cache.append(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or [])))
             except Exception:
                 logger.exception("chat empty state: metric list read failed")
                 _metrics_cache.append([])

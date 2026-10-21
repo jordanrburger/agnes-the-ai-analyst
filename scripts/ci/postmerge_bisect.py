@@ -275,6 +275,7 @@ def should_report_bisect(previous: dict, current_keys: list[str]) -> bool:
 
 
 def write_state(path: str, state: str, head: str, run_id: str, reported: list[str]) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(
         json.dumps({"state": state, "head": head, "run": run_id, "reported": reported}), encoding="utf-8"
     )
