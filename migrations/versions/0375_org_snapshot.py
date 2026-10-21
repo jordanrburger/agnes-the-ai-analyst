@@ -1,7 +1,7 @@
 """``org_snapshots`` and ``org_snapshot_members``.
 
-Revision ID: 0360_org_snapshot
-Revises: 0359_agent_contacts_questions
+Revision ID: 0375_org_snapshot
+Revises: 0374_knowledge_repository_leases
 Create Date: 2026-10-18
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0360_org_snapshot"
-down_revision: str | Sequence[str] | None = "0359_agent_contacts_questions"
+revision: str = "0375_org_snapshot"
+down_revision: str | Sequence[str] | None = "0374_knowledge_repository_leases"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
