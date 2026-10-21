@@ -224,8 +224,8 @@ def _uv_install(wheel: str, *, python: str | None = None,
 
     Retries ONLY while the failure looks like a Windows file lock — the venv
     being replaced is briefly held by a concurrent agnes process (a statusline
-    render / another session). ANY other
-    error (a bad wheel filename, uv missing, an application-control policy
+    render / another session). ANY other error (a bad wheel filename, uv
+    missing, an application-control policy
     refusing the unsigned artifacts) FAILS FAST with the real stderr logged —
     retrying it would just waste the budget and, historically, get mislabeled
     as 'venv locked'."""
