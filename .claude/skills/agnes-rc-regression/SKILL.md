@@ -30,7 +30,8 @@ ratchet tests (step 10).
 commit of the baseline's build. Resolve it from the baseline's `/api/version`: the last field of
 the version's local segment (`1.6.0+2026.10.38395569225`) is the Release run id, and
 `gh run view <run id> -R keboola/agnes-the-ai-analyst --json headSha --jq .headSha` names the
-commit; its `build_tag` (`stable-*`) is a tag on the same commit.
+commit; its `build_tag` (`stable-*`) is a tag on the same commit. `<prev-version>` is that
+`/api/version`'s `version` field; version checks use it, git commands use `<prev>`.
 
 ## 0. One operator, two modes
 
@@ -162,7 +163,7 @@ copy the token anywhere.
    (`git worktree add --detach $RUN/src <commit>`), and `<prev>` is fetched.
 6. The baseline instance is valid (see "Baseline instance" below):
    `curl -s <baseline-instance>/api/version | jq '{version, image_tag, build_tag}'`
-   shows `<prev>`, and its `image_tag` and `build_tag` both differ from the
+   shows `<prev-version>`, and its `image_tag` and `build_tag` both differ from the
    RC's. If they are the same (or both `unknown`), the baseline comparison is
    invalid: say so in `$RUN/baseline/baseline-instance.md` and in the report,
    skip every baseline step below and classify with the code comparison of
@@ -176,21 +177,25 @@ copy the token anywhere.
     AGNES_RC_RUN_ID=<suite_run_id_rc> AGNES_RC_EXPECTED_VERSION=<rc> pytest tests/remote -m "remote and not llm" -p no:xdist -p no:cacheprovider \
       --junitxml=$RUN/baseline/junit.xml)
    (set -a; . <baseline-env-file>; set +a
-    AGNES_RC_RUN_ID=<suite_run_id_baseline> AGNES_RC_EXPECTED_VERSION=<prev without v> pytest tests/remote -m "remote and not llm" -p no:xdist -p no:cacheprovider \
+    AGNES_RC_RUN_ID=<suite_run_id_baseline> AGNES_RC_EXPECTED_VERSION=<prev-version> pytest tests/remote -m "remote and not llm" -p no:xdist -p no:cacheprovider \
       --junitxml=$RUN/baseline/junit.baseline-instance.xml)
    git diff --name-only <prev>..<commit> -- tests/remote > $RUN/baseline/changed-tests.txt
    python scripts/rc/summarize_junit.py --junit $RUN/baseline/junit.xml \
      --baseline-junit $RUN/baseline/junit.baseline-instance.xml \
      --changed-tests $RUN/baseline/changed-tests.txt \
-     --known tests/remote/known_issues.yaml --version <rc> --baseline-version <prev> \
+     --known tests/remote/known_issues.yaml --version <rc> --baseline-version <prev-version> \
      --out $RUN/baseline/summary.md
    ```
 
    When upstream's `rc-nightly.yml` and `rc-baseline.yml` ran for this
    candidate's commit, use their results instead of a serial run of your own
-   (several hours on a stack-scoped PAT). Without a junit (a timeout, or the
-   secret scanner deleted it), recover failure names from the `-q` progress
-   lines against `pytest --collect-only -q`, and re-run only those tests. When
+   (several hours on a stack-scoped PAT). Without a junit, recover results from
+   the `-q` progress lines against
+   `pytest tests/remote -m "<the run's RC_PYTEST_MARKERS>" --collect-only -q`,
+   with the run's environment. When the run completed (the secret scanner
+   deleted its junit), re-run only the failures. When it was interrupted (a
+   timeout), re-run the failures and every test with no recorded result; when
+   positions cannot be matched to names, run the suite yourself. When
    the UI sign-in harness itself is broken, deselect `tests/remote/ui` and say
    so in the summary.
 
@@ -232,9 +237,11 @@ copy the token anywhere.
   convergence never changes the instances' chat model: when the profile's
   `ai.model` differs from what both instances run, stop and fix the profile
   instead. Restart-bound settings (chat concurrency and rate limits, daily
-  spend, `max_session_tokens`) take effect only after a restart:
-  `POST /api/admin/processes/restart`, once per instance, with the
-  operator's OK and recorded in the report.
+  spend, `max_session_tokens`) take effect only after a restart of the
+  processes the save response's `restart_targets` names: one
+  `POST /api/admin/processes/restart` with `{"target": "<target>"}` per
+  target (chat needs `api` and `gateway`), with the operator's OK, recorded
+  in the report, and nothing tested until `/api/health` answers again.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
