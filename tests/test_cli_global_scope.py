@@ -742,7 +742,7 @@ def test_probe_timeout_reads_as_unknown(monkeypatch, env):
         raise subprocess.TimeoutExpired(cmd="claude mcp get agnes", timeout=1)
 
     monkeypatch.setattr(gs_module.subprocess, "run", _boom)
-    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s")
+    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s (2 attempts)")
 
 
 def test_probe_is_bounded_by_a_timeout(monkeypatch, env):
@@ -1437,7 +1437,7 @@ def test_probe_gives_up_after_the_second_timeout(monkeypatch, env):
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
 
     monkeypatch.setattr(gs_module.subprocess, "run", hung)
-    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s")
+    assert gs_module._mcp_entry_info() == ("unknown", None, "`claude mcp get` timed out after 120s (2 attempts)")
     assert len(calls) == 2
 
 

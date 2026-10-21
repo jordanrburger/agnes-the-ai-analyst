@@ -110,10 +110,17 @@ def _agnes_binary() -> str:
 
 
 def _mcp_probe_failure(result: subprocess.CompletedProcess) -> str:
-    tail = " ".join((result.stderr or result.stdout or "").split())[-200:]
+    tail = " ".join(((result.stderr or "").strip() or result.stdout or "").split())[-200:]
     if result.returncode in (_MCP_TIMEOUT_RETURNCODE, 127):
         return tail
     return f"exited {result.returncode}: {tail}" if tail else f"exited {result.returncode} with no output"
+
+
+def _exception_detail(exc: Exception, context: str) -> str:
+    from cli.client import _log_traceback
+
+    _log_traceback(exc, context=context)
+    return " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
 
 
 def _mcp_get(name: str) -> tuple[str, dict[str, str], str]:
@@ -278,7 +285,8 @@ def _run_claude_mcp(
         args=argv,
         returncode=_MCP_TIMEOUT_RETURNCODE,
         stdout="",
-        stderr=f"`claude mcp {argv[argv.index('mcp') + 1]}` timed out after {timeout:g}s",
+        stderr=f"`claude mcp {argv[argv.index('mcp') + 1]}` timed out after {timeout:g}s"
+        + (f" ({attempts} attempts)" if attempts > 1 else ""),
     )
 
 
@@ -374,7 +382,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
 
 
 def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
-    state, _url, _failure = _http_mcp_info()
+    state, _url, failure = _http_mcp_info()
     base = _claude_cmd()
     if state == "ours" and base:
         rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
@@ -403,7 +411,9 @@ def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
             {
                 "stage": "mcp_server",
                 "status": "unknown",
-                "detail": f"`claude mcp get {http_mcp_server_name()}` gave no usable answer — nothing removed",
+                "detail": f"`claude mcp get {http_mcp_server_name()}` gave no usable answer"
+                + (f" ({failure})" if failure else "")
+                + "; nothing removed",
             }
         )
 
@@ -580,7 +590,13 @@ def run_convergence(
                 want_hook=want_hook, cli_access=cli_access, mcp_required=mcp_required, force=force
             )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
-            report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+            report.append(
+                {
+                    "stage": f"{cid}/adapter",
+                    "status": "error",
+                    "detail": _exception_detail(exc, f"{cid} global convergence"),
+                }
+            )
             continue
         report.extend(_row_to_dict(cid, r) for r in rep.rows)
 
@@ -812,10 +828,9 @@ def _converge_user_plugins(report: list[dict]) -> None:
                 }
             )
         except Exception as exc:  # noqa: BLE001 — convergence must not abort
-            from cli.client import _log_traceback
-
-            _log_traceback(exc, context="global plugins convergence")
-            report.append({"stage": "plugins", "status": "error", "detail": f"{type(exc).__name__}: {exc}"})
+            report.append(
+                {"stage": "plugins", "status": "error", "detail": _exception_detail(exc, "global plugins convergence")}
+            )
 
 
 def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -> None:
@@ -837,7 +852,9 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
                 {
                     "stage": "mcp",
                     "status": "repaired" if result.returncode == 0 else "error",
-                    "detail": f"registered binary was missing ({registered_cmd}); re-added",
+                    "detail": f"registered binary was missing ({registered_cmd}); re-added"
+                    if result.returncode == 0
+                    else f"registered binary was missing ({registered_cmd}); re-add failed ({_mcp_probe_failure(result)})",
                 }
             )
     elif state == "ours":
@@ -1123,7 +1140,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
     else:
         report.append({"stage": "plugins", "status": "ok", "detail": "no user-scope stack plugins installed"})
 
-    state = _mcp_entry_state()
+    state, _cmd, failure = _mcp_entry_info()
     if state == "ours" and base:
         rm = _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
         if rm.returncode != 0:
@@ -1145,7 +1162,11 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
     elif state == "unknown":
         left_behind.append("mcp: entry state could not be determined")
         report.append(
-            {"stage": "mcp", "status": "unknown", "detail": "`claude mcp get` did not answer — nothing removed"}
+            {
+                "stage": "mcp",
+                "status": "unknown",
+                "detail": f"`claude mcp get {mcp_server_name()}` failed ({failure}); nothing removed",
+            }
         )
     elif state == "unclassified":
         left_behind.append("mcp: entry ownership could not be established")
@@ -1205,7 +1226,13 @@ def disable(
             try:
                 rep = client_registry.get(cid).remove_global()
             except Exception as exc:  # noqa: BLE001
-                report.append({"stage": f"{cid}/adapter", "status": "error", "detail": str(exc)})
+                report.append(
+                    {
+                        "stage": f"{cid}/adapter",
+                        "status": "error",
+                        "detail": _exception_detail(exc, f"{cid} global removal"),
+                    }
+                )
                 left_behind.append(f"{cid}: {exc}")
                 continue
             report.extend(_row_to_dict(cid, r) for r in rep.rows)

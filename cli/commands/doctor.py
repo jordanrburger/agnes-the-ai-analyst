@@ -26,6 +26,7 @@ Design: docs/superpowers/specs/2026-08-23-support-bundle-doctor-design.md.
 import json
 import platform
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +38,7 @@ from cli.config import _config_dir, get_server_url, get_token, load_config
 doctor_app = typer.Typer(help="Collect a redacted support bundle (one attachable file)")
 
 _ERROR_LOG_TAIL_LINES = 80
+_CLIENT_STATUS_DEADLINE_S = 90.0
 
 _SCRUB_REPLACEMENT = "<redacted>"
 # Ordered: literal token replacement happens first (strongest guarantee),
@@ -203,6 +205,25 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
+def _status_global_within_deadline(adapter) -> list | None:
+    outcome: list = []
+
+    def run() -> None:
+        try:
+            outcome.append(adapter.status_global())
+        except Exception as exc:  # noqa: BLE001
+            outcome.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(_CLIENT_STATUS_DEADLINE_S)
+    if not outcome:
+        return None
+    if isinstance(outcome[0], Exception):
+        raise outcome[0]
+    return outcome[0]
+
+
 def _collect_clients() -> list[dict]:
     from cli import clients as client_registry
 
@@ -225,9 +246,28 @@ def _collect_clients() -> list[dict]:
             )
             continue
         try:
-            states = client_registry.get(cid).status_global()
+            states = _status_global_within_deadline(client_registry.get(cid))
         except Exception as exc:  # noqa: BLE001
-            rows.append({"client": cid, "capability": "adapter", "state": "unknown", "detail": str(exc), "hint": ""})
+            rows.append(
+                {
+                    "client": cid,
+                    "capability": "adapter",
+                    "state": "unknown",
+                    "detail": f"{type(exc).__name__}: {exc}",
+                    "hint": "",
+                }
+            )
+            continue
+        if states is None:
+            rows.append(
+                {
+                    "client": cid,
+                    "capability": "global",
+                    "state": "unknown",
+                    "detail": f"status did not finish within {_CLIENT_STATUS_DEADLINE_S:g}s",
+                    "hint": "",
+                }
+            )
             continue
         rows.extend(
             {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
