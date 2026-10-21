@@ -114,7 +114,12 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { topic_id: topicId }, query: { limit: 20 } },
         }),
       ),
-    refit: (): Promise<RefitResult> => unwrap(api.POST('/api/admin/session-analysis/topics/refit')),
+    refit: (cold = false): Promise<RefitResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/topics/refit', {
+          params: { query: cold ? { cold } : {} },
+        }),
+      ),
     taxonomy: (days: number): Promise<TaxonomyTree> =>
       unwrap(
         api.GET('/api/admin/session-analysis/taxonomy', {

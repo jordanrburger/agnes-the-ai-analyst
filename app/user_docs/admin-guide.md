@@ -1054,6 +1054,33 @@ and `/api/admin/telemetry/identities`.
 
 Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all chat conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
 
+### Browsing and curating the Conversation Taxonomy on the page
+
+Turn on **hierarchy** under session analysis in
+[Instance settings](/admin/server-config) to see the whole Conversation
+Taxonomy on [Session analysis](/admin/session-analysis):
+
+- **Themes** lists each Theme with its conversations, share and success,
+  plus **Unplaced** and **Probe & test** on their own lines. Select a Theme
+  for its detail, or **Unplaced** for those conversations.
+- **Taxonomy** groups every Category under its Theme. Open a Category to see
+  its Topics. Each row shows conversations, share, success, how success moved
+  over the last four weeks, the share of failures where the assistant
+  answered badly rather than something breaking, and memory signals per
+  conversation. Type in the search box to find a Category or Topic by name.
+  The ⋯ menu rebuilds the Categories and Themes, or regroups the
+  conversations into Topics from scratch.
+- **What changed** lists Topics that appeared, split, merged, went quiet or
+  were retired, and every admin edit, since the date you pick (a week ago by
+  default).
+- Selecting a Theme, Category or Topic opens its detail: health, failure
+  types, memory signals, what it contains, the conversations nearest its
+  centre with a link to all of them, and its history. Its ⋯ menu renames,
+  moves, merges or retires it. Each asks you to confirm and is recorded with
+  your name.
+- On **Conversations**, filter by Theme, Category or Topic, and search the
+  labels and summaries. Every word you type must appear.
+
 ### Curating the Conversation Taxonomy (technical)
 
 [Session analysis](/admin/session-analysis) groups conversations into

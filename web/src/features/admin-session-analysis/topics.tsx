@@ -63,7 +63,7 @@ function topicColumns(total: number): Column<Topic>[] {
   ]
 }
 
-function fitModeLabel(mode: string | null | undefined): string {
+export function fitModeLabel(mode: string | null | undefined): string {
   return mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch'
 }
 

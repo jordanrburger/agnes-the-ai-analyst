@@ -19,6 +19,7 @@ import {
   SidePanelSection,
   StateView,
   TitleCell,
+  Timestamp,
   dayAfter,
   matchesAllTerms,
   relativeAgo,
@@ -43,7 +44,7 @@ import { OutcomeChip } from './conversations'
 import { fmtN, humanize, pct, plural } from './format'
 import { SuccessCell } from './overview'
 import { hrefFor, type SaSearch } from './search'
-import { runFacts } from './topics'
+import { fitModeLabel, runFacts } from './topics'
 
 const TAXONOMY_KEY = ['admin-session-analysis', 'taxonomy'] as const
 
@@ -192,7 +193,12 @@ function shownTree(index: TaxonomyIndex, term: string, expanded: ReadonlySet<str
     groups.push({
       key: theme.id,
       label: nodeName(theme),
-      hint: `${plural(theme.conversations, 'conversation', 'conversations')} · ${share(theme.health?.success_rate)} success`,
+      hint: [
+        plural(theme.conversations, 'conversation', 'conversations'),
+        theme.health?.success_rate == null ? null : `${share(theme.health.success_rate)} success`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
       countLabel: plural(rows.length, 'category', 'categories'),
       rows,
     })
@@ -231,6 +237,7 @@ function taxonomyColumns(
     {
       id: 'name',
       header: 'Category / Topic',
+      col: { width: '30%' },
       cell: (node) => {
         const topics = node.level === 'category' ? shown.topics(node) : []
         const meta = [
@@ -268,18 +275,20 @@ function taxonomyColumns(
         return rate == null ? '—' : <SuccessCell rate={rate} />
       },
     },
-    { id: 'trend', header: '4-week trend', cell: trendText, compact: 'hide' },
+    { id: 'trend', header: '4-week trend', cell: trendText, compact: 'hide', hideBelow: 900 },
     {
       id: 'behavioral',
       header: 'Behavioral failures',
       cell: (node) => share(node.health?.behavioral_share),
       compact: 'hide',
+      hideBelow: 1100,
     },
     {
       id: 'signals',
       header: 'Signals / conversation',
       cell: signalsPerConversation,
       compact: 'hide',
+      hideBelow: 1100,
     },
   ]
 }
@@ -331,9 +340,15 @@ export function TaxonomyTable({
 }
 
 export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | undefined): Fact[] {
-  const { placement } = index.tree
+  const { placement, run } = index.tree
   return [
-    ...(topics ? runFacts(topics) : []),
+    {
+      label: 'Fitted',
+      value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
+    },
+    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
+    { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
+    ...(topics?.available ? runFacts(topics).slice(4) : []),
     { label: 'Placed', value: fmtN(placement.placed) },
     { label: 'Unplaced', value: fmtN(placement.unplaced) },
     { label: 'Probe & test', value: fmtN(placement.probe) },
@@ -382,10 +397,10 @@ export function TaxonomyActions({
     },
   })
   const refit = useMutation({
-    mutationFn: () => client.refit(),
+    mutationFn: () => client.refit(true),
     onSuccess: (result) => {
       if (result.status === 'enqueued')
-        toast.success('Refit queued. Topics are matched to the taxonomy when it finishes.')
+        toast.success('Cold refit queued. Topics are matched to the taxonomy when it finishes.')
       else toast.info(result.reason || 'Refit skipped.')
       done()
     },
@@ -431,46 +446,47 @@ export function TaxonomyActions({
   )
 }
 
-const EVENT_WORDS: Record<string, string> = {
-  created: 'New',
-  renamed: 'Renamed',
-  moved: 'Moved',
-  merged: 'Merged',
-  split: 'Split',
-  dormant: 'Went quiet',
-  reactivated: 'Back again',
-  retired: 'Retired',
-}
-
-function named(index: TaxonomyIndex, id: string | null | undefined, fallback: string): string {
-  const node = id ? index.byId.get(id) : undefined
-  return node ? `“${nodeName(node)}”` : fallback
-}
-
 function field(payload: Record<string, unknown> | null | undefined, key: string): string | null {
   const value = payload?.[key]
   return typeof value === 'string' ? value : null
 }
 
-export function eventTitle(index: TaxonomyIndex, event: TaxonomyEvent): string {
+function eventNames(events: TaxonomyEvent[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const event of events) {
+    const name = field(event.after, 'name')
+    if (name && !names.has(event.node_id)) names.set(event.node_id, name)
+  }
+  return names
+}
+
+export function eventTitle(
+  index: TaxonomyIndex,
+  event: TaxonomyEvent,
+  names: Map<string, string> = new Map(),
+): string {
+  const named = (id: string | null | undefined, fallback: string) => {
+    const node = id ? index.byId.get(id) : undefined
+    const name = node ? nodeName(node) : id ? names.get(id) : undefined
+    return name ? `“${name}”` : fallback
+  }
   const node = index.byId.get(event.node_id)
-  const word = node ? LEVEL_WORD[node.level] : 'node'
-  const self = named(index, event.node_id, `a ${word === 'node' ? 'retired node' : word}`)
+  const self = named(event.node_id, node ? `a ${LEVEL_WORD[node.level]}` : 'a node')
   switch (event.kind) {
     case 'created':
-      return `New ${word}: ${node ? self : `“${field(event.after, 'name') ?? 'unnamed'}”`}`
+      return `New ${node ? LEVEL_WORD[node.level] : 'node'}: ${self}`
     case 'renamed':
       return `Renamed “${field(event.before, 'name') ?? 'unnamed'}” to “${field(event.after, 'name') ?? 'unnamed'}”`
     case 'moved': {
       const parent = field(event.after, 'parent_id')
-      return parent
-        ? `Moved ${self} to ${named(index, parent, 'another node')}`
-        : `${self} lost its parent`
+      if (parent) return `Moved ${self} to ${named(parent, 'another node')}`
+      const lost = node ? PARENT_LEVEL[node.level] : undefined
+      return `${self} lost its ${lost ? LEVEL_WORD[lost] : 'parent'}`
     }
     case 'merged':
-      return `Merged ${self} into ${named(index, event.related_node_id, 'another node')}`
+      return `Merged ${self} into ${named(event.related_node_id, 'another node')}`
     case 'split':
-      return `${self} split off ${named(index, event.related_node_id, 'another node')}`
+      return `${self} split off ${named(event.related_node_id, 'another node')}`
     case 'dormant':
       return `${self} went quiet`
     case 'reactivated':
@@ -478,7 +494,7 @@ export function eventTitle(index: TaxonomyIndex, event: TaxonomyEvent): string {
     case 'retired':
       return `Retired ${self}`
     default:
-      return `${EVENT_WORDS[event.kind] ?? humanize(event.kind)} ${self}`
+      return `${humanize(event.kind)} ${self}`
   }
 }
 
@@ -488,11 +504,12 @@ function eventItems(
   onOpen: (nodeId: string) => void,
 ): ActivityRowItem[] {
   const now = new Date()
+  const names = eventNames(events)
   return events.map((event) => ({
     id: event.id,
     tone: 'ready',
-    title: eventTitle(index, event),
-    context: event.actor_user_id ? 'by an admin' : 'by the regrouping run',
+    title: eventTitle(index, event, names),
+    context: event.actor_user_id ? 'by an admin' : 'automatically',
     when: relativeAgo(event.created_at, now),
     onOpen: () =>
       onOpen(
@@ -833,7 +850,10 @@ function memoryFacts(node: TaxonomyNode): Fact[] {
     { label: 'Knowledge missing', value: fmtN(health.knowledge_missing) },
     {
       label: 'Reached by a memory item',
-      value: `${share(health.attributed_share)} of conversations`,
+      value:
+        health.attributed_share == null
+          ? '—'
+          : `${share(health.attributed_share)} of conversations`,
     },
   ]
 }
