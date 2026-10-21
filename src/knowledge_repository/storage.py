@@ -198,20 +198,30 @@ def read_blob_heads(user_id: str, shas: list[str], limit: int) -> dict[str, byte
     feeder = threading.Thread(target=_feed, args=(proc.stdin, wanted), daemon=True)
     feeder.start()
     out: dict[str, bytes] = {}
+    complete = False
     try:
         for _ in wanted:
-            header = proc.stdout.readline().split()
-            if len(header) < 3:
+            line = proc.stdout.readline()
+            if not line.endswith(b"\n"):
+                break
+            header = line.split()
+            if len(header) == 2 and header[1] == b"missing":
                 continue
+            if len(header) < 3 or not header[2].isdigit():
+                break
             size = int(header[2])
             head = proc.stdout.read(min(size, limit))
             _skip(proc.stdout, size - len(head) + 1)
             if header[1] == b"blob":
                 out[header[0].decode()] = head
+        else:
+            complete = True
     finally:
         proc.stdout.close()
         proc.wait()
         feeder.join()
+    if not complete or proc.returncode != 0:
+        raise RuntimeError("could not read repository objects")
     return out
 
 
