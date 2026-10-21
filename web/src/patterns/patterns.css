@@ -1096,13 +1096,13 @@ tr.is-expired,
   text-align: right;
 }
 
-.pattern-facts[data-layout='rows'] .pattern-facts__row {
+.pattern-facts[data-layout='rows'][data-labels='wrap'] .pattern-facts__row {
   display: grid;
   grid-template-columns: auto auto;
   justify-content: space-between;
 }
 
-.pattern-facts[data-layout='rows'] .pattern-facts__label {
+.pattern-facts[data-layout='rows'][data-labels='wrap'] .pattern-facts__label {
   min-width: 0;
   overflow-wrap: anywhere;
 }
