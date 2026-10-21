@@ -8,6 +8,7 @@ from typing import Any
 from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_decision import MAX_TITLE_CHARS, PER_CALL_LLM_ERRORS
 from src.corporate_memory.improvement_prompt import STATEMENT_RULE, collapse
+from src.corporate_memory.policy import ORG_WIDE_HINT
 from src.corporate_memory.scope import ALL
 from src.observability.llm_context import llm_context
 from src.repositories.improvement_proposals_pg import (
@@ -69,6 +70,19 @@ def same_reach(payload: Mapping[str, Any], domain_ids: Collection[str], scope: s
         and str(payload.get("scope") or ALL) == scope
         and payload.get("admin_only") is not True
     )
+
+
+def narrower_hint(kept: Any, other: Any) -> Any:
+    if kept not in (None, ORG_WIDE_HINT):
+        return kept
+    return other if other not in (None, ORG_WIDE_HINT) else kept
+
+
+def kept_reach(kept: Mapping[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
+    reach: dict[str, Any] = {"audience_hint": narrower_hint(kept.get("audience_hint"), other.get("audience_hint"))}
+    if kept.get("approved_upstream"):
+        reach["approved_upstream"] = bool(other.get("approved_upstream"))
+    return reach
 
 
 def combinable(proposal: Mapping[str, Any], *, domain_ids: Collection[str], scope: str) -> bool:

@@ -443,6 +443,7 @@ class _Run:
             scope=ALL,
             reason=f"Combined with a related signal: {combination.reason}".strip(),
             entities=_entities(signal),
+            audience_hint=signal.get("audience_hint"),
             evidence=[_evidence(signal)],
         )
         if not combined:

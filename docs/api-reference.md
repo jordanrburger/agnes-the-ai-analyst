@@ -8959,8 +8959,11 @@ the statements they saw. It needs a person's credential and the right to
 decide both proposals: an admin, or a curator of every domain they name. Both
 must be waiting memory proposals of the same domains and the same scope, and
 the same action on the same target: two `create`s, or two `update`s of one
-item. In one transaction this proposal takes the statement (and title), the
-other proposal's evidence (rows it already had are not repeated) and the checks
+item. In one transaction this proposal takes the statement (and title), both
+entity lists, the narrower audience hint (a team hint is never loosened to
+organisation-wide, so a merge never makes a proposal auto-apply that would not
+have), upstream approval only when both proposals had it, the other proposal's
+evidence (rows it already had live are not repeated) and the checks
 a reviewer wrote for the other proposal; the checks the check runner drafted
 for either are retired, this proposal goes back to `drafted` and lists the
 other in `merged_from`, and the other closes with status `merged`, its
@@ -8982,8 +8985,9 @@ With the same switch on, the improvement agent keeps knowledge about one task
 in one proposal: before it opens a new `create` proposal it asks a model
 whether the knowledge belongs in one of the nearest open `create` proposals of
 exactly the same domains and scope (at most three), and if so writes one
-combined statement into that proposal, adds the new evidence and requeues its
-checks, instead of opening a second one. A proposal whose checks are running,
+combined statement into that proposal, adds the new evidence and entities,
+keeps the narrower audience hint and requeues its checks, instead of opening a
+second one. A proposal whose checks are running,
 or that carries a conflict, a reopened rejection or upstream approval, is
 never combined into.
 

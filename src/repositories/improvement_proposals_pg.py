@@ -91,7 +91,8 @@ _IMPACT = sa.text(
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} = 'verified') AS verified, "
     f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} IS NOT NULL) AS checked "
     "FROM improvement_proposals p "
-    "WHERE p.target_kind = 'memory' AND p.created_at >= :since AND p.created_at < :until "
+    f"WHERE p.target_kind = 'memory' AND p.status <> '{STATUS_MERGED}' "
+    "AND p.created_at >= :since AND p.created_at < :until "
     f"AND {_ORGANISATION_SCOPE}"
 )
 _EVIDENCE_FIELDS = (
@@ -889,6 +890,16 @@ class ImprovementProposalsPgRepository:
 
     def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
         evidence = self._evidence
+        live = sa.select(evidence.c.evidence_key).where(
+            evidence.c.proposal_id == from_id, evidence.c.withdrawn_at.is_(None)
+        )
+        conn.execute(
+            sa.delete(evidence).where(
+                evidence.c.proposal_id == to_id,
+                evidence.c.withdrawn_at.is_not(None),
+                evidence.c.evidence_key.in_(live),
+            )
+        )
         kept = sa.select(evidence.c.evidence_key).where(evidence.c.proposal_id == to_id)
         moved = conn.execute(
             sa.update(evidence)

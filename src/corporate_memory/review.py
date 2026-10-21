@@ -17,7 +17,7 @@ from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
-from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, same_reach
+from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, kept_reach, same_reach
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -466,8 +466,14 @@ def merge_proposals(
             expected_other_statement, (other["payload"] or {}).get("statement")
         ):
             raise ReviewError("statement_changed", 409)
-        merged_from = [*((keep["payload"] or {}).get(MERGED_FROM_KEY) or []), other_id]
-        _rewrite(conn, keep, statement=statement, title=title, extra={MERGED_FROM_KEY: merged_from}, keep_original=True)
+        kept, merged = keep["payload"] or {}, other["payload"] or {}
+        extra = {
+            MERGED_FROM_KEY: [*(kept.get(MERGED_FROM_KEY) or []), other_id],
+            "entities": list(dict.fromkeys([*(kept.get("entities") or []), *(merged.get("entities") or [])])),
+            "reason": " ".join(part for part in (kept.get("reason"), merged.get("reason")) if part),
+            **kept_reach(kept, merged),
+        }
+        _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
         retired = checks.retire_checks(proposal_id=keep_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
@@ -492,6 +498,7 @@ def combine_into(
     scope: str,
     reason: str,
     entities: Sequence[str],
+    audience_hint: str | None,
     evidence: Sequence[dict[str, Any]],
 ) -> bool:
     proposals = improvement_proposals_repo()
@@ -506,6 +513,7 @@ def combine_into(
             extra = {
                 "reason": " ".join(part for part in (payload.get("reason"), reason) if part),
                 "entities": list(dict.fromkeys([*(payload.get("entities") or []), *entities])),
+                **kept_reach(payload, {"audience_hint": audience_hint}),
             }
             _rewrite(conn, proposal, statement=statement, title=title, extra=extra, keep_original=False)
             memory_checks_repo().retire_checks(proposal_id=proposal_id, created_by=CHECK_RUNNER_ACTOR, conn=conn)
