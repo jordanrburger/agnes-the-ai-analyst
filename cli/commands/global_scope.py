@@ -109,9 +109,15 @@ def _agnes_binary() -> str:
     return str(Path(sys.argv[0]).resolve())
 
 
+def _redacted(text: str) -> str:
+    from cli.commands.doctor import _scrub
+
+    return _scrub(text, (get_token() or "",))
+
+
 def _claude_failure(result: subprocess.CompletedProcess) -> str:
-    tail = " ".join(((result.stderr or "").strip() or result.stdout or "").split())[-200:]
-    if result.returncode in (_MCP_TIMEOUT_RETURNCODE, 127):
+    tail = _redacted(" ".join(((result.stderr or "").strip() or result.stdout or "").split())[-200:])
+    if result.returncode in (_MCP_TIMEOUT_RETURNCODE, 127) and tail:
         return tail
     return f"exited {result.returncode}: {tail}" if tail else f"exited {result.returncode} with no output"
 
@@ -120,7 +126,7 @@ def _exception_detail(exc: Exception, context: str) -> str:
     from cli.client import _log_traceback
 
     _log_traceback(exc, context=context)
-    return " ".join(f"{type(exc).__name__}: {exc}".split())[:300]
+    return _redacted(" ".join(f"{type(exc).__name__}: {exc}".split())[:300])
 
 
 def _mcp_get(name: str) -> tuple[str, dict[str, str], str]:
@@ -142,7 +148,7 @@ def _mcp_get(name: str) -> tuple[str, dict[str, str], str]:
 
 
 def _mcp_entry_info() -> tuple[str, str | None, str]:
-    """(`'ours' | 'foreign' | 'unclassified' | 'absent' | 'unknown'`, path, failure).
+    """(`'ours' | 'foreign' | 'unclassified' | 'absent' | 'unknown'`, path).
 
     `claude mcp get agnes` prints "Scope: <scope>", "Command: <path>" and
     "Args: <args>".
@@ -629,6 +635,7 @@ def _row_to_dict(client_id: str, row) -> dict:
 
 
 def _user_scope_plugin_owner() -> str | None:
+    from cli.commands.refresh_marketplace import _CLAUDE_PLUGIN_LIST_TIMEOUT_S
     from cli.profile import PROFILE_NAME_RE
 
     base = _claude_cmd()
@@ -642,9 +649,10 @@ def _user_scope_plugin_owner() -> str | None:
             encoding="utf-8",
             errors="replace",
             check=False,
+            timeout=_CLAUDE_PLUGIN_LIST_TIMEOUT_S,
         )
         payload = json.loads(result.stdout or "") if result.returncode == 0 else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     if not isinstance(payload, list):
         return None

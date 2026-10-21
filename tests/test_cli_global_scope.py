@@ -1480,7 +1480,9 @@ def test_teag_472_update_global_step_keeps_the_failure_detail(monkeypatch, env):
         0,
         (
             ("claude", "mcp", "get"),
-            subprocess.CompletedProcess(args=[], returncode=3, stdout="", stderr="starting\nError: probe broke\n"),
+            subprocess.CompletedProcess(
+                args=[], returncode=3, stdout="", stderr="starting\nError: probe broke token=sekret-value-1\n"
+            ),
         ),
     )
     (env["cfg_dir"] / "config.yaml").write_text(
@@ -1495,6 +1497,7 @@ def test_teag_472_update_global_step_keeps_the_failure_detail(monkeypatch, env):
     assert "plugins=error (RuntimeError: plugin list failed)" in report[0]["detail"]
     assert "exited 3: starting Error: probe broke" in report[0]["detail"]
     assert "RuntimeError: plugin list failed" in (env["cfg_dir"] / "last-error.log").read_text(encoding="utf-8")
+    assert "sekret-value-1" not in report[0]["detail"]
     mcp_row = next(
         r for r in doctor_module._collect_clients() if (r["client"], r["capability"]) == ("claude-code", "mcp")
     )
