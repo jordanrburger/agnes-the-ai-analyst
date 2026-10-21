@@ -876,6 +876,24 @@ function memoryFacts(node: TaxonomyNode): Fact[] {
           ? '—'
           : `${share(health.attributed_share)} of conversations`,
     },
+    ...impactFacts(node),
+  ]
+}
+
+function impactFacts(node: TaxonomyNode): Fact[] {
+  const impact = node.impact
+  if (!impact?.attributed) return []
+  return [
+    {
+      label: 'Impact: success with a memory item',
+      value: `${share(impact.attributed_success_rate)} of ${plural(impact.attributed, 'conversation', 'conversations')}`,
+    },
+    {
+      label: 'Success without one, same Topics',
+      value: impact.unattributed
+        ? `${share(impact.unattributed_success_rate)} of ${plural(impact.unattributed, 'conversation', 'conversations')}`
+        : '—',
+    },
   ]
 }
 

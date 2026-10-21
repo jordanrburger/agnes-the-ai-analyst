@@ -1506,7 +1506,8 @@ parameters below answer `404 session_analysis_hierarchy_disabled`.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago
   by default, as an `ActivityList` feed grouped by period.
 - **Drill-through.** `?node=<id>` opens a node in a side panel: health,
-  failure types, memory signals, its child nodes, up to ten member
+  failure types, memory signals and the node's `impact` (while
+  `corporate_memory_v2` is on), its child nodes, up to ten member
   conversations nearest the centre with a link to the Conversations tab
   filtered to the node, and its own events. Rename, Move, Merge and Retire
   sit in the panel's ⋯ menu; Rebuild and the cold refit

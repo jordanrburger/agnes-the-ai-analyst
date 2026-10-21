@@ -1077,7 +1077,7 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
-  types, memory signals, what it contains, the conversations nearest its
+  types, memory signals and, with corporate memory on, its Impact, what it contains, the conversations nearest its
   centre with a link to all of them, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
