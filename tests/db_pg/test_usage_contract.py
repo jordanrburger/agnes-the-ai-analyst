@@ -1523,10 +1523,37 @@ def test_execute_readonly_select_identical_across_backends(usage_repo):
         )
 
     cols, rows = repo.execute_readonly_select(
-        "SELECT username, COUNT(*) AS n FROM usage_events GROUP BY username ORDER BY username"
+        "SELECT username, COUNT(*) AS n FROM usage_events WHERE username LIKE 'ali%' GROUP BY username ORDER BY username",
+        max_rows=10,
+        timeout_ms=5000,
     )
     assert cols == ["username", "n"]
     assert [(r[0], int(r[1])) for r in rows] == [("alice", 2)]
+
+    _, capped = repo.execute_readonly_select(
+        "SELECT i FROM generate_series(1, 50) AS t(i)", max_rows=10, timeout_ms=5000
+    )
+    assert len(capped) == 10
+
+
+_SLOW_SELECT = {
+    "pg": "SELECT pg_sleep(5)",
+    "duckdb": "SELECT SUM(a.range * b.range) FROM range(100000000) a, range(100000000) b",
+}
+
+
+def test_execute_readonly_select_discards_writes_and_times_out(usage_repo):
+    repo, _, backend = usage_repo
+    if backend == "pg":
+        with pytest.raises(Exception, match="read-only transaction"):
+            repo.execute_readonly_select("SELECT lo_from_bytea(0, 'x'::bytea)", max_rows=1, timeout_ms=5000)
+    else:
+        repo.execute_readonly_select("CREATE TABLE ask_write_probe AS SELECT 1 AS x", max_rows=1, timeout_ms=5000)
+        with pytest.raises(Exception, match="ask_write_probe"):
+            repo.execute_readonly_select("SELECT x FROM ask_write_probe", max_rows=1, timeout_ms=5000)
+
+    with pytest.raises(TimeoutError):
+        repo.execute_readonly_select(_SLOW_SELECT[backend], max_rows=1, timeout_ms=200)
 
 
 # ---------------------------------------------------------------------------
