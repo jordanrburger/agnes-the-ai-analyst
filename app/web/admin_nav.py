@@ -272,19 +272,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
-        # DESTINATION. NO tabs. It had two — "Groups" and "Simulate a
-        # person" — and both stopped being true. "Groups" named one of the
-        # ways the page now groups its list (the other is by bundle), so a
-        # tab with that label promised a page rather than a grouping. And
-        # Simulate is the THIRD way of reading the same grants, by person,
-        # which makes it a third position in the page's own switch and not
-        # a second destination: `?by=group | bundle | person`.
-        #
-        # `?lens=simulate` still works and still lands on the person view —
-        # every existing link, bookmark and the per-group "See it as a
-        # person" keep working — it is just no longer a tab.
-        #
-        # `/admin/groups` and `/admin/groups/{id}` still 308 onto this page.
         "key": "access",
         "label": "Access",
         "icon": "shield-check",
@@ -294,6 +281,18 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # `/admin/access` resolve to no section at all: the page's own path
         # was only ever matched by a tab of its own section.
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+        "tabs": [
+            {
+                "label": "By group",
+                "href": "/admin/access",
+                "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+            },
+            {
+                "label": "By resource",
+                "href": "/admin/access/resources",
+                "match": ["/admin/access/resources"],
+            },
+        ],
     },
     {
         "key": "improvement",

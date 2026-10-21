@@ -5418,6 +5418,55 @@
         "title": "AgentPromptBindingsResponse",
         "type": "object"
       },
+      "AgentQuestionCard": {
+        "description": "A question an agent put to this reader, and whether it is still open.",
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "boolean"
+          },
+          "answered_late": {
+            "title": "Answered Late",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "state",
+          "paused",
+          "answered",
+          "answered_late"
+        ],
+        "title": "AgentQuestionCard",
+        "type": "object"
+      },
       "AgentReachResponse": {
         "properties": {
           "acts_as_owner": {
@@ -8517,6 +8566,30 @@
           "ask_agnes"
         ],
         "title": "ArtifactCapabilities",
+        "type": "object"
+      },
+      "ArtifactChatState": {
+        "properties": {
+          "bound": {
+            "title": "Bound",
+            "type": "boolean"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused"
+          }
+        },
+        "required": [
+          "bound"
+        ],
+        "title": "ArtifactChatState",
         "type": "object"
       },
       "ArtifactCodeReview": {
@@ -18137,15 +18210,7 @@
       },
       "CategoryRow": {
         "properties": {
-          "cost": {
-            "title": "Cost",
-            "type": "number"
-          },
-          "succeeded": {
-            "title": "Succeeded",
-            "type": "integer"
-          },
-          "task_category": {
+          "category_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -18154,7 +18219,48 @@
                 "type": "null"
               }
             ],
-            "title": "Task Category"
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "tokens": {
             "title": "Tokens",
@@ -18170,12 +18276,15 @@
           }
         },
         "required": [
-          "task_category",
           "total",
           "succeeded",
           "tokens",
           "cost",
-          "tool_errors"
+          "tool_errors",
+          "theme_id",
+          "theme_name",
+          "category_id",
+          "category_name"
         ],
         "title": "CategoryRow",
         "type": "object"
@@ -20977,6 +21086,366 @@
         "title": "ChatChannelUpdateThreadBody",
         "type": "object"
       },
+      "ChatCommand": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "const": "marketplace",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "ChatCommand",
+        "type": "object"
+      },
+      "ChatCost": {
+        "description": "What one conversation has cost so far, priced by ``src/llm_pricing.py``.",
+        "properties": {
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCostSessionRow"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ChatCostTotals"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "totals",
+          "sessions",
+          "notes"
+        ],
+        "title": "ChatCost",
+        "type": "object"
+      },
+      "ChatCostPricedAs": {
+        "properties": {
+          "cache_read_per_mtok": {
+            "title": "Cache Read Per Mtok",
+            "type": "number"
+          },
+          "cache_write_per_mtok": {
+            "title": "Cache Write Per Mtok",
+            "type": "number"
+          },
+          "input_per_mtok": {
+            "title": "Input Per Mtok",
+            "type": "number"
+          },
+          "output_per_mtok": {
+            "title": "Output Per Mtok",
+            "type": "number"
+          }
+        },
+        "required": [
+          "input_per_mtok",
+          "output_per_mtok",
+          "cache_read_per_mtok",
+          "cache_write_per_mtok"
+        ],
+        "title": "ChatCostPricedAs",
+        "type": "object"
+      },
+      "ChatCostSessionRow": {
+        "properties": {
+          "avg_completion_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Completion Ms"
+          },
+          "avg_ttfb_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ttfb Ms"
+          },
+          "cache_accounting": {
+            "enum": [
+              "unavailable",
+              "partial",
+              "recorded"
+            ],
+            "title": "Cache Accounting",
+            "type": "string"
+          },
+          "cache_creation_tokens": {
+            "title": "Cache Creation Tokens",
+            "type": "integer"
+          },
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_recorded_messages": {
+            "title": "Cache Recorded Messages",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "llm_calls": {
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "llm_duration_ms": {
+            "title": "Llm Duration Ms",
+            "type": "integer"
+          },
+          "llm_ttfb_ms": {
+            "title": "Llm Ttfb Ms",
+            "type": "integer"
+          },
+          "messages": {
+            "title": "Messages",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "priced_as": {
+            "$ref": "#/components/schemas/ChatCostPricedAs"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "timing_accounting": {
+            "enum": [
+              "unavailable",
+              "partial",
+              "recorded"
+            ],
+            "title": "Timing Accounting",
+            "type": "string"
+          },
+          "timing_recorded_messages": {
+            "title": "Timing Recorded Messages",
+            "type": "integer"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email"
+          }
+        },
+        "required": [
+          "priced_as",
+          "messages",
+          "cache_recorded_messages",
+          "cache_accounting",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_creation_tokens",
+          "cost_usd",
+          "timing_recorded_messages",
+          "timing_accounting",
+          "llm_calls",
+          "llm_duration_ms",
+          "llm_ttfb_ms"
+        ],
+        "title": "ChatCostSessionRow",
+        "type": "object"
+      },
+      "ChatCostTotals": {
+        "properties": {
+          "avg_completion_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Completion Ms"
+          },
+          "avg_ttfb_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ttfb Ms"
+          },
+          "cache_creation_tokens": {
+            "title": "Cache Creation Tokens",
+            "type": "integer"
+          },
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_recorded_messages": {
+            "title": "Cache Recorded Messages",
+            "type": "integer"
+          },
+          "cached_input_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Share"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "llm_calls": {
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "llm_duration_ms": {
+            "title": "Llm Duration Ms",
+            "type": "integer"
+          },
+          "llm_ttfb_ms": {
+            "title": "Llm Ttfb Ms",
+            "type": "integer"
+          },
+          "messages": {
+            "title": "Messages",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "timing_recorded_messages": {
+            "title": "Timing Recorded Messages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "messages",
+          "cache_recorded_messages",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_creation_tokens",
+          "cost_usd",
+          "timing_recorded_messages",
+          "llm_calls",
+          "llm_duration_ms",
+          "llm_ttfb_ms"
+        ],
+        "title": "ChatCostTotals",
+        "type": "object"
+      },
       "ChatCounts": {
         "properties": {
           "active": {
@@ -21070,6 +21539,174 @@
           "reason"
         ],
         "title": "ChatLlmRuntime",
+        "type": "object"
+      },
+      "ChatMessage": {
+        "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
+        "properties": {
+          "agent_question": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentQuestionCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artifacts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ConversationArtifact"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts"
+          },
+          "client_msg_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Msg Id"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MessageFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "text": "#/components/schemas/MessageTextPart",
+                      "tool": "#/components/schemas/MessageToolPart"
+                    },
+                    "propertyName": "type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MessageTextPart"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessageToolPart"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StoredToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "title": "ChatMessage",
         "type": "object"
       },
       "ChatModel": {
@@ -21386,6 +22023,323 @@
           "anthropic_api_key"
         ],
         "title": "ChatSecretsTestResponse",
+        "type": "object"
+      },
+      "ChatSessionRow": {
+        "description": "One conversation in ``GET /api/chat/sessions``.",
+        "properties": {
+          "agent_deleted": {
+            "title": "Agent Deleted",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_is_default": {
+            "title": "Agent Is Default",
+            "type": "boolean"
+          },
+          "agent_label": {
+            "title": "Agent Label",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Thread"
+          },
+          "agent_unresolved": {
+            "title": "Agent Unresolved",
+            "type": "boolean"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "artifact_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactChatState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_message_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message At"
+          },
+          "memory_off": {
+            "title": "Memory Off",
+            "type": "boolean"
+          },
+          "message_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Count"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "pinned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned At"
+          },
+          "profile_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanionBinding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionStatusSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionSubject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unattended": {
+            "title": "Unattended",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "surface",
+          "paused",
+          "agent_label",
+          "pinned",
+          "archived",
+          "memory_off",
+          "url",
+          "agent_is_default",
+          "agent_unresolved",
+          "agent_initials",
+          "agent_deleted",
+          "unattended"
+        ],
+        "title": "ChatSessionRow",
+        "type": "object"
+      },
+      "ChatSessionsPage": {
+        "description": "The paged envelope ``GET /api/chat/sessions`` answers once any paging parameter is given.",
+        "properties": {
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSessionRow"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "ChatSessionsPage",
+        "type": "object"
+      },
+      "ChatSkill": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "bundled",
+              "marketplace"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "title": "ChatSkill",
+        "type": "object"
+      },
+      "ChatSkillsCatalog": {
+        "description": "The composer's slash menu: invokable skills and the stack plugins' slash commands.",
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCommand"
+            },
+            "title": "Commands",
+            "type": "array"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ChatSkill"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills",
+          "commands"
+        ],
+        "title": "ChatSkillsCatalog",
+        "type": "object"
+      },
+      "ChatSuggestions": {
+        "description": "The caller's \"Suggested for you\" list.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ChatSuggestions",
         "type": "object"
       },
       "ChatUploadListItem": {
@@ -21864,6 +22818,445 @@
         "title": "CheckResult",
         "type": "object"
       },
+      "Citation": {
+        "description": "What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/CitationBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CitationCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/CitationColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "defined_in": {
+            "items": {
+              "$ref": "#/components/schemas/CitationModel"
+            },
+            "title": "Defined In",
+            "type": "array"
+          },
+          "defined_in_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defined In Label"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "eyebrow": {
+            "title": "Eyebrow",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/CitationFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "href_label": {
+            "title": "Href Label",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "table",
+              "metric",
+              "glossary",
+              "document"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lists": {
+            "items": {
+              "$ref": "#/components/schemas/CitationList"
+            },
+            "title": "Lists",
+            "type": "array"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitationPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "missing",
+              "ambiguous"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subtitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/CitationTerm"
+            },
+            "title": "Terms",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "status",
+          "eyebrow",
+          "title",
+          "defined_in",
+          "facts",
+          "blocks",
+          "lists",
+          "columns",
+          "terms",
+          "candidates",
+          "href_label"
+        ],
+        "title": "Citation",
+        "type": "object"
+      },
+      "CitationBlock": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "code"
+        ],
+        "title": "CitationBlock",
+        "type": "object"
+      },
+      "CitationCandidate": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "CitationCandidate",
+        "type": "object"
+      },
+      "CitationColumn": {
+        "properties": {
+          "masked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Masked"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nullable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nullable"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "CitationColumn",
+        "type": "object"
+      },
+      "CitationFact": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "CitationFact",
+        "type": "object"
+      },
+      "CitationList": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "items",
+          "code"
+        ],
+        "title": "CitationList",
+        "type": "object"
+      },
+      "CitationModel": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "href"
+        ],
+        "title": "CitationModel",
+        "type": "object"
+      },
+      "CitationPreview": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "CitationPreview",
+        "type": "object"
+      },
+      "CitationTerm": {
+        "description": "A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere.",
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "table",
+                  "metric",
+                  "glossary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "CitationTerm",
+        "type": "object"
+      },
       "ClaudeMdResponse": {
         "properties": {
           "content": {
@@ -22020,6 +23413,195 @@
           "reason"
         ],
         "title": "ClusteringAvailability",
+        "type": "object"
+      },
+      "CoSessionForked": {
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "CoSessionForked",
+        "type": "object"
+      },
+      "CoSessionInvited": {
+        "properties": {
+          "is_co_session": {
+            "const": true,
+            "title": "Is Co Session",
+            "type": "boolean"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "is_co_session"
+        ],
+        "title": "CoSessionInvited",
+        "type": "object"
+      },
+      "CoSessionJoinTicket": {
+        "description": "A one-shot ticket for the participant join WebSocket at ``ws``.",
+        "properties": {
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws": {
+            "title": "Ws",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "ws"
+        ],
+        "title": "CoSessionJoinTicket",
+        "type": "object"
+      },
+      "CoSessionLeft": {
+        "properties": {
+          "ok": {
+            "const": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "CoSessionLeft",
+        "type": "object"
+      },
+      "CoSessionMessage": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "sender_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sender Email"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CoSessionToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "title": "CoSessionMessage",
+        "type": "object"
+      },
+      "CoSessionToolCall": {
+        "additionalProperties": true,
+        "description": "A stored ``{tool, args}`` entry, or the marker an interrupted turn stores in place of one.",
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "interrupted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "title": "CoSessionToolCall",
         "type": "object"
       },
       "CodeReviewAuthor": {
@@ -22717,6 +24299,30 @@
           "status"
         ],
         "title": "CommentStatusUpdate",
+        "type": "object"
+      },
+      "CompanionBinding": {
+        "properties": {
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "CompanionBinding",
         "type": "object"
       },
       "CompanyDecisionBundleEntry": {
@@ -25046,6 +26652,99 @@
         "title": "ContributedSkillResponse",
         "type": "object"
       },
+      "ConversationArtifact": {
+        "description": "One artifact of the \"Artifacts in this conversation\" strip.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "comment_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Url"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "new_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Version"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "roles"
+        ],
+        "title": "ConversationArtifact",
+        "type": "object"
+      },
       "ConversationListItem": {
         "properties": {
           "archived": {
@@ -25279,6 +26978,51 @@
           "attached_upload_ids"
         ],
         "title": "ConversationSession",
+        "type": "object"
+      },
+      "CorpusImpactOut": {
+        "properties": {
+          "attributable": {
+            "description": "Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed.",
+            "title": "Attributable",
+            "type": "boolean"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "conversations_attributed": {
+            "title": "Conversations Attributed",
+            "type": "integer"
+          },
+          "corpus": {
+            "enum": [
+              "chat",
+              "analyst"
+            ],
+            "title": "Corpus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "attributable",
+          "conversations",
+          "conversations_attributed",
+          "attributed_success_rate"
+        ],
+        "title": "CorpusImpactOut",
         "type": "object"
       },
       "CostRowOut": {
@@ -27337,6 +29081,194 @@
           "url"
         ],
         "title": "CreateWebhookRequest",
+        "type": "object"
+      },
+      "CreatedSession": {
+        "description": "``POST /api/chat/sessions``: the new conversation and the one-shot ticket that opens its stream.",
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "artifact_chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactChatState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attached_upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attached Upload Ids",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "memory_off": {
+            "title": "Memory Off",
+            "type": "boolean"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionSubject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "tools_check": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "failed",
+                  "not_supported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Check"
+          },
+          "tools_check_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Check Message"
+          },
+          "tools_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Checked At"
+          },
+          "tools_engine": {
+            "anyOf": [
+              {
+                "enum": [
+                  "kai",
+                  "docker",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Engine"
+          },
+          "tools_hidden_unavailable": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Hidden Unavailable"
+          },
+          "tools_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Label"
+          },
+          "tools_limited": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ToolsetLimitedTool"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Limited"
+          },
+          "tools_unavailable": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ToolsetUnavailableTool"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Unavailable"
+          },
+          "ws_ticket": {
+            "title": "Ws Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "surface",
+          "memory_off",
+          "attached_upload_ids",
+          "ws_ticket",
+          "ws_url"
+        ],
+        "title": "CreatedSession",
         "type": "object"
       },
       "CredentialBindingOut": {
@@ -30368,6 +32300,16 @@
           "is_default": {
             "title": "Is Default",
             "type": "boolean"
+          },
+          "keboola_import": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeboolaImport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -36614,6 +38556,28 @@
             "title": "Assistant Responded After Last Tool",
             "type": "boolean"
           },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
           "contains_code": {
             "default": false,
             "title": "Contains Code",
@@ -36749,7 +38713,7 @@
               "enum": [
                 "low_confidence",
                 "contradiction",
-                "uncategorised",
+                "unplaced",
                 "unlabelled"
               ],
               "type": "string"
@@ -36871,6 +38835,17 @@
             ],
             "title": "Outcome Type"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
           "prompt_version": {
             "anyOf": [
               {
@@ -36896,17 +38871,6 @@
               }
             ],
             "title": "Success Signal Source"
-          },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
           },
           "task_completed": {
             "default": false,
@@ -36950,6 +38914,28 @@
               }
             ],
             "title": "Task Summary"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "thread_id": {
             "title": "Thread Id",
@@ -36998,6 +38984,28 @@
               }
             ],
             "title": "Tools Used"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
           },
           "total_cost": {
             "anyOf": [
@@ -38464,6 +40472,59 @@
           "question"
         ],
         "title": "FeedbackCreate",
+        "type": "object"
+      },
+      "FeedbackRecorded": {
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verdict": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "turn_id",
+          "verdict"
+        ],
+        "title": "FeedbackRecorded",
         "type": "object"
       },
       "FeedbackRequest": {
@@ -41853,6 +43914,14 @@
             ],
             "title": "Attributed Success Rate"
           },
+          "categories": {
+            "description": "The same comparison rolled up to Conversation Categories.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
           "comparison": {
             "$ref": "#/components/schemas/ImpactComparisonOut"
           },
@@ -41860,10 +43929,12 @@
             "title": "Conversations Attributed",
             "type": "integer"
           },
-          "corpus": {
-            "const": "chat",
-            "title": "Corpus",
-            "type": "string"
+          "corpora": {
+            "items": {
+              "$ref": "#/components/schemas/CorpusImpactOut"
+            },
+            "title": "Corpora",
+            "type": "array"
           },
           "days": {
             "title": "Days",
@@ -41923,9 +43994,18 @@
             ],
             "title": "Share Verified"
           },
-          "topics": {
+          "themes": {
+            "description": "The same comparison rolled up to Conversation Themes.",
             "items": {
-              "$ref": "#/components/schemas/TopicImpactOut"
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "topics": {
+            "description": "Conversation Topics with an attributed conversation, most first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
             },
             "title": "Topics",
             "type": "array"
@@ -41933,7 +44013,7 @@
         },
         "required": [
           "days",
-          "corpus",
+          "corpora",
           "proposals_created",
           "proposals_open",
           "proposals_decided",
@@ -41946,7 +44026,9 @@
           "conversations_attributed",
           "attributed_success_rate",
           "comparison",
-          "topics"
+          "topics",
+          "categories",
+          "themes"
         ],
         "title": "ImpactOut",
         "type": "object"
@@ -42961,6 +45043,11 @@
             "default": {},
             "title": "Arguments",
             "type": "object"
+          },
+          "for_model": {
+            "default": false,
+            "title": "For Model",
+            "type": "boolean"
           }
         },
         "title": "InvokeRequest",
@@ -44240,6 +46327,55 @@
         "title": "JobRecord",
         "type": "object"
       },
+      "JourneyState": {
+        "description": "The caller's onboarding milestones and their count of successful answers.",
+        "properties": {
+          "agent_created": {
+            "title": "Agent Created",
+            "type": "boolean"
+          },
+          "catalog_discovered": {
+            "title": "Catalog Discovered",
+            "type": "boolean"
+          },
+          "explored_stack": {
+            "title": "Explored Stack",
+            "type": "boolean"
+          },
+          "first_asked": {
+            "title": "First Asked",
+            "type": "boolean"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          },
+          "stack_setup_done": {
+            "title": "Stack Setup Done",
+            "type": "boolean"
+          },
+          "successful_answers": {
+            "title": "Successful Answers",
+            "type": "integer"
+          },
+          "use_anywhere": {
+            "title": "Use Anywhere",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "first_asked",
+          "stack_setup_done",
+          "explored_stack",
+          "catalog_discovered",
+          "use_anywhere",
+          "agent_created",
+          "onboarded",
+          "successful_answers"
+        ],
+        "title": "JourneyState",
+        "type": "object"
+      },
       "JourneyUpdateBody": {
         "description": "Partial update \u2014 every field optional; only the ones present change.",
         "properties": {
@@ -44335,6 +46471,7 @@
         "title": "JourneyUpdateBody",
         "type": "object"
       },
+      "JsonValue": {},
       "JudgementRowOut": {
         "properties": {
           "approved_as_is": {
@@ -44408,6 +46545,30 @@
           "expires_at"
         ],
         "title": "KaiSessionResponse",
+        "type": "object"
+      },
+      "KeboolaImport": {
+        "properties": {
+          "stack_url": {
+            "title": "Stack Url",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "stack_url"
+        ],
+        "title": "KeboolaImport",
         "type": "object"
       },
       "KeboolaTestConnectionResponse": {
@@ -44924,6 +47085,255 @@
           "participation_pct"
         ],
         "title": "LeaderboardTeam",
+        "type": "object"
+      },
+      "LeaseGrant": {
+        "description": "The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          },
+          "renewed": {
+            "default": false,
+            "title": "Renewed",
+            "type": "boolean"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "took_over": {
+            "default": false,
+            "title": "Took Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held",
+          "token"
+        ],
+        "title": "LeaseGrant",
+        "type": "object"
+      },
+      "LeaseRequest": {
+        "properties": {
+          "holder_kind": {
+            "default": "laptop",
+            "enum": [
+              "laptop",
+              "agnes"
+            ],
+            "title": "Holder Kind",
+            "type": "string"
+          },
+          "holder_label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Holder Label",
+            "type": "string"
+          },
+          "holder_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Holder Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holder_ref"
+        ],
+        "title": "LeaseRequest",
+        "type": "object"
+      },
+      "LeaseState": {
+        "description": "The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "LeaseState",
         "type": "object"
       },
       "LedgerEntryView": {
@@ -51596,6 +54006,18 @@
       },
       "MemoryItemUsageOut": {
         "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.",
+            "title": "Conversation Url"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -52167,9 +54589,29 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "evidence_summary": {
@@ -52479,9 +54921,29 @@
               }
             ]
           },
+          "evidence_added_by": {
+            "description": "Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Added By",
+            "type": "array"
+          },
+          "evidence_conversations": {
+            "default": 0,
+            "description": "How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+            "title": "Evidence Conversations",
+            "type": "integer"
+          },
           "evidence_count": {
             "default": 0,
             "title": "Evidence Count",
+            "type": "integer"
+          },
+          "evidence_people": {
+            "default": 0,
+            "description": "How many people the live evidence comes from; the same count `evidence_summary.people` gives.",
+            "title": "Evidence People",
             "type": "integer"
           },
           "gap_kind": {
@@ -52722,6 +55184,18 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The display name of `created_by`, or null when no user has that id.",
+            "title": "Created By Name"
           },
           "proposal_id": {
             "anyOf": [
@@ -53745,6 +56219,177 @@
           "into_id"
         ],
         "title": "MergeRequest",
+        "type": "object"
+      },
+      "MessageFile": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "size_bytes"
+        ],
+        "title": "MessageFile",
+        "type": "object"
+      },
+      "MessageSources": {
+        "properties": {
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/SourceClaim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "declared",
+          "claims"
+        ],
+        "title": "MessageSources",
+        "type": "object"
+      },
+      "MessageTextPart": {
+        "additionalProperties": true,
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "type": {
+            "const": "text",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "MessageTextPart",
+        "type": "object"
+      },
+      "MessageToolPart": {
+        "additionalProperties": true,
+        "description": "A tool call at its position in the answer; ``result`` and ``is_error`` arrive with the result.",
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval"
+          },
+          "args": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Args",
+            "type": "object"
+          },
+          "is_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Error"
+          },
+          "result": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "state": {
+            "enum": [
+              "input-available",
+              "output-available",
+              "output-error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "tool_use_id": {
+            "title": "Tool Use Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "tool",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "tool_use_id",
+          "tool",
+          "state"
+        ],
+        "title": "MessageToolPart",
+        "type": "object"
+      },
+      "MessagesPage": {
+        "description": "The paged envelope ``GET /api/chat/sessions/{id}/messages`` answers once ``limit`` or ``cursor`` is given.",
+        "properties": {
+          "agent_post_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Post Seq"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "MessagesPage",
         "type": "object"
       },
       "MetricCatalog": {
@@ -55168,6 +57813,14 @@
             },
             "title": "Store",
             "type": "array"
+          },
+          "undelivered": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredPlugin"
+            },
+            "title": "Undelivered",
+            "type": "array"
           }
         },
         "required": [
@@ -55550,6 +58203,101 @@
           "edited"
         ],
         "title": "NextActionAcceptBody",
+        "type": "object"
+      },
+      "NextActionRecorded": {
+        "properties": {
+          "recorded": {
+            "title": "Recorded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded"
+        ],
+        "title": "NextActionRecorded",
+        "type": "object"
+      },
+      "NodeImpactOut": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "unattributed": {
+            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "node_id",
+          "name",
+          "parent_id",
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "NodeImpactOut",
         "type": "object"
       },
       "NoteCreateRequest": {
@@ -61279,6 +64027,19 @@
         "title": "PrepareOut",
         "type": "object"
       },
+      "PrepareStarted": {
+        "properties": {
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started"
+        ],
+        "title": "PrepareStarted",
+        "type": "object"
+      },
       "PreviewAgentRequest": {
         "description": "The draft template to try out. Body only \u2014 a template carries no data\naccess of its own, and the preview must not invent any.",
         "properties": {
@@ -65592,6 +68353,39 @@
         "title": "RegistryPolicyMappingStatus",
         "type": "object"
       },
+      "ReissuedTicket": {
+        "description": "A fresh one-shot WS ticket for an existing conversation, and whether an answer is still being written.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "turn_in_flight": {
+            "title": "Turn In Flight",
+            "type": "boolean"
+          },
+          "turn_status": {
+            "$ref": "#/components/schemas/TurnStatusResponse"
+          },
+          "ws_ticket": {
+            "title": "Ws Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ws_ticket",
+          "ws_url",
+          "turn_in_flight",
+          "turn_status"
+        ],
+        "title": "ReissuedTicket",
+        "type": "object"
+      },
       "RelatedAdd": {
         "properties": {
           "target": {
@@ -68625,6 +71419,45 @@
         "title": "ScopeItem",
         "type": "object"
       },
+      "ScopeMinModified": {
+        "properties": {
+          "own_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "ScopeMinModified",
+        "type": "object"
+      },
       "ScopeRemovalOut": {
         "description": "What untick did to the scope's collection (see :func:`remove_scope`):\n``collection_kept=True`` carries the kept collection's ref so the wizard\ncan point the admin at the Library for the deliberate delete; ``False``\nmeans it was empty and tidied away (or already gone).",
         "properties": {
@@ -69291,6 +72124,73 @@
           "metrics"
         ],
         "title": "SemanticConstraintDetail",
+        "type": "object"
+      },
+      "SemanticCoverage": {
+        "additionalProperties": true,
+        "properties": {
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "SemanticCoverage",
+        "type": "object"
+      },
+      "SemanticCoverageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "SemanticCoverageSource",
+        "type": "object"
+      },
+      "SemanticCoverageWarning": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SemanticCoverageWarning",
         "type": "object"
       },
       "SemanticDatasetDetail": {
@@ -72823,16 +75723,19 @@
             "title": "Low Confidence Below",
             "type": "number"
           },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
           },
-          "uncategorised": {
-            "title": "Uncategorised",
-            "type": "integer"
-          },
           "unlabelled": {
             "title": "Unlabelled",
+            "type": "integer"
+          },
+          "unplaced": {
+            "title": "Unplaced",
             "type": "integer"
           },
           "verdict_only": {
@@ -72846,11 +75749,12 @@
           "total",
           "low_confidence",
           "contradictions",
-          "uncategorised",
+          "unplaced",
           "unlabelled",
           "verdict_only",
           "flagged",
-          "low_confidence_below"
+          "low_confidence_below",
+          "taxonomy"
         ],
         "title": "SessionAnalysisAudit",
         "type": "object"
@@ -72873,6 +75777,11 @@
           },
           "enabled": {
             "title": "Enabled",
+            "type": "boolean"
+          },
+          "hierarchy": {
+            "default": false,
+            "title": "Hierarchy",
             "type": "boolean"
           },
           "interval_label": {
@@ -73002,6 +75911,13 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_theme": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeRow"
+            },
+            "title": "By Theme",
+            "type": "array"
+          },
           "days": {
             "title": "Days",
             "type": "integer"
@@ -73017,6 +75933,9 @@
           "succeeded": {
             "title": "Succeeded",
             "type": "integer"
+          },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
           },
           "technical_failures": {
             "title": "Technical Failures",
@@ -73036,6 +75955,8 @@
           "technical_failures",
           "behavioral_failures",
           "probes",
+          "taxonomy",
+          "by_theme",
           "by_category",
           "by_failure_type",
           "by_sentiment",
@@ -73802,6 +76723,17 @@
             ],
             "title": "Category"
           },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
           "confidence": {
             "anyOf": [
               {
@@ -74452,6 +77384,41 @@
         "title": "SessionRow",
         "type": "object"
       },
+      "SessionRuntimeUnavailableDetail": {
+        "properties": {
+          "error": {
+            "enum": [
+              "session_runtime_unavailable",
+              "session_plugins_changed"
+            ],
+            "title": "Error",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message"
+        ],
+        "title": "SessionRuntimeUnavailableDetail",
+        "type": "object"
+      },
+      "SessionRuntimeUnavailableError": {
+        "description": "The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/SessionRuntimeUnavailableDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SessionRuntimeUnavailableError",
+        "type": "object"
+      },
       "SessionSavedView": {
         "properties": {
           "created_at": {
@@ -74624,6 +77591,107 @@
           "limit"
         ],
         "title": "SessionSearchResponse",
+        "type": "object"
+      },
+      "SessionStatusSnapshot": {
+        "description": "The last status the manager published for a conversation (the status stream's payload).",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "chat_id",
+          "state"
+        ],
+        "title": "SessionStatusSnapshot",
+        "type": "object"
+      },
+      "SessionSubject": {
+        "description": "What a profiled conversation is about, for its \"Discussing: <title> (vN)\" line.",
+        "properties": {
+          "kind": {
+            "const": "artifact",
+            "title": "Kind",
+            "type": "string"
+          },
+          "suggested_questions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggested Questions",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "SessionSubject",
         "type": "object"
       },
       "SessionTagCount": {
@@ -75717,6 +78785,416 @@
         "title": "SharePointAccessRefreshStarted",
         "type": "object"
       },
+      "SharePointFolderMatch": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "SharePointFolderMatch",
+        "type": "object"
+      },
+      "SharePointScope": {
+        "additionalProperties": true,
+        "properties": {
+          "access_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Mode"
+          },
+          "anonymization_declared": {
+            "default": false,
+            "title": "Anonymization Declared",
+            "type": "boolean"
+          },
+          "anonymize": {
+            "default": false,
+            "title": "Anonymize",
+            "type": "boolean"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeCollectionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "group_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "include_excluded_subtrees": {
+            "default": false,
+            "title": "Include Excluded Subtrees",
+            "type": "boolean"
+          },
+          "min_modified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeMinModified"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_group_warning": {
+            "default": false,
+            "title": "No Group Warning",
+            "type": "boolean"
+          },
+          "source_scope_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Scope Id"
+          },
+          "tiered": {
+            "default": false,
+            "title": "Tiered",
+            "type": "boolean"
+          }
+        },
+        "title": "SharePointScope",
+        "type": "object"
+      },
+      "SharePointScopes": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointScope"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "zones": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SharePointScopes",
+        "type": "object"
+      },
+      "SharePointSearchSkip": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "SharePointSearchSkip",
+        "type": "object"
+      },
+      "SharePointTreeItem": {
+        "additionalProperties": true,
+        "properties": {
+          "child_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Count"
+          },
+          "drive_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Type"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Folder"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "unique_permissions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unique Permissions"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SharePointTreeItem",
+        "type": "object"
+      },
+      "SharePointTreeLevel": {
+        "additionalProperties": true,
+        "properties": {
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointTreeItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "sites",
+              "drives",
+              "items"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          }
+        },
+        "required": [
+          "level",
+          "items"
+        ],
+        "title": "SharePointTreeLevel",
+        "type": "object"
+      },
+      "SharePointTreeSearch": {
+        "additionalProperties": true,
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointFolderMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SharePointSearchSkip"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "visited": {
+            "title": "Visited",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "matches",
+          "visited",
+          "truncated"
+        ],
+        "title": "SharePointTreeSearch",
+        "type": "object"
+      },
       "SharePreview": {
         "properties": {
           "agent_id": {
@@ -76727,6 +80205,124 @@
         "title": "SlidePreview",
         "type": "object"
       },
+      "SourceClaim": {
+        "description": "One line of an answer's ``sources`` block, checked against the turn's tool activity.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "title": "SourceClaim",
+        "type": "object"
+      },
       "SourceConnection": {
         "additionalProperties": true,
         "properties": {
@@ -77131,6 +80727,11 @@
             "title": "Collections No Group",
             "type": "integer"
           },
+          "collections_total": {
+            "default": 0,
+            "title": "Collections Total",
+            "type": "integer"
+          },
           "crawl_status": {
             "anyOf": [
               {
@@ -77141,6 +80742,67 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "document_permissions": {
+            "default": false,
+            "title": "Document Permissions",
+            "type": "boolean"
+          },
+          "extraction_ready": {
+            "default": false,
+            "title": "Extraction Ready",
+            "type": "boolean"
+          },
+          "extraction_unready_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Unready Reason"
+          },
+          "facts_extraction_ready": {
+            "default": false,
+            "title": "Facts Extraction Ready",
+            "type": "boolean"
+          },
+          "facts_extraction_unready_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Extraction Unready Switch"
+          },
+          "group_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Names",
+            "type": "array"
+          },
+          "groups_matched": {
+            "default": 0,
+            "title": "Groups Matched",
+            "type": "integer"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
           }
         },
         "required": [
@@ -77366,6 +81028,27 @@
         "title": "SourceRowOut",
         "type": "object"
       },
+      "SourceSchema": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/SourceTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "tables"
+        ],
+        "title": "SourceSchema",
+        "type": "object"
+      },
       "SourceSemanticCell": {
         "description": "Keboola-only: the master token and what the Metastore imported.",
         "properties": {
@@ -77439,6 +81122,24 @@
         "title": "SourceSyncCell",
         "type": "object"
       },
+      "SourceTable": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table_type": {
+            "title": "Table Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "table_type"
+        ],
+        "title": "SourceTable",
+        "type": "object"
+      },
       "SourceTablesCell": {
         "description": "Registered tables attributed to one source.",
         "properties": {
@@ -77471,6 +81172,32 @@
           "unpackaged"
         ],
         "title": "SourceTablesCell",
+        "type": "object"
+      },
+      "SourceTablesListing": {
+        "properties": {
+          "database": {
+            "title": "Database",
+            "type": "string"
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/components/schemas/SourceSchema"
+            },
+            "title": "Schemas",
+            "type": "array"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_type",
+          "database",
+          "schemas"
+        ],
+        "title": "SourceTablesListing",
         "type": "object"
       },
       "SourceToolDTO": {
@@ -78541,6 +82268,25 @@
           "status"
         ],
         "title": "StatusResponse",
+        "type": "object"
+      },
+      "StatusStreamTicket": {
+        "description": "A one-shot ticket for the caller's per-user status WebSocket.",
+        "properties": {
+          "ws_ticket": {
+            "title": "Ws Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ws_ticket",
+          "ws_url"
+        ],
+        "title": "StatusStreamTicket",
         "type": "object"
       },
       "StoreCredentialsBody": {
@@ -79646,6 +83392,61 @@
         "title": "StoredExecutionProfile",
         "type": "object"
       },
+      "StoredToolCall": {
+        "additionalProperties": true,
+        "description": "A positionless ``{tool, args}`` entry, or the marker an interrupted turn stores in place of one.",
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "interrupted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "title": "StoredToolCall",
+        "type": "object"
+      },
       "StudioDomainSummary": {
         "properties": {
           "slug": {
@@ -79982,6 +83783,65 @@
         "title": "SuggestedSchedule",
         "type": "object"
       },
+      "Suggestion": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/SuggestionAction"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "icon": {
+            "title": "Icon",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "icon",
+          "description",
+          "action",
+          "sources"
+        ],
+        "title": "Suggestion",
+        "type": "object"
+      },
+      "SuggestionAction": {
+        "properties": {
+          "kind": {
+            "const": "prompt",
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ],
+        "title": "SuggestionAction",
+        "type": "object"
+      },
       "SuggestionCreatedResponse": {
         "properties": {
           "id": {
@@ -79993,6 +83853,24 @@
           "id"
         ],
         "title": "SuggestionCreatedResponse",
+        "type": "object"
+      },
+      "SuggestionSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SuggestionSource",
         "type": "object"
       },
       "SummariesModelInfo": {
@@ -81554,6 +85432,31 @@
         "title": "TaskQuestion",
         "type": "object"
       },
+      "TaxonomyAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "TaxonomyAvailability",
+        "type": "object"
+      },
       "TaxonomyConversation": {
         "properties": {
           "conversation_start": {
@@ -81854,6 +85757,17 @@
             "title": "Id",
             "type": "string"
           },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyNodeImpact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+          },
           "last_run_id": {
             "anyOf": [
               {
@@ -81932,6 +85846,21 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TaxonomyTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.",
+            "title": "Trend"
           },
           "updated_at": {
             "format": "date-time",
@@ -82148,6 +86077,58 @@
         "title": "TaxonomyNodeHealth",
         "type": "object"
       },
+      "TaxonomyNodeImpact": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "unattributed": {
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "TaxonomyNodeImpact",
+        "type": "object"
+      },
       "TaxonomyPlacement": {
         "properties": {
           "placed": {
@@ -82260,6 +86241,43 @@
           "nodes"
         ],
         "title": "TaxonomyTree",
+        "type": "object"
+      },
+      "TaxonomyTrendPoint": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "conversations",
+          "success_rate"
+        ],
+        "title": "TaxonomyTrendPoint",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -82548,6 +86566,63 @@
           "message"
         ],
         "title": "TestResult",
+        "type": "object"
+      },
+      "ThemeRow": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "succeeded",
+          "tokens",
+          "cost",
+          "tool_errors",
+          "theme_id",
+          "theme_name"
+        ],
+        "title": "ThemeRow",
         "type": "object"
       },
       "ThreadListOut": {
@@ -83408,6 +87483,89 @@
         "title": "ToolUsageRow",
         "type": "object"
       },
+      "ToolsetLimitedTool": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remedy"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Id"
+          }
+        },
+        "title": "ToolsetLimitedTool",
+        "type": "object"
+      },
       "ToolsetOut": {
         "properties": {
           "check": {
@@ -83531,6 +87689,78 @@
           }
         },
         "title": "ToolsetSummary",
+        "type": "object"
+      },
+      "ToolsetUnavailableTool": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "tool_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Id"
+          }
+        },
+        "title": "ToolsetUnavailableTool",
         "type": "object"
       },
       "TopSpend": {
@@ -83770,17 +88000,6 @@
             "title": "Source",
             "type": "string"
           },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
-          },
           "task_label": {
             "anyOf": [
               {
@@ -83875,44 +88094,6 @@
           "incremental"
         ],
         "title": "TopicDrift",
-        "type": "object"
-      },
-      "TopicImpactOut": {
-        "properties": {
-          "attributed": {
-            "title": "Attributed",
-            "type": "integer"
-          },
-          "attributed_succeeded": {
-            "title": "Attributed Succeeded",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "topic_id": {
-            "title": "Topic Id",
-            "type": "integer"
-          },
-          "unattributed": {
-            "title": "Unattributed",
-            "type": "integer"
-          },
-          "unattributed_succeeded": {
-            "title": "Unattributed Succeeded",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "topic_id",
-          "name",
-          "attributed",
-          "attributed_succeeded",
-          "unattributed",
-          "unattributed_succeeded"
-        ],
-        "title": "TopicImpactOut",
         "type": "object"
       },
       "TopicRun": {
@@ -85863,6 +90044,33 @@
           "status"
         ],
         "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndeliveredPlugin": {
+        "properties": {
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_grant",
+              "unavailable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "reason"
+        ],
+        "title": "UndeliveredPlugin",
         "type": "object"
       },
       "UndoOut": {
@@ -92417,7 +96625,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -92564,7 +96772,7 @@
     },
     "/admin/access": {
       "get": {
-        "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,\nwhich is how /admin/tables' \"Manage access\" arrives.",
+        "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how\n/admin/tables' \"Manage access\" arrives) 308 to /admin/access/resources.",
         "operationId": "admin_access_page_admin_access_get",
         "parameters": [
           {
@@ -101165,7 +105373,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTablesListing"
+                }
               }
             },
             "description": "Successful Response"
@@ -114948,7 +119158,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCoverage"
+                }
               }
             },
             "description": "Successful Response"
@@ -117546,6 +121758,7 @@
             }
           },
           {
+            "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -117558,6 +121771,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
               "title": "Category"
             }
           },
@@ -117679,7 +121893,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+                  "pattern": "^(any|low_confidence|contradiction|unplaced|unlabelled)$",
                   "type": "string"
                 },
                 {
@@ -117688,6 +121902,63 @@
               ],
               "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
               "title": "Flag"
+            }
+          },
+          {
+            "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "theme",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Theme"
+            }
+          },
+          {
+            "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Topic"
             }
           },
           {
@@ -118205,6 +122476,18 @@
               "minimum": 1,
               "title": "Days",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "trend",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Trend",
+              "type": "boolean"
             }
           },
           {
@@ -119421,7 +123704,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -119434,7 +123717,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -119669,7 +123952,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -119682,7 +123965,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -119947,7 +124230,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -119960,7 +124243,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -123021,7 +127304,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScopes"
+                }
               }
             },
             "description": "Successful Response"
@@ -123092,7 +127377,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScope"
+                }
               }
             },
             "description": "Successful Response"
@@ -123937,7 +128224,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeLevel"
+                }
               }
             },
             "description": "Successful Response"
@@ -124077,7 +128366,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeSearch"
+                }
               }
             },
             "description": "Successful Response"
@@ -139411,7 +143702,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Citation"
+                }
               }
             },
             "description": "Successful Response"
@@ -139465,7 +143758,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JourneyState"
+                }
               }
             },
             "description": "Successful Response"
@@ -139526,7 +143821,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JourneyState"
+                }
               }
             },
             "description": "Successful Response"
@@ -139748,7 +144045,20 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/ChatSessionRow"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChatSessionsPage"
+                    }
+                  ],
+                  "title": "Response List Sessions Api Chat Sessions Get"
+                }
               }
             },
             "description": "Successful Response"
@@ -139809,7 +144119,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedSession"
+                }
               }
             },
             "description": "Successful Response"
@@ -140014,7 +144326,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCost"
+                }
               }
             },
             "description": "Successful Response"
@@ -140087,7 +144401,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackRecorded"
+                }
               }
             },
             "description": "Successful Response"
@@ -140930,7 +145246,20 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "$ref": "#/components/schemas/ChatMessage"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MessagesPage"
+                    }
+                  ],
+                  "title": "Response List Messages Api Chat Sessions  Chat Id  Messages Get"
+                }
               }
             },
             "description": "Successful Response"
@@ -141003,7 +145332,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NextActionRecorded"
+                }
               }
             },
             "description": "Successful Response"
@@ -141241,7 +145572,7 @@
     },
     "/api/chat/sessions/{chat_id}/prepare": {
       "post": {
-        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nAlways 202, never a failure the composer has to handle: a provider that\ncannot pre-warm, an engine build without the route and a pre-warm that\nsimply errors all answer ``{\"started\": false}`` and leave the next message\nto pay what it would have paid anyway. The only refusals are the ones that\nare really about access \u2014 an unknown session, or someone else's.",
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nA pre-warm that cannot happen is still 202: a provider that cannot\npre-warm, an engine build without the route and a pre-warm that simply\nerrors all answer ``{\"started\": false}`` and leave the next message to pay\nwhat it would have paid anyway. The refusals are 404 for an unknown\nsession or someone else's, and 409 when the conversation's runtime can no\nlonger start at all (``session_plugins_changed`` when its plugin access\nchanged since it began) \u2014 the composer then offers a new conversation.",
         "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
         "parameters": [
           {
@@ -141274,7 +145605,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareStarted"
+                }
               }
             },
             "description": "Successful Response"
@@ -141284,6 +145617,16 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionRuntimeUnavailableError"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -141436,7 +145779,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReissuedTicket"
+                }
               }
             },
             "description": "Successful Response"
@@ -141640,7 +145985,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSkillsCatalog"
+                }
               }
             },
             "description": "Successful Response"
@@ -141694,7 +146041,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatusStreamTicket"
+                }
               }
             },
             "description": "Successful Response"
@@ -141748,7 +146097,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSuggestions"
+                }
               }
             },
             "description": "Successful Response"
@@ -142010,7 +146361,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionForked"
+                }
               }
             },
             "description": "Successful Response"
@@ -142083,7 +146436,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionInvited"
+                }
               }
             },
             "description": "Successful Response"
@@ -142146,7 +146501,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionJoinTicket"
+                }
               }
             },
             "description": "Successful Response"
@@ -142209,7 +146566,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoSessionLeft"
+                }
               }
             },
             "description": "Successful Response"
@@ -142272,7 +146631,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CoSessionMessage"
+                  },
+                  "title": "Response Co Session Messages Api Chat  Session Id  Messages Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -156834,6 +161199,283 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/lease": {
+      "delete": {
+        "description": "Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.",
+        "operationId": "release_lease_api_me_knowledge_repository_lease_delete",
+        "parameters": [
+          {
+            "description": "Free the lease whoever holds it; the old holder can no longer push",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Free the lease whoever holds it; the old holder can no longer push",
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "get": {
+        "description": "Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token.",
+        "operationId": "get_lease_api_me_knowledge_repository_lease_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "post": {
+        "description": "Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it, which ends the old token, so a second process of one holder reuses the first one's token; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.",
+        "operationId": "acquire_lease_api_me_knowledge_repository_lease_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseGrant"
+                }
+              }
+            },
+            "description": "The same holder renewed the lease it already held"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseGrant"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acquire Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/lease/renew": {
+      "post": {
+        "description": "Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing.",
+        "operationId": "renew_lease_api_me_knowledge_repository_lease_renew_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/local-only-paths": {
       "put": {
         "description": "Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.",
@@ -159899,7 +164541,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {
@@ -160211,7 +164853,7 @@
     },
     "/api/memory/items/{item_id}/usage": {
       "get": {
-        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the\naudited transcript.",
         "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
         "parameters": [
           {
@@ -164483,7 +169125,7 @@
     },
     "/api/semantic-models/apply": {
       "post": {
-        "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
+        "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe admin branch runs concurrent applies of one slug one after another\nand answers 409 ``apply_in_progress`` after waiting longer than the\ndatabase pool timeout, or 503 ``apply_unavailable`` without a database\nconnection for the wait.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
         "operationId": "apply_semantic_model_endpoint_api_semantic_models_apply_post",
         "parameters": [
           {
@@ -170555,7 +175197,7 @@
     },
     "/api/user/setup-tokens/{token_id}": {
       "delete": {
-        "description": "Revoke (delete) a setup token. Only the owner may revoke their own tokens.",
+        "description": "Revoke (delete) a setup token and the access token baked into the same bundle.\n\nOnly the owner may revoke their own tokens.",
         "operationId": "revoke_setup_token_api_user_setup_tokens__token_id__delete",
         "parameters": [
           {

@@ -150,6 +150,7 @@ function mount(path = '/library') {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
 }
 
 describe('Library page', () => {
@@ -158,6 +159,14 @@ describe('Library page', () => {
     mount()
     expect(await screen.findAllByRole('button', { name: 'Upload files' })).toHaveLength(2)
     expect(screen.queryByText('Customer interviews')).not.toBeInTheDocument()
+  })
+
+  it('opens the upload dialog from an upload link, and drops the link once it closes', async () => {
+    const router = mount('/library?upload=1')
+    expect(await screen.findByRole('dialog', { name: 'Upload files' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty('upload'))
+    expect(screen.queryByRole('dialog', { name: 'Upload files' })).not.toBeInTheDocument()
   })
 
   it('offers a retry when the page cannot load', async () => {
@@ -237,7 +246,7 @@ describe('Library page', () => {
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
   })
 
-  it('shows a tab per kind the viewer holds, and the title follows the tab', async () => {
+  it('shows a tab per kind the viewer holds, and the title stays Library', async () => {
     mount('/library?view=plugins')
     await screen.findByText('Weekly digest')
     const tabs = within(screen.getByRole('navigation', { name: 'Views' }))
@@ -245,13 +254,23 @@ describe('Library page', () => {
     expect(tabs.queryByRole('link', { name: /^Plugins/ })).not.toBeInTheDocument()
     expect(tabs.getByRole('link', { name: /^Files/ })).toBeInTheDocument()
     expect(tabs.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
+    expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Skills/)
+    const title = screen.getByRole('heading', { level: 1 }).textContent
+    await userEvent.setup().click(tabs.getByRole('link', { name: /^Files/ }))
+    await waitFor(() =>
+      expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Files/),
+    )
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('opens an old section link on its kind tab', async () => {
     mount('/library?section=plugin')
-    expect(await screen.findByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
     expect(await screen.findByText('Weekly digest')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
+        current: 'page',
+      }),
+    ).toHaveTextContent(/^Skills/)
     expect(screen.queryByText('Org chart')).not.toBeInTheDocument()
   })
 

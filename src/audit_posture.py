@@ -668,6 +668,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/knowledge-repository": "knowledge_repository.deleted",
     "PUT /api/me/knowledge-repository/local-only-paths": "knowledge_repository.local_only_paths_set",
     "DELETE /api/admin/users/{user_id}/knowledge-repository": "knowledge_repository.erased",
+    "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
+    "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -1829,6 +1832,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
+    "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2203,6 +2207,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /_legacy/admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
+    "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
@@ -3406,6 +3411,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
+    "knowledge_repository_lease": "knowledge_repository.lease_acquired",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

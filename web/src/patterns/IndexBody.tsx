@@ -1,4 +1,4 @@
-import { Button, Checkbox, Table } from '@keboola/design'
+import { Button, Checkbox, Select, Table } from '@keboola/design'
 import {
   Fragment,
   useEffect,
@@ -14,6 +14,7 @@ import { IndexLayoutContext } from './indexLayout'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
+import { toast } from './toast'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
    see at DOMContentLoaded, which on an SPA page is before React has rendered
@@ -50,7 +51,7 @@ export interface QuietRowActions<T> {
   /** Icon buttons ahead of the menu. `view` says whether the row is a table
       row or a card, for an action that only reads well in one of them. */
   quick?: (row: T, view: IndexView) => ReactNode
-  menu: (row: T) => OverflowMenuItem[]
+  menu?: (row: T) => OverflowMenuItem[]
   label?: (row: T) => string
   flush?: boolean
 }
@@ -76,7 +77,7 @@ function QuietActions<T>({
       <OverflowMenu
         variant="invisible"
         label={spec.label?.(row) ?? 'Actions'}
-        items={spec.menu(row)}
+        items={spec.menu?.(row) ?? []}
       />
     </span>
   )
@@ -659,6 +660,75 @@ export function IndexResults<T>({
       state={state}
       view="cards"
       card={NO_CARD}
+    />
+  )
+}
+
+export interface SelectColumnOptions<T, V extends string> {
+  id: string
+  header: ReactNode
+  options: readonly { value: V; label: string }[]
+  value: (row: T) => V
+  label: (row: T) => string
+  onSave: (row: T, value: V) => Promise<unknown>
+  failed: (row: T, error: unknown) => string
+  readOnly?: (row: T) => ReactNode | null
+  col?: Column<T>['col']
+  compact?: Column<T>['compact']
+}
+
+export function selectColumn<T, V extends string>(options: SelectColumnOptions<T, V>): Column<T> {
+  return {
+    id: options.id,
+    header: options.header,
+    col: options.col,
+    compact: options.compact,
+    cell: (row) => {
+      const fixed = options.readOnly?.(row)
+      if (fixed !== undefined && fixed !== null) return fixed
+      return (
+        <SelectCell
+          value={options.value(row)}
+          items={options.options}
+          label={options.label(row)}
+          onSave={(next) => options.onSave(row, next)}
+          failed={(error) => options.failed(row, error)}
+        />
+      )
+    },
+  }
+}
+
+function SelectCell<V extends string>({
+  value,
+  items,
+  label,
+  onSave,
+  failed,
+}: {
+  value: V
+  items: readonly { value: V; label: string }[]
+  label: string
+  onSave: (next: V) => Promise<unknown>
+  failed: (error: unknown) => string
+}) {
+  const [pending, setPending] = useState<V | null>(null)
+  const shown = pending ?? value
+  return (
+    <Select
+      aria-label={label}
+      sizing="small"
+      items={[...items]}
+      value={shown}
+      disabled={pending !== null}
+      onValueChange={(next) => {
+        if (!next || next === shown) return
+        const chosen = next as V
+        setPending(chosen)
+        onSave(chosen)
+          .catch((error: unknown) => toast.error(failed(error)))
+          .finally(() => setPending(null))
+      }}
     />
   )
 }

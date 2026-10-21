@@ -620,7 +620,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 |---|---|---|---|
 | `GET` | `/api/admin/data-packages` | — | List all packages (flat array). Accepts `?include_table_ids=true` to embed table id arrays. |
 | `POST` | `/api/admin/data-packages` | see §4.3 | Create — `name` + `slug` required |
-| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array and `related_tools` |
+| `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array (`{id, name, display_name}`, sorted by `display_name`) and `related_tools` |
 | `GET` | `/api/admin/data-packages/overview` | — | Everything the admin index at `/admin/data-packages` shows in one payload: every package and memory domain with its counts, drilldown link and sharing grants, plus the distributable tables no package carries. Sorted by name |
 | `GET` | `/api/admin/data-packages/{pkg_id}/overview` | — | Everything the package detail page shows in one payload: header, tables with sync freshness, sharing grants with their reach, at-a-glance facts. Accepts `?from=access&group=<id>` or `?from=simulate&user=<id>` for the back link. 404 for an unknown package |
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
@@ -1696,12 +1696,25 @@ plus the management surface that page's strip drives. Postgres-only: on a
 DuckDB app-state instance these answer a typed `501
 requires_postgres_backend`.
 
+`summary` groups conversations by the instance's discovered Conversation
+Theme (`by_theme`) and Conversation Category (`by_category`, each row with its
+`category_id`, `category_name` and parent `theme_id`/`theme_name`), read
+through the `session_conversation_paths` view. Conversations without one
+(the miscellaneous bucket, not yet assigned, or a Topic that has no Category
+yet) form one row whose ids are `null`, shown as "Unplaced"; probes are never
+in it. `taxonomy` says whether the breakdown can be read: `available` is false
+until the instance has a named Category, and `reason` then gives the
+clustering gate's reason (clustering off, the embeddings extra missing) or
+says no topic refit has placed Topics in Categories yet. Until then
+`category=__unplaced__` matches every analysed conversation, as the single
+`null` row does. A name matches every Category that carries it; the page
+always filters by id.
+
 `audit` runs the Stage-1 quality checks — the share of verdicts the model
 was unsure of, the share that contradict the sentiment the same extraction
-produced, the share the category vocabulary could not place (both the
-catch-all `other` and the rows carrying no category at all — `task_category`
-is nullable, and either way the taxonomy failed to place the conversation),
-and the share
+produced, the share `unplaced` (the conversations in `summary`'s Unplaced
+row: no Conversation Category, probes excluded; counted only once the
+taxonomy is available, which `audit` reports as `taxonomy` too), and the share
 resting on the model's unaided opinion rather than user feedback or a
 recorded error. It answers whether the aggregates are worth reading, which
 is a different question from what they say. `tools` sums tool usage across
@@ -1713,6 +1726,14 @@ never has to re-derive them and cannot disagree with the counts. `flag`
 narrows a request to one check, or `any` for the union.
 Each row also carries `agent_id`, the agent profile that drove the
 conversation (`null` for a plain chat or an analyst upload), and `agent_id` narrows a request to one agent.
+Each row carries its path too: `placement` (`placed`, `unplaced` or `probe`),
+`topic_id`/`topic_name`, `category_id`/`category_name` and
+`theme_id`/`theme_name`. `category` narrows a request to one Conversation
+Category, matched by id or by name (case-insensitive); `__unplaced__` selects
+the analysed conversations with none, probes excluded. The same `category`
+parameter on `/api/admin/sessions/list`, `/search` and `/kpis` (`agnes admin
+sessions … --category`) means the same thing, and a session's `outcome` there
+carries the Category as `category` (its name) and `category_id`.
 
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
@@ -1768,7 +1789,13 @@ have none (`unplaced`, which includes a Topic with no Category yet) or are
 every active or dormant node with `level`, `parent_id`, `name`,
 `description`, `name_pinned`, `status`, `conversations` and `health`: the
 node's row from `GET taxonomy/health` below over the trailing `days`
-(1–365, default 30), `null` for a retired or merged node. `GET
+(1–365, default 30), `null` for a retired or merged node, and `impact`:
+corporate memory's impact under the node over the same window, the
+`attributed` conversations that used a memory item and the `unattributed`
+ones in the same Conversation Topics that used none, each with its
+`_succeeded` count and `_success_rate` (`null` for a retired or merged node
+and while `corporate_memory_v2` is off; the same shape as a row of
+`GET /api/memory/impact`'s `topics`). `GET
 taxonomy/nodes/{node_id}?limit=&days=` returns one node (any status, so a merged
 or retired node stays readable) with its `path`, live `children` and up to
 `limit` member `conversations` nearest the Topic centre first; it is
@@ -5729,8 +5756,11 @@ never touches `semantic_models` before approval. Shared guards for both
 roles: schema-invalid 422; a slug owned by an imported source 409
 `source_owned` (stronger than the raw admin POST — apply refuses to shadow
 an imported model even for admins); a stale `expected_content_hash` 409
-`stale_document` (the optimistic lock for read → modify → re-apply). The
-non-admin branch also 409s `duplicate_pending` while an earlier proposal for
+`stale_document` (the optimistic lock for read → modify → re-apply).
+Concurrent admin applies of one slug run one after another; a call that
+waits longer than the database pool timeout answers 409
+`apply_in_progress`, and one that cannot get a database connection for the
+wait answers 503 `apply_unavailable` (retry both). The non-admin branch also 409s `duplicate_pending` while an earlier proposal for
 the same slug awaits review, and 403s `studio_disabled` when the Studio
 toggle is off. CLI: `agnes semantic-model apply`. MCP:
 `apply_semantic_model`.
@@ -8056,7 +8086,8 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
-  with per-table `sync_state`/`last_synced_at` and sync state, a memory
+  with per-table `display_name` (the catalog's name, the list is sorted by it)
+  and `sync_state`/`last_synced_at`, a memory
   domain's active items that reach the caller (`{id, title, content, status,
   revision, scope, audience}`, `audience` deprecated, empty while `corporate_memory_v2` is off), a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
@@ -8326,8 +8357,40 @@ the paths the person added, matched ignoring case), carries a secret file such a
 `max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
 the code as the `[remote rejected]` reason.
 
+**Repository Writer Lease.** One place at a time, the person's laptop or a run
+in Agnes, may write the repository.
+
+- `GET /api/me/knowledge-repository/lease` — holder kind, ref and label,
+  `generation`, `expires_at`, and `enforced`; never the token.
+- `POST /api/me/knowledge-repository/lease` — body `{"holder_kind":
+  "laptop"|"agnes", "holder_ref", "holder_label"}`. Granted (`201`) when the
+  lease is free or expired: a new `token`, and `generation` grows (`took_over:
+  true` when an expired lease was replaced). The same `holder_ref` renews it
+  with a new token (`200`), and the token it held before stops working: a
+  second process of the same holder reuses the first one's token instead of
+  acquiring again. Anyone else gets `409 repository_lease_held` with the holder's
+  kind, label and expiry. The lease lasts `knowledge_repository.lease_ttl_minutes`
+  (default 20).
+- `POST /api/me/knowledge-repository/lease/renew` — the token in the
+  `X-Agnes-Lease-Token` header; `409 repository_lease_lost` once it expired,
+  was released or was taken over.
+- `DELETE /api/me/knowledge-repository/lease` — the token in the same header
+  (`204`); `?force=true` frees it without the token and bumps `generation`,
+  so the old holder can never push again. Admins cannot release anyone's lease.
+
+The first lease ever taken on a repository switches enforcement on for good:
+from then on a push must carry the current lease in the `X-Agnes-Lease-Token`
+and `X-Agnes-Lease-Generation` headers (`git -c http.extraHeader=...`), or it
+is refused, `409 repository_lease_not_held` without one and `409
+repository_lease_lost` with an old one. A repository that never had a lease
+accepts lease-free pushes. Pushes, lease changes, the erase and Local-Only
+Path edits are serialised on one lock per repository, held across replicas, so
+an unleased push lands wholly before the first lease or not at all.
+
 - /api/me/knowledge-repository
 - /api/me/knowledge-repository/local-only-paths
+- /api/me/knowledge-repository/lease
+- /api/me/knowledge-repository/lease/renew
 
 ### `/api/admin/knowledge-repositories` — Personal Knowledge Repository counts
 
@@ -8652,15 +8715,25 @@ the buckets that add up to it: `stored`, `questions`, `dropped` by reason,
 stored signal backs, and the oldest hundred as `proposals` with `id`,
 `subject` and `status`).
 `GET /api/memory/impact` (`days`, 1-90, default 14) is the improvement loop's
-impact, admin only, over chat conversations only (`corpus: "chat"`):
+impact, admin only, over chat and analyst conversations:
 `proposals_created`, `proposals_open`, `share_approved` (applied ÷ decided
 among the window's proposals), `share_verified` (verified ÷ checked by their
 memory checks), `items_delivered`, `conversations_attributed` and
 `attributed_success_rate`, a `comparison` with conversations that used no
 item (`basis` is `same_topics` when topic clustering has an active run, else
-`all_conversations`) and every `topic` with an attributed conversation, with both counts. A share is `null`
-when there is nothing to divide. Both are Postgres-only: the typed `501` on
-the DuckDB app-state backend.
+`all_conversations`), and `topics`, `categories` and `themes`: every
+Conversation Topic with an attributed conversation, by its durable taxonomy
+`node_id` with `name` and `parent_id`, and the same comparison rolled up to
+Conversation Categories and Themes. A node's `unattributed` conversations
+are those under it in a Topic that has an attributed conversation, so a
+Category compares only the Topics where memory was used. `corpora` lists
+`chat` and `analyst` with `conversations`, `conversations_attributed` and
+`attributable`: an `analyst` corpus with no attributed conversation in the
+window is not attributable yet (its clients may not report usage), and its
+conversations are left out of every comparison rather than counted as
+unattributed. Probe conversations are never counted. A share is `null` when
+there is nothing to divide. Both are Postgres-only: the typed `501` on the
+DuckDB app-state backend.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

@@ -898,7 +898,7 @@ _WHOLE_LINE_COMMENT_BY_SUFFIX = {
     ".j2": re.compile(r"^\s*(?:<!--|\{#)"),
     ".jinja": re.compile(r"^\s*(?:<!--|\{#)"),
 }
-_COMMENT_SCAN_SKIPPED = ("/vendor/", ".min.", "web/src/api/schema.d.ts")
+_COMMENT_SCAN_SKIPPED = ("/vendor/", ".min.", "web/src/api/schema.d.ts", "web/src/api/chatFrames.d.ts")
 
 _CLOUD_EXEMPT_PREFIXES = ("connectors/", "tests/", "infra/", "scripts/")
 _CLOUD_SEAM_FILES = frozenset({"src/object_store.py"})

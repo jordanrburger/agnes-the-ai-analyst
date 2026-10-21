@@ -20,7 +20,12 @@ import {
   windowTabs,
 } from '../../../features/improvement/loop-columns'
 import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
-import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/paths'
+import {
+  HEALTH_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+} from '../../../features/improvement/paths'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const DEFAULT_DAYS = 7
 
@@ -50,7 +55,11 @@ function HealthRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
       views={
         <ViewTabs

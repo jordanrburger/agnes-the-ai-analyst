@@ -9,6 +9,7 @@ import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
+import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
@@ -20,6 +21,7 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   reviewRoles,
   proposalPath,
 } from '../../../features/improvement/paths'
@@ -37,6 +39,7 @@ import {
   type ListSearch,
 } from '../../../features/improvement/listState'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -130,8 +133,17 @@ function ReviewRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      notice={
+        waiting && rows ? (
+          <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />
+        ) : undefined
+      }
       views={
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
@@ -178,6 +190,7 @@ function ReviewRoute() {
         onRowActivate: open,
         ...(waiting
           ? {
+              pinnedActions: true,
               rowActions: {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
@@ -186,8 +199,6 @@ function ReviewRoute() {
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                   />
                 ),
-                menu: (row: ProposalSummary) => [{ label: 'Open', onSelect: () => open(row) }],
-                label: (row: ProposalSummary) => `Actions for ${proposalTitle(row)}`,
               },
             }
           : {}),

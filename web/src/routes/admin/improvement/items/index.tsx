@@ -14,6 +14,7 @@ import {
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   itemPath,
   ITEMS_PATH,
 } from '../../../../features/improvement/paths'
@@ -24,6 +25,7 @@ import {
   type ListSearch,
 } from '../../../../features/improvement/listState'
 import type { Domain, Item, ProposalSummary } from '../../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
 
 const PROPOSAL_PAGE = 200
 
@@ -157,7 +159,11 @@ function ItemsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       notice={
         preview ? (
           <Note tone="neutral">

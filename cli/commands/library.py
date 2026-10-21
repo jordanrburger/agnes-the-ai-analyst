@@ -306,6 +306,12 @@ def library_show(
     if row.get("kind") == "data_app_table":
         for column in detail.get("columns") or []:
             typer.echo(f"  {column.get('name')}  {column.get('type')}")
+    if row.get("kind") == "data_package":
+        for table in detail.get("tables") or []:
+            name = table.get("display_name") or table.get("name") or table["id"]
+            label = name if name == table["id"] else f"{name}  {table['id']}"
+            state = table.get("sync_state")
+            typer.echo(f"  {label}  ({state})" if state else f"  {label}")
     if row.get("kind") == "mcp_source":
         for tool in detail.get("tools") or []:
             marker = "changes data" if tool.get("mutating") else "read-only"

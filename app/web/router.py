@@ -8774,6 +8774,31 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
+_RESOURCE_VIEW_FACET_WORDS = {
+    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
+    "tier": {"required": "Automatic", "available": "Optional"},
+    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
+}
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    params = request.query_params
+    by = params.get("by")
+    resource = params.get("resource") or ""
+    if by not in ("resource", "bundle") and not resource.startswith("table:"):
+        return None
+    carried: dict[str, str] = {}
+    for key in ("q", "resource", "kind"):
+        if params.get(key):
+            carried[key] = params[key]
+    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
+        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
+        if values:
+            carried[key] = ",".join(values)
+    query = urlencode(carried)
+    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+
+
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8811,9 +8836,12 @@ async def admin_access_page(request: Request, user: dict = Depends(require_admin
     this one.
 
     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-    which is how /admin/tables' "Manage access" arrives.
+    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
     """
+    redirect = _resource_view_redirect(request)
+    if redirect is not None:
+        return redirect
     ctx = _build_context(request, user=user)
     # Inviting from a group's People search completes an address rather than
     # asking for one. The instance's configured sign-in domains are the only

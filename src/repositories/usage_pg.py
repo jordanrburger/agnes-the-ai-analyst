@@ -25,6 +25,7 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
+from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
     _configured_bq_data_project,
     _merge_frequency,
@@ -897,8 +898,11 @@ class UsagePgRepository:
                     f"f.source = {corpus}",
                 ]
                 if facet_category:
-                    terms.append("f.task_category = :facet_category")
-                    params["facet_category"] = facet_category
+                    category_sql, category_params = category_filter_sql(
+                        facet_category, facet="f", param="facet_category"
+                    )
+                    terms.append(category_sql)
+                    params.update(category_params)
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"

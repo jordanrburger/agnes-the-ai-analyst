@@ -67,8 +67,9 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
 root: there is exactly one writer of the version number and the rename.
 
-**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
-PR carries the `release-cut` label, because two open cuts would fight over the
+**One cut at a time, but never forever.** `daily-cut.yml` refuses to cut, and
+the run fails, while any open PR carries the `release-cut` label (a run with
+nothing to cut fails too, so a green run always opened a cut PR), because two open cuts would fight over the
 same CHANGELOG rename. That guard used to have no way out: a cut is authored
 by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
 and `main` requires an approving review — so an unnoticed cut waits for a
@@ -311,7 +312,9 @@ The cut is dispatched with the exact version
 in that week). `scripts/release_cut.py` refuses a version that is not
 `YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
 not above the current `pyproject.toml` version. Every pending fragment ships
-in the cut.
+in the cut. The one exception is a hotfix cut on a release branch:
+`scripts/release_cut.py --patch --version YYYY.W.P` on `release/YYYY.W` cuts
+the next patch of the version that branch carries, in its own week.
 
 ### Landing PRs through the merge queue
 
@@ -489,6 +492,21 @@ the repair is the manual dispatch the cut PR's body also carries:
 gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
+
+A hotfix on `release/YYYY.W` is tagged the same way: a push to that branch that
+moves `pyproject.toml`'s version (the `release_cut.py --patch` commit) fires
+`tag-release.yml`, and a dispatch may name a `target` reachable from
+`release/YYYY.W` for a `vYYYY.W.P` tag. A push event runs the branch's own copy
+of the workflow, so a release branch cut from a tag older than this rule, and
+the first push of a new branch whose tip is not the cut commit, tag nothing:
+dispatch it from `main` instead
+(`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<cut commit>`). The version, CHANGELOG and first-parent
+checks are the same as on `main`; the tag's image build pushes only
+`:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge goes to the
+highest version whose tag passed `smoke-test`, which may be the patch while a
+newer release has not passed it. Release branches have no ruleset yet, so anyone who can push
+to one can have a commit tagged: until one exists, push to `release/**` only
+through a reviewed pull request.
 
 A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
@@ -1119,17 +1137,26 @@ red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
 
-### `ci-cost-report.yml` — weekly Actions cost and quality report
+### `ci-cost-report.yml` — daily and weekly Actions cost and quality report
 
-Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
-`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+Two crons + `workflow_dispatch`: `30 4 * * *` (every day 04:30 UTC) reports a
+1-day window, `0 5 * * 1` (Mondays 05:00 UTC) a 7-day window; a manual run takes
+the window length as the `days` input (default 7). Both post to the same Slack
+channel, headed "CI daily" or "CI weekly". It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the N
 whole UTC days that ended at the start of yesterday (so every run in the window
-has finished, and consecutive weekly windows meet exactly), and the 7 before
-for the change, fetches each run's jobs (reruns included,
+has finished, and consecutive windows of the same length meet exactly), and the
+N before for the change, fetches each run's jobs (reruns included,
 `/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
 (skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
 $0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
-reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+counts a job on a self-hosted runner (the ARC scale sets on GKE behind
+`AGNES_CI_SELF_HOSTED`: runner group other than `GitHub Actions`, or, for a
+job that never got a runner, labels that are not an `ubuntu-`/`macos-`/`windows-`
+image) as $0 GitHub spend, listing its minutes separately because they are paid
+on the cloud bill; then it
+reports total minutes and dollars, the monthly run-rate (N-day spend / N x 30;
+a daily run-rate swings with weekends, so read the trend from the weekly one),
 the split by workflow, event and job (matrix legs grouped), runs per merged PR
 and the change against the previous window. Quality comes from the same API
 data: merge-queue pass rate, median and p90 queue wall time, nightly green
@@ -1144,13 +1171,15 @@ is limited to about 1,000 API requests an hour, and the repository runs
 thousands of workflow runs a week, so the script spends a request budget
 (`--max-requests`): when fetching every run would exceed it, runs are sampled
 per (workflow, event, conclusion), extrapolated by stratum, and the report says
-so. Job results are cached per run id (`actions/cache`), so the previous
-window is free after the first week.
+so. Job results are cached per run id (`actions/cache`, shared by the daily and
+weekly runs), so the previous window is free after the first run and the weekly
+report mostly reads jobs the daily runs already fetched. Each window length
+keeps its own stored previous window (`report-latest-<N>d.json`).
 
 One job (`contents: read`, `actions: read`) writes the step summary, uploads the
-full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+full markdown report and JSON as the `ci-cost-report-<N>d` artifact, and posts one
 Slack message through the same incoming webhook as the nightly report (secret
-`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+`CI_NIGHTLY_SLACK_WEBHOOK`): N-day spend, monthly run-rate against the budget
 (red when above, green otherwise), change against the previous window, the top
 five cost drivers, the quality figures and whether the numbers were sampled.
 The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
@@ -1160,7 +1189,7 @@ The setting is a repository variable, not an `instance.yaml` key, because it
 configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
 Change it under Settings, Secrets and variables, Actions, Variables; the next
 run reads it. Run it now with
-`gh workflow run ci-cost-report.yml`; run the script locally with
+`gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning

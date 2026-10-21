@@ -787,6 +787,7 @@
     "tests/test_uv_lock_authoritative.py": 1,
     "tests/test_watchdog_module_files.py": 2,
     "tests/test_watchdog_role_containers.py": 1,
-    "tests/test_web_admin_users_service_account_token_kind.py": 1
+    "tests/test_web_admin_users_service_account_token_kind.py": 1,
+    "tests/test_win_deferred_update_windows.py": 1
   }
 }

@@ -234,14 +234,18 @@ def test_statusline_cli_phrase_deferred_not_active_next_session(tmp_path, monkey
     assert "active next session" not in result.output
 
 
-def test_statusline_cli_phrase_windows_staged_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("outcome", "phrase"),
+    [("failure", "CLI update failed"), ("deferred", "CLI 0.72.9 -> 0.73.0 (deferred, retrying next session)")],
+)
+def test_statusline_cli_phrase_windows_staged_outcome(tmp_path, monkeypatch, outcome, phrase):
     import cli.commands.statusline as sl
 
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
     monkeypatch.setattr(sl, "_running_version", lambda: "0.72.9")
     (tmp_path / "upgrade_status.json").write_text(
-        json.dumps({"last_attempt_ts": 9999999999.0, "last_outcome": "failure", "consecutive_failures": 1}),
+        json.dumps({"last_attempt_ts": 9999999999.0, "last_outcome": outcome, "consecutive_failures": 1}),
         encoding="utf-8",
     )
     _write_update_log(
@@ -258,7 +262,7 @@ def test_statusline_cli_phrase_windows_staged_failure(tmp_path, monkeypatch):
     )
     result = runner.invoke(statusline_app, [], input=json.dumps({"session_id": "abc-123"}))
     assert result.exit_code == 0
-    assert "CLI update failed" in result.output
+    assert phrase in result.output
     assert "active next session" not in result.output
 
 
