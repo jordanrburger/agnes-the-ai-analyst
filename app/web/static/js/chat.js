@@ -2599,6 +2599,11 @@ function _setActionNote(chatId, preview) {
   if (typeof _syncActionNote === "function") _syncActionNote();
 }
 
+function _dropActionNote() {
+  _actionNote = null;
+  _syncActionNote();
+}
+
 function _syncActionNote() {
   const line = $("chat-action-note");
   if (!line) return;
@@ -3999,8 +4004,7 @@ function _setComposerText(ta, value) {
   _composerSeed = null;
   // A fold request replaced by anything else takes its note with it.
   _syncFoldCommentNote();
-  _actionNote = null;
-  _syncActionNote();
+  if (typeof _dropActionNote === "function") _dropActionNote();
 }
 
 //: True while a submit is waiting for an existing conversation's socket to come
@@ -18118,8 +18122,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     if (taFailed && !keepComposer && !taFailed.value) {
       taFailed.value = text;
       autosizeComposer();
-      if (sentActionNote) {
-        _actionNote = { ...sentActionNote, chatId: currentChatId };
+      if (sentActionNote && sentActionNote.chatId === currentChatId) {
+        _actionNote = sentActionNote;
         _syncActionNote();
       }
     }
@@ -18877,10 +18881,7 @@ $("chat-input").addEventListener("input", (e) => {
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
-  if (!e.target.value.trim()) {
-    _actionNote = null;
-    _syncActionNote();
-  }
+  if (!e.target.value.trim() && typeof _dropActionNote === "function") _dropActionNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
