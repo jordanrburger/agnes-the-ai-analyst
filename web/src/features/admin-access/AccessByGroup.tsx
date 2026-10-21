@@ -53,7 +53,6 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const queryClient = useQueryClient()
   const narrow = useNarrow(SPLIT_QUERY)
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
-  const summary = useQuery({ queryKey: ['admin-users-summary'], queryFn: client.summary })
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
@@ -194,7 +193,6 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
                   group={group}
                   client={client}
                   accountTotal={accountTotal}
-                  inviteDomains={summary.data?.allowed_domains ?? []}
                   refresh={refresh}
                 />
               ),

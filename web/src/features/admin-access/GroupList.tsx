@@ -57,7 +57,7 @@ export function GroupList({
           </Button>
         }
         search={
-          ordered.length > 6
+          ordered.length > 6 || term !== ''
             ? {
                 label: 'Search groups',
                 placeholder: 'Search groups…',

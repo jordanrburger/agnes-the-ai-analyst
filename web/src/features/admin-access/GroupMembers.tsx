@@ -22,7 +22,6 @@ export interface GroupMembersProps {
   group: OverviewGroup
   client: AccessApi
   accountTotal: number
-  inviteDomains: readonly string[]
   refresh: () => Promise<unknown>
 }
 
@@ -30,13 +29,7 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function GroupMembers({
-  group,
-  client,
-  accountTotal,
-  inviteDomains,
-  refresh,
-}: GroupMembersProps) {
+export function GroupMembers({ group, client, accountTotal, refresh }: GroupMembersProps) {
   const queryClient = useQueryClient()
   const key = [...MEMBERS_KEY, group.id]
   const members = useQuery({
@@ -61,7 +54,7 @@ export function GroupMembers({
     )
 
   const reload = async () => {
-    await queryClient.invalidateQueries({ queryKey: key })
+    await queryClient.invalidateQueries({ queryKey: MEMBERS_KEY })
     await refresh()
   }
 
@@ -85,7 +78,15 @@ export function GroupMembers({
       const response = await client.invite(email)
       if (!response.response.ok && response.response.status !== 409)
         throw new Error(`the account could not be created (${response.response.status})`)
-      await client.addMember(group.id, email)
+      try {
+        await client.addMember(group.id, email)
+      } catch (error) {
+        await reload()
+        toast.error(
+          `${email} has an account now, but could not be added to ${name}: ${errorText(error)}. Add them again from the list.`,
+        )
+        return
+      }
       await reload()
       toast.success(
         response.response.status === 409
@@ -157,7 +158,7 @@ export function GroupMembers({
           disabled={busy}
           taken={(p) => (memberIds.has(p.id) ? 'Already a member' : null)}
           invite={{
-            domains: inviteDomains,
+            domains: [],
             label: (email) => `Invite ${email} and add to ${name}`,
             onInvite: (email) =>
               isAdminGroup(group) ? setAdding({ email, invite: true }) : void invite(email),
