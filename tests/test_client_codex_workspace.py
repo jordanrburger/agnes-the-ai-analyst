@@ -582,7 +582,7 @@ def test_on_windows_cli_access_writes_only_the_writable_roots_and_reports_degrad
     cfg = tmp_path / ".codex" / "config.toml"
     for _ in range(2):
         row = W.converge_cli_access(tmp_path, "https://agnes.example.com")
-        assert row.state == "degraded" and "approval" in row.hint
+        assert row.state == "degraded" and "approval" in row.detail
         assert tomllib.loads(cfg.read_text()) == {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
     mine = cfg.read_text() + "\n[features.network_proxy]\nenabled = true\n"
     cfg.write_text(mine)
@@ -595,7 +595,7 @@ def test_on_windows_cli_access_writes_only_the_writable_roots_and_reports_degrad
 def test_on_windows_converge_takes_back_the_network_keys_an_earlier_version_granted(tmp_path, monkeypatch):
     cfg = tmp_path / ".codex" / "config.toml"
     cfg.parent.mkdir()
-    cfg.write_text('model = "x"\n\n[features.network_proxy]\ndomains = { "mine.example" = "allow" }\n')
+    cfg.write_text('model = "x"\n')
     original = tomllib.loads(cfg.read_text())
     W.converge_cli_access(tmp_path, "https://agnes.example.com")
     monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)

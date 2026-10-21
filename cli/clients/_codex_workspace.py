@@ -356,9 +356,7 @@ def revoke_cli_access(config_path: Path, grant: dict) -> None:
     host = grant.get("host")
     if grant.get("domain") and isinstance(host, str):
         _toml.remove_map_keys(config_path, PROXY_TABLE, "domains", [host])
-    if grant.get("proxy_enabled") and not (
-        _network_on_this_platform() and "domains" in (_toml.table(config_path, PROXY_TABLE) or {})
-    ):
+    if grant.get("proxy_enabled") and "domains" not in (_toml.table(config_path, PROXY_TABLE) or {}):
         _toml.remove_key(config_path, PROXY_TABLE, "enabled")
     if grant.get("network_access"):
         _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
@@ -401,12 +399,19 @@ def cli_access_state(config_path: Path, host: str) -> ArtifactState:
                 f"[{PROXY_TABLE}] is enabled in {config_path}: on Windows Codex can refuse every sandboxed command",
                 f"remove `enabled` from [{PROXY_TABLE}] in {config_path}",
             )
+        if sandbox.get("network_access") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "ok",
+                f"network_access is on in {config_path}, set outside Agnes: Codex commands have open network",
+            )
         return ArtifactState(
             "codex",
             "cli_access",
             "degraded",
-            f"writable roots only in {config_path}: no network for Codex commands on Windows",
-            "on Windows an `agnes` call from inside Codex needs your approval",
+            f"writable roots only in {config_path}: on Windows an `agnes` call from inside Codex needs your approval",
+            "approve the `agnes` call when Codex asks",
         )
     proxy_ok = proxy.get("enabled") is True and (proxy.get("domains") or {}).get(host) == "allow"
     if roots_ok and proxy_ok and sandbox.get("network_access") is True:
