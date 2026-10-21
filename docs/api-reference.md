@@ -8333,10 +8333,10 @@ in Agnes, may write the repository.
 - `GET /api/me/knowledge-repository/lease` — holder kind, ref and label,
   `generation`, `expires_at`, and `enforced`; never the token.
 - `POST /api/me/knowledge-repository/lease` — body `{"holder_kind":
-  "laptop"|"agnes", "holder_ref", "holder_label"}`. Granted when the lease is
-  free or expired: a new `token`, and `generation` grows (`took_over: true`
-  when an expired lease was replaced). The same `holder_ref` renews it with a
-  new token. Anyone else gets `409 repository_lease_held` with the holder's
+  "laptop"|"agnes", "holder_ref", "holder_label"}`. Granted (`201`) when the
+  lease is free or expired: a new `token`, and `generation` grows (`took_over:
+  true` when an expired lease was replaced). The same `holder_ref` renews it
+  with a new token (`200`). Anyone else gets `409 repository_lease_held` with the holder's
   kind, label and expiry. The lease lasts `knowledge_repository.lease_ttl_minutes`
   (default 20).
 - `POST /api/me/knowledge-repository/lease/renew` — the token in the

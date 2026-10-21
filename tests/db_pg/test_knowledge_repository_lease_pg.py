@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 import yaml
 
+from tests._wait import wait_until
 from tests.db_pg.test_knowledge_repository_isolation_pg import ZERO, _basic, _bearer, _commit, _pat, _push_body
 
 pytestmark = pytest.mark.pg
@@ -57,6 +57,17 @@ def _push(world, name: str, grant: dict | None = None):
     return response.content
 
 
+def _waiting_on_the_repository_row(engine) -> bool:
+    with engine.connect() as conn:
+        waiting = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                "AND query LIKE '%FROM knowledge_repositories WHERE user_id = %FOR UPDATE%'"
+            )
+        ).scalar()
+    return bool(waiting)
+
+
 def _expire(world) -> None:
     with world.engine.begin() as conn:
         conn.execute(sa.text("UPDATE knowledge_repository_leases SET expires_at = now() - interval '1 minute'"))
@@ -67,7 +78,7 @@ def test_a_repository_without_a_lease_takes_pushes_until_the_first_lease(world):
     assert world.client.get(LEASE, headers=_bearer(world.owner)).json()["enforced"] is False
 
     laptop = _acquire(world, "laptop:mac")
-    assert laptop.status_code == 200, laptop.text
+    assert laptop.status_code == 201, laptop.text
     grant = laptop.json()
     assert grant["generation"] == 1 and grant["enforced"] is True
 
@@ -91,7 +102,7 @@ def test_an_expired_lease_is_taken_over_and_its_old_holder_is_fenced(world):
     _expire(world)
 
     taken = _acquire(world, "agnes:run-2", kind="agnes")
-    assert taken.status_code == 200, taken.text
+    assert taken.status_code == 201, taken.text
     new = taken.json()
     assert new["generation"] == old["generation"] + 1 and new["took_over"] is True
 
@@ -127,7 +138,7 @@ def test_the_first_lease_waits_for_an_unleased_push_already_updating_the_ref(wor
         )
     )
     acquirer.start()
-    time.sleep(0.5)
+    wait_until(lambda: _waiting_on_the_repository_row(world.engine), timeout=10)
     assert acquirer.is_alive() and not granted
     in_flight.exit()
     acquirer.join(timeout=10)

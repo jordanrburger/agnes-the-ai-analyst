@@ -192,9 +192,14 @@ def get_lease(user: dict = Depends(own_person)) -> LeaseState:
         raise _refusal(exc) from exc
 
 
-@router.post("/lease", response_model=LeaseGrant)
-def acquire_lease(body: LeaseRequest, user: dict = Depends(own_person)) -> LeaseGrant:
-    """Take the writer lease of your repository for `lease_ttl_minutes`. Granted when the lease is free or expired (a new token, and `generation` grows) and renewed with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease."""
+@router.post(
+    "/lease",
+    response_model=LeaseGrant,
+    status_code=201,
+    responses={200: {"model": LeaseGrant, "description": "The same holder renewed the lease it already held"}},
+)
+def acquire_lease(body: LeaseRequest, response: Response, user: dict = Depends(own_person)) -> LeaseGrant:
+    """Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease."""
     user_id = str(user["id"])
     try:
         grant = lease.acquire(
@@ -212,6 +217,8 @@ def acquire_lease(body: LeaseRequest, user: dict = Depends(own_person)) -> Lease
             "took_over": grant.took_over,
         },
     )
+    if grant.renewed:
+        response.status_code = 200
     return LeaseGrant(**grant.state, token=grant.token, renewed=grant.renewed, took_over=grant.took_over)
 
 

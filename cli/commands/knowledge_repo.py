@@ -166,7 +166,8 @@ def local_only_remove(
 
 
 lease_app = typer.Typer(
-    help="The writer lease: only its holder, your laptop or a run in Agnes, may push to your repository.",
+    help="The writer lease: one place at a time may push to your repository.\n\n"
+    "Its holder is your laptop or a run in Agnes.",
     no_args_is_help=True,
 )
 knowledge_repo_app.add_typer(lease_app, name="lease")
@@ -223,7 +224,7 @@ def lease_acquire(
     host = socket.gethostname() or "laptop"
     body = {"holder_kind": holder_kind, "holder_ref": holder_ref or f"laptop:{host}", "holder_label": label or host}
     resp = api_post(_LEASE_PATH, json=body)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 201):
         _fail(resp)
     data = resp.json()
     if as_json:
