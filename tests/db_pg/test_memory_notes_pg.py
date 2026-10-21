@@ -186,6 +186,17 @@ def test_a_note_leaves_its_scope_only_through_scope_moves(repo):
     assert repo.pin_private("repo", reader=curator) is True
     assert repo.get("repo", reader=curator)["private_source_at"] is not None
 
+    from src.repositories.memory_signals_pg import MemorySignalsPgRepository
+
+    add(repo, "late", "Vendor X gets 8%.")
+    assert repo.pin_private("late", reader=U1) is True
+    with pytest.raises(ScopeMoveRefused) as late:
+        MemorySignalsPgRepository(repo._engine).suggest_note(
+            note_id="late", owner_user_id="u1", content=None, subject="vendor", statement="x", pii_findings=[]
+        )
+    assert late.value.code == "private_source_note"
+    assert repo.get("late", reader=U1)["status"] == "pending"
+
 
 def test_list_for_sessions_serves_only_its_own_export_reader(repo):
     add(repo, "m1", "first", source_session_id="c1")
