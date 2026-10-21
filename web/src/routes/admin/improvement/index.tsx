@@ -134,7 +134,9 @@ function ReviewRoute() {
       header={{ title: 'Improvement', subtitle: SUBTITLE }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
       notice={
-        waiting && rows ? <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} /> : undefined
+        waiting && rows ? (
+          <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />
+        ) : undefined
       }
       views={
         <ViewTabs

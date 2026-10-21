@@ -20,7 +20,9 @@ export function ReachCell({
   return (
     <span className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:break-words">{reach.text}</span>
-      {showReason && reach.reason && <span className="tw:text-xs tw:opacity-70">{reach.reason}</span>}
+      {showReason && reach.reason && (
+        <span className="tw:text-xs tw:opacity-70">{reach.reason}</span>
+      )}
       {showReason && reach.fixDomainId && (
         <span className="tw:text-xs">
           <AppLink href={accessPath(reach.fixDomainId)}>Open Access</AppLink>
