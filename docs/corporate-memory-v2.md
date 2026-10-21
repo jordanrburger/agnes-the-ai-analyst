@@ -941,7 +941,7 @@ reason `error`. A proposal whose first evaluation ended `error` is checked
 again on the next tick; after a second it waits in Review, never applied. An
 attempt's error names its cause: `turn_failed` (with the engine's error kind
 when it reported one, as in `turn_failed:engine_error`), `timeout`,
-`concurrency_cap`, or `chat_limit` when a chat limit refused the turn (the
+`concurrency_cap`, or `chat_limit` when a sending limit refused the turn (the
 message length, the conversation's token budget or the sender's rate), never
 `budget_exhausted`, which only the check budget sets. A
 proposal has one to four checks (up to two drafted and up to two regression

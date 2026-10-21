@@ -6221,7 +6221,7 @@ class ChatManager:
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
+            "AGNES_DAILY_BUDGET_USD": str(daily_spend_cap_for(self._config, session.user_email)),
             "AGNES_PER_TOOL_CALL_SECONDS": str(self._config.per_tool_call_seconds),
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner

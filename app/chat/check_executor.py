@@ -17,6 +17,10 @@ EXECUTOR_ERRORS = ("chat_limit", "concurrency_cap", "turn_failed", "timeout")
 CHAT_LIMIT = "chat_limit"
 TURN_FAILED = "turn_failed"
 _CODE = re.compile(r"[a-z0-9_.-]{1,64}")
+_LIMIT_REASONS = frozenset(
+    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "message_too_long"}
+)
+_LIMIT_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "message_too_long"})
 WAIT_MARGIN_S = 60
 CLOSE_TIMEOUT_S = 60
 
@@ -49,23 +53,22 @@ def _coded(code: str, detail: object) -> str:
 
 
 def _error_code(exc: BaseException) -> str:
-    from app.chat.manager import SENDER_LIMIT_REASONS, ConcurrencyCapHit
+    from app.chat.manager import ConcurrencyCapHit
 
     if isinstance(exc, ConcurrencyCapHit):
         return "concurrency_cap"
-    if str(exc) in SENDER_LIMIT_REASONS:
+    if str(exc) in _LIMIT_REASONS:
         return _coded(CHAT_LIMIT, exc)
     logger.warning("memory check: the chat turn raised %s", type(exc).__name__, exc_info=exc)
     return TURN_FAILED
 
 
 def _result_error_code(error: object) -> str:
-    from app.chat.manager import SENDER_LIMIT_FRAME_KINDS
-
     kind = str(error.get("kind") or "") if isinstance(error, dict) else ""
-    if kind in SENDER_LIMIT_FRAME_KINDS:
+    if kind in _LIMIT_KINDS:
         return _coded(CHAT_LIMIT, kind)
-    logger.warning("memory check: the chat engine reported %s", error)
+    message = str(error.get("message") or "")[:200] if isinstance(error, dict) else ""
+    logger.warning("memory check: the chat engine reported %s: %s", kind or "an error", message)
     return _coded(TURN_FAILED, kind)
 
 
