@@ -25,8 +25,17 @@ import {
   PROPOSAL_VIEWS,
   type ProposalView,
 } from '../../../features/improvement/proposal-columns'
-import { useListState, viewHref, type ListSearch } from '../../../features/improvement/listState'
-import { queuedProposalHref, reviewSearch } from '../../../features/improvement/reviewQueue'
+import {
+  listSearch,
+  useListState,
+  viewHref,
+  type ListSearch,
+} from '../../../features/improvement/listState'
+import {
+  queuedProposalHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 
 type Dialog =
@@ -49,7 +58,10 @@ const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch: reviewSearch,
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ReviewRoute,
 })
 

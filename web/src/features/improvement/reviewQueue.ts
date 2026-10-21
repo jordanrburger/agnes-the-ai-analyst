@@ -1,7 +1,7 @@
 import { defaultStringifySearch } from '@tanstack/react-router'
 import { applyFacets, type Facet } from '../../patterns/facets'
 import type { ImprovementApi } from './api'
-import { listSearch, type ListSearch } from './listState'
+import type { ListSearch } from './listState'
 import { IMPROVEMENT_PATH, proposalPath, type ReviewRoles } from './paths'
 import { PROPOSAL_VIEWS, type ProposalView } from './proposal-columns'
 import { fetchProposalsPage, firstCursors, type KindCursors } from './proposalList'
@@ -9,15 +9,10 @@ import type { ProposalSummary } from './types'
 
 export type ReviewSearch = { view?: ProposalView } & ListSearch
 
-const viewSearch = (raw: Record<string, unknown>): { view?: ProposalView } => {
+export const viewSearch = (raw: Record<string, unknown>): { view?: ProposalView } => {
   const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
   return view && view !== 'waiting' ? { view } : {}
 }
-
-export const reviewSearch = (raw: Record<string, unknown>): ReviewSearch => ({
-  ...listSearch(raw),
-  ...viewSearch(raw),
-})
 
 export const reviewListHref = (search: ReviewSearch): string =>
   IMPROVEMENT_PATH + defaultStringifySearch(search)

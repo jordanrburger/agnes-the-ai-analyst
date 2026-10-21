@@ -32,8 +32,10 @@ import {
   nextWaitingProposal,
   queuedProposalHref,
   reviewListHref,
-  reviewSearch,
+  type ReviewSearch,
+  viewSearch,
 } from '../../../../features/improvement/reviewQueue'
+import { listSearch } from '../../../../features/improvement/listState'
 import type {
   Decision,
   DecisionBody,
@@ -43,7 +45,10 @@ import type {
 } from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
-  validateSearch: reviewSearch,
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ProposalRoute,
 })
 
