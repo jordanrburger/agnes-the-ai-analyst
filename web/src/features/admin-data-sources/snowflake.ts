@@ -101,13 +101,13 @@ interface RepointDetail {
   sample_tables?: unknown
 }
 
-export function sfRefusal(error: unknown): SfRefusal | null {
+export function connectionRefusal(error: unknown, source: string): SfRefusal | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
   const widen = widenTables(error)
   if (widen)
     return {
       kind: 'widen',
-      text: refusalText(error, 'This change widens access to Snowflake tables.'),
+      text: refusalText(error, `This change widens access to ${source} tables.`),
     }
   const detail = error.detail as RepointDetail | undefined
   if (detail?.error !== 'connection_change_affects_registrations') return null
@@ -123,7 +123,7 @@ export function sfRefusal(error: unknown): SfRefusal | null {
     : []
   const sample = Array.isArray(detail.sample_tables) ? detail.sample_tables.map(String) : []
   const parts = [
-    `${n === 1 ? '1 registered table resolves' : `${n} registered tables resolve`} against the current Snowflake connection.`,
+    `${n === 1 ? '1 registered table resolves' : `${n} registered tables resolve`} against the current ${source} connection.`,
     changes.length > 0 ? `Changing ${changes.join('; ')}.` : '',
     sample.length > 0 ? `For example: ${sample.join(', ')}${sample.length < n ? ', …' : ''}.` : '',
     'They keep naming the old database or schema and stop resolving after this change: re-register them, or make sure the new upstream carries the same names.',
@@ -150,13 +150,16 @@ export interface SnowflakeClient {
   ) => Promise<void>
 }
 
-export class SnowflakeSaveError extends Error {
+export const sfRefusal = (error: unknown) => connectionRefusal(error, 'Snowflake')
+
+export class ConnectionSaveError extends Error {
   constructor(
     message: string,
     readonly refusal: SfRefusal | null = null,
+    readonly connectionId: string | null = null,
   ) {
     super(message)
-    this.name = 'SnowflakeSaveError'
+    this.name = 'ConnectionSaveError'
   }
 }
 
@@ -183,7 +186,7 @@ export async function saveSnowflake(
       : (await client.createDefaultConnection('snowflake', 'snowflake', config, confirm)).id
   } catch (error) {
     const refusal = sfRefusal(error)
-    throw new SnowflakeSaveError(
+    throw new ConnectionSaveError(
       refusal ? refusal.text : `Could not save Snowflake settings: ${detailOf(error)}`,
       refusal,
     )
@@ -218,7 +221,7 @@ export async function saveSnowflake(
           ? ` Could not restore authentication to ${AUTH_WORD[previous]} either (${restored}); set it again before anything syncs.`
           : ` Authentication is back to the stored ${AUTH_WORD[previous]}.`
       }
-      throw new SnowflakeSaveError(message)
+      throw new ConnectionSaveError(message)
     }
   }
   return id
