@@ -664,7 +664,8 @@ Before a statement from a web chat is written to the person's notebook, the
 router looks for notes that same conversation already wrote there (by the
 in-chat `remember` tool or an earlier capture). When there are some, one
 `ClaimJudge` call (purpose `personal_capture_covered`) asks whether they already
-state it in substance; if so, no note is written and the personal signal is
+state it in substance, given as many of them as fit the judge's answer limit,
+closest wording first; if so, no note is written and the personal signal is
 marked consumed with its `capture_id` pointing at the closest of those notes,
 so a later read of the conversation does not offer it again. A failed check
 defers the person's remaining signals to the next run. Without a model the
