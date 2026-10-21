@@ -32256,6 +32256,16 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "keboola_import": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeboolaImport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -46464,6 +46474,30 @@
           "expires_at"
         ],
         "title": "KaiSessionResponse",
+        "type": "object"
+      },
+      "KeboolaImport": {
+        "properties": {
+          "stack_url": {
+            "title": "Stack Url",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "stack_url"
+        ],
+        "title": "KeboolaImport",
         "type": "object"
       },
       "KeboolaTestConnectionResponse": {
@@ -71616,6 +71650,73 @@
           "metrics"
         ],
         "title": "SemanticConstraintDetail",
+        "type": "object"
+      },
+      "SemanticCoverage": {
+        "additionalProperties": true,
+        "properties": {
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "SemanticCoverage",
+        "type": "object"
+      },
+      "SemanticCoverageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "SemanticCoverageSource",
+        "type": "object"
+      },
+      "SemanticCoverageWarning": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SemanticCoverageWarning",
         "type": "object"
       },
       "SemanticDatasetDetail": {
@@ -118408,7 +118509,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCoverage"
+                }
               }
             },
             "description": "Successful Response"

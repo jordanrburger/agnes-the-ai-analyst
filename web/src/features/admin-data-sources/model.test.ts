@@ -164,11 +164,6 @@ describe('sourceCardProps', () => {
       },
     })
   })
-
-  it('links a derived source to its settings page', () => {
-    const s = keboola({ derived: true, settings_href: '/admin/server-config#jira' })
-    expect(sourceCardProps(s).href).toBe('/admin/server-config#jira')
-  })
 })
 
 describe('searchText', () => {

@@ -44298,6 +44298,7 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            keboola_import?: components["schemas"]["KeboolaImport"] | null;
             /** Name */
             name: string;
             semantic?: components["schemas"]["SourceSemanticCell"] | null;
@@ -49233,6 +49234,13 @@ export interface components {
             expires_at: number;
             /** Token */
             token: string;
+        };
+        /** KeboolaImport */
+        KeboolaImport: {
+            /** Stack Url */
+            stack_url: string;
+            /** Token Env */
+            token_env?: string | null;
         };
         /** KeboolaTestConnectionResponse */
         KeboolaTestConnectionResponse: {
@@ -58050,6 +58058,39 @@ export interface components {
             rule: string;
             /** Severity */
             severity: string;
+        };
+        /** SemanticCoverage */
+        SemanticCoverage: {
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SemanticCoverageSource"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageSource */
+        SemanticCoverageSource: {
+            /** Connection Id */
+            connection_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["SemanticCoverageWarning"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageWarning */
+        SemanticCoverageWarning: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
         };
         /** SemanticDatasetDetail */
         SemanticDatasetDetail: {
@@ -81531,7 +81572,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticCoverage"];
                 };
             };
             /** @description Not authenticated */

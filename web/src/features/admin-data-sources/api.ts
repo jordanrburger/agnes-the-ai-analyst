@@ -1,9 +1,11 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type {
+  ChatToolsGrant,
   ConnectionTables,
   ConnectionTest,
   DataSourcesOverview,
+  ImportedConnection,
   Group,
   PackageOption,
   Requirement,
@@ -11,6 +13,7 @@ import type {
   RegisteredTable,
   RegistryRow,
   SecretsStatus,
+  SemanticCoverage,
   SourceConnection,
   SourceTablesListing,
   SpScope,
@@ -27,6 +30,17 @@ function packageOption(raw: Record<string, unknown>): PackageOption | null {
   const id = typeof raw.id === 'string' ? raw.id : ''
   if (!id) return null
   return { id, name: typeof raw.name === 'string' && raw.name ? raw.name : id }
+}
+
+export interface ChatToolsEnabled {
+  registered: number
+  adminOnly: number
+}
+
+function chatToolsEnabled(raw: unknown): ChatToolsEnabled {
+  const body = (raw ?? {}) as { tools_registered?: unknown; tools_admin_only?: unknown }
+  const num = (v: unknown) => (typeof v === 'number' ? v : 0)
+  return { registered: num(body.tools_registered), adminOnly: num(body.tools_admin_only) }
 }
 
 function createdId(raw: unknown): string {
@@ -64,7 +78,12 @@ export function adminDataSourcesApi(api: ApiClient) {
       ),
     updateConnection: (
       id: string,
-      body: { name?: string; config?: Record<string, unknown>; enforcement_mode?: string },
+      body: {
+        name?: string
+        config?: Record<string, unknown>
+        enforcement_mode?: string
+        is_default?: boolean
+      },
       confirm: Partial<Confirmations> = {},
     ): Promise<SourceConnection> =>
       unwrap(
@@ -187,13 +206,69 @@ export function adminDataSourcesApi(api: ApiClient) {
         }),
       )
     },
-    deleteConnection: async (id: string): Promise<void> => {
+    deleteConnection: async (id: string, confirm: Partial<Confirmations> = {}): Promise<void> => {
       await unwrap(
         api.DELETE('/api/admin/source-connections/{connection_id}', {
+          params: {
+            path: { connection_id: id },
+            query: {
+              confirm_connection_change: confirm.repoint ?? false,
+              confirm_widen: confirm.widen ?? false,
+            },
+          },
+        }),
+      )
+    },
+    removeSecret: async (id: string, kind: 'storage' | 'master' | 'passphrase'): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/admin/source-connections/{connection_id}/secret', {
+          params: { path: { connection_id: id }, query: { kind } },
+        }),
+      )
+    },
+    importKeboola: (stackUrl: string, tokenEnv: string | null): Promise<ImportedConnection> =>
+      unwrap(
+        api.POST('/api/admin/source-connections', {
+          body: {
+            name: 'Keboola',
+            source_type: 'keboola',
+            config: { stack_url: stackUrl },
+            token_env: tokenEnv,
+            is_default: false,
+            seed_from_instance_credentials: true,
+            confirm_connection_change: false,
+            confirm_widen: false,
+          },
+        }),
+      ),
+    enableChatTools: async (id: string): Promise<ChatToolsEnabled> =>
+      chatToolsEnabled(
+        await unwrap(
+          api.POST('/api/admin/source-connections/{connection_id}/chat-tools', {
+            params: { path: { connection_id: id } },
+          }),
+        ),
+      ),
+    disableChatTools: async (id: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/admin/source-connections/{connection_id}/chat-tools', {
           params: { path: { connection_id: id } },
         }),
       )
     },
+    grantChatTools: (sourceId: string, groupId: string): Promise<ChatToolsGrant> =>
+      unwrap(
+        api.POST('/api/admin/mcp-sources/{source_id}/grants', {
+          params: { path: { source_id: sourceId } },
+          body: { group_id: groupId },
+        }),
+      ),
+    coverageWarnings: (): Promise<SemanticCoverage> =>
+      unwrap(
+        api.GET('/api/admin/semantic-layer/coverage', {
+          params: { query: { warnings_only: true } },
+        }),
+      ),
     testConnection: (id: string): Promise<ConnectionTest> =>
       unwrap(
         api.POST('/api/admin/source-connections/{connection_id}/test', {
