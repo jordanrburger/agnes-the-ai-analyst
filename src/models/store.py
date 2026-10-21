@@ -59,6 +59,7 @@ class MarketplaceRegistry(Base):
     # Mutually exclusive with `branch`, enforced at the admin API layer.
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    manifest_dir: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class MarketplacePlugin(Base):

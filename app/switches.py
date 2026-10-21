@@ -1913,6 +1913,26 @@ SWITCHES: tuple[Switch, ...] = (
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="marketplace_manifest_dir",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-10-21",
+        config_keys=("features", "marketplace_manifest_dir"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
+            "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
+            "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
+            "Off: the API refuses to set `manifest_dir`, and every sync reads the root manifest, so a stored "
+            "value is ignored. Postgres only. Read at every sync."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
