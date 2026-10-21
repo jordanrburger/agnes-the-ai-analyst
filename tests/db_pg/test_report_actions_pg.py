@@ -334,9 +334,9 @@ def test_a_preview_is_refused_to_a_reader_who_lost_the_table_grant_after_prepari
     from app.api import chat as chat_mod
 
     env = actions_env
+    _publish(env)
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
-    _publish(env)
     result_id = _viewer_stack(env, monkeypatch)
     with monkeypatch.context() as drift:
         drift.setattr(env["live"], "_policy_revision", lambda table_id, viewer: "revision-after-the-result")
@@ -369,9 +369,9 @@ def test_a_chat_session_for_a_preview_runs_the_agent_the_action_names(actions_en
     from app.api import chat as chat_mod
 
     env = actions_env
+    _publish(env)
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
-    _publish(env)
     preview = _prepared(env)
     request = SimpleNamespace(state=SimpleNamespace())
     ref = chat_mod.ActionPreviewRef(artifact=env["artifact"]["id"], action="file-issue", preview=preview["id"])
@@ -418,6 +418,7 @@ def test_a_legacy_running_action_can_no_longer_ask_for_or_make_a_change(actions_
     retired = env["runs"].get(run_id)
     assert retired["status"] == "unknown" and retired["error_code"] == "execution_retired"
 
+    env["runs"].finish(run_id, "failed", from_statuses=("unknown",))
     second = _legacy_running_run(env, "chat-legacy-2")
     authority = SimpleNamespace(action_mode=True, session_id="chat-legacy-2")
     with pytest.raises(action_dispatch.DispatchRefused) as refused:

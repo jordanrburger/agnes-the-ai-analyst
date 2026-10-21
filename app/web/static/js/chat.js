@@ -1954,6 +1954,7 @@ function _syncSubjectLine(subject) {
   if (!line || !link || !version) return;
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
+  _syncActionNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
@@ -2570,7 +2571,6 @@ function _setFoldCommentNote(chatId, label, text) {
  *  not come back. Called from every path that changes the composer's text
  *  or the open session. textContent only. */
 function _syncFoldCommentNote() {
-  _syncActionNote();
   const note = $("chat-subject-comment");
   const pinned = _foldCommentNote;
   if (!pinned) {
@@ -9921,9 +9921,10 @@ if (document.documentElement.dataset.embedded === "pane" && window.parent !== wi
   } catch (_) {}
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = {}) {
+async function newChat(agentSlug, artifactId, options = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
+  const { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = options;
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
@@ -17909,6 +17910,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
+    _syncActionNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -18801,6 +18803,7 @@ $("chat-input").addEventListener("input", (e) => {
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
+  _syncActionNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
@@ -22691,7 +22694,7 @@ if (_recoveredDraftAttachments.length) {
     if (window.appToast) {
       window.appToast({ kind: "warn", msg: "This link mixes a report action with another conversation, so nothing was opened. Open the action from the report again." });
     }
-  } else if (_actionBoot && !currentChatId && !_hadInitialSession) {
+  } else if (_actionBoot && !_hadInitialSession && !currentChatId) {
     _openActionPreviewChat(_actionBoot);
   }
   if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
