@@ -2101,7 +2101,11 @@ def _print_memory(row: dict) -> None:
     typer.echo(f"created_at: {row.get('created_at')}")
 
 
-@memory_app.command("list")
+_MEMORY_NOTES = "Notes"
+_MEMORY_SHARING = "Sharing"
+
+
+@memory_app.command("list", rich_help_panel=_MEMORY_NOTES)
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
     status: str | None = typer.Option(
@@ -2137,7 +2141,7 @@ def memory_list(
         _print_memory(r)
 
 
-@memory_app.command("approve")
+@memory_app.command("approve", rich_help_panel=_MEMORY_NOTES)
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2165,7 +2169,7 @@ def memory_approve(
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
 
 
-@memory_app.command("revert")
+@memory_app.command("revert", rich_help_panel=_MEMORY_NOTES)
 def memory_revert(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2188,7 +2192,7 @@ def memory_revert(
     typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
 
 
-@memory_app.command("archive")
+@memory_app.command("archive", rich_help_panel=_MEMORY_NOTES)
 def memory_archive(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2225,7 +2229,7 @@ def _set_memory_shared(slug: str, memory_id: str, action: str, as_json: bool) ->
     typer.echo(f"Memory {memory_id} {verdict}")
 
 
-@memory_app.command("share")
+@memory_app.command("share", rich_help_panel=_MEMORY_SHARING)
 def memory_share(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2239,7 +2243,7 @@ def memory_share(
     _set_memory_shared(slug, memory_id, "share", as_json)
 
 
-@memory_app.command("unshare")
+@memory_app.command("unshare", rich_help_panel=_MEMORY_SHARING)
 def memory_unshare(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2252,7 +2256,7 @@ def memory_unshare(
     _set_memory_shared(slug, memory_id, "unshare", as_json)
 
 
-@memory_app.command("suggest")
+@memory_app.command("suggest", rich_help_panel=_MEMORY_SHARING)
 def memory_suggest(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2279,7 +2283,67 @@ def memory_suggest(
     typer.echo(f"Memory {memory_id} suggested for everyone (queued for review)")
 
 
-@memory_app.command("add")
+@memory_app.command("promote", rich_help_panel=_MEMORY_SHARING)
+def memory_promote(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The statement to suggest; without it Agnes drafts one for you to confirm"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Suggest the draft without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest an active note for everyone; the note stays in the notebook.
+
+    Only the statement goes to the organisation's reviewers. Without --statement, Agnes drafts one from the note
+    and asks you to confirm it. Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/memories/{memory_id}"
+    if statement is None:
+        drafted = api_post(f"{path}/promotion-draft", json={})
+        if drafted.status_code != 200:
+            _fail(drafted)
+        statement = drafted.json().get("statement")
+        if not statement:
+            typer.echo("Agnes could not draft a statement from this note; pass one with --statement.", err=True)
+            raise typer.Exit(2)
+        if not yes and not as_json:
+            typer.echo(f"Statement to suggest: {statement}")
+            if not typer.confirm("Suggest it for everyone?"):
+                raise typer.Abort()
+    resp = api_patch(path, json={"action": "promote", "content": statement})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} suggested for everyone; it stays in the notebook while a reviewer decides")
+
+
+@memory_app.command("withdraw", rich_help_panel=_MEMORY_SHARING)
+def memory_withdraw(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Withdraw a note's suggestion for everyone while it still waits for review.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "withdraw"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id}: the suggestion was withdrawn")
+
+
+@memory_app.command("add", rich_help_panel=_MEMORY_NOTES)
 def memory_add(
     slug: str = typer.Argument(..., help="Agent slug"),
     content: str = typer.Argument(..., help="The note text"),
@@ -2300,7 +2364,7 @@ def memory_add(
     typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
 
 
-@memory_app.command("edit")
+@memory_app.command("edit", rich_help_panel=_MEMORY_NOTES)
 def memory_edit(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2324,7 +2388,7 @@ def memory_edit(
     typer.echo(f"Memory {memory_id} edited")
 
 
-@memory_app.command("restore")
+@memory_app.command("restore", rich_help_panel=_MEMORY_NOTES)
 def memory_restore(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
@@ -2345,7 +2409,7 @@ def memory_restore(
     typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
 
 
-@memory_app.command("delete")
+@memory_app.command("delete", rich_help_panel=_MEMORY_NOTES)
 def memory_delete(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),

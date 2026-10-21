@@ -508,9 +508,46 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         id="snap-other", session_id="c9", agent_id="a1", effective_scope=json.dumps({"caller_user_id": OTHER})
     )
 
+    from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signals_repo
+
+    promoted = (("mil_own", OWNER), ("mil_other", OTHER))
+    with memory_items_repo().transaction() as conn:
+        for link_id, user_id in promoted:
+            memory_signals_repo().record_promotion(
+                link_id=link_id,
+                user_id=user_id,
+                subject="report",
+                statement=f"The report is sent on Mondays, says {user_id}.",
+                pii_findings=[],
+                agent_id=None,
+                conn=conn,
+            )
+    improvement_proposals_repo().create(
+        action="create",
+        subject="report",
+        payload={"title": "report", "statement": "The report is sent on Mondays.", "entities": [], "domain_ids": []},
+        evidence=[
+            {
+                "evidence_kind": "promotion",
+                "source": "promotion",
+                "thread_id": f"promotion:{link_id}",
+                "user_id": user_id,
+                "statement": "The report is sent on Mondays.",
+                "confirmed_by_user": True,
+            }
+            for link_id, user_id in promoted
+        ],
+    )
+
     report = session_purge.purge_user(OWNER, "alice@example.com", ["c1"])
 
     assert report.failed == []
+    for user_id, left in ((OWNER, 0), (OTHER, 1)):
+        assert _count(pg_engine_with_schema, "memory_signals", "source = 'promotion' AND user_id = :u", u=user_id) == left
+        assert (
+            _count(pg_engine_with_schema, "improvement_proposal_evidence", "evidence_kind = 'promotion' AND user_id = :u", u=user_id)
+            == left
+        )
     assert report.client_sessions == 1
     assert report.agent_scope_snapshots == 1
     assert json.loads(agents_repo().list_scope_snapshots("c1")[0]["effective_scope"]) == {}

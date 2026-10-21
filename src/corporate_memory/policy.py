@@ -7,6 +7,7 @@ OWNER_ACTIONS = frozenset({"resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
+PROMOTION_EVIDENCE = "promotion"
 
 
 def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -45,6 +46,13 @@ def _contradicts(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
     return proposal.get("action") == "resolve_conflict" or bool(payload.get("conflict_item_ids"))
 
 
+def holds_promotion(proposal: dict[str, Any]) -> bool:
+    return any(
+        e.get("evidence_kind") == PROMOTION_EVIDENCE and e.get("withdrawn_at") is None
+        for e in proposal.get("evidence") or []
+    )
+
+
 def policy_decision(
     proposal: dict[str, Any],
     config: dict[str, Any] | None,
@@ -53,6 +61,8 @@ def policy_decision(
     conflict_owner: str | None = None,
 ) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
+        return "review"
+    if holds_promotion(proposal):
         return "review"
     if not config:
         return "review"

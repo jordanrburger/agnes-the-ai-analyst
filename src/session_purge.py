@@ -193,6 +193,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
+    report.memory_signals += _attempt(report, "memory_signals", lambda: _erase_promotions_of(user_id))
     report.memory_notes += _attempt(report, "memory_items", lambda: memory_notes_repo().erase_user(user_id, forget_setting=True)["notes"])
     report.decision_usage += _attempt(
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
@@ -204,6 +205,14 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         report, "knowledge_repositories", lambda: int(_erase_knowledge_repository(user_id))
     )
     return report
+
+
+def _erase_promotions_of(user_id: str) -> int:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    threads = memory_signals_repo().promotion_threads_of(user_id)
+    improvement_proposals_repo().delete_evidence_for_threads(threads)
+    return memory_signals_repo().delete_threads(threads)
 
 
 def _erase_knowledge_repository(user_id: str) -> bool:
