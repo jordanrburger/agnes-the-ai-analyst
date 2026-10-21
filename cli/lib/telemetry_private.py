@@ -3,15 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cli.lib.private_list import read_all_private
-from cli.lib.removal_outcome import (
-    FAILED,
-    NOT_SUPPORTED,
-    REPORTED_FAILURE,
-    UNSUPPORTED,
-    Outcome,
-    refused,
-    request_failure,
-)
+from cli.lib.removal_outcome import FAILED, REPORTED_FAILURE, Outcome, refused, request_failure
 from cli.lib.upload_log import mark_private_sent, read_private_sent
 
 PRIVATE_CAPABILITY = "session-private"
@@ -19,6 +11,7 @@ PRIVATE_CAPABILITY = "session-private"
 REMOVED = "removed"
 RECORDED = "recorded"
 FOREIGN = "foreign"
+NOT_ERASED = "not-erased"
 
 
 def server_supports_private() -> bool:
@@ -39,7 +32,7 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     except Exception as exc:  # noqa: BLE001
         return request_failure(exc)
     if resp.status_code == 405:
-        return Outcome(UNSUPPORTED, NOT_SUPPORTED)
+        return Outcome(NOT_ERASED)
     if resp.status_code in (404, 501):
         mark_private_sent(workspace, session_id)
         return Outcome(FOREIGN if resp.status_code == 404 else RECORDED)

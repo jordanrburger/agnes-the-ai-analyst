@@ -82,21 +82,14 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
         )
     elif outcome.kind == FOREIGN:
         typer.echo("The server holds this session under another account, so it was not changed.")
-    elif outcome.kind == TIMEOUT:
-        typer.echo(
-            "The server did not answer in time while erasing the content from live session telemetry; "
-            "it may still finish. `agnes push` checks again."
-        )
-    elif outcome.kind == FAILED:
-        typer.echo(
-            f"Could not erase the content from live session telemetry ({outcome.cause}); `agnes push` will retry."
-        )
+    elif outcome.kind in (TIMEOUT, FAILED):
+        typer.echo(_unfinished([outcome], do="erase", doing="erasing", what="the content from live session telemetry"))
     else:
         typer.echo("The server will keep live session telemetry of it without its content.")
 
 
 def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
-    from cli.lib.removal_outcome import TIMEOUT, request_failure
+    from cli.lib.removal_outcome import request_failure
     from cli.lib.session_retract import (
         RETRACTED,
         pending_keys_for,
@@ -118,16 +111,19 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
     except Exception as exc:
         outcomes = [request_failure(exc)]
     failures = [outcome for outcome in outcomes if outcome.kind != RETRACTED]
-    if not failures:
-        typer.echo("Removed the copy already uploaded to the server.")
-    elif all(outcome.kind == TIMEOUT for outcome in failures):
-        typer.echo(
-            "The server did not answer in time while removing the uploaded copy; it may still finish. "
-            "`agnes push` checks again."
-        )
+    if failures:
+        typer.echo(_unfinished(failures, do="remove", doing="removing", what="the uploaded copy"))
     else:
-        causes = ", ".join(dict.fromkeys(outcome.cause for outcome in failures if outcome.kind != TIMEOUT))
-        typer.echo(f"Could not remove the uploaded copy ({causes}); `agnes push` will retry.")
+        typer.echo("Removed the copy already uploaded to the server.")
+
+
+def _unfinished(failures: list, *, do: str, doing: str, what: str) -> str:
+    from cli.lib.removal_outcome import TIMEOUT
+
+    causes = ", ".join(dict.fromkeys(outcome.cause for outcome in failures if outcome.kind != TIMEOUT))
+    if causes:
+        return f"Could not {do} {what} ({causes}); `agnes push` will retry."
+    return f"The server did not answer in time while {doing} {what}; it may still finish. `agnes push` checks again."
 
 
 def _forget_unuploaded_session(session_id: str) -> None:

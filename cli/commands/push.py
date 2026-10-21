@@ -72,7 +72,7 @@ from cli.lib.content_export import read_policy
 from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
-from cli.lib.removal_outcome import FAILED, NOT_SUPPORTED, TIMEOUT, UNSUPPORTED, Outcome
+from cli.lib.removal_outcome import FAILED, TIMEOUT, UNSUPPORTED, Outcome, unsupported
 from cli.lib.session_paths import has_conversation, list_session_files
 from cli.lib.session_retract import (
     RETRACTED,
@@ -293,9 +293,17 @@ def _partition(
     return to_upload, private_hits, skipped_unchanged, skipped_failed
 
 
+def _pending_private_removal(workspace: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    from cli.lib.telemetry_private import pending_private
+
+    copies = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+    return copies, pending_private(workspace)
+
+
 def _retract_private_hits(workspace: Path, results: dict) -> None:
-    _retract_uploaded_private(workspace, results)
-    _hide_private_telemetry(workspace, results)
+    copies, telemetry = _pending_private_removal(workspace)
+    _retract_uploaded_private(workspace, copies, results)
+    _hide_private_telemetry(workspace, telemetry, results)
 
 
 def _private_results() -> dict:
@@ -325,44 +333,30 @@ def _record_removal(results: dict, session_id: str, outcome: Outcome) -> None:
         return
     results[counter] += 1
     seen = results["private_unresolved"].setdefault(session_id, [])
-    if asdict(outcome) not in seen:
-        seen.append(asdict(outcome))
+    entry = asdict(outcome)
+    if entry not in seen:
+        seen.append(entry)
 
 
-def _retract_uploaded_private(workspace: Path, results: dict) -> None:
-    pending = [(sid, key) for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
+def _retract_uploaded_private(workspace: Path, pending: list[tuple[str, str]], results: dict) -> None:
     if not pending:
         return
-    if not server_supports_retract():
-        for sid, _key in pending:
-            _record_removal(results, sid, Outcome(UNSUPPORTED, NOT_SUPPORTED))
-        return
+    supported = server_supports_retract()
     for sid, key in pending:
-        _record_removal(results, sid, retract_uploaded(workspace, key))
+        _record_removal(results, sid, retract_uploaded(workspace, key) if supported else unsupported())
 
 
-def _hide_private_telemetry(workspace: Path, results: dict) -> None:
+def _hide_private_telemetry(workspace: Path, pending: list[str], results: dict) -> None:
     from cli.lib import telemetry_private
 
-    pending = telemetry_private.pending_private(workspace)
     if not pending or not telemetry_private.server_supports_private():
         return
     for session_id in pending:
-        outcome = telemetry_private.send_private(workspace, session_id)
-        if outcome.kind != UNSUPPORTED:
-            _record_removal(results, session_id, outcome)
-
-
-def _private_removal_pending(workspace: Path) -> bool:
-    from cli.lib.telemetry_private import pending_private
-
-    return bool(pending_private(workspace)) or any(
-        pending_keys_for(workspace, sid) for sid in read_all_private(workspace)
-    )
+        _record_removal(results, session_id, telemetry_private.send_private(workspace, session_id))
 
 
 def retract_pending_private(workspace: Path) -> dict | None:
-    if not _private_removal_pending(workspace):
+    if not any(_pending_private_removal(workspace)):
         return _private_results()
     with acquire_or_skip(workspace) as lock:
         if lock is None:

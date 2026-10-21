@@ -4,12 +4,11 @@ from pathlib import Path
 
 from cli.lib.removal_outcome import (
     FAILED,
-    NOT_SUPPORTED,
     REPORTED_FAILURE,
-    UNSUPPORTED,
     Outcome,
     refused,
     request_failure,
+    unsupported,
 )
 from cli.lib.upload_log import mark_retracted, read_uploaded, retracted_upload_counts, upload_counts
 
@@ -46,7 +45,7 @@ def retract_uploaded(workspace: Path, key: str) -> Outcome:
     except Exception as exc:  # noqa: BLE001
         return request_failure(exc)
     if resp.status_code in (404, 405):
-        return Outcome(UNSUPPORTED, NOT_SUPPORTED)
+        return unsupported()
     if resp.status_code != 200:
         return refused(resp.status_code)
     try:

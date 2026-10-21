@@ -29,5 +29,9 @@ def request_failure(exc: Exception) -> Outcome:
     return Outcome(FAILED, type(exc.__cause__ or exc).__name__)
 
 
+def unsupported() -> Outcome:
+    return Outcome(UNSUPPORTED, NOT_SUPPORTED)
+
+
 def refused(status_code: int) -> Outcome:
     return Outcome(FAILED, f"HTTP {status_code}")
