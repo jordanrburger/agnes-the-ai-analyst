@@ -107,3 +107,18 @@ Tests: cross-identity isolation (security property) and key construction (non-ob
 2. W2 and W3.
 3. W6 phase 1, then phase 2 after measuring.
 4. W5 only on demand.
+
+## W7. Admin setup visibility and apps versus artifacts parity (new topic)
+
+Request (21 Oct): make the admin setup capabilities for data apps more visible; make the difference between artifact live data and the data app capability clear; admins should see and manage all apps; apps cannot be shared publicly while artifacts can.
+
+Findings (verified in code):
+- Admins already see and manage every app, as a side effect of the view and edit checks (`can_view_data_app`, `can_edit_data_app`, `_require_owner_or_admin`). Nothing says so: there is no instance-wide list with owner and state, no `?view=instance` for apps, no MCP `admin_data_app*` tools, and no ownership transfer, usage or garbage-collection admin commands. Artifacts have all of those (`view=instance` "All on instance", `/api/admin/artifacts/*`, `agnes admin artifacts …`).
+- Apps have no public link: the proxy requires a signed-in user (`app/api/data_apps_proxy.py`), and visibility is derived from grants (`private | shared | workspace`). Artifacts store `instance | public`, gated by `artifacts.external_access`, with optional passwords.
+- The two capabilities are unrelated mechanisms: artifact live data is a per-artifact `data_mode` (`none|shared|viewer`), where `viewer` needs the publisher in the system group "Artifact live-data authors" plus a passed security check; data app authoring is the grantable resource `data_app_authoring` (create, push, deploy), with read access a separate `data_app` grant. They are only side by side in `/admin/access`; settings live in `/admin/server-config`, and `data_apps.enabled` is read-only there.
+
+Options and recommendation:
+1. Clarity (recommended first): one user-doc page "Apps and artifacts" with a parity table (who may author, how sharing works, public links, live data, admin controls) plus a short admin-guide section naming where each switch and grant lives. No code risk.
+2. Admin visibility: an admin-only "All on instance" view for apps (owner, state, sharing) in the web list, CLI and MCP, and ownership transfer. Moderate work, follows the artifacts pattern.
+3. Admin capabilities overview: a read-only card on the admin Access or Instance settings page showing `data_apps.enabled`, who holds `data_app_authoring`, and who is in "Artifact live-data authors", each linking to where it is changed. Needs a pattern from the catalogue.
+4. Public sharing for apps: not a small change (stored visibility and password, an instance gate like `external_access`, an anonymous branch in the proxy and viewer-token resolver, isolated origin, forced owner identity). Write a design first; do not build here.
