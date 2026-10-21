@@ -1553,7 +1553,7 @@ cannot work for them. Templates are in
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
 | Curator asset URLs | marketplace sync, only if authors use remote URLs — fetched initially, then conditionally revalidated on later syncs, not once and never again | Ship assets in-repo under `.agnes/`. |
-| Google Fonts | browser, on the default `paper` theme | Set `instance.theme` to another value — but note `install.html` and `admin_corporate_memory.html` inject the link unconditionally, outside that guard. |
+| Gravatar (`secure.gravatar.com`) | browser, on the admin People and Adoption pages and an agent's sharing members: one image request per listed person, its URL carrying a SHA-256 hash of that person's email | Block the host; each avatar then shows its generated pattern. There is no setting to turn it off yet. |
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |

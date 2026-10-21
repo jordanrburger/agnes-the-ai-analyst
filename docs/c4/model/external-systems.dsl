@@ -86,7 +86,7 @@ acmeCa = softwareSystem "Public ACME CA" "The certificate authority Caddy obtain
     tags "Vendor"
 }
 
-googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist." {
+googleFonts = softwareSystem "Google Fonts" "fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact." {
     tags "Vendor"
 }
 

@@ -54,7 +54,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `e2b` E2B — kai-agent sandboxes
   - → `packageIndex` Python package index — Fetches the pinned keboola-mcp-server for Keboola MCP tools
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
-  - → `googleFonts` Google Fonts — Browsers load web fonts
+  - → `googleFonts` Google Fonts — Readers' browsers load design-system web fonts
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
@@ -1779,7 +1779,6 @@ Every server-rendered page (base_ds and base_page templates with page-model help
   - → `appState` App state — Page data [SQL]
   - → `apiMarketplaceApi` Marketplace and Store API — Store page visibility gate, covers and owner display [in-process]
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
-  - → `googleFonts` Google Fonts — Pages link the Inter font stylesheet the browser loads on the default theme [HTTPS]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
   - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
 - Used by:
@@ -3536,7 +3535,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
 - **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
-- **Google Fonts** — `googleFonts`: fonts.googleapis.com: the Inter font the browser loads on the default paper theme, and design-system font stylesheets on the default font-host allowlist. Linked to: `agnes`, `apiArtifactsReader`, `apiWeb`.
+- **Google Fonts** — `googleFonts`: fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact. Linked to: `agnes`, `apiArtifactsReader`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.

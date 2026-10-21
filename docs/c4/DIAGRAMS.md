@@ -111,7 +111,7 @@ flowchart TB
   e_sharepoint -->|"Graph change notifications for subscribed drives"| e_agnes
   e_agnes -->|"Fetches the pinned keboola-mcp-server for Keboola MCP tools"| e_packageIndex
   e_agnes -->|"Obtains TLS certificates"| e_acmeCa
-  e_agnes -->|"Browsers load web fonts"| e_googleFonts
+  e_agnes -->|"Readers' browsers load design-system web fonts"| e_googleFonts
   e_agnes -->|"Browsers load the CodeMirror editor"| e_cdnjs
   e_workstation -->|"Installs and upgrades the CLI's dependencies"| e_packageIndex
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
@@ -2200,7 +2200,6 @@ Components of `api` in the group Web UI.
 
 ```mermaid
 flowchart LR
-  e_googleFonts["Google Fonts<br/>[Software System]"]
   e_cdnjs["cdnjs<br/>[Software System]"]
   e_spaShell["SPA runtime and typed API client<br/>[Component in Web SPA: React, TanStack Router, openapi-fetch]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
@@ -2237,7 +2236,6 @@ flowchart LR
   e_apiWeb -->|"Page data [SQL]"| e_appState
   e_apiWeb -->|"Store page visibility gate, covers and owner display [in-process]"| e_apiMarketplaceApi
   e_apiWeb -->|"Artifact list, detail and content-system pages [in-process]"| e_apiArtifactsService
-  e_apiWeb -->|"Pages link the Inter font stylesheet the browser loads on the default theme…"| e_googleFonts
   e_apiWeb -->|"/admin/prompts links the CodeMirror editor the browser loads [HTTPS]"| e_cdnjs
   e_apiChatClient -->|"Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket…"| e_gwChatApi
   e_apiChatClient -->|"Voice call WebSocket [WebSocket]"| e_gwVoice
@@ -2255,7 +2253,7 @@ flowchart LR
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   class e_spaShell,e_apiAppFactory,e_apiPatResolver,e_apiAccess,e_apiSharepointAccess,e_apiAgentsApi,e_apiArtifacts,e_apiArtifactsService,e_apiLibraryModels,e_apiMarketplaceApi,e_apiInstanceAdmin,e_apiOnboarding,e_apiUsage,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwVoice,e_cliSharedContracts component
   class e_appState datastore
-  class e_googleFonts,e_cdnjs external
+  class e_cdnjs external
 ```
 
 ### role: gateway › Session lifecycle
