@@ -94,10 +94,15 @@ _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
 _RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
 _IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
 
+
+def query_timeout(default: float) -> float:
+    return float(os.environ.get("AGNES_QUERY_TIMEOUT") or default)
+
+
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
 # timeout dies long before BQ finishes. Operators tune via AGNES_QUERY_TIMEOUT.
-QUERY_TIMEOUT_S = float(os.environ.get("AGNES_QUERY_TIMEOUT", "300"))
+QUERY_TIMEOUT_S = query_timeout(300)
 
 # Range-chunked parallel download — see `stream_download` docstring. Defaults
 # tuned for the corp-VPN per-flow rate-limiting case (single-stream throttled

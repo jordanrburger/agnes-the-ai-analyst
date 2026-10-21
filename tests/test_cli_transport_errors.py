@@ -216,3 +216,28 @@ def test_non_agnes_host_failure_is_not_reported_as_an_agnes_outage(iso, monkeypa
     assert "agnes server" not in err
     assert "agnes status" not in err
     assert "last-error.log" in err
+
+
+@pytest.mark.parametrize(("env", "wait"), [("900", 900), (None, 600)])
+def test_scan_read_timeout_follows_agnes_query_timeout_and_suggests_longer(iso, monkeypatch, env, wait):
+    import re
+
+    import cli.v2_client as v2
+    from cli.client import translate_unhandled_transport_error
+
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example.com")
+    monkeypatch.delenv("AGNES_QUERY_TIMEOUT", raising=False)
+    if env:
+        monkeypatch.setenv("AGNES_QUERY_TIMEOUT", env)
+
+    def slow(url, **kwargs):
+        request = httpx.Request("POST", url, extensions={"timeout": {"read": kwargs["timeout"]}})
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    monkeypatch.setattr(httpx, "post", slow)
+    with pytest.raises(httpx.ReadTimeout) as info:
+        v2.api_post_arrow("/api/v2/scan", {})
+    error = translate_unhandled_transport_error(info.value)
+    assert f"({wait}s) for POST /api/v2/scan" in error.user_message
+    suggested = re.search(r"AGNES_QUERY_TIMEOUT=(\d+)", error.hint or "")
+    assert suggested and int(suggested.group(1)) > wait
