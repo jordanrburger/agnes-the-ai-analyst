@@ -41,6 +41,12 @@ stack and cannot be removed.
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
 
+Admins can open every plugin, but a plugin reaches your agents only when it is
+granted to one of your groups. Adding one that no group of yours holds is
+refused with "grant it to one of your groups first". A plugin you added before
+its grant went away is listed under **Subscribed, not delivered**, with the
+reason, by `agnes my-stack show` and `agnes refresh-marketplace`.
+
 ## Where they apply
 
 Once something is in your stack, it follows you:

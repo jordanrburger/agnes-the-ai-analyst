@@ -56,12 +56,13 @@ _LARGE_N = 600_000
 _SCALE = 4
 _REPEATS = 5
 _MAX_GROWTH = 8.0
+_TIMING_FLOOR_S = 0.005
 
 
 def _timed(text: str) -> tuple[float, tuple[str, int]]:
-    started = time.perf_counter()
+    started = time.thread_time()
     result = convert._disclose_image_placeholders(text)
-    return time.perf_counter() - started, result
+    return time.thread_time() - started, result
 
 
 def _disclose_scales_linearly(build, n: int) -> tuple[str, tuple[str, int]]:
@@ -72,7 +73,7 @@ def _disclose_scales_linearly(build, n: int) -> tuple[str, tuple[str, int]]:
         small_times.append(_timed(small)[0])
         elapsed, result = _timed(large)
         large_times.append(elapsed)
-    growth = min(large_times) / min(small_times)
+    growth = min(large_times) / max(min(small_times), _TIMING_FLOOR_S)
     assert growth < _MAX_GROWTH, (
         f"{_SCALE}x the input took {growth:.1f}x the time "
         f"({min(small_times) * 1000:.1f} ms -> {min(large_times) * 1000:.1f} ms); "

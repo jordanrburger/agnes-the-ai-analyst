@@ -82,6 +82,7 @@ from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
 from src.mcp_catalog import match_catalog_entry
+from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -115,6 +116,7 @@ class PassthroughToolDTO(BaseModel):
 
 class InvokeRequest(BaseModel):
     arguments: dict[str, Any] = {}
+    for_model: bool = False
 
 
 class InvokeResponse(BaseModel):
@@ -599,6 +601,10 @@ async def invoke_passthrough_tool(
         data=result.data,
         pii_fields=tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None,
     )
+    if body.for_model and not result.is_error:
+        redacted_text, redacted_data = cap_passthrough_result(
+            redacted_text, redacted_data, tool_name=tool["original_name"]
+        )
     rode = credential_origin(source, caller_user_id=sign_in_user, caller_agent_id=forwarded_agent_id)
     log_safe(
         user_id=authority.user_id,

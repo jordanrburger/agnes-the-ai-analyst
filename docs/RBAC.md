@@ -420,6 +420,11 @@ counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
 
+The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
+same rule: only the owner takes, renews, releases or force-releases it, through
+the owner reader. There is no admin route to it, so an admin can neither free
+nor take a person's lease; their own calls reach only their own repository.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
