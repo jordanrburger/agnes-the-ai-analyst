@@ -1155,9 +1155,7 @@ def conversation_export_lease() -> Iterator[bool]:
 
 _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
 
-_SEMANTIC_MODEL_APPLY_LEASE_WAIT_SECONDS = 15.0
-
-_SEMANTIC_MODEL_APPLY_LEASE_POLL_SECONDS = 0.05
+_semantic_model_apply_local_lock = threading.Lock()
 
 
 class SemanticModelApplyLeaseBusy(TimeoutError):
@@ -1166,34 +1164,34 @@ class SemanticModelApplyLeaseBusy(TimeoutError):
 
 @contextlib.contextmanager
 def semantic_model_apply_lease(slug: str) -> Iterator[None]:
+    wait_seconds = _resolve_pool_settings()[2]
     if not _lease_use_pg():
-        yield
-        return
-    params = {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug}
-    engine = get_engine()
-    deadline = time.monotonic() + _SEMANTIC_MODEL_APPLY_LEASE_WAIT_SECONDS
-    while True:
-        conn = engine.connect()
-        try:
-            acquired = conn.execute(sa.text("SELECT pg_try_advisory_lock(:ns, hashtext(:slug))"), params).scalar()
-            conn.commit()
-        except BaseException:
-            conn.close()
-            raise
-        if acquired:
-            break
-        conn.close()
-        if time.monotonic() >= deadline:
+        if not _semantic_model_apply_local_lock.acquire(timeout=wait_seconds):
             raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
-        time.sleep(_SEMANTIC_MODEL_APPLY_LEASE_POLL_SECONDS)
-    try:
-        yield
-    finally:
         try:
-            conn.execute(sa.text("SELECT pg_advisory_unlock(:ns, hashtext(:slug))"), params)
-            conn.commit()
+            yield
         finally:
-            conn.close()
+            _semantic_model_apply_local_lock.release()
+        return
+    lease_engine = sa.create_engine(get_engine().url, poolclass=sa.pool.NullPool)
+    try:
+        with lease_engine.connect() as conn:
+            conn.exec_driver_sql(f"SET lock_timeout = {int(wait_seconds * 1000)}")
+            try:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
+                    {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
+                )
+            except sa.exc.DBAPIError as exc:
+                if exceeded_statement_bound(exc):
+                    raise SemanticModelApplyLeaseBusy(
+                        f"another apply of semantic model '{slug}' holds the lease"
+                    ) from None
+                raise
+            conn.commit()
+            yield
+    finally:
+        lease_engine.dispose()
 
 
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
