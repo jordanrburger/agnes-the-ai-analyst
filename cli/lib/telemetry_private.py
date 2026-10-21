@@ -59,16 +59,17 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     return Outcome(REMOVED if removed else RECORDED)
 
 
-def next_private_attempt(workspace: Path, session_id: str) -> datetime | None:
+def next_private_attempt(workspace: Path, session_id: str, now: datetime) -> datetime | None:
     failures = read_private_failures(workspace, session_id)
     if not failures:
         return None
     delay = REPORTED_FAILURE_RETRY_DELAYS[min(len(failures), len(REPORTED_FAILURE_RETRY_DELAYS)) - 1]
-    return max(failures) + delay
+    return min(max(failures), now) + delay
 
 
-def send_private_when_due(workspace: Path, session_id: str, now: datetime | None = None) -> Outcome:
-    due = next_private_attempt(workspace, session_id)
-    if due is not None and (now or datetime.now(UTC)) < due:
+def send_private_when_due(workspace: Path, session_id: str) -> Outcome:
+    now = datetime.now(UTC)
+    due = next_private_attempt(workspace, session_id, now)
+    if due is not None and now < due:
         return Outcome(FAILED, f"{REPORTED_FAILURE}; next attempt after {due.strftime('%Y-%m-%d %H:%M:%S')} UTC")
     return send_private(workspace, session_id)

@@ -260,7 +260,7 @@ def mark_private_failed(workspace: Path, session_id: str, when: datetime | None 
 
 def read_private_failures(workspace: Path, session_id: str) -> list[datetime]:
     try:
-        text = private_failed_log_path(workspace).read_text(encoding="utf-8")
+        text = private_failed_log_path(workspace).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     failures: list[datetime] = []
