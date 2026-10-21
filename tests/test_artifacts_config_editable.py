@@ -1,18 +1,16 @@
 from __future__ import annotations
 
 import ast
+from functools import cache
 from pathlib import Path
 
-import app.instance_config as instance_config
+from app import instance_config
 from app.api import admin
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTANCE_CONFIG = ROOT / "app" / "instance_config.py"
-READER_FILES = (
-    [INSTANCE_CONFIG]
-    + sorted((ROOT / "src" / "artifacts").glob("*.py"))
-    + sorted((ROOT / "app" / "api").glob("artifacts*.py"))
-)
+RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors")
+READER_FILES = sorted(p for root in RUNTIME_ROOTS for p in (ROOT / root).rglob("*.py") if "/tests/" not in p.as_posix())
 
 NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("enabled",): "locked switch: turning the feature on needs a reader host and a bucket",
@@ -36,11 +34,35 @@ NOT_EDITABLE: dict[tuple[str, ...], str] = {
     ("object_store", "bucket"): "bucket is startup-owned",
     ("object_store", "access_key_env"): "legacy credential indirection, credentials live in the vault",
     ("object_store", "secret_key_env"): "legacy credential indirection, credentials live in the vault",
-}
-
-NOT_EDITABLE_PREFIXES: dict[tuple[str, ...], str] = {
-    ("limits",): "size and rate caps not yet exposed; only limits.form_response_max_bytes is editable",
-    ("design_systems",): "design-system caps are not yet exposed in the admin panel",
+    ("limits", "default_refresh_interval_s"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "diff_max_bytes"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_comments_per_hour"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_concurrent_streams"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_exports_per_hour"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_html_bytes"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_live_versions"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_reads_listed"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_refreshes_per_day"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_versions_per_day"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_watch_channels_per_user"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_webhook_tests_per_hour"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "max_webhooks_per_artifact"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "min_refresh_interval_s"): "size or rate cap not yet exposed in the admin panel",
+    ("limits", "query_timeout_s"): "size or rate cap not yet exposed in the admin panel",
+    ("design_systems", "font_hosts"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_alias_depth"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_bundle_bytes"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_component_bytes"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_components"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_description_chars"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_font_links"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_guidance_bytes"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_palette"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_per_owner"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_token_depth"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_tokens"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_versions"): "design-system cap not yet exposed in the admin panel",
+    ("design_systems", "max_versions_per_day"): "design-system cap not yet exposed in the admin panel",
 }
 
 
@@ -118,6 +140,8 @@ def _wrapped_get_value_paths(tree: ast.Module) -> set[tuple[str, ...]]:
             if not strs or strs[0] != "artifacts" or len(node.args) <= len(strs):
                 continue
             tail = node.args[len(strs)]
+            if isinstance(tail, ast.Starred):
+                tail = tail.value
             if isinstance(tail, ast.Name) and tail.id in params:
                 wrappers[func.name] = (strs[1:], params.index(tail.id))
     paths: set[tuple[str, ...]] = set()
@@ -127,15 +151,20 @@ def _wrapped_get_value_paths(tree: ast.Module) -> set[tuple[str, ...]]:
         prefix, index = wrappers[node.func.id]
         if index < len(node.args):
             arg = node.args[index]
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                paths.add((*prefix, arg.value))
+            items = arg.elts if isinstance(arg, ast.Tuple) else [arg]
+            if items and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in items):
+                paths.add((*prefix, *(e.value for e in items)))
     return paths
 
 
-def _read_paths() -> set[tuple[str, ...]]:
+@cache
+def _read_paths() -> frozenset[tuple[str, ...]]:
     paths: set[tuple[str, ...]] = set()
     for file in READER_FILES:
-        tree = ast.parse(file.read_text(encoding="utf-8"))
+        text = file.read_text(encoding="utf-8")
+        if "artifacts" not in text:
+            continue
+        tree = ast.parse(text)
         paths |= _wrapped_get_value_paths(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "artifacts_config" and file == INSTANCE_CONFIG:
@@ -161,7 +190,7 @@ def _read_paths() -> set[tuple[str, ...]]:
         paths.add(("limits", key))
     for key in instance_config._ARTIFACTS_DS_LIMIT_DEFAULTS:
         paths.add(("design_systems", key))
-    return paths
+    return frozenset(paths)
 
 
 def _declared_paths() -> set[tuple[str, ...]]:
@@ -179,9 +208,7 @@ def _declared_paths() -> set[tuple[str, ...]]:
 
 
 def _allowlisted(path: tuple[str, ...]) -> bool:
-    if path in NOT_EDITABLE:
-        return True
-    return any(path[: len(prefix)] == prefix for prefix in NOT_EDITABLE_PREFIXES)
+    return path in NOT_EDITABLE
 
 
 def _undeclared(read: set[tuple[str, ...]], declared: set[tuple[str, ...]]) -> list[str]:
@@ -207,8 +234,8 @@ def test_allowlist_has_no_stale_entries() -> None:
     read = _read_paths()
     declared = _declared_paths()
     stale = sorted(".".join(p) for p in NOT_EDITABLE if p not in read or p in declared)
-    assert not stale, (
-        "NOT_EDITABLE lists keys that are no longer read or are now declared; remove them: " + ", ".join(stale)
+    assert not stale, "NOT_EDITABLE lists keys that are no longer read or are now declared; remove them: " + ", ".join(
+        stale
     )
 
 
@@ -226,9 +253,7 @@ def test_declared_keys_are_accepted_by_the_save_validator() -> None:
     }
     missing = []
     for path in _declared_paths():
-        if path[0] not in admin._ARTIFACTS_EDITABLE_TOP_KEYS:
-            missing.append(".".join(path))
-        elif len(path) == 2 and path[1] not in sets[path[0]]:
+        if path[0] not in admin._ARTIFACTS_EDITABLE_TOP_KEYS or len(path) == 2 and path[1] not in sets[path[0]]:
             missing.append(".".join(path))
     assert not missing, (
         "declared in _KNOWN_FIELDS['artifacts'] but refused by _validate_artifacts_section; add to the matching "
@@ -242,16 +267,10 @@ def test_planted_undeclared_key_is_caught() -> None:
     assert "artifacts.status_bars.planted_new_key" in _message(["status_bars.planted_new_key"])
 
 
-def test_resolver_scan_finds_the_known_paths() -> None:
-    read = _read_paths()
-    for expected in [
-        ("enabled",),
-        ("status_bars", "draft"),
-        ("usage_telemetry", "scope"),
-        ("chat", "selection_images"),
-        ("download_mode",),
-        ("object_store", "region"),
-        ("limits", "form_response_max_bytes"),
-        ("follows", "max_per_user"),
-    ]:
-        assert expected in read, f"scanner no longer sees artifacts.{'.'.join(expected)}"
+def test_every_declared_setting_is_read_by_the_scanner() -> None:
+    unseen = sorted(".".join(p) for p in _declared_paths() - _read_paths())
+    assert not unseen, (
+        "declared in _KNOWN_FIELDS['artifacts'] but never seen by the resolver scan: either the setting is dead or "
+        "it is read through a helper the scan cannot follow, so a new sibling would escape this guard: "
+        + ", ".join(unseen)
+    )

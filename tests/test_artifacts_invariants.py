@@ -207,4 +207,6 @@ def test_planted_clone_with_admin_actor_is_caught() -> None:
         "    svc.set_data_settings(actor=admin, artifact_id=target['id'], data_mode='viewer')\n"
         "    svc.create(actor=admin, title='t', content={}, design_system_ref=None)\n"
     )
-    assert len(_actor_violations("app/api/artifacts_admin.py", snippet)) == 2
+    violations = _actor_violations("app/api/artifacts_admin.py", snippet)
+    assert any("set_data_settings" in v for v in violations)
+    assert any("ArtifactsService.create" in v for v in violations)
