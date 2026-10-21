@@ -563,6 +563,17 @@ def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[]
     return set(CHAT_SESSION_TOOL_NAMES)
 
 
+def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSONAL_HISTORY_TOOL_NAMES
+
+    try:
+        if caller_may_search_fn is not None and caller_may_search_fn():
+            return set()
+    except Exception:
+        logger.exception("personal-history tools/list filtering failed; hiding the conversation search")
+    return set(PERSONAL_HISTORY_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -583,6 +594,7 @@ def _foundation_visible(
     admin_closed_fn: Optional[Callable[[], bool]],
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
+    caller_may_search_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -600,6 +612,7 @@ def _foundation_visible(
     if _admin_gate_is_closed(admin_closed_fn):
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
+    hidden |= _personal_history_hidden_tool_names(caller_may_search_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
@@ -616,6 +629,7 @@ def install_passthrough(
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
+    caller_may_search_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -651,6 +665,7 @@ def install_passthrough(
             admin_closed_fn,
             caller_in_artifact_chat_fn,
             caller_graph_disabled_fn,
+            caller_may_search_fn,
         ) + (
             _passthrough_tools()
         )
@@ -706,6 +721,7 @@ def install_passthrough(
                 admin_closed_fn,
                 caller_in_artifact_chat_fn,
                 caller_graph_disabled_fn,
+                caller_may_search_fn,
             )
 
         if isinstance(result, ListToolsResult):

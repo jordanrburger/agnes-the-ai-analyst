@@ -40,7 +40,8 @@ docs/superpowers/maps/<effort-slug>/
 punch-list to a discarded checkout before; a map that dies with a worktree is
 worse than no map.
 
-**Never GitHub issues.** This repo's *Issue economy* convention (`CLAUDE.md`) says
+**Never GitHub issues.** This repo's *Issue economy* convention (`CONTRIBUTING.md` →
+[Issue economy](../../../CONTRIBUTING.md#issue-economy)) says
 fix or close, don't spawn — and it is right: a wayfinder map would otherwise dump
 twenty open questions into the shared tracker. Map tickets are working notes with a
 lifespan of one effort, so they stay in the repo. The convention is not being
@@ -49,7 +50,7 @@ bent here; it simply doesn't apply to files.
 Consequence to respect: maps live in `docs/`, which the Docker image excludes,
 so they may name internal systems and private repositories — but a specific
 customer instance is still written `<instance>`, and no secret belongs there
-(`CLAUDE.md` → *Customer-specific content stays out of what ships*).
+(`CONTRIBUTING.md` → [Shipped content](../../../CONTRIBUTING.md#shipped-content)).
 
 ## map.md
 

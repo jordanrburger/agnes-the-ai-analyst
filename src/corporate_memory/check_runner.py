@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
+from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
 from src.corporate_memory.check_drafting import draft_checks
@@ -58,7 +59,6 @@ MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
 COST_SETTLE_WINDOW = timedelta(days=7)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
-CHECK_RUNNER_ACTOR = "memory-check-runner"
 CHECK_RUN_LOCK = "corporate-memory-check"
 RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 
@@ -185,7 +185,8 @@ def _settle(
 
 
 def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
-    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation))
+    if _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation)):
+        file_for_proposal(proposal_id)
     return FINISHED
 
 
@@ -219,6 +220,8 @@ def _sweep_stale(now: datetime, owner: str) -> int:
         )
         if settled and checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
             improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+        elif settled:
+            file_for_proposal(proposal_id)
         swept += 1
     return swept
 

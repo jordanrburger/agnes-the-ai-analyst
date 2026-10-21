@@ -89,6 +89,36 @@ def test_status_surfaces_an_active_provider_limit_condition_for_this_connections
     assert body["provider_limit"]["reason"] == "quota_exceeded"
 
 
+def test_a_condition_past_its_cooldown_is_not_reported_as_paused(tmp_path, monkeypatch, pg_engine):
+    import sqlalchemy as sa
+
+    from src.repositories import extraction_conditions_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-stale-condition")
+    row = extraction_conditions_repo().record(
+        reason="ocr_http_400",
+        provider="anthropic",
+        model="claude-haiku-4-5",
+        region="global",
+        message="Output blocked by content filtering policy",
+        retry_after_s=None,
+    )
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE extraction_conditions SET last_seen = now() - interval '12 days' WHERE id = :id"),
+            {"id": row["id"]},
+        )
+
+    status = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
+    assert status["provider_limit"] is None
+
+    fleet = client.get(f"{FLEET_URL}?all=1", headers=_auth(token)).json()
+    assert fleet["conditions"] == []
+    fleet_row = next(r for r in fleet["connections"] if r["connection_id"] == conn_id)
+    assert fleet_row["facts"]["provider_limit"] is None
+
+
 def test_status_surfaces_an_exhausted_jobs_run_as_last_failed(tmp_path, monkeypatch, pg_engine):
     """2026-09 incident: a job the worker runtime marked 'failed' closes
     its own `extraction_runs` row (`ExtractionRunsPgRepository.
