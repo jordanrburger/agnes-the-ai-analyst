@@ -61664,6 +61664,8 @@ export interface components {
             new_owner_can_deploy: boolean;
             /** New Owner Email */
             new_owner_email: string;
+            /** Notice */
+            notice: string;
             /** Previous Owner Email */
             previous_owner_email: string;
             /** Redeploy Required */

@@ -75,6 +75,7 @@ class TransferResponse(BaseModel):
     drafts_moved: int
     redeploy_required: bool
     new_owner_can_deploy: bool
+    notice: str
 
 
 MAX_GC_PER_RUN = 25
@@ -222,6 +223,11 @@ def transfer_data_app_ownership(
     finally:
         release_op_lease(slug, holder)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
+    notice = f"{previous} no longer has access to this app."
+    if moved > 1:
+        notice += (
+            f" {moved - 1} {'draft' if moved == 2 else 'drafts'} moved with it, including any made by collaborators."
+        )
     log_safe(
         user_id=admin["id"],
         action="data_app.transfer_ownership",
@@ -240,6 +246,7 @@ def transfer_data_app_ownership(
         drafts_moved=max(0, moved - 1),
         redeploy_required=True,
         new_owner_can_deploy=can_deploy,
+        notice=notice,
     )
 
 

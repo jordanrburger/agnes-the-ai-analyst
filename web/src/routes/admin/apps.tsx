@@ -166,14 +166,16 @@ function AdminAppsRoute() {
         <ResultDialog title="Ownership transferred" onClose={() => setTransferred(null)}>
           <p>
             {transferred.slug} moved from {transferred.previous_owner_email} to{' '}
-            <strong>{transferred.new_owner_email}</strong>.{' '}
-            {plural(transferred.drafts_moved, 'draft', 'drafts')} moved with it.
+            <strong>{transferred.new_owner_email}</strong>.
           </p>
-          {transferred.redeploy_required && <p>Redeploy needed.</p>}
+          <p>{transferred.notice}</p>
+          {transferred.redeploy_required && (
+            <p>The app was stopped. Redeploy it to start it again.</p>
+          )}
           {!transferred.new_owner_can_deploy && (
             <p>
-              {transferred.new_owner_email} cannot deploy apps yet: grant &apos;Author data
-              apps&apos; in Access.
+              {transferred.new_owner_email} cannot deploy apps yet: grant &apos;Build apps&apos; in
+              Access.
             </p>
           )}
         </ResultDialog>

@@ -83931,6 +83931,10 @@
             "title": "New Owner Email",
             "type": "string"
           },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
           "previous_owner_email": {
             "title": "Previous Owner Email",
             "type": "string"
@@ -83950,7 +83954,8 @@
           "new_owner_email",
           "drafts_moved",
           "redeploy_required",
-          "new_owner_can_deploy"
+          "new_owner_can_deploy",
+          "notice"
         ],
         "title": "TransferResponse",
         "type": "object"

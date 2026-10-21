@@ -78,7 +78,8 @@ def transfer(
     typer.echo(f"Transferred {slug}: {body['previous_owner_email']} -> {body['new_owner_email']}")
     if body["drafts_moved"]:
         typer.echo(f"Drafts moved: {body['drafts_moved']}")
-    typer.echo("The app's credentials were revoked: redeploy it to continue.")
+    typer.echo(body["notice"])
+    typer.echo("The app was stopped and its credentials revoked: redeploy it to continue.")
     if not body["new_owner_can_deploy"]:
         typer.echo(f"{body['new_owner_email']} cannot deploy apps yet: grant 'Build apps' in Access.")
 
