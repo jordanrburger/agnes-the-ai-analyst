@@ -31,6 +31,7 @@ const proposal = (): ProposalSummary => ({
   created_at: '2026-10-10T09:00:00Z',
   promoted_from_source_gap: false,
   can_decide: true,
+  can_merge: false,
 })
 
 const subject = (props: Partial<Parameters<typeof EditStatementDialog>[0]> = {}) => {
