@@ -3999,6 +3999,8 @@ function _setComposerText(ta, value) {
   _composerSeed = null;
   // A fold request replaced by anything else takes its note with it.
   _syncFoldCommentNote();
+  _actionNote = null;
+  _syncActionNote();
 }
 
 //: True while a submit is waiting for an existing conversation's socket to come
@@ -17879,6 +17881,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   _flushUserNoteDismissals();
   if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();
+  let sentActionNote = null;
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the
   // picker there): the send waits until the reader removes some — said on
@@ -17975,6 +17978,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
+    sentActionNote = _actionNote;
     _actionNote = null;
     _syncActionNote();
   }
@@ -18114,6 +18118,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     if (taFailed && !keepComposer && !taFailed.value) {
       taFailed.value = text;
       autosizeComposer();
+      if (sentActionNote) {
+        _actionNote = { ...sentActionNote, chatId: currentChatId };
+        _syncActionNote();
+      }
     }
     // Same reasoning for what was attached: the turn never started, so the
     // screenshot belongs to the retry, not to the void.
@@ -18869,6 +18877,10 @@ $("chat-input").addEventListener("input", (e) => {
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
+  if (!e.target.value.trim()) {
+    _actionNote = null;
+    _syncActionNote();
+  }
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
