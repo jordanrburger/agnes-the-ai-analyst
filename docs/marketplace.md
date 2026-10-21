@@ -80,6 +80,8 @@ FastAPI can read their contents from disk.
 - After each successful sync, `src/marketplace.py` parses
   `.claude-plugin/marketplace.json` from the cloned repo and caches the plugin
   list in `marketplace_plugins` (keyed by `(marketplace_id, plugin_name)`).
+- `src/marketplace.py` handles clone/fetch/reset with token redaction in any
+  surfaced error message.
 
 ### Reading the manifest from a subfolder
 
@@ -114,8 +116,6 @@ one. An empty string, or `--clear`, goes back to the root.
   non-empty value and every sync reads the root manifest, so a stored value is
   ignored. Stored on the Postgres app-state backend only; the frozen DuckDB
   backend answers a typed `501`.
-- `src/marketplace.py` handles clone/fetch/reset with token redaction in any
-  surfaced error message.
 
 ### Durable credentials
 

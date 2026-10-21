@@ -1916,7 +1916,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="marketplace_manifest_dir",
         purpose="rollout",
-        issue=0,
+        issue=5117,
         introduced="2026-10-21",
         config_keys=("features", "marketplace_manifest_dir"),
         env_var="",

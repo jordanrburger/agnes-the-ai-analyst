@@ -196,6 +196,8 @@ def _manifest_dir_or_400(value: str | None) -> str | None:
             status_code=400,
             detail=f"manifest_dir needs the {MANIFEST_DIR_SWITCH} switch, which is off on this instance",
         )
+    if manifest_dir is not None and not use_pg():
+        raise RequiresPostgresBackend("marketplace.manifest_dir")
     return manifest_dir
 
 

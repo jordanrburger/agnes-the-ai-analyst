@@ -181,7 +181,7 @@ def set_manifest_dir(
     clear: bool = typer.Option(False, "--clear", help="Read the manifest at the repository root again."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Read a marketplace's manifest from a folder of its repository instead of the root.
+    """Read a marketplace's manifest from a folder of its repository.
 
     Plugin sources in that manifest resolve from that folder, as Claude Code
     resolves them. Takes effect at the next sync (`agnes admin marketplace sync`).
