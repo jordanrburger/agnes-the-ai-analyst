@@ -102,6 +102,13 @@ structure (a type, a guard in CI) before it becomes another rule —
     name — review · [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md).
 18. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
     footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
+19. **New features ship behind a rollout switch.** A change a user, admin or agent can newly
+    see or use, or that changes an existing capability, is gated by a `Switch` with
+    `purpose="rollout"`, `default=False`, an `issue` and an `introduced` date, decided before
+    the first line is written, so it reaches every instance only once it has proven itself —
+    `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
+    is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
+    [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 
 ## Where the rules for each area live
 

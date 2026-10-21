@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (new features behind a rollout switch, no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -107,6 +107,18 @@ PR descriptions and CHANGELOG stay English.
     same change (rules: `docs/c4/README.md`); then
     `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
     `DIAGRAMS.md`.
+15. **New features ship behind a rollout switch.** Before coding, decide
+    whether the work is a feature (a user, admin or agent can newly see or use
+    it, or it changes how an existing capability behaves; not a bug or
+    security fix, copy, refactor, tooling, test or docs change; when in doubt
+    it is a feature). A feature gets a `Switch` in `app/switches.py` with
+    `purpose="rollout"`, `default=False`, the `issue` number and `introduced`
+    date, a row in `docs/feature-flags.md`, and its code path on every surface
+    (API, CLI, MCP, UI) unreachable while the switch is off, read with
+    `switch_value(...)`. Reuse the switch of a feature split over several PRs.
+    If it is unclear whether it is a feature or which switch gates it, ask the
+    person first. Lifecycle: `docs/feature-flags.md` → "Lifecycle of a feature
+    switch". See `CONTRIBUTING.md` → *New features ship behind a rollout switch*.
 
 ## Routing — load the matching playbook
 
@@ -124,7 +136,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 ## Output contract
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
-sides for an existing pair) · migration (Alembic only; the DuckDB ladder is
+sides for an existing pair) · feature switch (name, or why not a feature) · migration (Alembic only; the DuckDB ladder is
 frozen) · changelog bullet (fragment written, or the bullet reported for the
 integrator under `/agnes-build`) · doc notes (target file + change for each, or none) ·
 C4 model updated? · tests run + result · test case used (new feature, uncovered

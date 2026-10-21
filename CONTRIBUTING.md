@@ -169,6 +169,48 @@ Not comments in this sense, and still allowed:
   `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
   `@ts-expect-error`, a shebang, an SPDX licence header.
 
+## New features ship behind a rollout switch
+
+**A feature** is a change that a user, an admin or an agent can newly see or
+use, or that changes how an existing capability behaves for them: a page or
+route, an API endpoint, a CLI command, an MCP tool, agent behaviour, an
+integration or new outbound destination, a background job with a user-visible
+effect, a changed behaviour of an existing feature. **Not a feature**, no
+switch needed: a bug fix that restores intended behaviour, a security fix, a
+copy or text change, a refactor, internal tooling, CI, tests, dev skills and
+agents, documentation, a performance change without a behaviour change. When
+in doubt, it is a feature.
+
+**The rule.** Every new feature ships behind a rollout switch: a `Switch` in
+`app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
+GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
+code path is unreachable while it is off. One switch gates one feature; a
+feature split over several PRs reuses its switch. The three purposes are
+`rollout` (temporary, gates a feature through its lifecycle), `kill` (a
+permanent emergency off switch for a shipped capability, default on) and
+`config` (a permanent per-instance setting, not part of a rollout).
+
+**Lifecycle.** *New*: the switch exists with `default=False` and the feature
+is off on every instance until its admin turns it on in
+`/admin/server-config`. *Done*: the feature has run switched on across every
+instance of the managed fleet for 14 days with no regression attributed to it;
+a PR then flips the default to on, records `default_on_since` and states the
+evidence (which instances, since when, no open regression) in its description.
+*Removed*: within 30 days after `default_on_since` a PR deletes the switch and
+its switch-off code path, or deliberately reclassifies it as a `kill` switch
+with a one-line reason. A rollout switch past that window is overdue and is
+reported by the weekly lifecycle job.
+
+**Decided at the start.** When work on an issue begins, before planning,
+decide whether it is a feature and which rollout switch gates it (an existing
+one or a new one); when that is unclear, ask the person first. A Feature issue
+names its switch in a `## Feature switch` section
+(`.claude/skills/agnes-backlog/`). The full lifecycle and the fields are in
+[`docs/feature-flags.md`](docs/feature-flags.md) → "Lifecycle of a feature
+switch". A `UserPromptSubmit` hook
+(`scripts/dev/feature_switch_prompt_hook.py`) reminds the agent when a prompt
+mentions an issue or a feature.
+
 ## Existing code is not precedent
 
 Agents extend what they see, so one workaround in the codebase becomes the
@@ -700,6 +742,7 @@ mirror is missing.
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
+| New feature (a page, route, endpoint, CLI command, MCP tool, agent behaviour, integration, user-visible job, or a changed behaviour of an existing capability; not a bug or security fix, copy, refactor, tooling, test or docs change) | a rollout `Switch` in `app.switches.SWITCHES` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) + its row in `docs/feature-flags.md` + the feature's code path unreachable while it is off, on every surface (API, CLI, MCP, UI). Full rule: `CONTRIBUTING.md` → "New features ship behind a rollout switch" | BLOCKING | `tests/test_switches.py` (registry: purpose and lifecycle fields) for the switch; `none — review only` for whether the feature is gated |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
 | Feature/fix PR | never a version bump, `server.json` edit, `CHANGELOG.md` edit, or `[Unreleased]` rename — the `release-cut`-labeled PR (`.github/workflows/daily-cut.yml`, dispatched with the calendar version) owns the cut, per `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (a version bump suppresses the CHANGELOG-bullet check, so a feature PR sneaking one in evades that guard — review catches it) |
 | Prompt rule edited in `app/initial_workspace_default/CLAUDE.md` (chat-sandbox-only bundled fallback) | mirror the same section in `config/claude_md_template.txt` (server-rendered — `WorkdirManager.run_init` overwrites the bundled file with this on the sandbox's common path, `is_sandbox=True`; `agnes init` on a laptop also renders this template via `GET /api/welcome`, but with `is_sandbox=False`, so a section whose wording differs by surface must branch on `is_sandbox` rather than stay literally identical — see the "Charts" section for the pattern) | BLOCKING | `tests/test_chat_answer_provenance_and_charts.py::test_raw_template_section_does_not_drift` (surface-invariant sections) + `::test_sandbox_render_section_does_not_drift` (surface-dependent sections — pin the bundled file against the template's `is_sandbox=True` *render*, not its raw source) + `tests/test_chat_general_question_rails.py` (the "General questions" and "Pictures and illustrations" sections, plus their condensed copy in `app/chat/agent_profile.py::GENERAL_QUESTION_RAILS` — a persona replaces the file, so a rule that lives only in the file never reaches a persona-backed agent) |
