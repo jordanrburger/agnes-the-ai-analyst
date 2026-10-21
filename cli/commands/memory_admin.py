@@ -726,7 +726,7 @@ def memory_impact(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
         f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
     )
-    for level, rows in (("category", body["categories"]), ("topic", body["topics"])):
+    for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
         for row in rows[:10]:
             typer.echo(
                 f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} used an item,"
