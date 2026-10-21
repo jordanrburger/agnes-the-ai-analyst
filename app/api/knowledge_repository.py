@@ -254,7 +254,9 @@ def renew_lease(
 def release_lease(
     user: dict = Depends(own_person),
     token: str | None = Header(default=None, alias=lease.TOKEN_HEADER),
-    force: bool = Query(default=False, description="Free the lease whoever holds it; the old holder can no longer push"),
+    force: bool = Query(
+        default=False, description="Free the lease whoever holds it; the old holder can no longer push"
+    ),
 ) -> Response:
     """Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again."""
     user_id = str(user["id"])
@@ -319,6 +321,7 @@ class RepositorySearchResponse(BaseModel):
     retrieval_mode: str
     confidence: str
     private_notes_excluded: bool = False
+    index_pending: bool = False
     results: list[RepositorySearchHit]
 
 
@@ -394,9 +397,18 @@ def repository_content_reader(request: Request, user=Depends(get_current_user)) 
     if service.own(person.user_id) is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     claim_private_for_repository(session_id, person.user_id)
+    _drop_earlier_exports(person.user_id, session_id)
     return RepositoryReader.private_session(
         person.user_id, session_id, normal_notes_only=not repository_reads_private_notes(session_id)
     )
+
+
+def _drop_earlier_exports(user_id: str, session_id: str) -> None:
+    from app.chat.session_export import drop_withheld_exports
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(session_id)
+    drop_withheld_exports(user_id, [session_id, getattr(session, "delegated_from", None) or ""])
 
 
 def caller_may_read_repository(token: str) -> bool:
@@ -449,7 +461,12 @@ def search_own_repository(
     type: str | None = Query(
         None, max_length=100, description="Only notes whose frontmatter `type` is this, such as person or project"
     ),
-    k: int = Query(10, ge=1, le=kr_search.MAX_K, description="How many hits to return, best first"),
+    k: int = Query(
+        10,
+        ge=1,
+        le=kr_search.MAX_K,
+        description="How many excerpts to return, best first; a long note can give several",
+    ),
     reader: RepositoryReader = Depends(repository_content_reader),
 ) -> RepositorySearchResponse:
     """Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.
@@ -461,8 +478,10 @@ def search_own_repository(
     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
     Slack direct message, whose answer is posted in Slack: there they are left out of every read
     (`private_notes_excluded: true`).
-    Every hit carries `origin: knowledge_repository` ("your repository"), the path, title, section,
-    a snippet and the commit it was indexed at. A repository you have not created answers `404`.
+    Every hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` ("your
+    repository"), the path, title, section, a snippet and the commit it was indexed at.
+    `index_pending: true` means your latest push is still being indexed (this call queued it), so
+    the newest changes may be missing. A repository you have not created answers `404`.
     """
     try:
         found = kr_search.search(reader, q, path_prefix=path_prefix, note_type=type, k=k)

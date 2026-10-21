@@ -68906,6 +68906,11 @@
             "title": "Confidence",
             "type": "string"
           },
+          "index_pending": {
+            "default": false,
+            "title": "Index Pending",
+            "type": "boolean"
+          },
           "private_notes_excluded": {
             "default": false,
             "title": "Private Notes Excluded",
@@ -161839,7 +161844,7 @@
     },
     "/api/me/knowledge-repository/search": {
       "get": {
-        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a\nSlack direct message, whose answer is posted in Slack: there they are left out of every read\n(`private_notes_excluded: true`).\nEvery hit carries `origin: knowledge_repository` (\"your repository\"), the path, title, section,\na snippet and the commit it was indexed at. A repository you have not created answers `404`.",
+        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a\nSlack direct message, whose answer is posted in Slack: there they are left out of every read\n(`private_notes_excluded: true`).\nEvery hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` (\"your\nrepository\"), the path, title, section, a snippet and the commit it was indexed at.\n`index_pending: true` means your latest push is still being indexed (this call queued it), so\nthe newest changes may be missing. A repository you have not created answers `404`.",
         "operationId": "search_own_repository_api_me_knowledge_repository_search_get",
         "parameters": [
           {
@@ -161894,13 +161899,13 @@
             }
           },
           {
-            "description": "How many hits to return, best first",
+            "description": "How many excerpts to return, best first; a long note can give several",
             "in": "query",
             "name": "k",
             "required": false,
             "schema": {
               "default": 10,
-              "description": "How many hits to return, best first",
+              "description": "How many excerpts to return, best first; a long note can give several",
               "maximum": 25,
               "minimum": 1,
               "title": "K",

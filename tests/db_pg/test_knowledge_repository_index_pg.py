@@ -24,7 +24,7 @@ __all__ = ["world"]
 
 CANARY = "zebracorn7q2x"
 NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
-INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel"}
+INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock"}
 VAULT = {
     "knowledge-base/people/sam.md": (
         f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"
@@ -197,6 +197,29 @@ def test_a_slack_direct_message_reads_normal_notes_only(vault, origin):
         == 404
     )
     assert chat_session_repo().get_session(dm.id).knowledge_repository_touched_at is not None
+
+
+def test_a_slack_direct_message_follows_the_live_labels_before_the_index_does(vault):
+    dm = _session("analyst@test.com", origin="slack_dm", agent_id="helper", surface=Surface.SLACK_DM)
+    headers = _bearer(_session_token("analyst@test.com", dm.id))
+    hidden = _commit(
+        vault.work,
+        {
+            "knowledge-base/projects/widget/widget.md": "---\ntype: project\nvisibility: private\n---\n# Widget\n\n"
+            "Rollout run with [[sam]].\n",
+            "notes/summary.txt": "An ordinary plain text summary.\n",
+        },
+        "widget goes private",
+    )
+    assert b"ok refs/heads/main" in _push(vault, vault.tokens.owner, vault.head, hidden).content
+
+    stale = _search(vault, headers, q="rollout")
+    text = vault.client.get("/api/me/knowledge-repository/files/notes/summary.txt", headers=headers)
+    links = vault.client.get("/api/me/knowledge-repository/links", params={"path": "widget"}, headers=headers)
+
+    assert stale.json()["results"] == [] and stale.json()["index_pending"] is True
+    assert text.status_code == 200 and "ordinary plain text" in text.json()["text"]
+    assert links.status_code == 404
 
 
 def test_knowledge_search_is_unchanged_and_never_claims_the_session(vault):

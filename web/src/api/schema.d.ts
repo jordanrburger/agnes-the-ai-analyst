@@ -22283,8 +22283,10 @@ export interface paths {
          *     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
          *     Slack direct message, whose answer is posted in Slack: there they are left out of every read
          *     (`private_notes_excluded: true`).
-         *     Every hit carries `origin: knowledge_repository` ("your repository"), the path, title, section,
-         *     a snippet and the commit it was indexed at. A repository you have not created answers `404`.
+         *     Every hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` ("your
+         *     repository"), the path, title, section, a snippet and the commit it was indexed at.
+         *     `index_pending: true` means your latest push is still being indexed (this call queued it), so
+         *     the newest changes may be missing. A repository you have not created answers `404`.
          */
         get: operations["search_own_repository_api_me_knowledge_repository_search_get"];
         put?: never;
@@ -57383,6 +57385,11 @@ export interface components {
         RepositorySearchResponse: {
             /** Confidence */
             confidence: string;
+            /**
+             * Index Pending
+             * @default false
+             */
+            index_pending: boolean;
             /**
              * Private Notes Excluded
              * @default false
@@ -110321,7 +110328,7 @@ export interface operations {
                 path_prefix?: string | null;
                 /** @description Only notes whose frontmatter `type` is this, such as person or project */
                 type?: string | null;
-                /** @description How many hits to return, best first */
+                /** @description How many excerpts to return, best first; a long note can give several */
                 k?: number;
             };
             header?: {

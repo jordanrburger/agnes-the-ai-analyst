@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,6 +37,19 @@ def _json(value: Any) -> Any:
 class KnowledgeRepositoryIndexPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def index_lock(self, user_id: str) -> Iterator[bool]:
+        key = {"k": f"knowledge-repository-index:{user_id}"}
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    conn.commit()
 
     def indexed_files(self, *, reader: RepositoryReader) -> dict[str, str]:
         user_id = reader.require_indexer()
@@ -176,7 +191,8 @@ class KnowledgeRepositoryIndexPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT c.id, c.path, c.ordinal, c.section_path, c.text, c.embedding, f.title, f.type, "
+                        "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, c.embedding, "
+                        "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
                         "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f "
                         "ON f.user_id = c.user_id AND f.path = c.path "

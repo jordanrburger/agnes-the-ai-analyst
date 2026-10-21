@@ -41,6 +41,36 @@ def _snippet(text: str, query: str) -> str:
     return ("…" if start else "") + piece + ("…" if start + _SNIPPET_CHARS < len(flat) else "")
 
 
+class _LiveLabels:
+    def __init__(self, user_id: str) -> None:
+        self.user_id = user_id
+        head = storage.head(user_id)
+        self.blobs = storage.tree_blobs(user_id, head) if head else {}
+        entry = self.blobs.get(privacy.POLICY_PATH)
+        self.policy = privacy.policy_from_bytes(storage.read_blob(user_id, entry[0]) if entry else None)
+        self._seen: dict[str, bool] = {}
+
+    def normal(self, path: str) -> bool:
+        if path not in self._seen:
+            entry = self.blobs.get(path)
+            if entry is None:
+                self._seen[path] = False
+            else:
+                label = privacy.classify(
+                    path, privacy.decode_head(storage.read_blob(self.user_id, entry[0])), self.policy
+                )
+                self._seen[path] = label.visibility == "normal" and not label.local_only
+        return self._seen[path]
+
+
+def _index_pending(reader: RepositoryReader) -> bool:
+    from src.knowledge_repository.indexer import ensure_current
+    from src.repositories import knowledge_repositories_repo
+
+    user_id = reader.require_content()
+    return not ensure_current(user_id, knowledge_repositories_repo().get(reader=RepositoryReader.owner(user_id)))
+
+
 def search(
     reader: RepositoryReader,
     query: str,
@@ -53,9 +83,13 @@ def search(
 
     k = max(1, min(int(k), MAX_K))
     prefix = normalize_path(path_prefix, allow_folder=True) if path_prefix else None
+    pending = _index_pending(reader)
     candidates = _index().search_candidates(
         reader=reader, query=query, path_prefix=prefix, note_type=(note_type or "").strip() or None
     )
+    if reader.normal_notes_only and candidates:
+        live = _LiveLabels(reader.require_content())
+        candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
     ranked, confidence = rank_chunks(candidates, query, k=k) if candidates else ([], "low")
     results = [
         {
@@ -80,6 +114,7 @@ def search(
         "retrieval_mode": retrieval_mode(),
         "confidence": confidence,
         "private_notes_excluded": reader.normal_notes_only,
+        "index_pending": pending,
         "results": results,
     }
 
@@ -122,8 +157,6 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
         raise not_found
     head, blob_sha, size = found
     indexed = _index().file(reader=reader, path=clean)
-    if reader.normal_notes_only and (indexed is None or indexed.get("blob_sha") != blob_sha):
-        raise not_found
     policy_blob = storage.tree_blobs(user_id, head).get(privacy.POLICY_PATH)
     policy = privacy.policy_from_bytes(storage.read_blob(user_id, policy_blob[0]) if policy_blob else None)
     if privacy.classify(clean, None, policy).local_only:
@@ -132,14 +165,11 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
     if b"\x00" in data[:8000]:
         raise RepositoryReadError("binary_file", 415, "That file is not text, so it is not read here")
     text = data.decode("utf-8", errors="replace")
-    if reader.normal_notes_only and privacy.classify(clean, privacy.decode_head(data), policy).visibility != "normal":
+    live_label = privacy.classify(clean, privacy.decode_head(data), policy)
+    if reader.normal_notes_only and live_label.visibility != "normal":
         raise not_found
-    if indexed is not None and indexed.get("blob_sha") == blob_sha:
-        label = indexed["label"]
-        title = indexed.get("title")
-    else:
-        label = privacy.classify(clean, privacy.decode_head(data), policy).to_json()
-        title = None
+    label = live_label.to_json()
+    title = indexed.get("title") if indexed is not None and indexed.get("blob_sha") == blob_sha else None
     try:
         frontmatter = privacy.parse_frontmatter(text) or {}
     except privacy.Unparseable:
@@ -218,6 +248,11 @@ def links(reader: RepositoryReader, path: str) -> dict[str, Any]:
                 "No such note in your repository's index. Search it with knowledge_repository_search",
             )
         clean = resolved
+    live = _LiveLabels(reader.require_content()) if reader.normal_notes_only else None
+    if live is not None and not live.normal(clean):
+        raise RepositoryReadError(
+            "file_not_found", 404, "No such note in your repository's index. Search it with knowledge_repository_search"
+        )
     rows = index.link_rows(reader=reader, path=clean, keys=resolver.keys_for(clean))
     outgoing = [
         {"target": row["target"], "link_text": row["link_text"], "path": resolver.resolve(row["target"])}
@@ -226,6 +261,9 @@ def links(reader: RepositoryReader, path: str) -> dict[str, Any]:
     incoming = [
         {"path": row["from_path"], "title": row.get("title"), "link_text": row["link_text"]} for row in rows["incoming"]
     ]
+    if live is not None:
+        outgoing = [link for link in outgoing if link["path"] is not None and live.normal(link["path"])]
+        incoming = [link for link in incoming if live.normal(link["path"])]
     return {
         "path": clean,
         "outgoing": outgoing,

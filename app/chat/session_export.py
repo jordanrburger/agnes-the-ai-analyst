@@ -471,6 +471,12 @@ def messages_to_turns(chat_id: str, messages: list[ChatMessage]) -> list[dict]:
     return turns
 
 
+def drop_withheld_exports(owner_user_id: str, chat_ids: list[str]) -> None:
+    owner_dir = _session_data_dir() / owner_user_id
+    for chat_id in dict.fromkeys(c for c in chat_ids if c):
+        _drop_withheld_export(owner_dir, chat_id)
+
+
 def _drop_withheld_export(owner_dir: Path, chat_id: str) -> None:
     try:
         target = chat_transcript_path(owner_dir, chat_id)

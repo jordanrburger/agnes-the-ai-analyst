@@ -25,15 +25,16 @@ def _repos() -> tuple[Any, Any]:
     return knowledge_repositories_repo(), knowledge_repository_index_repo()
 
 
-def enqueue(user_id: str) -> None:
+def enqueue(user_id: str, *, follow_up: str | None = None) -> None:
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
+    key = f"{JOB_KIND}:{user_id}" + (f":{follow_up}" if follow_up else "")
     try:
         jobs_repo().enqueue(
             JOB_KIND,
             {"user_id": user_id},
-            idempotency_key=f"{JOB_KIND}:{user_id}",
+            idempotency_key=key,
             max_attempts=job_max_attempts(JOB_KIND),
         )
     except Exception:
@@ -245,10 +246,7 @@ def index_once(user_id: str) -> dict[str, Any]:
     index.delete_files(user_id, removed)
     for path in changed:
         sha, size = wanted[path]
-        try:
-            _index_file(index, user_id, path, sha, head, size, policy)
-        except RuntimeError:
-            index.delete_files(user_id, [path])
+        _index_file(index, user_id, path, sha, head, size, policy)
     if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved:
         untouched = [p for p in wanted if p not in changed]
         relabels: dict[str, dict[str, Any]] = {}
@@ -273,9 +271,25 @@ def run(payload: dict) -> dict:
     user_id = str(payload.get("user_id") or "")
     if not user_id:
         return {"status": "no_user"}
+    _, index = _repos()
     result: dict[str, Any] = {"status": "current"}
-    for _ in range(_MAX_PASSES):
-        result = index_once(user_id)
-        if result["status"] != "indexed" or storage.head(user_id) == result.get("head_sha"):
-            break
+    with index.index_lock(user_id) as held:
+        if not held:
+            return {"status": "busy"}
+        for _ in range(_MAX_PASSES):
+            result = index_once(user_id)
+            if result["status"] != "indexed" or storage.head(user_id) == result.get("head_sha"):
+                break
+    head = storage.head(user_id) if storage.exists(user_id) else None
+    if head is not None and head != result.get("head_sha") and result["status"] in ("indexed", "current"):
+        enqueue(user_id, follow_up=head)
     return result
+
+
+def ensure_current(user_id: str, row: dict[str, Any] | None) -> bool:
+    if row is None or not row.get("head_sha"):
+        return True
+    if row.get("indexed_sha") == row.get("head_sha"):
+        return True
+    enqueue(user_id)
+    return False

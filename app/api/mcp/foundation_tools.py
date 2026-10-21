@@ -2413,7 +2413,8 @@ def register_foundation_tools(
             query: The words to look for.
             path_prefix: Only notes under this folder, such as ``knowledge-base/people/``.
             type: Only notes whose frontmatter ``type`` is this, such as ``person`` or ``project``.
-            k: How many hits to return, best first (default 10, at most 25).
+            k: How many excerpts to return, best first (default 10, at most 25); a long note can give
+                several. ``index_pending: true`` means the latest push is still being indexed.
         """
         params: dict[str, Any] = {"q": query, "k": min(max(k, 1), 25)}
         if path_prefix:

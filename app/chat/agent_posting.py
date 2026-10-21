@@ -181,7 +181,13 @@ def post_to_agent_thread(
     touched = getattr(session, "knowledge_repository_touched_at", None) is not None
     producer_id = execution_identity(session_id)
     task_result = _task_post(
-        producer_id, caller_user_id=caller_user_id, final=final, target=target, text=content, sources=sources
+        producer_id,
+        caller_user_id=caller_user_id,
+        final=final,
+        target=target,
+        text=content,
+        sources=sources,
+        withhold_title=touched,
     )
     if task_result is not None:
         if touched:
@@ -228,7 +234,7 @@ def post_to_agent_thread(
     if touched:
         _carry_repository_mark(result.session_id)
     if not result.replayed:
-        announce_post(caller_user_id, result)
+        announce_post(caller_user_id, result, withhold_title=touched)
         if notify_run is not None:
             kick_notify_sweep()
     return result
@@ -241,7 +247,14 @@ def _carry_repository_mark(thread_session_id: str) -> None:
 
 
 def _task_post(
-    producer_id: str, *, caller_user_id: str, final: bool, target: PostTarget, text: str, sources: list[str] | None
+    producer_id: str,
+    *,
+    caller_user_id: str,
+    final: bool,
+    target: PostTarget,
+    text: str,
+    sources: list[str] | None,
+    withhold_title: bool = False,
 ) -> ThreadPostResult | None:
     from src.agent_tasks.commands import TaskRefusal, deliver_result
     from src.repositories import agent_tasks_repo
@@ -277,7 +290,7 @@ def _task_post(
         title=delivery.title,
     )
     if not result.replayed:
-        announce_post(caller_user_id, result)
+        announce_post(caller_user_id, result, withhold_title=withhold_title)
     return result
 
 
@@ -309,13 +322,13 @@ def kick_notify_sweep() -> None:
         logger.warning("agent post: could not queue the notification sweep", exc_info=True)
 
 
-def announce_post(user_id: str, result: ThreadPostResult) -> None:
+def announce_post(user_id: str, result: ThreadPostResult, *, withhold_title: bool = False) -> None:
     from app.notifications import publish_notification
 
     payload = {
         "kind": "agent_post",
         "title": "New message from your agent",
-        "body": result.thread.title or "",
+        "body": "" if withhold_title else result.thread.title or "",
         "event_key": f"agent_post:{result.message_id}",
         "url": f"/chat?session={quote(result.session_id, safe='')}",
     }
