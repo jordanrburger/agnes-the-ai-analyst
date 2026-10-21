@@ -375,7 +375,6 @@ def create_user_identity(
     pacer: LoginPacer,
     staged: Optional[list] = None,
 ) -> Identity:
-    """Fallback for a build with no service-account route: an ordinary user."""
     slug = f"{prefix}-{idx:02d}"
     email = f"{slug}@{email_domain}"
 
