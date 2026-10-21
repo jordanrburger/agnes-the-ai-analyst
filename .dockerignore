@@ -6,7 +6,6 @@ __pycache__
 *.pyc
 .env
 .env.*
-**/gha-creds-*.json
 data/
 dev_data/
 *.egg-info
@@ -46,3 +45,4 @@ app/web/static/spa/
 web/src/routeTree.gen.ts
 clients/macos/.build/
 clients/macos/dist/
+**/gha-creds-*.json
