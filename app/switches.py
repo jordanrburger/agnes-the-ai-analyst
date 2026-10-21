@@ -743,9 +743,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
-            "about the same task as an open proposal in the same domain and audience, such as a caveat to a "
+            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
             "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
-            "a second one. Reviewers can also merge two open proposals of one domain and audience, editing the "
+            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
             "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
             "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
         ),

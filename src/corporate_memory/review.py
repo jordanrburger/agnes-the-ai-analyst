@@ -17,7 +17,7 @@ from src.corporate_memory.check_budget import CheckBudget, budget_usd
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.conflict_owner import conflict_owner, is_conflict
 from src.corporate_memory.payload import edited_fields, merged_payload
-from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, same_audience
+from src.corporate_memory.proposal_combine import COMBINABLE_ACTION, same_reach
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.corporate_memory.scope import KIND_GROUP, Scope
 from src.corporate_memory.proposal_dependencies import manifest_blocks_auto, proposal_files
@@ -396,8 +396,8 @@ def merge_refusal(keep: dict[str, Any], other: dict[str, Any]) -> ReviewError | 
     domains = list(kept.get("domain_ids") or [])
     if not domains or set(domains) != set(merged.get("domain_ids") or []):
         return ReviewError("different_domains", 422)
-    if not same_audience(merged, domains, str(kept.get("scope") or "all")) or kept.get("admin_only") is True:
-        return ReviewError("different_audience", 422)
+    if not same_reach(merged, domains, str(kept.get("scope") or "all")) or kept.get("admin_only") is True:
+        return ReviewError("different_scope", 422)
     if keep["action"] not in MERGEABLE_ACTIONS or (keep["action"], keep.get("target_id")) != (
         other["action"],
         other.get("target_id"),
@@ -498,7 +498,7 @@ def combine_into(
         if proposal is None or proposal["status"] not in OPEN_STATUSES or proposal["status"] == STATUS_EVALUATING:
             return False
         payload = proposal["payload"] or {}
-        if not same_audience(payload, domain_ids, scope) or not _same_statement(expected_statement, payload.get("statement")):
+        if not same_reach(payload, domain_ids, scope) or not _same_statement(expected_statement, payload.get("statement")):
             return False
         if not _same_statement(statement, payload.get("statement")):
             extra = {

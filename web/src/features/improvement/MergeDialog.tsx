@@ -55,7 +55,7 @@ export function MergeDialog({ proposal, targets, busy, onCancel, onMerge }: Merg
       ) : !keep || !shown ? (
         <StateView
           state="empty"
-          message="No other waiting proposal names the same domains and audience."
+          message="No other waiting proposal names the same domains and scope."
         />
       ) : (
         <>

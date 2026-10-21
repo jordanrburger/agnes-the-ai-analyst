@@ -62,7 +62,7 @@ def merge_enabled() -> bool:
     return bool(switch_value(MERGE_SWITCH))
 
 
-def same_audience(payload: Mapping[str, Any], domain_ids: Collection[str], scope: str) -> bool:
+def same_reach(payload: Mapping[str, Any], domain_ids: Collection[str], scope: str) -> bool:
     return (
         bool(domain_ids)
         and set(payload.get("domain_ids") or []) == set(domain_ids)
@@ -82,7 +82,7 @@ def combinable(proposal: Mapping[str, Any], *, domain_ids: Collection[str], scop
         and not payload.get("approved_upstream")
         and not payload.get(REOPENS_PROPOSAL_KEY)
         and (payload.get("statement_kind") or STATEMENT_RULE) == STATEMENT_RULE
-        and same_audience(payload, domain_ids, scope)
+        and same_reach(payload, domain_ids, scope)
     )
 
 
