@@ -39,15 +39,24 @@ def test_idle_wait_clears_event_between_waits():
     assert asyncio.run(_body()) >= 0.045
 
 
-def test_idle_wait_wakes_on_signal_in_every_event_loop_of_the_process():
-    async def _signalled_wait():
+def test_idle_wait_works_in_every_event_loop_and_releases_the_previous_one():
+    import gc
+    import weakref
+
+    loops: list[weakref.ref] = []
+
+    async def _wait_then_signalled_wait():
+        loops.append(weakref.ref(asyncio.get_running_loop()))
+        await wakeup.idle_wait(0.01)
         waiter = asyncio.create_task(wakeup.idle_wait(3600.0))
         await asyncio.sleep(0)
         wakeup.signal()
         await asyncio.wait_for(waiter, timeout=5)
         return waiter.exception() is None
 
-    assert [asyncio.run(_signalled_wait()) for _ in range(2)] == [True, True]
+    assert [asyncio.run(_wait_then_signalled_wait()) for _ in range(3)] == [True, True, True]
+    gc.collect()
+    assert [ref() is None for ref in loops[:-1]] == [True, True]
 
 
 def test_notify_listener_noop_off_postgres(monkeypatch):

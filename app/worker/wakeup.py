@@ -35,11 +35,17 @@ NOTIFY_CHANNEL = "agnes_jobs"
 #: Backoff before re-establishing a dropped LISTEN connection.
 _RECONNECT_BACKOFF_S = 5.0
 
-_wake_events: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = weakref.WeakKeyDictionary()
+_wake_event = asyncio.Event()
+_wake_loop: weakref.ref[asyncio.AbstractEventLoop] | None = None
 
 
 def _wake() -> asyncio.Event:
-    return _wake_events.setdefault(asyncio.get_running_loop(), asyncio.Event())
+    global _wake_event, _wake_loop
+    loop = asyncio.get_running_loop()
+    if _wake_loop is None or _wake_loop() is not loop:
+        _wake_event = asyncio.Event()
+        _wake_loop = weakref.ref(loop)
+    return _wake_event
 
 
 def signal() -> None:
