@@ -239,11 +239,14 @@ copy the token anywhere.
   instead. Restart-bound settings (chat concurrency and rate limits, daily
   spend, `max_session_tokens`) take effect only after a restart of the
   processes the save response's `restart_targets` names, with the
-  operator's OK and recorded in the report. `GET /api/admin/processes/restarts`
-  says whether the instance is all-in-one (`this_process.all_in_one`); there
-  one `POST /api/admin/processes/restart` with `{"target": "api"}` restarts
-  every role. Otherwise send one request per target, one at a time (chat
-  needs `api` and `gateway`). An acknowledgement only means the process
+  operator's OK and recorded in the report. Send one
+  `POST /api/admin/processes/restart` per target, one at a time (chat needs
+  `api` and `gateway`). `this_process.all_in_one` in
+  `GET /api/admin/processes/restarts` describes only the process that
+  answered: when the operator confirms the VM runs a single all-role app
+  container besides any dedicated worker or scheduler, one `api` request
+  covers `api` and `gateway`; `scheduler` and `worker` targets keep their own
+  requests. An acknowledgement only means the process
   accepted the request, and the API exposes no process start time, so the
   restart is done when the operator confirms on the VM that each affected
   container started after the request
