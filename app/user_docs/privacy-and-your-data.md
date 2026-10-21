@@ -62,7 +62,10 @@ server copy of a session you marked private after it was uploaded. When it
 cannot, its report names each such session and why (the HTTP status, a failed
 request, or a server that cannot remove an uploaded copy yet); a request the
 server did not answer in time is reported as not confirmed, because the server
-may have finished it. Either way the next update tries again.
+may have finished it. Either way a later update tries again. When the server
+answered that it could not erase all of a session's live telemetry, the next
+tries to erase it wait 1, 5 and 15 minutes, then an hour; an update that skips
+a try says when the next one is due.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,

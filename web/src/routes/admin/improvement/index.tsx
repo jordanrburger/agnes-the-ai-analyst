@@ -21,8 +21,8 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import {
   IMPROVEMENT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   reviewRoles,
-  proposalPath,
 } from '../../../features/improvement/paths'
 import {
   proposalTitle,
@@ -37,7 +37,13 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../features/improvement/listState'
+import {
+  queuedProposalHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -58,17 +64,11 @@ const SEMANTIC_BULK_REASON =
 const SUBTITLE =
   'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } & ListSearch {
-  return { ...listSearch(raw), ...viewSearch(raw) }
-}
-
-function viewSearch(raw: Record<string, unknown>): { view?: ProposalView } {
-  const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
-  return view && view !== 'waiting' ? { view } : {}
-}
-
 export const Route = createFileRoute('/admin/improvement/')({
-  validateSearch,
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ReviewRoute,
 })
 
@@ -108,7 +108,8 @@ function ReviewRoute() {
     [proposals.data],
   )
   const counts = proposals.data?.pages[0]?.counts
-  const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
+  const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
+  const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const waiting = view === 'waiting'
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
@@ -131,7 +132,11 @@ function ReviewRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
       notice={
         waiting && rows ? (
@@ -179,7 +184,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin, domains.data ?? []),
+        columns: proposalColumns(isAdmin, domains.data ?? [], linkFor),
         rowKey: (row) => row.id,
         onRowActivate: open,
         ...(waiting
@@ -189,6 +194,7 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
+                    domains={domains.data ?? []}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                   />
@@ -247,7 +253,7 @@ function ReviewRoute() {
       {dialog?.kind === 'approve-one' && (
         <DecisionDialog
           open
-          proposal={dialog.proposal}
+          proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}

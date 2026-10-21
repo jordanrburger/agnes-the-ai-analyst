@@ -116,6 +116,8 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     conflict_item_ids: [],
     support_distinct_users: 2,
     evidence_count: 3,
+    evidence_people: 2,
+    evidence_conversations: 3,
     signal_kinds: { user_corrected: 3 },
     shared_with: {
       kind: 'groups',

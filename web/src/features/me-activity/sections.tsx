@@ -221,6 +221,7 @@ function CountList({
         <p className="tw:m-0 tw:text-sm tw:text-neutral-500">{empty}</p>
       ) : (
         <FactList
+          wrapLabels
           facts={rows.map((row) => ({ label: row.name, value: number.format(row.count) }))}
         />
       )}

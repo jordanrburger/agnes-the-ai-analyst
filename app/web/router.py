@@ -11868,13 +11868,13 @@ def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> di
     fetch races. JSON gets embedded by the template via ``| tojson``.
     """
     from app.api.marketplace import _curated_stack_sets
+    from app.services.chat_reach import accessible_tables
     from src.marketplace_filter import resolve_allowed_plugins
-    from src.rbac import get_accessible_tables
 
     by_source: dict[str, int] = {}
     try:
-        all_tables = table_registry_repo().list_all()
-        accessible_ids = get_accessible_tables(user, conn)  # None => admin/all
+        all_tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
+        accessible_ids = accessible_tables(user, conn)  # None => admin/all
         allowed = None if accessible_ids is None else set(accessible_ids)
         for t in all_tables:
             if allowed is not None and t["id"] not in allowed:
@@ -12832,7 +12832,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
 def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     params = request.query_params
     ref = params.get("artifact")
-    if not ref or "ask" in params or "session" in params:
+    if not ref or "ask" in params or "session" in params or "action_preview" in params:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact

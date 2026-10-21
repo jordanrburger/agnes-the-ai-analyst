@@ -59,12 +59,13 @@ def read_verdict(reply: object) -> bool:
 
 
 class ClaimJudge:
-    def __init__(self, extractor, *, timeout_s: float = JUDGE_TIMEOUT_S) -> None:
+    def __init__(self, extractor, *, timeout_s: float = JUDGE_TIMEOUT_S, purpose: str = CHECK_GRADE_PURPOSE) -> None:
         self._extractor = extractor
         self._timeout_s = timeout_s
+        self._purpose = purpose
 
     def _ask(self, prompt: str, session_id: str | None) -> object:
-        with llm_context(workload=CHECK_WORKLOAD, purpose=CHECK_GRADE_PURPOSE, session_id=session_id):
+        with llm_context(workload=CHECK_WORKLOAD, purpose=self._purpose, session_id=session_id):
             return self._extractor.extract_json(
                 prompt=prompt,
                 max_tokens=MAX_JUDGE_TOKENS,

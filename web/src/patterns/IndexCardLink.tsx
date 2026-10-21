@@ -25,7 +25,7 @@ export function IndexCardLink({
     .join(' ')
   const link = (
     <a
-      className="tw:flex tw:h-full tw:flex-col tw:gap-1 tw:text-foreground tw:no-underline"
+      className="tw:flex tw:h-full tw:flex-col tw:gap-1 tw:text-foreground tw:no-underline tw:wrap-anywhere"
       href={href}
       aria-labelledby={`${id}-title`}
       aria-describedby={describedBy || undefined}

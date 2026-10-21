@@ -304,8 +304,8 @@ A self-contained HTML or Markdown document published at a stable link, with vers
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Report action**:
-A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into the task and shows it) and confirms it from a browser session; each confirmation is one **Action run** with a status and an external link. Not a button the page renders itself, and never started by a token or an agent.
-_Avoid_: Macro, automation, webhook (a Report action starts an agent, it does not call a fixed URL)
+A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into a private preview of the task) and opens it in a chat: an ordinary conversation with that agent whose message box is pre-filled with the task, for the reader to read, edit and send. Nothing is sent or run until the reader sends it. Not a button the page renders itself, and never prepared by a token or an agent.
+_Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not call a fixed URL), Action run (retired: a Report action no longer runs on its own)
 
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
@@ -498,7 +498,7 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge, variant (for a wording)
 
 **Memory Check**:
-A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks. A proposal's check state is *Queued*, *Checking*, *Verified*, *No clear gain* (it gained, but by less than the required improvement), *Failed* (a check got worse with it; that check is marked *Got worse*) or *Couldn't check*, shown beside its decision state (Waiting, Applied, Rejected) and never mixed into it.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
 **Memory Re-check**:
@@ -996,11 +996,11 @@ What the most recent real call to an MCP Source observed: whether it got through
 _Avoid_: health, uptime, connected status
 
 **Action Policy**:
-The list of MCP tools one agent may call when it runs an action, with fixed or allowed values for named arguments such as a destination channel. It only narrows what the agent and the person running it already have.
+The list of MCP tools one agent may call in Action Mode, with fixed or allowed values for named arguments such as a destination channel. It only narrows what the agent and the person running it already have. Report actions no longer use it.
 _Avoid_: tool allowlist, action permissions
 
 **Action Mode**:
-A conversation the server limits to one agent's Action Policy: no shell, files, web, memories or other tools, and every call signs in with the account of the person who started it.
+A conversation the server limits to one agent's Action Policy: no shell, files, web, memories or other tools, and every call signs in with the account of the person who started it. Nothing starts one any more; sessions created earlier stay restricted and cannot make changes.
 _Avoid_: restricted chat, sandbox mode
 
 **Effective Toolset**:

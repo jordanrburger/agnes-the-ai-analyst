@@ -256,6 +256,36 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     )
 
 
+def _live_access_token(token: str, row: dict) -> AccessToken | None:
+    if row.get("revoked_at") is not None:
+        return None
+    exp = row.get("expires_at")
+    if exp is not None and exp < int(time.time()):
+        return None
+    from app.auth.public_url import canonical_mcp_resource
+
+    resource = canonical_mcp_resource(row.get("resource"))
+    if resource is None:
+        return None
+    return AccessToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+        resource=resource,
+    )
+
+
+def issued_access_token(token: str) -> AccessToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token(token)
+    if row is None:
+        return None
+    return _live_access_token(token, row)
+
+
 class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, AccessToken]):
     """Agnes implementation of the MCP SDK OAuth provider protocol.
 
@@ -644,37 +674,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
 
         row = oauth_clients_repo().get_access_token(token)
         if row is None:
-            # Not a token this server issued — it may still be a plain PAT.
             return _access_token_from_pat(token)
-        if row.get("revoked_at") is not None:
-            # Known AND revoked: refused outright, never handed to the
-            # fallback. The `typ="pat"` check would refuse it there anyway;
-            # this makes the revocation decision single-branch rather than
-            # dependent on a check two modules away.
-            return None
-        exp = row.get("expires_at")
-        if exp is not None and exp < int(time.time()):
-            return None
-        from app.auth.public_url import canonical_mcp_resource
-
-        # RFC 8707 audience binding, enforced here rather than left to the SDK
-        # (the locked version has no check): the stored indicator — canonical,
-        # DOMAIN_ALIAS, a sub-path, or none at all — maps onto the canonical
-        # URL; a token issued for anything else is refused.
-        resource = canonical_mcp_resource(row.get("resource"))
-        if resource is None:
-            return None
-        return AccessToken(
-            # RAW token, not row["token"] (the stored digest): the SDK passes it
-            # back into revoke_access_token() which hashes again (audit M4 /
-            # Devin #863).
-            token=token,
-            client_id=row["client_id"],
-            scopes=row["scopes"],
-            expires_at=row.get("expires_at"),
-            subject=row.get("subject"),
-            resource=resource,
-        )
+        return _live_access_token(token, row)
 
     # ------------------------------------------------------------------
     # Revocation
