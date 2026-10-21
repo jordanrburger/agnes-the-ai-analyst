@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AppLink, IndexPage, LoadMore, Note, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
@@ -141,7 +141,6 @@ function ItemsRoute() {
     queryFn: ({ pageParam }) => fetchItemsPage(client, filters, pageParam),
     initialPageParam: FIRST_ITEM_PAGE,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
-    placeholderData: keepPreviousData,
     enabled: !awaitsDomainNames,
   })
   const rows = useMemo(
@@ -150,8 +149,8 @@ function ItemsRoute() {
   )
   const firstPage = items.data?.pages[0]
   useEffect(() => {
-    if (firstPage && !items.isPlaceholderData) setShownPage(firstPage)
-  }, [firstPage, items.isPlaceholderData])
+    if (firstPage) setShownPage(firstPage)
+  }, [firstPage])
   const failedFirstPage = items.isError && !items.data
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const proposals = useQuery({
@@ -236,7 +235,6 @@ function ItemsRoute() {
         error: items.error,
         total: firstPage?.total,
         narrowed,
-        stale: items.isPlaceholderData,
       }}
       body={{
         columns: itemColumns(domains.data ?? []),
