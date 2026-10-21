@@ -811,6 +811,7 @@ IMPROVEMENT_TABS = [
     ("Open questions", "/admin/improvement/questions"),
     ("Loop health", "/admin/improvement/health"),
     ("Impact", "/admin/improvement/impact"),
+    ("Topic Findings", "/admin/improvement/findings"),
 ]
 
 
@@ -873,6 +874,7 @@ def test_entry_level_when_still_filters_rows_and_badges_still_land():
         "/admin/improvement/questions",
         "/admin/improvement/health",
         "/admin/improvement/impact",
+        "/admin/improvement/findings",
     ],
 )
 def test_every_improvement_page_lights_the_section_and_one_tab(path):

@@ -1884,6 +1884,8 @@ finding and returns it, audited as `session_analysis.finding.dismiss`;
 - /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire
 - /api/admin/session-analysis/taxonomy/rebuilds
 - /api/admin/session-analysis/taxonomy/health
+- /api/admin/session-analysis/taxonomy/findings
+- /api/admin/session-analysis/taxonomy/findings/{finding_id}/dismiss
 
 ### `/api/admin/activity` — Activity feed
 
