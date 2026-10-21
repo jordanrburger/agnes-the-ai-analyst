@@ -3411,6 +3411,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
+    "knowledge_repository_lease": "knowledge_repository.lease_acquired",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }
