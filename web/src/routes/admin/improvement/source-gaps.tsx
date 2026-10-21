@@ -70,41 +70,41 @@ function SourceGapsRoute() {
       }
       sections={
         <IndexSection
-            title="Found in conversations"
-            query={{ ...found, data: openGaps(found.data) }}
-            count={{ noun: 'gap' }}
-            search={{
-              label: 'Search source gaps',
-              placeholder: 'Search source gaps',
-              value: foundFilter,
-              onChange: setFoundFilter,
-              searchText: (row) => [row.title, row.statement],
-            }}
-            nothingFound="No gap found in conversations matches the filter."
-            empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
-            body={{
-              columns: CONVERSATION_GAP_COLUMNS,
-              rowKey: (row) => row.id,
-              onRowActivate: open,
-              rowActions: (row) =>
-                row.gap_kind === 'fix' ? null : (
-                  <RowActions
-                    actions={[
-                      {
-                        label: 'Promote',
-                        disabled: promote.isPending,
-                        onClick: () => setPromoting(row),
-                      },
-                    ]}
-                  />
-                ),
-              messages: {
-                loading: 'Loading gaps found in conversations',
-                empty: '',
-                failed: found.error ? 'Failed to load: ' + found.error.message : undefined,
-              },
-            }}
-          />
+          title="Found in conversations"
+          query={{ ...found, data: openGaps(found.data) }}
+          count={{ noun: 'gap' }}
+          search={{
+            label: 'Search source gaps',
+            placeholder: 'Search source gaps',
+            value: foundFilter,
+            onChange: setFoundFilter,
+            searchText: (row) => [row.title, row.statement],
+          }}
+          nothingFound="No gap found in conversations matches the filter."
+          empty={<StateView state="empty" message="No gap found in conversations is waiting." />}
+          body={{
+            columns: CONVERSATION_GAP_COLUMNS,
+            rowKey: (row) => row.id,
+            onRowActivate: open,
+            rowActions: (row) =>
+              row.gap_kind === 'fix' ? null : (
+                <RowActions
+                  actions={[
+                    {
+                      label: 'Promote',
+                      disabled: promote.isPending,
+                      onClick: () => setPromoting(row),
+                    },
+                  ]}
+                />
+              ),
+            messages: {
+              loading: 'Loading gaps found in conversations',
+              empty: '',
+              failed: found.error ? 'Failed to load: ' + found.error.message : undefined,
+            },
+          }}
+        />
       }
     >
       {promoting && (
