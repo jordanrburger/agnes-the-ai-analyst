@@ -504,13 +504,20 @@ def _every_route(c, headers, proposal_id, item_id):
     ]
 
 
+def _agent_credential(scope):
+    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if scope == "mcp-oauth":
+        return mint_mcp_oauth_token("admin1", "admin@test.com")
+    return create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope})
+
+
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_admins_agent_credential_is_refused(api, scope):
-    from app.auth.jwt import create_access_token
-
     item_id = api["approve"](("md_finance",))
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     responses = _every_route(api["client"], agent, proposal["id"], item_id)
     assert [r.status_code for r in responses] == [403] * len(responses), [r.text for r in responses]
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
@@ -1415,10 +1422,8 @@ def test_someone_without_rights_and_a_metric_owner_are_refused(api, requested_ch
 
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_agent_credential_cannot_edit_a_statement(api, requested_checks, scope):
-    from app.auth.jwt import create_access_token
-
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=agent)
     assert response.status_code == 403
     assert response.json()["detail"] == _PERSON_CREDENTIAL_REQUIRED
