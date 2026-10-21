@@ -145,6 +145,13 @@ def _apply(
     raise ReviewError("unsupported_action", 422)
 
 
+def _locked_items(proposal: dict[str, Any], payload: dict[str, Any]) -> list[str]:
+    target = str(proposal["target_id"])
+    if proposal["action"] != "resolve_conflict":
+        return [target]
+    return [target, *(str(i) for i in payload.get("conflict_item_ids") or [] if i != target)]
+
+
 def _record_revision_files(conn: Connection, item: dict[str, Any], proposal: dict[str, Any]) -> None:
     files = proposal_files(proposal)
     if not files.unknown:
@@ -271,7 +278,7 @@ def decide(
             if decision == "approve":
                 _validate(proposal["action"], payload)
                 if proposal.get("target_id"):
-                    items.lock_items([str(proposal["target_id"])], conn=conn)
+                    items.lock_items(_locked_items(proposal, payload), conn=conn)
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)
