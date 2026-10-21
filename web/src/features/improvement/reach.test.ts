@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isUnknownDomain } from './format'
 import { describeReach } from './reach'
+import { unsharedDomains } from './unshared'
 import type { Domain } from './types'
 
 const domains: Domain[] = [
@@ -121,5 +122,27 @@ describe('isUnknownDomain', () => {
     const asked = describeReach(gone, domains, false, false).reason
     const neutral = describeReach(gone, domains, false, true).reason
     expect(asked).toBe(neutral)
+  })
+})
+
+describe('unsharedDomains', () => {
+  const row = (unshared_domains: string[], kind: 'admins_only' | 'groups' = 'admins_only') => ({
+    shared_with: shared({ kind, unshared_domains }),
+  })
+
+  it('names each unshared domain once and counts only proposals that reach admins alone', () => {
+    const result = unsharedDomains(
+      [row(['md_ops']), row(['md_fin', 'md_ops'], 'groups'), row([])],
+      domains,
+    )
+    expect(result.domains.map((domain) => domain.name)).toEqual(['Finance', 'Operations'])
+    expect(result.adminsOnlyCount).toBe(1)
+  })
+
+  it('leaves out a domain the catalog does not know', () => {
+    expect(unsharedDomains([row(['md_gone'])], domains)).toEqual({
+      domains: [],
+      adminsOnlyCount: 0,
+    })
   })
 })
