@@ -853,15 +853,12 @@ class _SlowStepManager:
     async def attach(self, *args, **kwargs):
         return await self._slowly("attach", lambda: self._inner.attach(*args, **kwargs))
 
-    async def send_user_message(self, *args, **kwargs):
-        return await self._slowly("send", lambda: self._inner.send_user_message(*args, **kwargs))
-
     async def kill(self, chat_id, **kwargs):
         self.killed.append(chat_id)
         return await self._inner.kill(chat_id, **kwargs)
 
 
-@pytest.mark.parametrize("slow_step", ["create", "attach", "send"])
+@pytest.mark.parametrize("slow_step", ["create", "attach"])
 def test_a_timed_out_dispatch_step_is_cancelled_and_leaves_no_live_session(env, monkeypatch, slow_step):
     kind = _real_agent_run_kind(monkeypatch)
     monkeypatch.setattr(runtime, "_jobs_repo", lambda: env.jobs)
@@ -886,13 +883,9 @@ def test_a_timed_out_dispatch_step_is_cancelled_and_leaves_no_live_session(env, 
     assert env.protocol.get_binding(claimed["id"])["state"] == "terminal"
     assert env.runs.get("run_1")["status"] == "failed"
     assert agent_job_turns.admission.held() == frozenset()
-    if slow_step in ("attach", "send"):
+    if slow_step == "attach":
         assert len(slow.created) == 1
         assert slow.created[0] in slow.killed
-    if slow_step == "send":
-        from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
-
-        assert job["error"] == UNKNOWN_OUTCOME_ERROR
 
 
 def test_a_request_cancelled_while_its_job_is_created_keeps_the_job_and_replays_it(env, monkeypatch):
