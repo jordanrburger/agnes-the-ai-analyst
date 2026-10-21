@@ -19,6 +19,8 @@ const proposal = (): ProposalSummary => ({
   conflict_item_ids: [],
   support_distinct_users: 2,
   evidence_count: 3,
+  evidence_people: 2,
+  evidence_conversations: 3,
   signal_kinds: {},
   shared_with: { kind: 'everyone', groups: [], unshared_domains: [], narrowed_by: [] },
   directive_findings: [],

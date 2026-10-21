@@ -17,6 +17,7 @@ import { EvidenceTable } from './evidence'
 import { canEditStatement } from './edit-statement'
 import { nextStepNoteActions } from './next-step-action'
 import {
+  evidenceCountsText,
   label,
   nextStep,
   proposalChange,
@@ -364,12 +365,12 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
     return {
       id: 'evidence',
       title: 'Evidence',
-      meta: `${summary.conversations} conversation${summary.conversations === 1 ? '' : 's'}`,
+      meta: evidenceCountsText(proposal) || undefined,
       body: (
         <>
           <Note tone="neutral">
-            The evidence quotes other people's conversations, so you see a summary of it. Admins see
-            the conversations.
+            The evidence quotes other people's conversations, so you see how many there were. Admins
+            see the conversations.
           </Note>
           <FactList
             facts={[
@@ -387,7 +388,7 @@ function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
   return {
     id: 'evidence',
     title: 'Evidence',
-    meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
+    meta: evidenceCountsText(proposal) || undefined,
     body: (
       <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." isAdmin={isAdmin} />
     ),

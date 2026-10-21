@@ -5959,7 +5959,8 @@ def register_foundation_tools(
         the assistant (``repeated_teaching``). It carries ``counts`` by status
         and kind and the ``open`` and acted-on findings with ``node_id``,
         ``level``, ``kind``, ``status`` and their window, narrowed by ``node_id`` or ``level``
-        like the tree (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
+        like the tree (empty for ``level="theme"``: findings sit on Topics and
+        Categories; ``counts`` always cover every finding) (``truncated`` past 200), never the conversations behind them (join ``node_id`` against the tree for names
         and health). While Topic Findings are off, ``findings`` is
         ``{"available": false}`` with nothing in it.
 
@@ -6012,6 +6013,8 @@ def register_foundation_tools(
                 else:
                     _raise_for_status_with_detail(f)
                     result["findings"] = _taxonomy_findings_aggregate(f.json())
+                    if level == "theme" and not node_id:
+                        result["findings"] = {**result["findings"], "open": [], "truncated": False}
         return ensure_output_size(result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node")
 
     @tool(read_only=True)

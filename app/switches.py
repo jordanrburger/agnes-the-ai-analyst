@@ -241,6 +241,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_passthrough_cap",
+        purpose="rollout",
+        issue=4458,
+        introduced="2026-10-21",
+        config_keys=("features", "mcp_passthrough_cap"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A tool result from a registered MCP source larger than mcp.passthrough_max_chars "
+            "is shortened, with a note saying so, before it reaches the chat model: a list "
+            "keeps whole items with a count, anything else is cut as text. Off: results "
+            "reach the model exactly as the source returned them."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

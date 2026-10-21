@@ -296,6 +296,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
+  A tool that returns a very large result can fill a chat's context. In
+  [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
+  tool results** and set **Largest MCP tool result** (default 100,000
+  characters, at least 1,000). A bigger result from a connected MCP source is
+  then shortened before the chat model sees it, and a note says so: a list
+  keeps whole items with a count, any other text is cut. It is off until you
+  switch it on, and a change applies to the next tool call.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from. Its
   **Repository** tab links a Git repository (HTTPS URL, optional branch,

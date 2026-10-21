@@ -99,7 +99,11 @@ export function proposalColumns(
       id: 'reaches',
       header: 'Reaches',
       cell: (row) =>
-        row.skill ? 'Not applied yet' : <ReachCell shared={row.shared_with} domains={domains} />,
+        row.skill ? (
+          'Not applied yet'
+        ) : (
+          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+        ),
     },
     {
       id: 'domain',

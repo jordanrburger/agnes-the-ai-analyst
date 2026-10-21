@@ -56,6 +56,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    EVIDENCE_KIND_WITHDRAWAL,
     OPEN_STATUSES,
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
@@ -215,6 +216,19 @@ class MemoryProposalSummaryOut(BaseModel):
     support_distinct_users: int
     evidence_count: int = 0
     signal_kinds: dict[str, int] = Field(default_factory=dict)
+    evidence_people: int = Field(
+        0, description="How many people the live evidence comes from; the same count `evidence_summary.people` gives."
+    )
+    evidence_conversations: int = Field(
+        0,
+        description="How many conversations the live evidence comes from; the same count "
+        "`evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+    )
+    evidence_added_by: list[str] = Field(
+        default_factory=list,
+        description="Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no "
+        "names from the evidence.",
+    )
     shared_with: MemorySharedWithOut
     directive_findings: list[dict[str, Any]]
     policy_decision: str | None
@@ -329,6 +343,9 @@ class MemoryRevisionOut(BaseModel):
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     proposal_id: str | None
     created_by: str | None
+    created_by_name: str | None = Field(
+        default=None, description="The display name of `created_by`, or null when no user has that id."
+    )
     created_at: str | None
 
 
@@ -346,6 +363,11 @@ class MemoryItemUsageOut(BaseModel):
     first_seen_at: str | None
     task_succeeded: bool | None
     outcome_type: str | None
+    conversation_url: str | None = Field(
+        default=None,
+        description="Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; "
+        "null for anyone else.",
+    )
 
 
 class MemoryItemUsageTotalsOut(BaseModel):
@@ -616,6 +638,9 @@ def _summary(
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
+        "evidence_people": int((evidence or {}).get("people") or 0),
+        "evidence_conversations": int((evidence or {}).get("conversations") or 0),
+        "evidence_added_by": _reviewer_names((evidence or {}).get("reviewer_ids") or [], names or {}),
         "shared_with": sharing.describe(scope, domain_ids).as_dict(),
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
@@ -696,6 +721,15 @@ def _teaching_findings(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _visible_evidence(counts: Mapping[str, Any] | None, *, withheld: bool) -> dict[str, Any]:
+    visible = dict(counts or {})
+    return {**visible, "reviewer_ids": []} if withheld else visible
+
+
+def _reviewer_names(reviewer_ids: Sequence[str], names: Mapping[str, str | None]) -> list[str]:
+    return [name for name in (names.get(user_id) for user_id in reviewer_ids) if name]
+
+
 def _semantic(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "model_id": str(payload.get("model_id") or ""),
@@ -769,13 +803,17 @@ def _evidence(
             "withdrawn_at": _iso(row.get("withdrawn_at")),
             "agent_name": _agent_name(row.get("agent_id")),
             "user_name": names.get(row.get("user_id") or ""),
-            "conversation_url": conversation_url(
-                row,
-                viewer_email=str(reviewer.user.get("email") or ""),
-                viewer_is_admin=reviewer.curated is None,
-                chats=chats,
-            ),
+            "conversation_url": _conversation_url(row, reviewer, chats),
         }
+    )
+
+
+def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[str, ChatAccess]) -> str | None:
+    return conversation_url(
+        row,
+        viewer_email=str(reviewer.user.get("email") or ""),
+        viewer_is_admin=reviewer.curated is None,
+        chats=chats,
     )
 
 
@@ -800,7 +838,10 @@ def _proposal(
 ) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
-    evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
+    evidence = _visible_evidence(
+        improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"]),
+        withheld=withhold_evidence,
+    )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     if withhold_evidence:
@@ -821,7 +862,7 @@ def _proposal(
                 **summary,
                 "evidence": [],
                 "evidence_withheld": True,
-                "evidence_summary": _evidence_summary(rows, summary["signal_kinds"]),
+                "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest),
             }
         )
@@ -840,15 +881,15 @@ def _proposal(
     )
 
 
-def _evidence_summary(rows: Sequence[dict[str, Any]], signal_kinds: Mapping[str, int]) -> MemoryEvidenceSummaryOut:
-    live = [e for e in rows if not e.get("withdrawn_at")]
+def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:
+    live = [e for e in rows if not e.get("withdrawn_at") and e.get("evidence_kind") != EVIDENCE_KIND_WITHDRAWAL]
     moments = sorted(m for m in (e.get("conversation_end") or e.get("created_at") for e in live) if m is not None)
     return MemoryEvidenceSummaryOut(
-        conversations=len({e["thread_id"] for e in live if e.get("thread_id")}),
-        people=len({e["user_id"] for e in live if e.get("user_id")}),
+        conversations=int(counts.get("conversations") or 0),
+        people=int(counts.get("people") or 0),
         first_at=_iso(moments[0]) if moments else None,
         last_at=_iso(moments[-1]) if moments else None,
-        signal_kinds=dict(signal_kinds),
+        signal_kinds=dict(counts.get("signal_kinds") or {}),
     )
 
 
@@ -941,10 +982,15 @@ def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -
     return improvement_proposals_repo().admin_only_ids([pid for pid in proposal_ids if pid], reader=MemoryReader.organisation())
 
 
-def _revision(row: dict[str, Any], hidden: Collection[str]) -> MemoryRevisionOut:
+def _revision(row: dict[str, Any], hidden: Collection[str], names: Mapping[str, str | None]) -> MemoryRevisionOut:
     scope = str(row.get("scope") or "all")
     out = MemoryRevisionOut.model_validate(
-        {**_fields(MemoryRevisionOut, row, "created_at"), "scope": scope, "audience": scope}
+        {
+            **_fields(MemoryRevisionOut, row, "created_at"),
+            "scope": scope,
+            "audience": scope,
+            "created_by_name": names.get(row.get("created_by") or ""),
+        }
     )
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
@@ -1079,7 +1125,9 @@ def list_memory_proposals(
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
+    evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
+    reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
     topics = {} if owner_list else _proposal_topics(ids)
     return MemoryProposalListResponse(
@@ -1276,11 +1324,11 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     evidence = improvement_proposals_repo().evidence_for_proposals(
         [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN, reader=MemoryReader.organisation()
     )
-    names = _user_names([e.get("user_id") for e in evidence])
+    names = _user_names([*(e.get("user_id") for e in evidence), *(r.get("created_by") for r in revisions)])
     return MemoryItemDetailOut.model_validate(
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
-            "revisions": [_revision(r, hidden) for r in revisions],
+            "revisions": [_revision(r, hidden, names) for r in revisions],
             "evidence": _evidence_list(evidence, names, reviewer),
         }
     )
@@ -1296,15 +1344,20 @@ def get_memory_item_usage(
 
     Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
     those that were delivered or retrieved the item, those session analysis judged successful, and those it has
-    analysed at all. Only chat conversations are recorded.
+    analysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the
+    audited transcript.
     """
     row = _item_or_404(item_id)
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
     usage_repo = memory_item_usage_repo()
+    rows = usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
+    chats = chats_by_id(chat_thread_ids(rows), _chat_access)
     usage = [
-        MemoryItemUsageOut.model_validate(_fields(MemoryItemUsageOut, r, "first_seen_at"))
-        for r in usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
+        MemoryItemUsageOut.model_validate(
+            {**_fields(MemoryItemUsageOut, r, "first_seen_at"), "conversation_url": _conversation_url(r, reviewer, chats)}
+        )
+        for r in rows
     ]
     return MemoryItemUsageResponse(
         usage=usage, totals=MemoryItemUsageTotalsOut.model_validate(usage_repo.usage_totals(item_id, reader=MemoryReader.organisation()))
