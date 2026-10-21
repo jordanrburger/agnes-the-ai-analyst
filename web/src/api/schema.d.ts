@@ -26727,7 +26727,9 @@ export interface paths {
         post?: never;
         /**
          * Revoke Setup Token
-         * @description Revoke (delete) a setup token. Only the owner may revoke their own tokens.
+         * @description Revoke (delete) a setup token and the access token baked into the same bundle.
+         *
+         *     Only the owner may revoke their own tokens.
          */
         delete: operations["revoke_setup_token_api_user_setup_tokens__token_id__delete"];
         options?: never;
