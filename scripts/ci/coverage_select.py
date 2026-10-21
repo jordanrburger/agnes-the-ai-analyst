@@ -11,7 +11,14 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
-from scripts.ci.name_dependents import Names, binds_a_literal, changed_names, dependent_scopes, top_level_definitions
+from scripts.ci.name_dependents import (
+    Names,
+    binds_a_literal,
+    changed_names,
+    dependent_scopes,
+    local_aliases,
+    top_level_definitions,
+)
 from scripts.ci.quarantine import source_file
 from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
@@ -194,6 +201,8 @@ def migration_tables(source: str | None) -> set[str]:
     if source is None:
         return set()
     patterns = load_rules()["migration_tables"]
+    if any(re.search(pattern, source) for pattern in patterns["unresolved"]):
+        return set()
     tables = {
         match.group(1)
         for pattern in [*patterns["operations"], patterns["sql"]]
@@ -397,7 +406,7 @@ class Selector:
                 self.add_whole_file(path, f"{rule}: every covering test")
                 return
             kept = {n for n in meaningful(source, lines) if (table[n] if n < len(table) else MODULE_SCOPE) in wide}
-            found = changed_names(source, table, kept)
+            found = changed_names(source, table, kept, load_rules()["pure_calls"])
             if found is None:
                 self.add_whole_file(path, f"{rule}: every covering test")
                 return
@@ -410,7 +419,7 @@ class Selector:
             return
         self.sel.note(path, f"{rule}: covering tests of the scopes using the changed names")
         exported = closure.module & top_level_definitions(self.repo.show(self.repo.head, path) or "")
-        if exported and PurePosixPath(path).name != "__init__.py":
+        if exported:
             self.add_importer_users(path, exported)
 
     def add_name_users(self, path: str, names: Names, qualified: bool = False) -> Names | None:
@@ -418,7 +427,7 @@ class Selector:
         entry = self.map_files.get(path)
         if source is None or entry is None:
             return None
-        found = dependent_scopes(source, names, qualified)
+        found = dependent_scopes(source, names, load_rules()["pure_calls"], qualified)
         if found is None:
             return None
         scopes, closure = found
@@ -428,7 +437,7 @@ class Selector:
         return closure
 
     def add_importer_users(self, path: str, exported: set[str]) -> None:
-        module = path[: -len(".py")].replace("/", ".")
+        module = path[: -len(".py")].replace("/", ".").removesuffix(".__init__")
         package, _, leaf = module.rpartition(".")
         pathspecs = [f"{root}/*.py" for root in SOURCE_ROOTS]
         importers: set[str] = set()
@@ -437,12 +446,11 @@ class Selector:
             if len(hits) > MAX_FILES_PER_TOKEN:
                 return
             importers.update(hits)
-        names = Names()
-        names.module = exported
         for importer in sorted(importers):
             if importer == path or in_test_tree(importer) or importer not in self.map_files:
                 continue
-            if self.add_name_users(importer, names, qualified=True) is None:
+            aliases = local_aliases(self.repo.show(self.repo.head, importer) or "", module, exported)
+            if self.add_name_users(importer, Names(module=exported | aliases), qualified=True) is None:
                 self.add_whole_file(importer, f"uses names {path} changed at import time: every covering test")
             self.sel.note(path, f"imported by {importer}")
 
@@ -499,11 +507,28 @@ class Selector:
             named = self.add_named(path)
             if directory in tree_data["harness_roots"]:
                 self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
-            elif not named:
+                continue
+            helpers = self.helpers_naming(path)
+            for helper in sorted(helpers):
+                self.select_test_support(Change("M", helper, helper))
+                self.sel.note(change.path, f"loaded by {helper}")
+            if not named or helpers:
                 self.sel.files.update(self.repo.test_files_under(directory))
-                self.sel.note(change.path, "test data no test names: tests in its directory")
+                self.sel.note(change.path, "test data no test names alone: tests in its directory")
         if tree_data["quarantine_file"] in (change.path, change.old_path):
             self.select_quarantine_entries(change)
+
+    def helpers_naming(self, path: str) -> set[str]:
+        found: set[str] = set()
+        for token in dict.fromkeys((path, PurePosixPath(path).name)):
+            hits = {
+                hit
+                for hit in self.repo.grep_tree(token, ["tests", "connectors"])
+                if hit.endswith(".py") and in_test_tree(hit) and not is_test_path(hit) and hit != path
+            }
+            if len(hits) <= MAX_FILES_PER_TOKEN:
+                found |= hits
+        return found
 
     def select_quarantine_entries(self, change: Change) -> None:
         sides = []

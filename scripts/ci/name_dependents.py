@@ -2,11 +2,56 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from scripts.ci.coverage_map import CLASS_BODY, MODULE_SCOPE
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _COMPOUND = (ast.If, ast.Try, *((ast.TryStar,) if hasattr(ast, "TryStar") else ()))
+_EFFECTS = (ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr)
+
+
+@dataclass
+class Purity:
+    modules: set[str] = field(default_factory=set)
+    functions: set[str] = field(default_factory=set)
+    calls: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, tree: ast.Module, calls: Iterable[str]) -> Purity:
+        modules = {
+            (alias.asname or alias.name).split(".", 1)[0]
+            for node in tree.body
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        functions = {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        return cls(modules, functions, frozenset(calls))
+
+    def call(self, node: ast.Call) -> bool:
+        func = node.func
+        if isinstance(func, ast.Name):
+            return func.id[:1].isupper() or func.id in self.calls or func.id in self.functions
+        if isinstance(func, ast.Attribute):
+            return self.receiver(func.value)
+        return False
+
+    def receiver(self, node: ast.expr) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in self.modules
+        if isinstance(node, ast.Attribute):
+            return self.receiver(node.value)
+        if isinstance(node, ast.Call):
+            return self.call(node)
+        return self.value(node)
+
+    def value(self, node: ast.AST | None) -> bool:
+        if node is None:
+            return True
+        for child in ast.walk(node):
+            if isinstance(child, _EFFECTS) or (isinstance(child, ast.Call) and not self.call(child)):
+                return False
+        return True
 
 
 def target_names(target: ast.expr) -> set[str]:
@@ -23,13 +68,14 @@ def target_names(target: ast.expr) -> set[str]:
     return set()
 
 
-def bound_names(node: ast.stmt) -> set[str] | None:
+def bound_names(node: ast.stmt, purity: Purity | None = None) -> set[str] | None:
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return {(alias.asname or alias.name).split(".", 1)[0] for alias in node.names}
-    if isinstance(node, ast.Assign):
-        return {name for target in node.targets for name in target_names(target)}
-    if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
-        return target_names(node.target)
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        if purity is not None and not purity.value(node.value):
+            return None
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        return {name for target in targets for name in target_names(target)}
     if isinstance(node, _DEFINITIONS):
         return {node.name}
     if isinstance(node, ast.Pass) or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
@@ -45,7 +91,7 @@ def bound_names(node: ast.stmt) -> set[str] | None:
         ]
         names.update(handler.name for handler in handlers if handler.name)
         for child in children:
-            found = bound_names(child)
+            found = bound_names(child, purity)
             if found is None:
                 return None
             names |= found
@@ -102,47 +148,46 @@ def binds_a_literal(source: str, table: list[str], line: int) -> bool:
     )
 
 
+@dataclass
 class Names:
-    def __init__(self) -> None:
-        self.module: set[str] = set()
-        self.members: set[str] = set()
-        self.whole: set[str] = set()
+    module: set[str] = field(default_factory=set)
+    members: set[str] = field(default_factory=set)
+    whole: set[str] = field(default_factory=set)
 
 
-def changed_names(source: str, table: list[str], lines: Iterable[int]) -> Names | None:
+def changed_names(source: str, table: list[str], lines: Iterable[int], pure_calls: Iterable[str]) -> Names | None:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
+    purity = Purity.of(tree, pure_calls)
     names = Names()
     for line in lines:
         scope = table[line] if line < len(table) else MODULE_SCOPE
         if scope == MODULE_SCOPE:
-            body = tree.body
-            target = names.module
+            statement = statement_at(tree.body, line)
+            if statement is None:
+                continue
+            found = bound_names(statement, purity)
+            if found is None:
+                return None
+            names.module |= found
         elif scope.endswith("." + CLASS_BODY):
             owner = class_at(tree, scope)
             if owner is None:
                 return None
             names.module.add(scope.split(".", 1)[0])
-            body = owner.body
-            target = names.members
-            if statement_at(body, line) is None:
+            statement = statement_at(owner.body, line)
+            found = bound_names(statement, purity) if statement is not None else None
+            if found is None:
                 names.whole.add(scope[: -len("." + CLASS_BODY)])
-                continue
+            else:
+                names.members |= found
         else:
             *owners, leaf = scope.split(".")
             (names.members if owners else names.module).add(leaf)
             if owners:
                 names.module.add(owners[0])
-            continue
-        statement = statement_at(body, line)
-        if statement is None:
-            continue
-        found = bound_names(statement)
-        if found is None:
-            return None
-        target |= found
     return names
 
 
@@ -162,7 +207,29 @@ def _uses(nodes: list[ast.AST], names: Names, qualified: bool) -> bool:
     return bool(found & names.members or (qualified and found & names.module))
 
 
-def _close(body: list[ast.stmt], names: Names, qualified: bool) -> bool:
+def _close_class(node: ast.ClassDef, prefix: str, names: Names, purity: Purity) -> bool:
+    grew = False
+    owner = f"{prefix}{node.name}"
+    for statement in node.body:
+        if isinstance(statement, ast.ClassDef):
+            grew |= _close_class(statement, f"{owner}.", names, purity)
+            continue
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not referenced([statement], members=False) & (names.members | names.module):
+            continue
+        found = bound_names(statement, purity)
+        if found is None:
+            if owner not in names.whole:
+                names.whole.add(owner)
+                grew = True
+        elif found - names.members:
+            names.members |= found
+            grew = True
+    return grew
+
+
+def _close(body: list[ast.stmt], names: Names, qualified: bool, purity: Purity) -> bool:
     grew = False
     for statement in body:
         if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -171,10 +238,11 @@ def _close(body: list[ast.stmt], names: Names, qualified: bool) -> bool:
             if statement.name not in names.module and _uses(_class_head(statement), names, qualified):
                 names.module.add(statement.name)
                 grew = True
+            grew |= _close_class(statement, "", names, purity)
             continue
         if not _uses([statement], names, qualified):
             continue
-        found = bound_names(statement)
+        found = bound_names(statement, purity)
         if found is None:
             raise LookupError
         if found - names.module:
@@ -196,17 +264,33 @@ def top_level_definitions(source: str) -> set[str]:
     return defined
 
 
-def dependent_scopes(source: str, names: Names, qualified: bool = False) -> tuple[set[str], Names] | None:
+def local_aliases(source: str, module: str, exported: set[str]) -> set[str]:
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == module:
+            for alias in node.names:
+                if alias.name == "*":
+                    aliases |= exported
+                elif alias.name in exported:
+                    aliases.add(alias.asname or alias.name)
+    return aliases
+
+
+def dependent_scopes(
+    source: str, names: Names, pure_calls: Iterable[str], qualified: bool = False
+) -> tuple[set[str], Names] | None:
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
-    closure = Names()
-    closure.module = set(names.module)
-    closure.members = set(names.members)
-    closure.whole = set(names.whole)
+    purity = Purity.of(tree, pure_calls)
+    closure = Names(set(names.module), set(names.members), set(names.whole))
     try:
-        while _close(tree.body, closure, qualified):
+        while _close(tree.body, closure, qualified, purity):
             pass
     except LookupError:
         return None

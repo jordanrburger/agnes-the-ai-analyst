@@ -86,9 +86,10 @@ def test_a_module_level_binding_change_selects_the_tests_of_the_functions_using_
     assert _select(repo_dir, base, head).tests == {"tests/test_total.py::test_total"}
 
 
-def test_a_module_level_statement_with_a_side_effect_widens_to_every_test_covering_the_file(repo):
+@pytest.mark.parametrize("statement", ["register(LIMIT)", "ROUTE = router.add(LIMIT)"])
+def test_a_module_level_statement_with_a_side_effect_widens_to_every_test_covering_the_file(repo, statement):
     repo_dir, base = repo
-    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 5\nregister(LIMIT)")})
+    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", f"LIMIT = 5\n{statement}")})
     assert _select(repo_dir, base, head).tests == set(TESTS)
 
 
@@ -111,7 +112,7 @@ def test_a_class_attribute_change_selects_the_methods_using_it_and_a_header_chan
     _git(repo_dir, "config", "user.email", "ci@example.com")
     _git(repo_dir, "config", "user.name", "CI Test")
     source = (
-        "class Box:\n    size = 1\n\n    def area(self):\n        return self.size\n\n"
+        "class Box:\n    size = 1\n    twice = size * 2\n\n    def area(self):\n        return self.twice\n\n"
         "    def label(self):\n        return 'box'\n"
     )
     base = _commit(repo_dir, {"src/box.py": source, "tests/test_box.py": "def test_area(): pass\n"})
@@ -129,25 +130,26 @@ def test_a_class_attribute_change_selects_the_methods_using_it_and_a_header_chan
     }
 
 
-def test_a_changed_module_constant_reaches_the_functions_of_the_modules_importing_it(tmp_path):
+@pytest.mark.parametrize("module", ["src/report.py", "src/report/__init__.py"])
+def test_a_changed_module_constant_reaches_the_functions_of_the_modules_importing_it(tmp_path, module):
     repo_dir = tmp_path / "importers"
     repo_dir.mkdir()
     _git(repo_dir, "init", "-q", "-b", "main")
     _git(repo_dir, "config", "user.email", "ci@example.com")
     _git(repo_dir, "config", "user.name", "CI Test")
-    view = "from src.report import LIMIT\n\n\ndef show():\n    return LIMIT\n\n\ndef hide():\n    return 0\n"
+    view = "from src.report import LIMIT as CAP\n\n\ndef show():\n    return CAP\n\n\ndef hide():\n    return 0\n"
     base = _commit(
         repo_dir,
         {
-            "src/report.py": SOURCE,
+            module: SOURCE,
             "src/view.py": view,
             "tests/test_show.py": "def test_show(): pass\n",
             "tests/test_hide.py": "def test_hide(): pass\n",
         },
     )
     tests = [*TESTS, "tests/test_show.py::test_show", "tests/test_hide.py::test_hide"]
-    files = {**MAP["files"], "src/view.py": {"<module>": [], "show": [2], "hide": [3]}}
-    head = _commit(repo_dir, {"src/report.py": SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
+    files = {module: MAP["files"]["src/report.py"], "src/view.py": {"<module>": [], "show": [2], "hide": [3]}}
+    head = _commit(repo_dir, {module: SOURCE.replace("LIMIT = 5", "LIMIT = 6")})
     selected = _select(repo_dir, base, head, {**MAP, "tests": tests, "files": files}).tests
     assert selected == {"tests/test_total.py::test_total", "tests/test_show.py::test_show"}
 
@@ -283,9 +285,13 @@ def test_a_migration_selects_the_tests_naming_its_tables_not_the_whole_postgres_
     assert "tests/db_pg/test_gadgets_pg.py" not in files
 
 
-def test_a_migration_whose_tables_cannot_be_read_runs_the_whole_postgres_tier(tmp_path):
+@pytest.mark.parametrize(
+    "body",
+    ["    op.execute(statement)\n", '    op.add_column("widgets", column)\n    op.drop_table(table)\n'],
+)
+def test_a_migration_whose_tables_cannot_all_be_read_runs_the_whole_postgres_tier(tmp_path, body):
     repo_dir, base = _pg_repo(tmp_path)
-    head = _commit(repo_dir, {"migrations/versions/0002_b.py": "def upgrade():\n    op.execute(statement)\n"})
+    head = _commit(repo_dir, {"migrations/versions/0002_b.py": f"def upgrade():\n{body}"})
     files = _select(repo_dir, base, head, None).files
     assert {"tests/db_pg/test_widgets_pg.py", "tests/db_pg/test_gadgets_pg.py"} <= files
 
@@ -307,6 +313,9 @@ def test_test_data_selects_the_tests_naming_it_and_its_directory_only_when_none_
     assert {"tests/cases/test_reads.py", "tests/cases/test_other.py"} <= _select(
         repo_dir, head + "~1", head, None
     ).files
+    loaded = _commit(repo_dir, {"tests/cases/conftest.py": "ROWS = open('totals.csv')\n"})
+    head = _commit(repo_dir, {"tests/cases/totals.csv": "a,b\n1,2\n"})
+    assert {"tests/cases/test_reads.py", "tests/cases/test_other.py"} <= _select(repo_dir, loaded, head, None).files
 
 
 QUARANTINE = """{{
