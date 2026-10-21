@@ -233,16 +233,6 @@ def _deep_merge(base: dict, patch: dict) -> dict:
 
 
 def load_instance_config(*, strict: bool = False) -> dict:
-    """Merged ``instance.yaml`` (static base + overlay), re-read when the overlay
-    changes on disk. Within a request that holds a request memo the first
-    result is reused, so a page that reads dozens of settings stats the overlay
-    once; see :func:`_load_instance_config` for the resolution rules."""
-    from src.request_memo import memoized
-
-    return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
-
-
-def _load_instance_config(*, strict: bool = False) -> dict:
     """Load instance.yaml as a deep-merge of the static file and the
     writable overlay.
 
@@ -263,6 +253,12 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     consumer of static-only sections (corporate memory page, dataset
     list) saw empty defaults. See PR #107.
     """
+    from src.request_memo import memoized
+
+    return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
+
+
+def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
 
