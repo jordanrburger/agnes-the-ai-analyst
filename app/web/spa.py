@@ -1324,11 +1324,8 @@ def build_bootstrap(
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
-    return {
-        "curator": memory_reviewer_visible(user),
-        "metric_owner": bool(metric_owner_scope(user)),
-        "topic_findings": _topic_findings_available(),
-    }
+    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
 
 
 def _standing_instructions_enabled() -> bool:
