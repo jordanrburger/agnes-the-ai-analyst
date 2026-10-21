@@ -240,13 +240,13 @@ copy the token anywhere.
   convergence never changes a model setting: when the plan would change
   `ai.model` (or `chat.llm.model`) on either instance, stop and fix the
   profile to the value the instances already have; when the two instances
-  disagree, stop and ask the operator. A setting the save marks restart-bound takes effect only after a
-  restart of the processes the save response's `restart_targets` names
-  (none named while the save still says a restart is required: Telegram has
-  no restart through the API, so the operator restarts it or its checks are
-  blocked; mail reads its SMTP settings from the environment, not from the
-  saved section, so a saved email change stays blocked), with the
-  operator's OK and recorded in the report. Send one
+  disagree, stop and ask the operator. A setting the save marks
+  restart-bound takes effect only after a restart of the processes the save
+  response's `restart_targets` names, with the operator's OK and recorded in
+  the report. Whatever the targets, a change to the `telegram` section needs
+  the operator to restart Telegram (until then its checks are blocked), and a
+  change to the `email` section never takes effect (mail reads SMTP from the
+  environment), so its checks are blocked. Send one
   `POST /api/admin/processes/restart` per target, one at a time (chat needs
   `api` and `gateway`). `this_process.all_in_one` in
   `GET /api/admin/processes/restarts` describes only the process that
