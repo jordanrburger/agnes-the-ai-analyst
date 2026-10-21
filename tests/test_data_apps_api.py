@@ -2790,8 +2790,13 @@ class TestStateLabel:
 
 def _chat_headers(extra_claims: dict, typ: str = "session") -> dict:
     from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
-    token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=extra_claims)
+    if typ == "session" and extra_claims.get("scope") == "mcp-oauth":
+        claims = {k: v for k, v in extra_claims.items() if k != "scope"}
+        token = mint_mcp_oauth_token("owner1", "owner@test.local", **claims)
+    else:
+        token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=extra_claims)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -2897,10 +2902,10 @@ class TestMcpConnectorGetsPlainGitUrl:
         assert not any(token["name"] == "data-app-git:sapp" for token in tokens.list_for_user("owner1"))
 
     def test_connector_admin_still_requires_owner_authoring(self, api_env, seeded_repo_with_commit):
-        from app.auth.jwt import create_access_token
+        from tests.helpers.auth import mint_mcp_oauth_token
 
         _withdraw_authoring_grant()
-        token = create_access_token("admin1", "admin@test.local", typ="session", extra_claims={"scope": "mcp-oauth"})
+        token = mint_mcp_oauth_token("admin1", "admin@test.local")
         response = api_env["client"].post(
             "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
         )
