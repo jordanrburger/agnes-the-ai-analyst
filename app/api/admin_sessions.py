@@ -631,7 +631,8 @@ def list_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -802,7 +803,8 @@ def search_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category before searching. Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -1013,7 +1015,8 @@ def kpis(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,

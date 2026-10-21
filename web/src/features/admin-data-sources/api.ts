@@ -13,6 +13,12 @@ import type {
   SecretsStatus,
   SourceConnection,
   SourceTablesListing,
+  SpScope,
+  SpScopeBody,
+  SpScopeRemoval,
+  SpScopes,
+  SpTreeLevel,
+  SpTreeSearch,
 } from './types'
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { Confirmations } from './snowflake'
@@ -97,6 +103,77 @@ export function adminDataSourcesApi(api: ApiClient) {
         }),
       ),
     semantic: semanticSourcesApi(api),
+    createSharePointConnection: (
+      name: string,
+      config: Record<string, unknown>,
+    ): Promise<SourceConnection> =>
+      unwrap(
+        api.POST('/api/admin/source-connections', {
+          body: {
+            name,
+            source_type: 'sharepoint',
+            config,
+            is_default: false,
+            seed_from_instance_credentials: false,
+            confirm_connection_change: false,
+            confirm_widen: false,
+          },
+        }),
+      ),
+    spTree: (
+      connection_id: string,
+      query: { site_id?: string; drive_id?: string; item_id?: string; with_permissions?: boolean },
+    ): Promise<SpTreeLevel> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/tree', {
+          params: { path: { connection_id }, query },
+        }),
+      ),
+    spSearch: (
+      connection_id: string,
+      q: string,
+      mode: 'prefix' | 'contains' | 'glob',
+      within: { drive_id?: string; item_id?: string } = {},
+    ): Promise<SpTreeSearch> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/tree/search', {
+          params: { path: { connection_id }, query: { q, mode, ...within } },
+        }),
+      ),
+    spAddSite: async (connection_id: string, site_url: string): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/manual-sites', {
+          params: { path: { connection_id } },
+          body: { site_url },
+        }),
+      )
+    },
+    spRemoveSite: async (connection_id: string, site_id: string): Promise<void> => {
+      await unwrap(
+        api.DELETE('/api/admin/sharepoint/connections/{connection_id}/manual-sites', {
+          params: { path: { connection_id }, query: { site_id } },
+        }),
+      )
+    },
+    spScopes: (connection_id: string): Promise<SpScopes> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/scopes', {
+          params: { path: { connection_id } },
+        }),
+      ),
+    spConfirmScope: (connection_id: string, body: SpScopeBody): Promise<SpScope> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/scopes', {
+          params: { path: { connection_id } },
+          body,
+        }),
+      ),
+    spRemoveScope: (connection_id: string, source_scope_id: string): Promise<SpScopeRemoval> =>
+      unwrap(
+        api.DELETE('/api/admin/sharepoint/connections/{connection_id}/scopes', {
+          params: { path: { connection_id }, query: { source_scope_id } },
+        }),
+      ),
     secrets: (): Promise<SecretsStatus> => unwrap(api.GET('/api/admin/datasource-secrets')),
     storeSecret: async (
       id: string,

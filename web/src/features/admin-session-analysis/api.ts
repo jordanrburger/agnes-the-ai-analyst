@@ -6,6 +6,8 @@ type Schemas = components['schemas']
 
 export type Summary = Schemas['SessionAnalysisSummary']
 export type CategoryRow = Schemas['CategoryRow']
+export type ThemeRow = Schemas['ThemeRow']
+export type TaxonomyAvailability = Schemas['TaxonomyAvailability']
 export type FailureTypeRow = Schemas['FailureTypeRow']
 export type SentimentRow = Schemas['SentimentRow']
 export type SourceRow = Schemas['SourceRow']
@@ -29,7 +31,8 @@ export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
 export const CORPORA = ['all', 'chat', 'analyst'] as const
 export type Corpus = (typeof CORPORA)[number]
-export const UNCLASSIFIED = '__unclassified__'
+export const UNPLACED = '__unplaced__'
+export const UNPLACED_LABEL = 'Unplaced'
 export const PAGE_SIZE = 20
 export const FLAGGED_PAGE_SIZE = 25
 

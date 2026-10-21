@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
+import {
+  EMPTY_SP_FORM,
+  connectSharePoint,
+  loadSpLevel,
+  pemCheck,
+  scopeBody,
+  type SpConnectClient,
+} from './sharepoint'
+import { ConnectionSaveError } from './snowflake'
+import type { SourceConnection, SpScope } from './types'
+
+const PEM_CERT = '-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----'
+const PEM_KEY = '-----BEGIN PRIVATE KEY-----\nBBB\n-----END PRIVATE KEY-----'
+
+describe('sharepoint', () => {
+  it('checks that a pasted PEM holds both blocks and is not encrypted', () => {
+    expect(pemCheck(`${PEM_CERT}\n${PEM_KEY}`)?.ok).toBe(true)
+    expect(pemCheck(PEM_CERT)?.ok).toBe(false)
+    expect(pemCheck('-----BEGIN ENCRYPTED PRIVATE KEY-----')?.ok).toBe(false)
+    expect(pemCheck('')).toBeNull()
+  })
+
+  it('creates the connection, stores the certificate, and keeps the id when the secret fails', async () => {
+    const calls: string[] = []
+    const client: SpConnectClient = {
+      createSharePointConnection: vi.fn(async (name, config) => {
+        calls.push(`post ${name} ${String(config.tenant_id)}`)
+        return { id: 'sp1' } as SourceConnection
+      }),
+      storeSecret: vi.fn(async (_id, _value, kind) => {
+        calls.push(`secret ${kind}`)
+        throw new Error('vault down')
+      }),
+    }
+    const form = {
+      ...EMPTY_SP_FORM,
+      tenantId: 't1',
+      clientId: 'c1',
+      pem: `${PEM_CERT}\n${PEM_KEY}`,
+    }
+    const failure = await connectSharePoint(client, form).catch((e: unknown) => e)
+    expect(calls).toEqual(['post SharePoint (t1) t1', 'secret storage'])
+    expect(failure).toBeInstanceOf(ConnectionSaveError)
+    expect((failure as ConnectionSaveError).connectionId).toBe('sp1')
+  })
+
+  it('keeps a scope’s own settings when re-confirming it, and falls back to saved sites', async () => {
+    const existing = {
+      source_scope_id: 'item1',
+      access_mode: 'mirrored',
+      include_excluded_subtrees: true,
+      drive_id: 'd1',
+      min_modified: { own_value: '2026-01-01' },
+    } as SpScope
+    const body = scopeBody('item1', 'Site / Docs', existing, { group_ids: ['g1'] })
+    expect(body).toMatchObject({
+      access_mode: 'mirrored',
+      include_excluded_subtrees: true,
+      drive_id: 'd1',
+      min_modified: '2026-01-01',
+      group_ids: ['g1'],
+    })
+
+    const forbidden = new ApiError('forbidden', 403, [], {
+      error: 'sharepoint_discovery_forbidden',
+    })
+    const sites = await loadSpLevel(
+      { spTree: vi.fn().mockRejectedValue(forbidden) },
+      'sp1',
+      [],
+      [{ id: 'site1', name: 'Finance' }],
+    )
+    expect(sites.map((s) => s.id)).toEqual(['site1'])
+  })
+})
