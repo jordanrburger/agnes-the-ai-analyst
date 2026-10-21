@@ -773,7 +773,7 @@ def test_disable_does_not_flip_the_flag_when_the_probe_did_not_answer(env, monke
     off, `agnes update` stops converging it, so nothing would ever remove it.
     """
     CliRunner().invoke(gs_module.global_app, ["enable"])
-    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: "unknown")
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None, "probe broke"))
 
     result = CliRunner().invoke(gs_module.global_app, ["disable"])
 
@@ -864,7 +864,7 @@ def test_disable_keeps_the_flag_on_for_every_indeterminate_state(env, monkeypatc
     left the other to find it.
     """
     CliRunner().invoke(gs_module.global_app, ["enable"])
-    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: state)
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: (state, None, ""))
 
     result = CliRunner().invoke(gs_module.global_app, ["disable"])
 

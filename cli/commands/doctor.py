@@ -27,6 +27,7 @@ import json
 import platform
 import re
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -205,23 +206,28 @@ def _fetch_server_section() -> dict:
     return {"unavailable": f"server returned HTTP {resp.status_code}"}
 
 
-def _status_global_within_deadline(adapter) -> list | None:
-    outcome: list = []
+def _client_row(cid: str, capability: str, state: str, detail: str) -> dict:
+    return {"client": cid, "capability": capability, "state": state, "detail": detail, "hint": ""}
 
-    def run() -> None:
+
+def _status_global_within_deadline(ids: list[str]) -> dict[str, list | Exception]:
+    from cli import clients as client_registry
+
+    outcomes: dict[str, list | Exception] = {}
+
+    def run(cid: str) -> None:
         try:
-            outcome.append(adapter.status_global())
+            outcomes[cid] = client_registry.get(cid).status_global()
         except Exception as exc:  # noqa: BLE001
-            outcome.append(exc)
+            outcomes[cid] = exc
 
-    worker = threading.Thread(target=run, daemon=True)
-    worker.start()
-    worker.join(_CLIENT_STATUS_DEADLINE_S)
-    if not outcome:
-        return None
-    if isinstance(outcome[0], Exception):
-        raise outcome[0]
-    return outcome[0]
+    workers = [threading.Thread(target=run, args=(cid,), daemon=True) for cid in ids]
+    for worker in workers:
+        worker.start()
+    deadline = time.monotonic() + _CLIENT_STATUS_DEADLINE_S
+    for worker in workers:
+        worker.join(max(0.0, deadline - time.monotonic()))
+    return dict(outcomes)
 
 
 def _collect_clients() -> list[dict]:
@@ -233,46 +239,23 @@ def _collect_clients() -> list[dict]:
         global_scope = bool(load_config().get("global_scope"))
     except Exception:  # noqa: BLE001 — diagnostics must not abort
         return rows
+    ids = [c for c in enabled if global_scope or c != "claude-code"]
+    outcomes = _status_global_within_deadline(ids)
     for cid in enabled:
-        if cid == "claude-code" and not global_scope:
+        outcome = outcomes.get(cid)
+        if cid not in ids:
+            rows.append(_client_row(cid, "global", "disabled", "global_scope not enabled"))
+        elif outcome is None:
             rows.append(
-                {
-                    "client": cid,
-                    "capability": "global",
-                    "state": "disabled",
-                    "detail": "global_scope not enabled",
-                    "hint": "",
-                }
+                _client_row(cid, "global", "unknown", f"status did not finish within {_CLIENT_STATUS_DEADLINE_S:g}s")
             )
-            continue
-        try:
-            states = _status_global_within_deadline(client_registry.get(cid))
-        except Exception as exc:  # noqa: BLE001
-            rows.append(
-                {
-                    "client": cid,
-                    "capability": "adapter",
-                    "state": "unknown",
-                    "detail": f"{type(exc).__name__}: {exc}",
-                    "hint": "",
-                }
+        elif isinstance(outcome, Exception):
+            rows.append(_client_row(cid, "adapter", "unknown", f"{type(outcome).__name__}: {outcome}"))
+        else:
+            rows.extend(
+                {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
+                for r in outcome
             )
-            continue
-        if states is None:
-            rows.append(
-                {
-                    "client": cid,
-                    "capability": "global",
-                    "state": "unknown",
-                    "detail": f"status did not finish within {_CLIENT_STATUS_DEADLINE_S:g}s",
-                    "hint": "",
-                }
-            )
-            continue
-        rows.extend(
-            {"client": r.client, "capability": r.capability, "state": r.state, "detail": r.detail, "hint": r.hint}
-            for r in states
-        )
     rows.extend(_collect_workspace_clients())
     return rows
 

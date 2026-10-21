@@ -109,7 +109,7 @@ def _agnes_binary() -> str:
     return str(Path(sys.argv[0]).resolve())
 
 
-def _mcp_probe_failure(result: subprocess.CompletedProcess) -> str:
+def _claude_failure(result: subprocess.CompletedProcess) -> str:
     tail = " ".join(((result.stderr or "").strip() or result.stdout or "").split())[-200:]
     if result.returncode in (_MCP_TIMEOUT_RETURNCODE, 127):
         return tail
@@ -128,13 +128,11 @@ def _mcp_get(name: str) -> tuple[str, dict[str, str], str]:
     if base is None:
         return "unknown", {}, "`claude` CLI not on PATH"
     result = _run_claude_mcp([*base, "mcp", "get", name], timeout=_MCP_PROBE_TIMEOUT_S, attempts=2)
-    if result.returncode == _MCP_TIMEOUT_RETURNCODE:
-        return "unknown", {}, _mcp_probe_failure(result)
     if result.returncode != 0:
         combined = f"{result.stdout or ''}\n{result.stderr or ''}"
         if f'No MCP server named "{name}"' in combined:
             return "absent", {}, ""
-        return "unknown", {}, _mcp_probe_failure(result)
+        return "unknown", {}, _claude_failure(result)
     fields: dict[str, str] = {}
     for line in (result.stdout or "").splitlines():
         key, sep, value = line.strip().partition(":")
@@ -315,7 +313,7 @@ def _converge_http_mcp_disabled(report: list[dict]) -> None:
     if base is not None and _recorded_http_mcp_is_ours():
         rm = _http_mcp_run(base, "remove", http_mcp_server_name(), "-s", "user")
         if rm.returncode != 0:
-            report.append({"stage": "mcp_server", "status": "error", "detail": f"remove exited {rm.returncode}"})
+            report.append({"stage": "mcp_server", "status": "error", "detail": f"remove {_claude_failure(rm)}"})
             return
     report.append(
         {"stage": "mcp_server", "status": "disabled", "detail": "features.claude_http_mcp is off on this instance"}
@@ -367,7 +365,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
                 {
                     "stage": "mcp_server",
                     "status": "error",
-                    "detail": (removed.stderr or "").strip()[:200] or f"remove exited {removed.returncode}",
+                    "detail": f"remove {_claude_failure(removed)}",
                 }
             )
             return
@@ -392,7 +390,7 @@ def _remove_http_mcp(report: list[dict], left_behind: list[str]) -> None:
             {
                 "stage": "mcp_server",
                 "status": "removed" if rm.returncode == 0 else "error",
-                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove {_claude_failure(rm)}",
             }
         )
     elif state == "foreign":
@@ -848,13 +846,13 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         else:
             _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
             result = _run_claude_mcp(_mcp_add_argv(base))
+            ok = result.returncode == 0
             report.append(
                 {
                     "stage": "mcp",
-                    "status": "repaired" if result.returncode == 0 else "error",
-                    "detail": f"registered binary was missing ({registered_cmd}); re-added"
-                    if result.returncode == 0
-                    else f"registered binary was missing ({registered_cmd}); re-add failed ({_mcp_probe_failure(result)})",
+                    "status": "repaired" if ok else "error",
+                    "detail": f"registered binary was missing ({registered_cmd}); "
+                    + ("re-added" if ok else f"re-add failed ({_claude_failure(result)})"),
                 }
             )
     elif state == "ours":
@@ -1149,7 +1147,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
             {
                 "stage": "mcp",
                 "status": "removed" if rm.returncode == 0 else "error",
-                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove exited {rm.returncode}",
+                "detail": "user-scope entry removed" if rm.returncode == 0 else f"remove {_claude_failure(rm)}",
             }
         )
     elif state == "ours" and not base:
