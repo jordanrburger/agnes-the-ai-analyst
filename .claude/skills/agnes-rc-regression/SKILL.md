@@ -259,7 +259,8 @@ AGNES_RC_RUN_ID=<run_id> AGNES_RC_KEEP_SEED=1 pytest tests/remote/test_seed.py -
 
 `test_seed.py` requests the personas and the seeded tables, so this run
 creates them and, with `AGNES_RC_KEEP_SEED=1`, leaves them in place; it creates
-no agent. Use a fresh `<run_id>` of letters and digits only, never `gh`: the
+no agent. Use a fresh `<run_id>` of letters and digits only, never `gh` (case does
+not tell runs apart: `Run1` is read as `run1`): the
 seed refuses a run whose personas exist, and the purge in step 11 accepts only
 such an id or a workflow's `gh-<run id>-<attempt>[-baseline]`, so that no other
 run's prefix can start with this one.
@@ -498,8 +499,8 @@ The full template is [`references/rules.md`](references/rules.md). The core:
 two hosts only (`<rc-instance>`, and `<baseline-instance>` for reproductions),
 every created name prefixed
 `rcqa-<run_id>-<charter>-`, `@example.com` addresses only, flags restored to
-their recorded values, no restarts unless the charter requires one (announced
-with a timestamp), secrets never printed, and a permission denial is recorded
+their recorded values, no restarts (a check that needs one is
+`n/a: restart-only`), secrets never printed, and a permission denial is recorded
 as `blocked: permission`, never worked around.
 
 ## 10. Ratchet — every confirmed finding becomes a test
