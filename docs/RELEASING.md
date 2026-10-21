@@ -476,6 +476,28 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### Cutting on a release branch: `release-branch-cut.yml`
+
+The alternative to the cut PR, for when the merge queue must not hold the release back.
+`gh workflow run release-branch-cut.yml -f version=YYYY.W.P [-f commit=<main commit>]`:
+
+1. takes `main`'s head or the named commit, and refuses one without a successful `ci.yml` and
+   `frontend-gates.yml` run and a `release.yml` run whose `smoke-test` passed (a docs-only push
+   builds no image: pick the newest commit that has one);
+2. refuses while `release/YYYY.W` exists (one cut from `main` per week; a later fix of the week is
+   a patch on that branch, `release_cut.py --patch`) or a `release-cut` PR is open;
+3. runs `release_cut.py --version` on that commit and commits the cut;
+4. runs the full `ci.yml` on the cut commit from `ci/cut-vYYYY.W.P-autopilot` (the suffix keeps
+   `release.yml` from building a `:dev` image for it), and stops on anything but success;
+5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
+   Release, the `:vYYYY.W.P` build and its `smoke-test`;
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
+   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+   merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
+
+A run that stops after step 5 leaves a published release and no back-merge: open the PR from
+`release-cut/vYYYY.W.P` by hand once `tag-release.yml` is repaired.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
