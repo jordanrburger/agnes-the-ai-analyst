@@ -4928,6 +4928,56 @@ class TestRestoreContext:
 
         asyncio.run(_run())
 
+    def test_crash_mid_turn_keeps_the_crashed_lifetime_and_tells_the_respawn_what_ran(
+        self, manager: ChatManager, monkeypatch
+    ):
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            handles = [FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            await manager.send_user_message(s.id, "research one target")
+            handles[0].emit(
+                {"type": "tool_call", "tool": "Bash", "tool_use_id": "t1", "args": {"command": "pip install duckdb"}}
+            )
+            handles[0].emit({"type": "tool_result", "tool_use_id": "t1", "result": "ok"})
+            handles[0].emit({"type": "token", "text": "Installed."})
+            await _wait_until(lambda: handles[0].pump_parked)
+            turn_id = manager._live[s.id].turn_id
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: _stdin_user_texts(handles[1]))
+
+            rows = manager._repo.list_messages(s.id)
+            assert [r.role for r in rows] == ["user", "assistant"]
+            crashed = rows[1]
+            assert {"interrupted": True, "reason": "subprocess_crashed"} in crashed.tool_calls
+            assert [p["tool"] for p in crashed.parts if p.get("type") == "tool"] == ["Bash"]
+            assert crashed.content == "Installed."
+
+            redelivered = _stdin_user_texts(handles[1])
+            assert len(redelivered) == 1
+            assert "restarted once" in redelivered[0]
+            assert "- Bash (finished): pip install duckdb" in redelivered[0]
+            assert redelivered[0].endswith("Request:\nresearch one target")
+            assert manager._live[s.id].turn_sandbox_restarts == {turn_id: 1}
+
+            await manager.kill(s.id, reason="test_done")
+            handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
     def test_crash_respawn_skips_redelivery_when_last_turn_answered(self, manager: ChatManager, monkeypatch):
         """No trailing unanswered turn → nothing is re-delivered (the old
         3-turn replay re-answered already-answered questions)."""

@@ -5275,6 +5275,7 @@ function _transcriptAfterCompactPrefix(text, length) {
 
 const _TRANSCRIPT_INTERRUPTION_NOTICES = {
   turn_paused: 'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. Any background tasks it had started were stopped. Send "continue" to pick up where it left off.',
+  subprocess_crashed: "The sandbox stopped at this point. Everything above is what ran before it stopped.",
 };
 
 function _transcriptFixedNotice(m) {
@@ -12535,6 +12536,8 @@ function renderMessage(m) {
       ? chatErrorCopy(m.content, "human_input_timeout")
       : _interruptedReason(m) === "turn_paused"
       ? chatErrorCopy("", "turn_paused")
+      : _interruptedReason(m) === "subprocess_crashed"
+      ? _TRANSCRIPT_INTERRUPTION_NOTICES.subprocess_crashed
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_speakerName()} wrote anything — ask again to retry.`;
