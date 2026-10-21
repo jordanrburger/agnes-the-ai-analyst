@@ -1,5 +1,5 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import {
@@ -196,7 +196,9 @@ function AdminOntologyRoute() {
           message={failure.message}
           action={
             !graphEnabled ? (
-              <a href="/admin/ontology">Reload</a>
+              <Link to="/admin/ontology" reloadDocument>
+                Reload
+              </Link>
             ) : failure.database ? (
               <a href="/admin/database">Open Database</a>
             ) : undefined
