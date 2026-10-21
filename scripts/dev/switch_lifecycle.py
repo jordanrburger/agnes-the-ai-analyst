@@ -37,7 +37,7 @@ def days_since(iso_date: str | None, today: date) -> int | None:
 def build_reports(today: date, overdue_days: int) -> list[RolloutReport]:
     reports = []
     for switch in SWITCHES:
-        if switch.stage != "rollout":
+        if switch.purpose != "rollout":
             continue
         days_default_on = days_since(switch.default_on_since, today)
         if days_default_on is None:
@@ -74,7 +74,7 @@ def render_text(reports: list[RolloutReport], overdue_days: int) -> str:
         for report in overdue:
             lines.append(
                 f"  {report.name}: default on since {report.default_on_since} ({report.days_default_on} days). "
-                'Remove the switch and its off path, or reclassify it as stage="kill" with a one-line reason.'
+                'Remove the switch and its off path, or reclassify it as purpose="kill" with a one-line reason.'
             )
     return "\n".join(lines)
 

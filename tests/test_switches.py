@@ -13,7 +13,7 @@ from datetime import date
 
 import pytest
 
-from app.switches import CATEGORIES, EFFECTS, KINDS, ON_INVALID, STAGES, SWITCHES, get_switch
+from app.switches import CATEGORIES, EFFECTS, KINDS, ON_INVALID, PURPOSES, SWITCHES, get_switch
 
 ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
     {
@@ -162,16 +162,16 @@ class TestRegistryIntegrity:
 
     def test_stage_is_a_known_value(self):
         for s in SWITCHES:
-            assert s.stage in STAGES, f"{s.name}: {s.stage}"
+            assert s.purpose in PURPOSES, f"{s.name}: {s.purpose}"
 
     def test_rollout_switch_carries_introduced_date(self):
         for s in SWITCHES:
-            if s.stage == "rollout":
+            if s.purpose == "rollout":
                 assert s.introduced, f"{s.name} is a rollout switch with no `introduced` date"
 
     def test_new_rollout_switch_carries_a_tracking_issue(self):
         for s in SWITCHES:
-            if s.stage == "rollout" and s.name not in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
+            if s.purpose == "rollout" and s.name not in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
                 assert isinstance(s.issue, int) and s.issue > 0, (
                     f"{s.name} is a rollout switch with no `issue`: a new rollout switch names the "
                     "GitHub issue of the feature it gates"
@@ -181,12 +181,12 @@ class TestRegistryIntegrity:
         by_name = {s.name: s for s in SWITCHES}
         for name in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
             assert name in by_name, f"{name} is grandfathered but no longer registered: drop it from the set"
-            assert by_name[name].stage == "rollout", f"{name} is no longer a rollout switch: drop it from the set"
+            assert by_name[name].purpose == "rollout", f"{name} is no longer a rollout switch: drop it from the set"
             assert by_name[name].issue is None, f"{name} now has an `issue`: drop it from the set"
 
     def test_default_on_since_follows_the_rollout_default(self):
         for s in SWITCHES:
-            if s.stage == "rollout" and s.default is True:
+            if s.purpose == "rollout" and s.default is True:
                 assert s.default_on_since, f"{s.name} is a rollout switch on by default with no `default_on_since`"
             else:
                 assert s.default_on_since is None, (
@@ -208,7 +208,7 @@ class TestRegistryIntegrity:
 
     def test_rollout_switch_is_off_by_default_unless_flipped(self):
         for s in SWITCHES:
-            if s.stage == "rollout" and not s.default_on_since:
+            if s.purpose == "rollout" and not s.default_on_since:
                 assert s.default is False, f"{s.name}: a rollout switch defaults to False until its default is flipped"
 
     def test_switches_are_frozen(self):

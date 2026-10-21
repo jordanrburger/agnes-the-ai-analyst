@@ -26,7 +26,7 @@ recommend, never a merge block.
   or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
 - **New features ship behind a rollout switch.** A change a user, admin or
   agent can newly see or use (or that changes how an existing capability
-  behaves for them) is gated by a `Switch` with `stage="rollout"`,
+  behaves for them) is gated by a `Switch` with `purpose="rollout"`,
   `default=False`, an `issue` and an `introduced` date, decided before the
   first line is written. Bug and security fixes, copy, refactors, tooling,
   tests and docs are not features. → [New features ship behind a rollout switch](#new-features-ship-behind-a-rollout-switch)
@@ -992,10 +992,10 @@ agents, documentation, a performance change without a behaviour change. When
 in doubt, it is a feature.
 
 **The rule.** Every new feature ships behind a rollout switch: a `Switch` in
-`app/switches.py` with `stage="rollout"`, `default=False`, the feature's
+`app/switches.py` with `purpose="rollout"`, `default=False`, the feature's
 GitHub `issue` and the `introduced` date, read with `switch_value(...)` so the
 code path is unreachable while it is off. One switch gates one feature; a
-feature split over several PRs reuses its switch. The three stages are
+feature split over several PRs reuses its switch. The three purposes are
 `rollout` (temporary, gates a feature through its lifecycle), `kill` (a
 permanent emergency off switch for a shipped capability, default on) and
 `config` (a permanent per-instance setting, not part of a rollout).

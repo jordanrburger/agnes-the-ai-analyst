@@ -371,7 +371,7 @@ it is a feature.
 Report as Missing, severity BLOCKING, when the diff adds a route, page record,
 CLI command, MCP tool, agent behaviour, integration or user-visible job and
 adds no `Switch` and references no existing one through `switch_value(...)` on
-that path. Also Missing: a new `Switch` with `stage="rollout"` that has no
+that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
 `issue` or no `introduced`, is `default=True` without `default_on_since`, or
 gates only the UI while the API, CLI or MCP path stays reachable. Done when the
 diff is not a feature (say which not-a-feature kind) or the path is gated.

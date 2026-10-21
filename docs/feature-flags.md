@@ -154,8 +154,8 @@ operator-facing toggle. Each entry declares:
   `chat_bootstrap_marketplace` and `chat_provider` are the current four). `switch_value()` raises `ValueError` for any switch that
   sets this rather than risk returning a value the runtime does not
   actually use — see "How to add a switch" below.
-- `stage`, `issue`, `introduced`, `default_on_since` — the lifecycle fields,
-  see "Lifecycle of a feature switch" below. `stage` is required on every
+- `purpose`, `issue`, `introduced`, `default_on_since` — the lifecycle fields,
+  see "Lifecycle of a feature switch" below. `purpose` is required on every
   entry; the other three are required or forbidden depending on it.
 - `description` — the operator-facing summary shown in the panel and in the
   table below.
@@ -188,11 +188,11 @@ dev skills and agents, documentation, a performance change with no behaviour
 change. When in doubt, it is a feature.
 
 **Every new feature ships behind a rollout switch**: a `Switch` with
-`stage="rollout"` and `default=False`, whose feature code path is unreachable
+`purpose="rollout"` and `default=False`, whose feature code path is unreachable
 while it is off. One switch gates one feature; a feature split across several
 PRs reuses its switch.
 
-**The three stages** (the `stage` field):
+**The three purposes** (the `purpose` field):
 
 - `rollout` — gates a new feature through the lifecycle below. Temporary by
   design.
@@ -212,7 +212,7 @@ PRs reuses its switch.
    instances, since when, no open regression.
 3. **Removed.** Within 30 days after `default_on_since`, a PR deletes the
    switch and the switch-off code path. Alternatively that PR deliberately
-   reclassifies the switch as `stage="kill"` with a one-line reason in its
+   reclassifies the switch as `purpose="kill"` with a one-line reason in its
    `description`.
 
 A rollout switch with `default=True` whose `default_on_since` is more than 30
@@ -222,7 +222,7 @@ days old is **overdue**.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `stage` | every switch | `rollout`, `kill` or `config` |
+| `purpose` | every switch | `rollout`, `kill` or `config` |
 | `issue` | a rollout switch added from now on | number of the GitHub issue of the feature; never shown in user-visible text |
 | `introduced` | every rollout switch | ISO date the switch was added |
 | `default_on_since` | a rollout switch with `default=True`; forbidden otherwise | ISO date the default was flipped to on |
@@ -238,7 +238,7 @@ description.
 **Removing a switch.** Delete the `Switch` entry, its row in the table below and
 the switch-off code path, keeping the on path at each read site, and drop any
 documentation text that names the switch. To keep it as a permanent kill switch
-instead, set `stage="kill"`, drop `default_on_since` and say why in
+instead, set `purpose="kill"`, drop `default_on_since` and say why in
 `description`.
 
 **The weekly check.** `.github/workflows/switch-lifecycle.yml` runs every
@@ -250,7 +250,7 @@ a pull request.
 
 ## How to add a switch
 
-1. Choose the stage. A new feature is `stage="rollout"` with `default=False`,
+1. Choose the purpose. A new feature is `purpose="rollout"` with `default=False`,
    `issue=<the feature's GitHub issue number>` and `introduced="<today, ISO>"`.
    A permanent kill switch is `kill`, a permanent per-instance setting is
    `config`. See "Lifecycle of a feature switch" above.

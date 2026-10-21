@@ -34,7 +34,7 @@ full text is in `CLAUDE.md` → *Rules every code change follows*:
   editable in `/admin/server-config`, a secret is a vault row; both read on
   every call, never a new env var.
 - **New features ship behind a rollout switch** — a `Switch` with
-  `stage="rollout"`, `default=False`, `issue` and `introduced`, decided before
+  `purpose="rollout"`, `default=False`, `issue` and `introduced`, decided before
   coding; bug and security fixes, copy, refactors, tooling, tests and docs are
   not features.
 

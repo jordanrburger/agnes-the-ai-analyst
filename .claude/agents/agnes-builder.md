@@ -96,7 +96,7 @@ PR descriptions and CHANGELOG stay English.
     it, or it changes how an existing capability behaves; not a bug or
     security fix, copy, refactor, tooling, test or docs change; when in doubt
     it is a feature). A feature gets a `Switch` in `app/switches.py` with
-    `stage="rollout"`, `default=False`, the `issue` number and `introduced`
+    `purpose="rollout"`, `default=False`, the `issue` number and `introduced`
     date, a row in `docs/feature-flags.md`, and its code path on every surface
     (API, CLI, MCP, UI) unreachable while the switch is off, read with
     `switch_value(...)`. Reuse the switch of a feature split over several PRs.

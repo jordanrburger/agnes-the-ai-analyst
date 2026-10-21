@@ -1,5 +1,3 @@
-version: 4
-
 definitions:
   purpose: "One rule set for every issue in this repository, read by the agnes-backlog skill (it lints its own drafts before showing them) and by the backlog checker (it checks every new or edited issue). Changing a rule is a PR to this file, reviewed like code."
   severity:
