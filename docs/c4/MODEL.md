@@ -951,12 +951,12 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI, git*
 
-git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits. Once the repository has had a writer lease, it updates main only for the current lease token and generation, checked under the repository row lock that the first lease also takes.
+git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits. Once the repository has had a writer lease, it updates main only for the current lease token and generation, checked under a Postgres advisory lock keyed on the repository. The push holds that lock from the lease check until its metadata is recorded, and the first lease, the erase and Local-Only Path edits take the same lock on every replica.
 
 - Uses:
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
   - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
-  - → `appState` App state — Writer lease check under the repository row lock [SQL]
+  - → `appState` App state — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
@@ -3030,7 +3030,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
-  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check under the repository row lock [SQL]
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]

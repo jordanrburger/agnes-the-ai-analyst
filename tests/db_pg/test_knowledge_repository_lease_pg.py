@@ -57,13 +57,10 @@ def _push(world, name: str, grant: dict | None = None):
     return response.content
 
 
-def _waiting_on_the_repository_row(engine) -> bool:
+def _waiting_on_the_repository_lock(engine) -> bool:
     with engine.connect() as conn:
         waiting = conn.execute(
-            sa.text(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-                "AND query LIKE '%FROM knowledge_repositories WHERE user_id = %FOR UPDATE%'"
-            )
+            sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'")
         ).scalar()
     return bool(waiting)
 
@@ -100,6 +97,10 @@ def test_a_repository_without_a_lease_takes_pushes_until_the_first_lease(world):
 def test_an_expired_lease_is_taken_over_and_its_old_holder_is_fenced(world):
     old = _acquire(world, "laptop:mac").json()
     _expire(world)
+    late_release = world.client.request(
+        "DELETE", LEASE, headers={**_bearer(world.owner), "X-Agnes-Lease-Token": old["token"]}
+    )
+    assert late_release.status_code == 409 and late_release.json()["detail"]["code"] == "repository_lease_lost"
 
     taken = _acquire(world, "agnes:run-2", kind="agnes")
     assert taken.status_code == 201, taken.text
@@ -128,9 +129,11 @@ def test_the_owner_force_release_fences_a_wedged_holder(world):
 
 def test_the_first_lease_waits_for_an_unleased_push_already_updating_the_ref(world):
     from src.knowledge_repository import lease
+    from src.knowledge_repository.locks import writer_lock
 
-    in_flight = lease.PushFence("analyst1", None, None)
-    assert in_flight.enter() is None
+    in_flight = writer_lock("analyst1")
+    assert in_flight.acquire(blocking=False)
+    assert lease.push_refusal("analyst1", None, None) is None
     granted: list[lease.Grant] = []
     acquirer = threading.Thread(
         target=lambda: granted.append(
@@ -138,11 +141,30 @@ def test_the_first_lease_waits_for_an_unleased_push_already_updating_the_ref(wor
         )
     )
     acquirer.start()
-    wait_until(lambda: _waiting_on_the_repository_row(world.engine), timeout=10)
+    wait_until(lambda: _waiting_on_the_repository_lock(world.engine), timeout=10)
     assert acquirer.is_alive() and not granted
-    in_flight.exit()
+    assert not writer_lock("analyst1").acquire(blocking=False)
+    in_flight.release()
     acquirer.join(timeout=10)
     assert granted and granted[0].state["enforced"] is True
 
-    late = lease.PushFence("analyst1", None, None)
-    assert late.enter() == "repository_lease_not_held"
+    assert lease.push_refusal("analyst1", None, None) == "repository_lease_not_held"
+
+
+def test_a_write_on_another_replica_keeps_pushes_and_erases_out(world):
+    from src.knowledge_repository import service
+    from src.knowledge_repository.locks import advisory_key, writer_lock
+
+    with world.engine.connect() as other_replica:
+        assert other_replica.execute(
+            sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": advisory_key("analyst1")}
+        ).scalar()
+        other_replica.commit()
+        assert not writer_lock("analyst1").acquire(blocking=False)
+        assert b"repository_busy" in _push(world, "while-busy")
+        with pytest.raises(service.RepositoryRefusal) as refused:
+            service.set_local_only_paths("analyst1", ["trading/"])
+        assert refused.value.code == "repository_busy"
+        other_replica.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": advisory_key("analyst1")})
+        other_replica.commit()
+    assert b"ok refs/heads/main" in _push(world, "after")

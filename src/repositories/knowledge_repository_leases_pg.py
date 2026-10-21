@@ -8,10 +8,29 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.knowledge_repository.locks import advisory_key
 from src.knowledge_repository.reader import RepositoryReader
 
 _LEASE_COLUMNS = "holder_kind, holder_ref, holder_label, token_hash, generation, acquired_at, expires_at"
 _LOCK_TIMEOUT = "30s"
+
+
+def _read(conn: Connection, user_id: str) -> tuple[datetime | None, dict | None] | None:
+    row = (
+        conn.execute(sa.text("SELECT lease_enforced_at FROM knowledge_repositories WHERE user_id = :u"), {"u": user_id})
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    lease = (
+        conn.execute(
+            sa.text(f"SELECT {_LEASE_COLUMNS} FROM knowledge_repository_leases WHERE user_id = :u"), {"u": user_id}
+        )
+        .mappings()
+        .first()
+    )
+    return row["lease_enforced_at"], dict(lease) if lease else None
 
 
 class LockedRepository:
@@ -87,26 +106,40 @@ class KnowledgeRepositoryLeasesPgRepository:
         user_id = reader.require_owner()
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
-            row = (
-                conn.execute(
-                    sa.text("SELECT lease_enforced_at FROM knowledge_repositories WHERE user_id = :u FOR UPDATE"),
-                    {"u": user_id},
-                )
-                .mappings()
-                .first()
-            )
-            if row is None:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": advisory_key(user_id)})
+            state = _read(conn, user_id)
+            if state is None:
                 yield None
                 return
-            lease = (
-                conn.execute(
-                    sa.text(f"SELECT {_LEASE_COLUMNS} FROM knowledge_repository_leases WHERE user_id = :u"),
-                    {"u": user_id},
-                )
-                .mappings()
-                .first()
-            )
-            yield LockedRepository(conn, user_id, row["lease_enforced_at"], dict(lease) if lease else None)
+            yield LockedRepository(conn, user_id, state[0], state[1])
+
+    def snapshot(self, *, reader: RepositoryReader) -> tuple[datetime | None, dict | None] | None:
+        user_id = reader.require_owner()
+        with self._engine.connect() as conn:
+            return _read(conn, user_id)
+
+    def try_hold(self, user_id: str) -> Connection | None:
+        conn = self._engine.connect()
+        try:
+            held = conn.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": advisory_key(user_id)}).scalar()
+            conn.commit()
+        except BaseException:
+            conn.close()
+            raise
+        if not held:
+            conn.close()
+            return None
+        return conn
+
+    def let_go(self, user_id: str, conn: Connection) -> None:
+        try:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": advisory_key(user_id)})
+            conn.commit()
+        except Exception:
+            conn.invalidate()
+            raise
+        finally:
+            conn.close()
 
     def get(self, *, reader: RepositoryReader) -> dict[str, Any] | None:
         user_id = reader.require_owner()

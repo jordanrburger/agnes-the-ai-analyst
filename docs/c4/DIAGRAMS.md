@@ -1364,7 +1364,7 @@ flowchart LR
   e_apiKnowledgeRepositoryGit -->|"The caller's own repository row and Local-Only Paths [in-process]"| e_apiKnowledgeRepository
   e_apiKnowledgeRepositoryGit -->|"One bare repository per person under DATA_DIR/knowledge-repositories [git]"| e_stateDisk
   e_apiKnowledgeRepository -->|"knowledge_repositories and knowledge_repository_leases rows [SQL]"| e_appState
-  e_apiKnowledgeRepositoryGit -->|"Writer lease check under the repository row lock [SQL]"| e_appState
+  e_apiKnowledgeRepositoryGit -->|"Writer lease check and the per-repository advisory lock held for the whole…"| e_appState
   e_apiKnowledgeRepository -->|"Creates and erases bare repositories; commits removals of Local-Only Paths [git]"| e_stateDisk
   e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest

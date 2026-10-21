@@ -8374,9 +8374,9 @@ from then on a push must carry the current lease in the `X-Agnes-Lease-Token`
 and `X-Agnes-Lease-Generation` headers (`git -c http.extraHeader=...`), or it
 is refused, `409 repository_lease_not_held` without one and `409
 repository_lease_lost` with an old one. A repository that never had a lease
-accepts lease-free pushes. A push and the first lease are serialised on the
-repository's row, so an unleased push lands wholly before the first lease or
-not at all.
+accepts lease-free pushes. Pushes, lease changes, the erase and Local-Only
+Path edits are serialised on one lock per repository, held across replicas, so
+an unleased push lands wholly before the first lease or not at all.
 
 - /api/me/knowledge-repository
 - /api/me/knowledge-repository/local-only-paths

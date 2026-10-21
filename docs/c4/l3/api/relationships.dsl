@@ -535,6 +535,6 @@ wkRuntime -> apiSharepointAccess "Marks SharePoint-origin files and rechecks fol
 apiKnowledgeRepositoryGit -> apiKnowledgeRepository "The caller's own repository row and Local-Only Paths" "in-process"
 apiKnowledgeRepositoryGit -> stateDisk "One bare repository per person under DATA_DIR/knowledge-repositories" "git"
 apiKnowledgeRepository -> appState "knowledge_repositories and knowledge_repository_leases rows" "SQL"
-apiKnowledgeRepositoryGit -> appState "Writer lease check under the repository row lock" "SQL"
+apiKnowledgeRepositoryGit -> appState "Writer lease check and the per-repository advisory lock held for the whole push" "SQL"
 apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commits removals of Local-Only Paths" "git"
 apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"

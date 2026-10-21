@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -190,7 +189,7 @@ def release(user_id: str, token: str | None, *, force: bool = False) -> dict[str
                 if lease is not None:
                     locked.clear(generation + 1)
                     generation += 1
-            elif _matches(lease, token):
+            elif _active(lease, _now()) and _matches(lease, token):
                 locked.clear(generation)
             else:
                 raise _lost()
@@ -207,45 +206,18 @@ def _generation(value: str | None) -> int | None:
     return int(value.strip())
 
 
-class PushFence:
-    def __init__(self, user_id: str, token: str | None, generation: str | None) -> None:
-        self.user_id = user_id
-        self._token = token.strip() if token else None
-        self._generation = _generation(generation)
-        self._stack: ExitStack | None = None
-        self.enforced = False
-
-    def enter(self) -> str | None:
-        stack = ExitStack()
-        try:
-            locked = stack.enter_context(_locked(self.user_id))
-        except sa.exc.OperationalError as exc:
-            stack.close()
-            if _is_lock_timeout(exc):
-                return BUSY
-            raise
-        self._stack = stack
-        if locked is None:
-            self.exit()
-            return REPOSITORY_NOT_FOUND
-        refusal = self._refusal(locked.enforced_at, locked.lease)
-        if refusal is not None:
-            self.exit()
-        return refusal
-
-    def _refusal(self, enforced_at: datetime | None, lease: dict | None) -> str | None:
-        self.enforced = enforced_at is not None
-        if not self.enforced and self._token is None:
-            return None
-        if self._token is None:
-            return LEASE_NOT_HELD
-        if not _active(lease, _now()) or not _matches(lease, self._token):
-            return LEASE_LOST
-        if lease is None or self._generation != int(lease.get("generation") or 0):
-            return LEASE_LOST
+def push_refusal(user_id: str, token: str | None, generation: str | None) -> str | None:
+    state = _leases().snapshot(reader=RepositoryReader.owner(user_id))
+    if state is None:
+        return REPOSITORY_NOT_FOUND
+    enforced_at, lease = state
+    token = token.strip() if token else None
+    if enforced_at is None and token is None:
         return None
-
-    def exit(self) -> None:
-        stack, self._stack = self._stack, None
-        if stack is not None:
-            stack.close()
+    if token is None:
+        return LEASE_NOT_HELD
+    if not _active(lease, _now()) or not _matches(lease, token):
+        return LEASE_LOST
+    if lease is None or _generation(generation) != int(lease.get("generation") or 0):
+        return LEASE_LOST
+    return None
