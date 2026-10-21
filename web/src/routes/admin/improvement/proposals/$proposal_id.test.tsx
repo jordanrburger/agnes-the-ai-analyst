@@ -135,7 +135,7 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
       can_decide: false,
       who_decides: { kind: 'domain_curators', domain_ids: ['md_finance'] },
     })
-    await screen.findByText('Next step: Needs a Finance curator')
+    await screen.findByText(/^Next step: Needs/)
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
   })

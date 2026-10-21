@@ -1,4 +1,4 @@
-import { domainLabel, nextStep, type NextStep } from './format'
+import { nextStep, type NextStep } from './format'
 import type { Domain, ProposalSummary } from './types'
 
 export type WhoDecides = NonNullable<ProposalSummary['who_decides']>
@@ -8,35 +8,36 @@ const joinNames = (names: readonly string[]): string =>
     ? names.join('')
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 
-const namedDomains = (whoDecides: WhoDecides, domains: readonly Domain[]): string =>
-  joinNames(whoDecides.domain_ids.map((id) => domainLabel(domains, id)))
+const knownNames = (whoDecides: WhoDecides, domains: readonly Domain[]): string[] | null => {
+  const names = whoDecides.domain_ids.map((id) => domains.find((d) => d.id === id)?.name)
+  return names.every((name): name is string => name !== undefined) ? names : null
+}
 
-const everyNamedDomain = (whoDecides: WhoDecides, domains: readonly Domain[]): string => {
-  const names = namedDomains(whoDecides, domains)
-  const count = whoDecides.domain_ids.length
-  if (count === 1) return names
-  return count === 2 ? `both ${names}` : `all of ${names}`
+const everyDomain = (names: readonly string[] | null): string => {
+  if (!names) return 'every domain it names'
+  if (names.length === 1) return joinNames(names)
+  return `${names.length === 2 ? 'both' : 'all of'} ${joinNames(names)}`
 }
 
 const article = (word: string): string => (/^[aeiou]/i.test(word) ? 'an' : 'a')
 
 export const needsDeciderText = (whoDecides: WhoDecides, domains: readonly Domain[]): string => {
   if (whoDecides.kind === 'admins') return 'Needs an admin'
+  const names = knownNames(whoDecides, domains)
   if (whoDecides.kind === 'no_shared_curator')
-    return `Needs an admin: no one curates ${everyNamedDomain(whoDecides, domains)}`
-  if (whoDecides.domain_ids.length > 1)
-    return `Needs a curator of ${everyNamedDomain(whoDecides, domains)}`
-  const name = namedDomains(whoDecides, domains)
-  return `Needs ${article(name)} ${name} curator`
+    return `Needs an admin: no one curates ${everyDomain(names)}`
+  if (whoDecides.domain_ids.length > 1) return `Needs a curator of ${everyDomain(names)}`
+  const name = names ? joinNames(names) : null
+  return name ? `Needs ${article(name)} ${name} curator` : 'Needs a curator of its domain'
 }
 
 export const decidedByText = (whoDecides: WhoDecides, domains: readonly Domain[]): string => {
   if (whoDecides.kind === 'admins') return 'An admin'
+  const names = knownNames(whoDecides, domains)
   if (whoDecides.kind === 'no_shared_curator')
-    return `An admin: no one curates ${everyNamedDomain(whoDecides, domains)}`
-  if (whoDecides.domain_ids.length > 1)
-    return `A curator of ${everyNamedDomain(whoDecides, domains)}, or an admin`
-  return `${namedDomains(whoDecides, domains)} curators or an admin`
+    return `An admin: no one curates ${everyDomain(names)}`
+  if (whoDecides.domain_ids.length > 1) return `A curator of ${everyDomain(names)}, or an admin`
+  return names ? `${joinNames(names)} curators or an admin` : "Its domain's curators or an admin"
 }
 
 export const viewerNextStep = (
