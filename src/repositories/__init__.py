@@ -823,6 +823,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repository_index": {
         PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
+    },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
@@ -1788,6 +1789,8 @@ def knowledge_repositories_repo() -> Any:
 
 def knowledge_repository_index_repo() -> Any:
     return _build("knowledge_repository_index")
+
+
 def knowledge_repository_leases_repo() -> Any:
     return _build("knowledge_repository_leases")
 
