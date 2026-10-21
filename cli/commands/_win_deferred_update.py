@@ -54,6 +54,7 @@ _MOVE_BUDGET_S = 300.0
 _INSTALL_BACKOFF_S = 2.0
 _INSTALL_BUDGET_S = 60.0
 _DEFERRED_RC = 3
+_IMAGE_SUFFIXES = (".exe", ".dll", ".pyd")
 
 # Windows: run every child console program WITHOUT popping a console window.
 # The helper itself is spawned CREATE_NO_WINDOW, but a windowless parent that
@@ -139,15 +140,29 @@ def _venv_base_python(venv: str) -> str | None:
     return None
 
 
+def _images_in_use(venv: str) -> bool:
+    for dirpath, _, files in os.walk(venv):
+        for name in files:
+            if name.lower().endswith(_IMAGE_SUFFIXES):
+                try:
+                    with open(os.path.join(dirpath, name), "r+b"):
+                        pass
+                except OSError:
+                    return True
+    return False
+
+
 def _move_aside(venv: str, aside: str) -> bool:
     deadline = time.monotonic() + max(0.0, _MOVE_BUDGET_S)
     while True:
-        try:
-            os.rename(venv, aside)
-            return True
-        except OSError:
-            if time.monotonic() >= deadline:
-                return False
+        if not _images_in_use(venv):
+            try:
+                os.rename(venv, aside)
+                return True
+            except OSError:
+                pass
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(_INSTALL_BACKOFF_S + (time.monotonic() % 0.7))
 
 

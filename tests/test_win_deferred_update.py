@@ -359,17 +359,29 @@ def _tool_venv(tmp_path):
     return tools, wheel, cfg
 
 
-def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path):
+@pytest.mark.parametrize("held", ["open_file", "running_image"])
+def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path, held):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
     monkeypatch.setattr(h.time, "sleep", lambda s: None)
     monkeypatch.setattr(h, "_MOVE_BUDGET_S", 0.0)
 
-    def in_use(src, dst):
+    def denied(src, *a, **k):
         raise PermissionError(13, "Access is denied", src)
 
-    monkeypatch.setattr(h.os, "rename", in_use)
+    if held == "open_file":
+        monkeypatch.setattr(h.os, "rename", denied)
+    else:
+        real_open = open
+        monkeypatch.setattr(
+            h,
+            "open",
+            lambda f, mode="r", *a, **k: (
+                denied(f) if f.endswith(".exe") and mode == "r+b" else real_open(f, mode, *a, **k)
+            ),
+            raising=False,
+        )
 
     h.run(1, str(wheel), "0.72.2", str(cfg), None)
 
