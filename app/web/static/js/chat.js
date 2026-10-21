@@ -5607,6 +5607,9 @@ const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
 const PREFETCH_MAX_CONCURRENT = 2;
 const PREFETCH_FRESH_MS = 15 * 1000;
 const PREFETCH_MESSAGE = "agnes:prefetch";
+const IDLE_PREFETCH_MAX_AGENTS = 8;
+const IDLE_PREFETCH_SETTLE_MS = 2000;
+const IDLE_PREFETCH_IDLE_TIMEOUT_MS = 3000;
 const IDENTITY_CHANNEL = "agnes-identity";
 
 function _stableStringify(value) {
@@ -5857,31 +5860,84 @@ function _paintProvisional(agentRef) {
 }
 
 function _prefetchAgent(agentId) {
-  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return;
-  if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return;
+  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return null;
+  if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return null;
   const known = _snapshots.hintFor(agentId);
   const cached = known ? _snapshots.get(known) : null;
-  if (cached && Date.now() - cached.storedAt < PREFETCH_FRESH_MS) return;
+  if (cached && Date.now() - cached.storedAt < PREFETCH_FRESH_MS) return null;
   const epoch = _snapshots.epoch();
   const job = (async () => {
     const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentId)}/conversation`);
-    if (!lean || !lean.session_id || epoch !== _snapshots.epoch()) return;
+    if (!lean || !lean.session_id || epoch !== _snapshots.epoch()) return false;
     const envelope = await _sharedGet(_newestPagePath(lean.session_id));
-    if (epoch !== _snapshots.epoch() || !_snapshots.enabled()) return;
+    if (epoch !== _snapshots.epoch() || !_snapshots.enabled()) return false;
     if (_snapshots.put(lean.session_id, envelope)) {
       _mainSessionIds.add(lean.session_id);
       _snapshots.setHint([agentId, lean.agent_id], lean.session_id);
     }
+    return true;
   })()
     .catch((err) => {
       if (epoch === _snapshots.epoch()) _lookupFailed(agentId, err);
+      return err && err.status === 404 ? "none" : false;
     })
     .finally(() => {
       _prefetching.delete(agentId);
     });
   _prefetching.set(agentId, job);
+  return job;
 }
 
+const _idlePrefetch = { started: false, stopped: false };
+
+function _idlePrefetchBlocked() {
+  if (_idlePrefetch.stopped) return true;
+  const input = $("chat-input");
+  if (
+    document.visibilityState !== "visible" ||
+    _turnInFlight ||
+    !_snapshots.enabled() ||
+    (input && input.value)
+  ) {
+    _idlePrefetch.stopped = true;
+  }
+  return _idlePrefetch.stopped;
+}
+
+function _whenIdle(run) {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: IDLE_PREFETCH_IDLE_TIMEOUT_MS });
+  else setTimeout(run, IDLE_PREFETCH_SETTLE_MS);
+}
+
+function _startIdlePrefetch() {
+  if (_idlePrefetch.started || !_snapshots.enabled()) return;
+  _idlePrefetch.started = true;
+  const epoch = _snapshots.epoch();
+  const stop = () => { _idlePrefetch.stopped = true; };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") stop();
+  });
+  const input = $("chat-input");
+  if (input) input.addEventListener("input", stop, { once: true });
+  const tried = new Set();
+  const step = async () => {
+    if (_idlePrefetchBlocked() || epoch !== _snapshots.epoch()) return;
+    if (_prefetching.size) {
+      await Promise.allSettled([..._prefetching.values()]);
+      return _whenIdle(step);
+    }
+    if (tried.size >= IDLE_PREFETCH_MAX_AGENTS) return;
+    const next = _rankByRecency(_agentsCache.filter((a) => a.slug && a.mine === true))
+      .map((a) => a.id)
+      .filter((id) => !tried.has(id) && id !== _agentConvDetail?.agentId)[0];
+    if (!next) return;
+    tried.add(next);
+    const outcome = await _prefetchAgent(next);
+    if (outcome === false) return;
+    _whenIdle(step);
+  };
+  setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
+}
 
 async function api(path, init = {}) {
   const historyChatId = init.method ? null : _historyChatIdOf(path);
@@ -10348,6 +10404,7 @@ function _readsNewestFirst(chatId) {
 }
 
 function _afterHistoryRendered(chatId) {
+  _startIdlePrefetch();
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
   if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
