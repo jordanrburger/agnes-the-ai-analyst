@@ -1176,7 +1176,7 @@ def passthrough_max_chars() -> int:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):
         return DEFAULT_PASSTHROUGH_MAX_CHARS
-    return max(configured, MIN_PASSTHROUGH_MAX_CHARS) if configured > 0 else 0
+    return max(configured, MIN_PASSTHROUGH_MAX_CHARS)
 
 
 def _largest_list_key(payload: Any) -> str | None:

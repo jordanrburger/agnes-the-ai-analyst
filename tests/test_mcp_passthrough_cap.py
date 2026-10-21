@@ -44,8 +44,9 @@ def test_a_small_result_and_a_disabled_cap_leave_the_result_untouched(monkeypatc
 
 def test_a_configured_limit_below_the_minimum_is_raised(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: True)
-    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: 1)
-    assert mcp_tooling.passthrough_max_chars() == mcp_tooling.MIN_PASSTHROUGH_MAX_CHARS
+    for configured in (1, 0, -5):
+        monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None, v=configured: v)
+        assert mcp_tooling.passthrough_max_chars() == mcp_tooling.MIN_PASSTHROUGH_MAX_CHARS
 
 
 def test_list_returned_as_text_and_as_a_wrapping_string_stays_within_the_limit(capped):
