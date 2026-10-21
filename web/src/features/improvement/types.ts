@@ -32,7 +32,10 @@ export type Stage = Schemas['StageOut']
 export type CostRow = Schemas['CostRowOut']
 export type JudgementRow = Schemas['JudgementRowOut']
 export type Impact = Schemas['ImpactOut']
-export type TopicImpact = Schemas['TopicImpactOut']
+export type NodeImpact = Schemas['NodeImpactOut']
+export type CorpusImpact = Schemas['CorpusImpactOut']
+export type NodeLevel = 'theme' | 'category' | 'topic'
+export type LevelImpact = NodeImpact & { level: NodeLevel }
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>

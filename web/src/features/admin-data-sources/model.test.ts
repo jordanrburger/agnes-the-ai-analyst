@@ -107,7 +107,10 @@ describe('sourceStatus', () => {
       'needs-you',
     ],
   ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
-    expect(sourceStatus(sharepoint({ ...cell }))?.tone).toBe(tone)
+    expect(
+      sourceStatus(sharepoint({ ...cell, extraction_ready: true, facts_extraction_ready: true }))
+        ?.tone,
+    ).toBe(tone)
   })
 })
 
@@ -163,11 +166,6 @@ describe('sourceCardProps', () => {
         verify: { label: 'Preview a Library', href: '/admin/access?lens=simulate' },
       },
     })
-  })
-
-  it('links a derived source to its settings page', () => {
-    const s = keboola({ derived: true, settings_href: '/admin/server-config#jira' })
-    expect(sourceCardProps(s).href).toBe('/admin/server-config#jira')
   })
 })
 

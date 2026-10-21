@@ -2,13 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from cli.lib.removal_outcome import (
+    FAILED,
+    REPORTED_FAILURE,
+    Outcome,
+    refused,
+    request_failure,
+    unsupported,
+)
 from cli.lib.upload_log import mark_retracted, read_uploaded, retracted_upload_counts, upload_counts
 
 RETRACT_CAPABILITY = "session-retract"
 
 RETRACTED = "retracted"
-UNSUPPORTED = "unsupported"
-FAILED = "failed"
 
 
 def uploaded_keys_for(workspace: Path, session_id: str) -> list[str]:
@@ -30,23 +36,23 @@ def server_supports_retract() -> bool:
     return RETRACT_CAPABILITY in cached_server_features() or RETRACT_CAPABILITY in refresh_server_features()
 
 
-def retract_uploaded(workspace: Path, key: str) -> str:
+def retract_uploaded(workspace: Path, key: str) -> Outcome:
     from cli.client import api_delete
 
     uploads_seen = upload_counts(workspace).get(key, 0)
     try:
         resp = api_delete(f"/api/upload/sessions/{key}.jsonl")
-    except Exception:  # noqa: BLE001
-        return FAILED
+    except Exception as exc:  # noqa: BLE001
+        return request_failure(exc)
     if resp.status_code in (404, 405):
-        return UNSUPPORTED
+        return unsupported()
     if resp.status_code != 200:
-        return FAILED
+        return refused(resp.status_code)
     try:
         failed = resp.json().get("failed")
     except ValueError:
         failed = None
     if failed:
-        return FAILED
+        return Outcome(FAILED, REPORTED_FAILURE)
     mark_retracted(workspace, key, uploads_seen)
-    return RETRACTED
+    return Outcome(RETRACTED)

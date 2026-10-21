@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import {
   EMPTY_SF_FORM,
-  SnowflakeSaveError,
+  ConnectionSaveError,
   checkSfForm,
   checkSfRows,
   saveSnowflake,
@@ -83,7 +83,7 @@ describe('snowflake', () => {
         stored('key_pair'),
         { repoint: false, widen: false },
       ),
-    ).rejects.toBeInstanceOf(SnowflakeSaveError)
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
     expect(switched.calls).toEqual([
       'put password repoint=false',
       'secret storage',

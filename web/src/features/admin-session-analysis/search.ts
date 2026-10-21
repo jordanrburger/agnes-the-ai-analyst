@@ -8,7 +8,7 @@ export type View = (typeof VIEWS)[number]
 export const FLAGS: readonly FacetFlag[] = [
   'low_confidence',
   'contradiction',
-  'uncategorised',
+  'unplaced',
   'unlabelled',
 ]
 

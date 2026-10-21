@@ -78,7 +78,6 @@ import {
   savedConfig,
   viewHref,
   viewLede,
-  viewTitle,
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
@@ -477,7 +476,6 @@ export function useLibraryPage({
         ).map((id) => ({
           id,
           label: VIEW_LABELS[id],
-          title: viewTitle(id),
           lede: ledeFor(id),
           count: data && id !== 'all' ? tabCounts[id] : undefined,
           href: `/library?view=${id}`,
@@ -597,7 +595,7 @@ export function useLibraryPage({
   const page: IndexPageBase & IndexPageSingle<Entry> = {
     header: narrowedPage
       ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
-      : { count: 'auto' },
+      : { title: 'Library' },
     primaryAction,
     secondaryAction: newFolderAction(data, setDialog, narrowedPage ? 'files' : view),
     viewsModel,
