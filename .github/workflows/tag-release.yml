@@ -129,8 +129,12 @@ jobs:
           fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             EXISTING=$(git rev-parse "refs/tags/$TAG^{commit}")
+            version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
             if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA" \
-              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^"; then
+              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^" \
+              && [ "$(version_at "$SHA")" = "${TAG#v}" ] \
+              && [ "$(printf '%s\n%s\n' "$(version_at "$SHA^")" "${TAG#v}" | sort -V | tail -1)" = "${TAG#v}" ] \
+              && [ "$(version_at "$SHA^")" != "${TAG#v}" ]; then
               echo "$TAG is already the release-branch cut $EXISTING, an ancestor of $SHA: the push is its back-merge, so $TAG stays where it is"
               SHA="$EXISTING"
             elif [ "$EXISTING" != "$SHA" ]; then

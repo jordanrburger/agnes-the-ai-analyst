@@ -497,8 +497,8 @@ The alternative to the cut PR, for when the merge queue must not hold the releas
    merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
 
 While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
-(`scripts/ci/unreconciled_release_cuts.sh`: a `v*` tag or a `release/*` branch that `main` does
-not contain, on a commit whose parent `main` does; the branch exists before the tag, so a run
+(`scripts/ci/unreconciled_release_cuts.sh`: a `v*` tag or a `release/YYYY.W` branch that `main`
+does not contain, on a commit that changes the version and whose parent `main` contains; the branch exists before the tag, so a run
 cancelled mid-publication still holds the lock). Never close a back-merge PR: its version is
 released, and its fragments would ship again. When one conflicts with `main`, merge `main` into
 `release-cut/vYYYY.W.P` and resolve there (the tagged cut stays its ancestor), then have a person

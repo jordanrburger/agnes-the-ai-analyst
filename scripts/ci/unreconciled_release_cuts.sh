@@ -3,11 +3,15 @@ set -euo pipefail
 
 main_ref="${1:-origin/main}"
 found=0
+version_at() {
+  git show "$1:pyproject.toml" 2>/dev/null | awk -F'"' '/^version = /{print $2; exit}'
+}
 cut_on_main() {
   local commit parent
   commit="$(git rev-parse "${1}^{commit}")"
   parent="$(git rev-parse -q --verify "${commit}^" || true)"
-  [ -n "$parent" ] && git merge-base --is-ancestor "$parent" "$main_ref"
+  [ -n "$parent" ] && git merge-base --is-ancestor "$parent" "$main_ref" \
+    && [ "$(version_at "$commit")" != "$(version_at "$parent")" ]
 }
 while read -r tag; do
   [[ "$tag" =~ ^v[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]*)$ ]] || continue
