@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -186,19 +187,44 @@ def read_blob_heads(user_id: str, shas: list[str], limit: int) -> dict[str, byte
     wanted = list(dict.fromkeys(shas))
     if not wanted:
         return {}
-    result = git(repo_path(user_id), "cat-file", "--batch", input="".join(f"{sha}\n" for sha in wanted).encode())
-    if result.returncode != 0:
-        raise RuntimeError("could not read repository objects")
+    proc = subprocess.Popen(
+        ["git", "-C", str(repo_path(user_id)), "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=dict(os.environ),
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    feeder = threading.Thread(target=_feed, args=(proc.stdin, wanted), daemon=True)
+    feeder.start()
     out: dict[str, bytes] = {}
-    data = result.stdout
-    pos = 0
-    while pos < len(data):
-        end = data.index(b"\n", pos)
-        fields = data[pos:end].split()
-        pos = end + 1
-        if len(fields) < 3 or fields[1] != b"blob":
-            continue
-        size = int(fields[2])
-        out[fields[0].decode()] = data[pos : pos + min(size, limit)]
-        pos += size + 1
+    try:
+        for _ in wanted:
+            header = proc.stdout.readline().split()
+            if len(header) < 3:
+                continue
+            size = int(header[2])
+            head = proc.stdout.read(min(size, limit))
+            _skip(proc.stdout, size - len(head) + 1)
+            if header[1] == b"blob":
+                out[header[0].decode()] = head
+    finally:
+        proc.stdout.close()
+        proc.wait()
+        feeder.join()
     return out
+
+
+def _feed(stream, shas: list[str]) -> None:
+    try:
+        stream.write("".join(f"{sha}\n" for sha in shas).encode())
+    finally:
+        stream.close()
+
+
+def _skip(stream, count: int) -> None:
+    while count > 0:
+        chunk = stream.read(min(count, 1024 * 1024))
+        if not chunk:
+            return
+        count -= len(chunk)
