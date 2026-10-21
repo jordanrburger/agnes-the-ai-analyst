@@ -207,6 +207,8 @@ emits no recommended sandbox count. Use historical demand, including the time
 between a completed turn and a pause, to select a proposed limit, then prove it
 with the exact native release. Parked source-provider sandboxes are historical
 workspaces, not a requirement to keep that many native containers resident.
+Native sandbox admission checks the configured container limit and creates its network
+under one host-side lock, including when the shared memory reserve is disabled.
 Native capacity reclaim removes the least-recently-paused container while
 retaining its workspace and conversation history. Running and paused **native**
 allocation intervals must cover the rehearsal window; keep their source records

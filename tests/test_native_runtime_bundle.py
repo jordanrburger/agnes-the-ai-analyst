@@ -48,15 +48,19 @@ def test_bundle_verifies_archive_and_loaded_execution_config(tmp_path):
     with pytest.raises(ValueError, match="Requested sandbox tag"):
         bundle.validate_bundle(tmp_path, metadata, "agnes-chat-sandbox:custom")
     loaded = {
+        "Id": manifest["sandbox_config_digest"],
         "Architecture": "amd64",
         "Os": "linux",
         "Config": config["config"],
         "RootFS": {"Layers": config["rootfs"]["diff_ids"]},
     }
-    bundle.verify_loaded(loaded, config)
+    loaded["Config"] = dict(config["config"], Hostname="", AttachStdin=False, Volumes=None)
+    bundle.verify_loaded(loaded, config, manifest["sandbox_config_digest"])
+    with pytest.raises(ValueError, match="Loaded sandbox"):
+        bundle.verify_loaded(loaded, config, "sha256:" + "d" * 64)
     loaded["Config"] = {"Env": ["MODE=unexpected"]}
     with pytest.raises(ValueError, match="Loaded sandbox"):
-        bundle.verify_loaded(loaded, config)
+        bundle.verify_loaded(loaded, config, manifest["sandbox_config_digest"])
 
 
 @pytest.mark.parametrize("corruption", ["archive", "revision"])

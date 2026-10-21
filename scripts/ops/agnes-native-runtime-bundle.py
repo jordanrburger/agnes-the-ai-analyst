@@ -49,11 +49,15 @@ def validate_bundle(directory, app_metadata, expected_tag=None):
     return manifest, config
 
 
-def verify_loaded(metadata, config):
+def verify_loaded(metadata, config, expected_digest):
+    def execution_config(values):
+        return {key: value for key, value in values.items() if value not in (None, "", False, [], {})}
+
     if (
-        metadata["Architecture"] != config["architecture"]
+        metadata["Id"] != expected_digest
+        or metadata["Architecture"] != config["architecture"]
         or metadata["Os"] != config["os"]
-        or metadata["Config"] != config["config"]
+        or execution_config(metadata["Config"]) != execution_config(config["config"])
         or metadata["RootFS"]["Layers"] != config["rootfs"]["diff_ids"]
     ):
         raise ValueError("Loaded sandbox does not match the release configuration and layers")
@@ -73,7 +77,7 @@ def main(image, expected_tag=None):
         manifest, config = validate_bundle(directory, metadata, expected_tag)
         run(["docker", "load", "--input", str(directory / "sandbox.tar.gz")], timeout=600)
         loaded = json.loads(run(["docker", "image", "inspect", manifest["sandbox_tag"]]))[0]
-        verify_loaded(loaded, config)
+        verify_loaded(loaded, config, manifest["sandbox_config_digest"])
     print("Verified native runtime bundle loaded: " + manifest["sandbox_tag"])
     return 0
 
