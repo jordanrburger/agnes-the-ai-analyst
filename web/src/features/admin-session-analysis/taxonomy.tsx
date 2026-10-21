@@ -242,7 +242,7 @@ function taxonomyColumns(
         const topics = node.level === 'category' ? shown.topics(node) : []
         const meta = [
           node.level === 'category' ? plural(topics.length, 'topic', 'topics') : null,
-          node.status === 'dormant' ? 'dormant' : null,
+          node.status === 'dormant' ? 'quiet' : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -331,7 +331,7 @@ export function TaxonomyTable({
       onRowActivate={onOpen}
       onClear={onClear}
       messages={{
-        loading: 'Loading the taxonomy…',
+        loading: 'Loading the Conversation Taxonomy…',
         empty: 'No Conversation Topics are named yet. They appear after the next topic refit.',
         nothingFound: 'No Themes, Categories or Topics match.',
       }}
@@ -347,11 +347,11 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
       value: run?.completed_at ? <Timestamp value={run.completed_at} /> : 'never',
     },
     { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
-    { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
+    { label: 'Topics', value: run?.k != null ? fmtN(run.k) : '—' },
     ...(topics?.available ? runFacts(topics).slice(4) : []),
-    { label: 'Placed', value: fmtN(placement.placed) },
-    { label: 'Unplaced', value: fmtN(placement.unplaced) },
-    { label: 'Probe & test', value: fmtN(placement.probe) },
+    { label: 'Placed, all time', value: fmtN(placement.placed) },
+    { label: 'Unplaced, all time', value: fmtN(placement.unplaced) },
+    { label: 'Probe & test, all time', value: fmtN(placement.probe) },
   ]
 }
 
@@ -410,16 +410,16 @@ export function TaxonomyActions({
     },
   })
   const items: OverflowMenuItem[] = [
-    { label: 'Rebuild categories…', onSelect: () => setConfirming('rebuild') },
+    { label: 'Rebuild Categories and Themes…', onSelect: () => setConfirming('rebuild') },
     {
-      label: 'Refit topics from scratch…',
+      label: 'Refit Topics from scratch…',
       onSelect: () => setConfirming('refit'),
       disabled: !topics?.refit_available,
     },
   ]
   return (
     <>
-      <OverflowMenu label="Taxonomy actions" items={items} />
+      <OverflowMenu label="Conversation Taxonomy actions" items={items} />
       <ConfirmAction
         open={confirming === 'rebuild'}
         title="Rebuild Categories and Themes?"
@@ -433,7 +433,7 @@ export function TaxonomyActions({
       />
       <ConfirmAction
         open={confirming === 'refit'}
-        title="Refit topics from scratch?"
+        title="Refit Topics from scratch?"
         body="A cold refit clusters every analyzed conversation again instead of starting from the current topics. The new topics are matched to the existing ones, so names that still fit are kept."
         confirmLabel="Refit"
         busyLabel="Queuing…"
@@ -471,22 +471,25 @@ export function eventTitle(
     return name ? `“${name}”` : fallback
   }
   const node = index.byId.get(event.node_id)
-  const self = named(event.node_id, node ? `a ${LEVEL_WORD[node.level]}` : 'a node')
+  const self = named(
+    event.node_id,
+    node ? `a ${LEVEL_WORD[node.level]}` : 'a Theme, Category or Topic',
+  )
   switch (event.kind) {
     case 'created':
-      return `New ${node ? LEVEL_WORD[node.level] : 'node'}: ${self}`
+      return node ? `New ${LEVEL_WORD[node.level]}: ${self}` : `New: ${self}`
     case 'renamed':
       return `Renamed “${field(event.before, 'name') ?? 'unnamed'}” to “${field(event.after, 'name') ?? 'unnamed'}”`
     case 'moved': {
       const parent = field(event.after, 'parent_id')
-      if (parent) return `Moved ${self} to ${named(parent, 'another node')}`
+      if (parent) return `Moved ${self} to ${named(parent, 'another one')}`
       const lost = node ? PARENT_LEVEL[node.level] : undefined
       return `${self} lost its ${lost ? LEVEL_WORD[lost] : 'parent'}`
     }
     case 'merged':
-      return `Merged ${self} into ${named(event.related_node_id, 'another node')}`
+      return `Merged ${self} into ${named(event.related_node_id, 'another one')}`
     case 'split':
-      return `${self} split off ${named(event.related_node_id, 'another node')}`
+      return `${self} split off ${named(event.related_node_id, 'another one')}`
     case 'dormant':
       return `${self} went quiet`
     case 'reactivated':
@@ -496,6 +499,14 @@ export function eventTitle(
     default:
       return `${humanize(event.kind)} ${self}`
   }
+}
+
+function actorText(event: TaxonomyEvent): string {
+  return event.actor_user_id ? 'by an admin' : 'automatically'
+}
+
+function eventTarget(index: TaxonomyIndex, event: TaxonomyEvent): string {
+  return index.byId.has(event.node_id) ? event.node_id : (event.related_node_id ?? event.node_id)
 }
 
 function eventItems(
@@ -509,12 +520,9 @@ function eventItems(
     id: event.id,
     tone: 'ready',
     title: eventTitle(index, event, names),
-    context: event.actor_user_id ? 'by an admin' : 'automatically',
+    context: actorText(event),
     when: relativeAgo(event.created_at, now),
-    onOpen: () =>
-      onOpen(
-        index.byId.has(event.node_id) ? event.node_id : (event.related_node_id ?? event.node_id),
-      ),
+    onOpen: () => onOpen(eventTarget(index, event)),
   }))
 }
 
@@ -587,8 +595,9 @@ export function ChangesList({
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading what changed…" />
   if (query.isError) return <StateView state="failed" message="Could not load what changed." />
-  const items = eventItems(index, query.data, onOpen).filter((item) =>
-    matchesAllTerms([item.title, item.context ?? ''].join(' '), term),
+  const names = eventNames(query.data)
+  const items = query.data.filter((event) =>
+    matchesAllTerms([eventTitle(index, event, names), actorText(event)].join(' '), term),
   )
   if (query.data.length === 0)
     return (
@@ -598,7 +607,19 @@ export function ChangesList({
       />
     )
   if (items.length === 0) return <StateView state="nothing_found" message="No changes match." />
-  return <ActivityList label="Taxonomy changes" items={items} />
+  return (
+    <ActivityList
+      label="Conversation Taxonomy changes"
+      layout="feed"
+      items={items}
+      id={(event) => event.id}
+      moment={(event) => event.created_at}
+      status={() => ({ tone: 'ready' })}
+      title={(event) => eventTitle(index, event, names)}
+      tag={actorText}
+      onActivate={(event) => onOpen(eventTarget(index, event))}
+    />
+  )
 }
 
 type Edit =
@@ -611,7 +632,7 @@ function editMessage(edit: Edit, node: TaxonomyNode, index: TaxonomyIndex | null
   if (edit.kind === 'rename') return `Renamed to “${edit.name}”.`
   if (edit.kind === 'retire') return `Retired “${nodeName(node)}”.`
   const target = index?.byId.get(edit.kind === 'move' ? edit.parentId : edit.intoId)
-  const name = target ? `“${nodeName(target)}”` : 'the chosen node'
+  const name = target ? `“${nodeName(target)}”` : 'the one you chose'
   return edit.kind === 'move'
     ? `Moved “${nodeName(node)}” to ${name}.`
     : `Merged “${nodeName(node)}” into ${name}.`
@@ -639,7 +660,7 @@ function RenameDialog({
     <DialogShell
       open
       title={`Rename this ${LEVEL_WORD[node.level]}`}
-      body="A renamed node keeps its name through later refits and rebuilds."
+      body={`A renamed ${LEVEL_WORD[node.level]} keeps its name through later refits and rebuilds.`}
       initialFocusId={nameId}
       error={error}
       onDismiss={onCancel}
@@ -1056,6 +1077,11 @@ export function NodePanel({
       return client.retire(id)
     },
     meta: { errorShownInline: true },
+    onError: (error, change) => {
+      if (change.kind !== 'retire') return
+      setEditing(null)
+      toast.error(`Could not retire it: ${errorDetail(error)}`)
+    },
     onSuccess: (_result, change) => {
       if (node) toast.success(editMessage(change, node, index))
       setEditing(null)
@@ -1096,9 +1122,12 @@ export function NodePanel({
       bar={{ menu }}
     >
       {detail.isPending && !node ? (
-        <StateView state="loading" message="Loading this node…" />
+        <StateView state="loading" message="Loading the detail…" />
       ) : detail.isError && !node ? (
-        <StateView state="failed" message="Could not load this node." />
+        <StateView
+          state="failed"
+          message="Could not load the detail. Close it and select the row again."
+        />
       ) : node ? (
         <>
           <SidePanelSection title="Health" description={node.description ?? undefined}>
@@ -1118,13 +1147,24 @@ export function NodePanel({
             </SidePanelSection>
           )}
           <NodeChildren index={index} node={node} onOpen={onOpen} />
-          {detail.data && (
+          {detail.data ? (
             <NodeConversations
               node={node}
               rows={detail.data.conversations}
               total={detail.data.conversations_total}
               search={search}
             />
+          ) : (
+            <SidePanelSection title="Conversations">
+              {detail.isError ? (
+                <StateView
+                  state="failed"
+                  message="Could not load the conversations. Close the panel and select the row again."
+                />
+              ) : (
+                <StateView state="loading" message="Loading the conversations…" />
+              )}
+            </SidePanelSection>
           )}
           <NodeHistory client={client} index={index} nodeId={node.id} onOpen={onOpen} />
           <EditDialogs

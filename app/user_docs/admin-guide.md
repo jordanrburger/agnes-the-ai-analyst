@@ -1061,15 +1061,18 @@ Turn on **hierarchy** under session analysis in
 Taxonomy on [Session analysis](/admin/session-analysis):
 
 - **Themes** lists each Theme with its conversations, share and success,
-  plus **Unplaced** and **Probe & test** on their own lines. Select a Theme
-  for its detail, or **Unplaced** for those conversations.
-- **Taxonomy** groups every Category under its Theme. Open a Category to see
+  plus **Unplaced** on its own line. Select a Theme for its detail, or
+  **Unplaced** for those conversations. Probe and test conversations are
+  counted under **Analyzed** and never placed.
+- **Conversation Taxonomy** groups every Category under its Theme. Open a Category to see
   its Topics. Each row shows conversations, share, success, how success moved
   over the last four weeks, the share of failures where the assistant
   answered badly rather than something breaking, and memory signals per
   conversation. Type in the search box to find a Category or Topic by name.
   The ⋯ menu rebuilds the Categories and Themes, or regroups the
-  conversations into Topics from scratch.
+  conversations into Topics from scratch. Above the table, the counts of
+  placed, Unplaced and probe and test conversations cover every analyzed
+  conversation, not just the chosen window.
 - **What changed** lists Topics that appeared, split, merged, went quiet or
   were retired, and every admin edit, since the date you pick (a week ago by
   default).

@@ -16,3 +16,6 @@
 - **The session analysis Conversations and Audit lists page through the
   URL.** The page number is a `?page=` link, so a reload or a shared link
   opens the same page.
+- **The Categories search box on session analysis keeps its text in `?find=`
+  instead of `?q=`.** `q` now names the Conversations text search, so an old
+  link with `?q=` opens the page without the Categories filter.

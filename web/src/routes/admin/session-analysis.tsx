@@ -106,7 +106,7 @@ function SessionAnalysisRoute() {
     setSearch,
     hierarchy ? taxonomy.data : undefined,
   )
-  const conversations = useConversations(client, search)
+  const conversations = useConversations(client, search, hierarchy)
 
   const run = useMutation({
     mutationFn: () => client.run(),

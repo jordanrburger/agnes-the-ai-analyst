@@ -1452,8 +1452,11 @@ reports it as `hierarchy`, so the page reads one flag. While it is off the
 page keeps its Themes, Categories and Topics tables, and the
 parameters below answer `404 session_analysis_hierarchy_disabled`.
 
-- **Overview.** Themes (with Unplaced and Probe & test lines), the taxonomy
+- **Overview.** Themes (with an Unplaced line), the Conversation Taxonomy
   table and What changed replace the Categories and Topics sections. The
+  placed, Unplaced and probe counts above the table are the tree's
+  `placement`, over every analysed conversation, and are labelled "all time"
+  so they are not read as the window's. The
   table groups Categories by Theme and nests Topics under an opened Category;
   Categories with no live Theme and Topics with no live Category get their
   own groups. It reads the tree with `trend=true`: four weekly windows ending
@@ -1464,7 +1467,7 @@ parameters below answer `404 session_analysis_hierarchy_disabled`.
   tree's own `run`, plus drift and pending embeddings from `/topics` when
   clustering is available.
 - **What changed** reads `/taxonomy/events` from the chosen date, a week ago
-  by default.
+  by default, as an `ActivityList` feed grouped by period.
 - **Drill-through.** `?node=<id>` opens a node in a side panel: health,
   failure types, memory signals, its child nodes, up to ten member
   conversations nearest the centre with a link to the Conversations tab

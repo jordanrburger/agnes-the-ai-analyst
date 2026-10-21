@@ -360,12 +360,13 @@ function showUnplaced(ctx: PageContext) {
 
 function hierarchyBody(ctx: PageContext): ReactNode {
   const { taxonomy, index } = ctx
-  if (taxonomy.isPending) return <StateView state="loading" message="Loading the taxonomy…" />
+  if (taxonomy.isPending)
+    return <StateView state="loading" message="Loading the Conversation Taxonomy…" />
   if (taxonomy.isError || !index)
     return (
       <StateView
         state="failed"
-        message="Could not load the taxonomy. Reload the page to try again."
+        message="Could not load the Conversation Taxonomy. Reload the page to try again."
       />
     )
   return (
@@ -392,7 +393,6 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
       body: (
         <ThemesTable
           rows={summary.by_theme}
-          probes={summary.probes}
           selectedId={ctx.openNode}
           onOpen={(id) => (id === UNPLACED ? showUnplaced(ctx) : ctx.onOpenNode(id))}
         />
@@ -400,7 +400,7 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
     },
     {
       id: 'taxonomy',
-      title: 'Taxonomy',
+      title: 'Conversation Taxonomy',
       meta: `Every Theme, Category and Topic with its health over the last ${ctx.resolved.days} days, across both corpora. Select a row for its detail.`,
       actions: (
         <>
@@ -429,6 +429,11 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
           query={changes.query}
           term={changes.term}
           onOpen={ctx.onOpenNode}
+        />
+      ) : ctx.taxonomy.isError ? (
+        <StateView
+          state="failed"
+          message="Could not load what changed, because the Conversation Taxonomy did not load. Reload the page to try again."
         />
       ) : (
         <StateView state="loading" message="Loading what changed…" />

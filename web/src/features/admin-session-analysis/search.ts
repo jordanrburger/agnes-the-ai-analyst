@@ -113,7 +113,12 @@ export function pageOffset(search: SaSearch, limit: number): number {
   return ((search.page ?? 1) - 1) * limit
 }
 
-export function conversationQuery(search: SaSearch, offset: number, limit: number): FacetQuery {
+export function conversationQuery(
+  search: SaSearch,
+  offset: number,
+  limit: number,
+  hierarchy = false,
+): FacetQuery {
   if (search.thread) {
     return { thread_id: search.thread, source: search.source, limit: 1, offset: 0 }
   }
@@ -122,9 +127,9 @@ export function conversationQuery(search: SaSearch, offset: number, limit: numbe
     days,
     source: corpus === 'all' ? undefined : corpus,
     category: search.category,
-    theme: search.theme,
-    topic: search.topic,
-    q: search.q,
+    theme: hierarchy ? search.theme : undefined,
+    topic: hierarchy ? search.topic : undefined,
+    q: hierarchy ? search.q : undefined,
     succeeded: search.outcome ? search.outcome === 'succeeded' : undefined,
     sentiment: search.sentiment,
     failure_type: search.failure,

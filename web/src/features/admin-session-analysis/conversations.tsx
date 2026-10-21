@@ -296,15 +296,15 @@ function conversationColumns(search: SaSearch): Column<FacetRow>[] {
   ]
 }
 
-export function useConversations(client: SessionAnalysisApi, search: SaSearch) {
-  const key = filterKey(search)
+export function useConversations(client: SessionAnalysisApi, search: SaSearch, hierarchy: boolean) {
+  const key = JSON.stringify([filterKey(search), hierarchy])
   const offset = search.thread ? 0 : pageOffset(search, PAGE_SIZE)
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'facets', key, offset],
-    queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE)),
+    queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE, hierarchy)),
     placeholderData: keepPreviousData,
   })
-  return { query, page: search.page ?? 1 }
+  return { query, page: search.page ?? 1, hierarchy }
 }
 
 export function ConversationSearch({
@@ -345,7 +345,7 @@ export function ConversationsBody({
   openKey: string | null
   onOpen: (row: FacetRow) => void
 }) {
-  const { query, page } = conversations
+  const { query, page, hierarchy } = conversations
   const rows = query.data?.rows
   const opened = useRef<string | null>(null)
   const settled = !query.isPlaceholderData
@@ -359,7 +359,7 @@ export function ConversationsBody({
     opened.current = key
     onOpen(first)
   }, [rows, settled, search.thread, search.source, onOpen])
-  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(search.q)
+  const narrowed = Object.keys(filters.selection).length > 0 || Boolean(hierarchy && search.q)
   return (
     <>
       {search.thread && (
