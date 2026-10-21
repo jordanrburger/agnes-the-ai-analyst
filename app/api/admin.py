@@ -19061,6 +19061,11 @@ class SourceFeedsCell(BaseModel):
     next: SourceNextStep | None = None
 
 
+class KeboolaImport(BaseModel):
+    stack_url: str
+    token_env: str | None = None
+
+
 class DataSourceCard(BaseModel):
     """One card on /admin/data-sources: a connection row or a derived source."""
 
@@ -19078,6 +19083,7 @@ class DataSourceCard(BaseModel):
     cost: SourceCostCell | None = None
     file_source: SourceFileCell | None = None
     feeds: SourceFeedsCell | None = None
+    keboola_import: KeboolaImport | None = None
 
 
 class DataSourcesOverview(BaseModel):
@@ -19094,6 +19100,19 @@ def _file_source_cell(cell: dict) -> SourceFileCell:
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
         collections_no_group=(cell.get("identity") or {}).get("collections_no_group") or 0,
     )
+
+
+def _keboola_import(row: dict) -> KeboolaImport | None:
+    importable = (
+        row.get("derived")
+        and row.get("source_type") == "keboola"
+        and row.get("stack_url")
+        and row.get("credentialed")
+        and row.get("token_env_allowlisted")
+    )
+    if not importable:
+        return None
+    return KeboolaImport(stack_url=row["stack_url"], token_env=row.get("token_env") or None)
 
 
 def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
@@ -19113,6 +19132,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         cost=cells.get("cost"),
         file_source=_file_source_cell(file_source) if file_source else None,
         feeds=cells.get("feeds"),
+        keboola_import=_keboola_import(row),
     )
 
 
