@@ -16,20 +16,18 @@ from app.worker import wakeup
 
 def test_idle_wait_returns_early_on_signal():
     async def _body():
-        wakeup._wake = asyncio.Event()
         waiter = asyncio.create_task(wakeup.idle_wait(3600.0))
         await asyncio.sleep(0)
         assert not waiter.done()
         wakeup.signal()
         await asyncio.wait_for(waiter, timeout=5)
-        return wakeup._wake.is_set()
+        return wakeup._wake().is_set()
 
     assert asyncio.run(_body()) is False
 
 
 def test_idle_wait_clears_event_between_waits():
     async def _body():
-        wakeup._wake = asyncio.Event()
         wakeup.signal()
         await wakeup.idle_wait(5.0)  # consumes the signal quickly
         # Event was cleared; a second wait with no new signal must time out.
@@ -39,6 +37,17 @@ def test_idle_wait_clears_event_between_waits():
         return loop.time() - t0
 
     assert asyncio.run(_body()) >= 0.045
+
+
+def test_idle_wait_wakes_on_signal_in_every_event_loop_of_the_process():
+    async def _signalled_wait():
+        waiter = asyncio.create_task(wakeup.idle_wait(3600.0))
+        await asyncio.sleep(0)
+        wakeup.signal()
+        await asyncio.wait_for(waiter, timeout=5)
+        return waiter.exception() is None
+
+    assert [asyncio.run(_signalled_wait()) for _ in range(2)] == [True, True]
 
 
 def test_notify_listener_noop_off_postgres(monkeypatch):

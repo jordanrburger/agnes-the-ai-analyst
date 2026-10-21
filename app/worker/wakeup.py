@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import weakref
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +35,18 @@ NOTIFY_CHANNEL = "agnes_jobs"
 #: Backoff before re-establishing a dropped LISTEN connection.
 _RECONNECT_BACKOFF_S = 5.0
 
-_wake = asyncio.Event()
+_wake_events: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = weakref.WeakKeyDictionary()
+
+
+def _wake() -> asyncio.Event:
+    return _wake_events.setdefault(asyncio.get_running_loop(), asyncio.Event())
 
 
 def signal() -> None:
     """Wake any lane slot currently in :func:`idle_wait`. Safe to call from
     the notify listener; a spurious signal just costs one extra
     ``claim_next`` attempt that returns ``None``."""
-    _wake.set()
+    _wake().set()
 
 
 async def idle_wait(poll_interval_s: float) -> None:
@@ -50,14 +55,14 @@ async def idle_wait(poll_interval_s: float) -> None:
     listener failed to start) this is just ``asyncio.sleep(poll_interval_s)``.
     """
     try:
-        await asyncio.wait_for(_wake.wait(), timeout=poll_interval_s)
+        await asyncio.wait_for(_wake().wait(), timeout=poll_interval_s)
     except (TimeoutError, asyncio.TimeoutError):
         pass
     finally:
         # Clear unconditionally: one signal releases whichever slot wins the
         # wake; the others fall through to their own claim attempt on the
         # next loop iteration regardless (claim_next is the real arbiter).
-        _wake.clear()
+        _wake().clear()
 
 
 async def notify_listener() -> None:
