@@ -31,6 +31,11 @@ class TaxonomyEditRefused(Exception):
         self.code = code
         self.detail = detail
 HEALTH_LEVELS = {"topic": "topic_id", "category": "category_id", "theme": "theme_id"}
+CURRENT_SIGNAL_SQL = (
+    "ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL AND ms.prompt_version = coalesce(("
+    "SELECT max(cap.prompt_version) FROM memory_signal_captures cap WHERE cap.source = ms.source "
+    "AND cap.thread_id = ms.thread_id AND cap.status = 'complete'), ms.prompt_version)"
+)
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
@@ -53,10 +58,8 @@ def _health_sql(path_column: str) -> sa.TextClause:
         "GROUP BY node_id, failure_type) x GROUP BY node_id), "
         "signal_mix AS (SELECT node_id, jsonb_object_agg(signal_kind, n) AS mix FROM (SELECT c.node_id, "
         "ms.signal_kind, count(*) AS n FROM conv c JOIN memory_signals ms ON ms.source = c.source "
-        "AND ms.thread_id = c.thread_id WHERE ms.origin = 'session_analysis' AND ms.withdrawn_at IS NULL "
-        "AND ms.signal_kind = ANY(:kinds) AND ms.prompt_version = coalesce((SELECT max(cap.prompt_version) "
-        "FROM memory_signal_captures cap WHERE cap.source = ms.source AND cap.thread_id = ms.thread_id "
-        "AND cap.status = 'complete'), ms.prompt_version) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
+        f"AND ms.thread_id = c.thread_id WHERE {CURRENT_SIGNAL_SQL} "
+        "AND ms.signal_kind = ANY(:kinds) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
         "SELECT n.id AS node_id, n.name, n.parent_id, n.status, coalesce(h.conversations, 0) AS conversations, "
         "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
         "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
