@@ -58,7 +58,7 @@
   <div class="fbar-filter">
     <button type="button" class="fbar-filter__btn" id="sl-filter-btn" aria-haspopup="true" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
-      Filter<span class="fbar-filter__n" hidden>0</span>
+      Filter<span class="fbar-filter__n" hidden></span>
     </button>
     <div class="fbar-menu fbar-menu--cats" id="sl-filter-menu" role="menu" aria-label="Filter definitions" hidden>
       {% for facet_key, cat_label, options in facets %}
@@ -132,6 +132,9 @@
   </button>
   {% endfor %}
 </div>
+{% if can_metric_governance %}
+<p class="sl-crosslink"><a href="/certified-queries">Certified queries &rarr;</a></p>
+{% endif %}
 {# `aria-live`: the count and the state below it ARE the answer to what the
    reader just typed, and without this a screen-reader user types into the box
    and hears nothing at all. `polite`, so it waits for a pause instead of
@@ -302,6 +305,7 @@
    back" (tabs, count, rows). Bigger than the gaps inside either group, so the
    eye finds the two zones without reading them. */
 .sl-tabs { margin: 20px 0 0; }
+.sl-crosslink { margin: 8px 0 0; font-size: 13px; }
 /* Three tabs with counts do not fit 375px, so the strip scrolls — and a strip
    that scrolls with its last tab cut flush at the edge looks clipped rather
    than scrollable. The padding leaves a sliver of the next tab showing, which
@@ -853,7 +857,9 @@
             {% if m.model_href %}
             <p class="sl-detail__model-link"><a href="{{ m.model_href }}">Open in the model &rarr;</a></p>
             {% endif %}
+            {% if m.catalog_href %}
             <p class="sl-detail__model-link"><a href="{{ m.catalog_href }}">Review approval</a></p>
+            {% endif %}
             {% if m.filters %}<p><strong>Filters</strong></p><ul>{% for f in m.filters %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
             {% if m.notes %}<p><strong>Notes:</strong></p><ul>{% for n in m.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
             {% if m.validation %}<p><strong>Validation:</strong> <code>{{ m.validation }}</code></p>{% endif %}
@@ -977,12 +983,13 @@
         ['q', 'from_chat'].forEach(k => { if (legacyQuery.get(k)) carried.set(k, legacyQuery.get(k)); });
         if (window.location.hash === '#glossary') carried.set('tab', 'all_glossary');
         else {
-            ['model', 'domain', 'source'].forEach(k => legacyQuery.getAll(k).forEach(v => {
-                if (k === 'model' && v === 'direct') carried.set('no_model', 'true');
-                else carried.append(k, v);
+            {% if not can_metric_governance %}carried.set('tab', 'all_metrics');
+            {% endif %}['model', 'domain', 'source'].forEach(k => legacyQuery.getAll(k).forEach(v => {
+                {% if can_metric_governance %}if (k === 'model' && v === 'direct') carried.set('no_model', 'true');
+                else {% endif %}carried.append(k, v);
             }));
         }
-        const base = window.location.hash === '#glossary' ? '/semantic-layer' : '/metric-catalog';
+        const base = {% if can_metric_governance %}window.location.hash === '#glossary' ? '/semantic-layer' : '/metric-catalog'{% else %}'/semantic-layer'{% endif %};
         window.location.replace(carried.toString() ? base + '?' + carried : base);
         return;
     }
@@ -1197,6 +1204,7 @@
     // to the bare URL rather than going through this function at all.
     const INITIAL_SOURCE_REF = new URLSearchParams(window.location.search).get('source_ref') || '';
 
+    {% if can_metric_governance %}
     function metricCatalogUrl() {
         const p = new URLSearchParams();
         const q = ((document.getElementById('sl-search') || {}).value || '').trim();
@@ -1222,6 +1230,8 @@
             window.location.assign(metricCatalogUrl());
         }, true);
     }
+
+    {% endif %}
 
     function syncUrl() {
         const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active');

@@ -25,8 +25,6 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,30 +49,14 @@ def duckdb_with_audit_rows(tmp_path):
 
 
 @pytest.fixture
-def pg_with_schema(pg_engine, monkeypatch):
+def pg_with_schema(pg_engine_at_head, monkeypatch):
     """Run alembic upgrade head on the per-test PG."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
     return db_pg.get_engine()
-
-
-def test_module_imports():
-    """The migration framework module exists."""
-    import scripts.migrate_duckdb_to_pg as m
-
-    assert hasattr(m, "MigrationTask")
-    assert hasattr(m, "run_task")
-    assert hasattr(m, "validate_task")
-    assert hasattr(m, "TASKS")
 
 
 def test_migrate_audit_log_round_trip(duckdb_with_audit_rows, pg_with_schema):
@@ -791,7 +773,7 @@ def test_resource_grants_registered_with_fk_parents():
         "resource_id_table": ("table_registry", "id"),
         "resource_id_data_package": ("data_packages", "id"),
         "resource_id_memory_domain": ("memory_domains", "id"),
-        "resource_id_memory_item": ("knowledge_items", "id"),
+        "resource_id_memory_item": ("memory_items", "id"),
         "resource_id_recipe": ("recipes", "id"),
     }
 
@@ -838,6 +820,8 @@ def test_orphaned_fk_grant_skipped_with_warning(tmp_path, pg_with_schema, caplog
 def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_schema):
     """The intentionally-dropped orphan must not make validation fail —
     it is excluded from the 'missing' set, so checksum_match stays True."""
+    import sqlalchemy as sa
+
     from src.db import _ensure_schema
     from scripts.migrate_duckdb_to_pg import run_task, validate_task, TASKS
 
@@ -846,11 +830,16 @@ def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_s
     _ensure_schema(duck)
     duck.execute("INSERT INTO user_groups (id, name) VALUES ('g-test', 'Test')")
     duck.execute("INSERT INTO table_registry (id, name) VALUES ('real_tbl', 'Real')")
+    duck.execute("INSERT INTO knowledge_items (id, title) VALUES ('ki-legacy', 'Legacy')")
     duck.execute(
         "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, "
         "resource_id_table) VALUES "
         "('grant-ok', 'g-test', 'table', 'real_tbl', 'real_tbl'), "
         "('grant-orphan', 'g-test', 'table', 'ghost_tbl', 'ghost_tbl')"
+    )
+    duck.execute(
+        "INSERT INTO resource_grants (id, group_id, resource_type, resource_id, "
+        "resource_id_memory_item) VALUES ('grant-legacy-item', 'g-test', 'memory_item', 'ki-legacy', 'ki-legacy')"
     )
     duck.close()
 
@@ -864,6 +853,9 @@ def test_orphaned_grant_not_counted_as_missing_in_validation(tmp_path, pg_with_s
 
     assert report["missing_count"] == 0
     assert report["checksum_match"] is True
+    with pg_with_schema.connect() as conn:
+        copied = {r[0] for r in conn.execute(sa.text("SELECT id FROM resource_grants WHERE id LIKE 'grant-%'")).all()}
+    assert copied == {"grant-ok"}
 
 
 def test_validation_tolerates_target_superset(duckdb_with_audit_rows, pg_with_schema):
@@ -897,3 +889,42 @@ def test_validation_tolerates_target_superset(duckdb_with_audit_rows, pg_with_sc
 # sources, but a dedicated orphan test can't be constructed: DuckDB enforces the
 # group_id → user_groups FK at insert time, so a dangling group_id cannot be
 # seeded through a normal INSERT the way an untyped resource_id_table orphan can.
+
+
+def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_with_schema):
+    import sqlalchemy as sa
+
+    from scripts.migrate_duckdb_to_pg import run_all
+    from src.db import _ensure_schema
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    duck_conn.execute(
+        "INSERT INTO agents (id, owner_user_id, name, slug, is_default, memory_write_mode) VALUES "
+        "('dflt', 'u1', 'Default', 'default-u1', true, 'off'), ('named', 'u1', 'Helper', 'helper', false, 'propose')"
+    )
+    duck_conn.execute(
+        "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, status) VALUES "
+        "('m1', 'dflt', 'u1', 'Litres.', 'active'), ('m2', 'named', 'u1', 'Use EUR.', 'archived'), "
+        "('m3', 'gone', 'u1', 'Lost.', 'active')"
+    )
+
+    reports = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
+    assert next(r for r in reports if r["table"] == "agent_memories")["notes_moved"] == 2
+    with pg_with_schema.connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT i.id, i.status, r.scope, r.statement FROM memory_items i "
+                "JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = 1 ORDER BY i.id"
+            )
+        ).all()
+        mode = conn.execute(sa.text("SELECT mode FROM user_memory_settings WHERE user_id = 'u1'")).scalar_one()
+    assert [tuple(r) for r in rows] == [
+        ("m1", "active", "user:u1", "Litres."),
+        ("m2", "retired", "agent:named/user:u1", "Use EUR."),
+    ]
+    assert mode == "off"
+
+    again = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
+    assert next(r for r in again if r["table"] == "agent_memories")["notes_moved"] == 0
+    duck_conn.close()

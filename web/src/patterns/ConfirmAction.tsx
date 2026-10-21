@@ -18,11 +18,6 @@ export interface ConfirmActionProps {
   initialFocusId?: string
 }
 
-/** `ConfirmDeleteModal` generalised: `modal-backdrop`/`is-open`, `role="dialog"`,
-    `modal-card`, `modal-actions` — the same markup every admin confirm dialog
-    in the Jinja app already renders. Stays mounted regardless of `open` (only
-    the `is-open` class toggles), so a caller can keep a request racing against
-    a dismissed dialog without the dialog itself disappearing from the DOM. */
 export function ConfirmAction({
   open,
   title,
@@ -46,7 +41,7 @@ export function ConfirmAction({
       initialFocusId={initialFocusId}
       actions={
         <>
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button type="button" variant="invisible" onClick={onCancel}>
             Cancel
           </Button>
           <Button

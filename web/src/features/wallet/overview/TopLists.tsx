@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { SectionCard } from '../../../patterns/SectionCard'
+import { StateView } from '../../../patterns/StateView'
 import {
   LARGEST_STATES,
   overviewApi,
@@ -121,9 +122,7 @@ function TopCard({
           {`Unknown: ${errorText(top.error)}`}
         </p>
       ) : (
-        <p className="tw:m-0 tw:text-sm" style={MUTED}>
-          Loading…
-        </p>
+        <StateView state="loading" message={`Loading ${title.toLowerCase()}…`} />
       )}
     </section>
   )
@@ -187,9 +186,7 @@ function LargestPurchases({ period }: { period: SpendPeriod }) {
           {`Unknown: ${errorText(largest.error)}`}
         </p>
       ) : (
-        <p className="tw:m-0 tw:text-sm" style={MUTED}>
-          Loading…
-        </p>
+        <StateView state="loading" message="Loading the largest purchases…" />
       )}
       <a href={allHref} className="tw:text-sm">
         View all purchases by amount

@@ -279,6 +279,7 @@ def test_query_internal_via_api_admin_path(seeded_app, admin_user):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["row_count"] == 1
+    assert body["row_scope"] is None
     # Admin sees all rows seeded earlier + this fixture's row.
     assert int(body["rows"][0][0]) >= 1
 

@@ -19,7 +19,6 @@ import pytest
 
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,7 +34,7 @@ def _row(**kw):
         upstream="anthropic",
         model_requested=kw.pop("model", "claude-haiku-4-5"),
         model_response=None,
-        usage=_USAGE,
+        usage=kw.pop("usage", _USAGE),
         latency_ms=7,
         status=kw.pop("status", "ok"),
         **kw,
@@ -43,17 +42,10 @@ def _row(**kw):
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.llm_calls_pg import LlmCallsPgRepository
 
-    return LlmCallsPgRepository(pg_engine)
+    return LlmCallsPgRepository(pg_engine_at_head)
 
 
 def test_insert_batch_is_idempotent_on_id(repo):
@@ -136,8 +128,8 @@ class TestLedgerEndToEndOnPostgres:
     the active backend is this Postgres instance."""
 
     @pytest.fixture(autouse=True)
-    def _point_at_pg(self, repo, pg_engine, monkeypatch):
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    def _point_at_pg(self, repo, pg_engine_at_head, monkeypatch):
+        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
         from src import db_pg
 
         db_pg.dispose()
@@ -181,3 +173,47 @@ def test_has_error_counts_an_incomplete_stream_not_just_an_error(repo):
     assert out["s_incomplete"]["error_types"] == ["stream_incomplete"]
     assert out["s_clean"]["has_error"] is False
     assert out["s_clean"]["last_run_status"] == "ok"
+
+
+def test_latest_turn_model_is_the_token_dominant_model_of_the_newest_turn(repo):
+    base = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
+    big = {**_USAGE, "input_tokens": 50_000}
+    bigger = {**_USAGE, "input_tokens": 80_000}
+    small = {**_USAGE, "input_tokens": 200}
+    rows = [
+        {**_row(workload="chat", turn_id="t1", model="claude-opus-5-5", usage=big), "created_at": base},
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-opus-4-6", usage=big),
+            "created_at": base + timedelta(minutes=1),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-haiku-4-5", usage=small),
+            "created_at": base + timedelta(minutes=2),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-sonnet-5", usage=big, status="error"),
+            "created_at": base + timedelta(minutes=3),
+        },
+        {
+            **_row(workload="chat", turn_id="t3", agent_id="a1", model="claude-sonnet-5", usage=big),
+            "created_at": base + timedelta(minutes=4),
+        },
+        {
+            **_row(workload="agent_api", turn_id="t4", model="claude-haiku-4-5", usage=big),
+            "created_at": base + timedelta(minutes=5),
+        },
+        {
+            **_row(workload="agent_api", turn_id="t2", model="claude-sonnet-5", usage=big),
+            "created_at": base + timedelta(minutes=6),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", agent_id="a1", model="claude-sonnet-5", usage=bigger),
+            "created_at": base + timedelta(minutes=7),
+        },
+    ]
+    repo.insert_batch(rows)
+    picked = repo.latest_turn_model(workload="chat", without_agent=True)
+    assert (picked["model"], picked["calls"]) == ("claude-opus-4-6", 1)
+    assert picked["created_at"] == (base + timedelta(minutes=1)).isoformat()
+    assert repo.latest_turn_model(workload="chat")["model"] == "claude-sonnet-5"
+    assert repo.latest_turn_model(workload="extraction") is None

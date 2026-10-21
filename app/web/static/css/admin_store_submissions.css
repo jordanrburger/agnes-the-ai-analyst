@@ -63,7 +63,7 @@
 }
 .subs-table tbody tr { cursor: pointer; }
 .subs-table tbody tr:last-child td { border-bottom: none; }
-.subs-table tbody tr:hover { background: var(--border-light, #fafafa); }
+.subs-table tbody tr:hover { background: var(--ds-state-hover); }
 .subs-table .ts { white-space: nowrap; color: var(--text-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .subs-table .submitter a { color: var(--text-secondary, #4b5563); text-decoration: none; font-size: 12px; }
 .subs-table .submitter a:hover { text-decoration: underline; color: var(--text, #111827); }
@@ -78,8 +78,8 @@
   animation: subs-pulse 1.6s ease-in-out infinite;
 }
 @keyframes subs-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 3px var(--ds-accent-warn-bg); }
 }
 .subs-queue .badge.approved      { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
 .subs-queue .badge.overridden    { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }

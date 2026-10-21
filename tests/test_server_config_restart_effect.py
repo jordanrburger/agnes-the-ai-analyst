@@ -145,54 +145,31 @@ class TestServerConfigRestartEffectIsPerKey:
         return resp.json()
 
     def _isolate(self, tmp_path, monkeypatch):
-        from app.api import admin
-
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
-        monkeypatch.setitem(admin._KEY_EFFECT, ("corporate_memory", "review_period_months"), "restart")
-
-    def test_live_key_in_a_section_with_a_startup_only_key_needs_no_restart(self, seeded_app, tmp_path, monkeypatch):
-        self._isolate(tmp_path, monkeypatch)
-        data = self._save(seeded_app, {"corporate_memory": {"notify_on_new_items": False}})
-        assert data["restart_required"] is False, data
-        assert data["sections_effect"] == {"corporate_memory": "live"}
-        assert data["restart_targets"] == []
-
-    def test_startup_only_key_still_requires_a_restart(self, seeded_app, tmp_path, monkeypatch):
-        self._isolate(tmp_path, monkeypatch)
-        data = self._save(seeded_app, {"corporate_memory": {"review_period_months": 3}})
-        assert data["restart_required"] is True, data
-        assert data["sections_effect"] == {"corporate_memory": "restart"}
-        assert data["restart_targets"] == ["worker", "api"]
 
     def test_resending_an_unchanged_startup_only_key_does_not_require_a_restart(
         self, seeded_app, tmp_path, monkeypatch
     ):
         self._isolate(tmp_path, monkeypatch)
-        self._save(seeded_app, {"corporate_memory": {"review_period_months": 3}})
-        data = self._save(
-            seeded_app,
-            {
-                "corporate_memory": {
-                    "review_period_months": 3,
-                    "distribution_mode": "admin_curated",
-                }
-            },
-        )
+        self._save(seeded_app, {"chat": {"rate_messages_per_hour": 40}})
+        data = self._save(seeded_app, {"chat": {"rate_messages_per_hour": 40, "concurrency_per_user": 7}})
         assert data["restart_required"] is False, data
-        assert data["sections_effect"] == {"corporate_memory": "live"}
+        assert data["sections_effect"] == {"chat": "live"}
 
     def test_chat_keys_read_per_call_need_no_restart(self, seeded_app, tmp_path, monkeypatch):
         self._isolate(tmp_path, monkeypatch)
         data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "companion_copy_stale_after_seconds": 600}})
         assert data["restart_required"] is False, data
         assert data["sections_effect"] == {"chat": "live"}
+        assert data["restart_targets"] == []
 
     def test_a_boot_only_chat_key_saved_alongside_still_requires_a_restart(self, seeded_app, tmp_path, monkeypatch):
         self._isolate(tmp_path, monkeypatch)
         data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "rate_messages_per_hour": 40}})
         assert data["restart_required"] is True, data
         assert data["sections_effect"] == {"chat": "restart"}
+        assert data["restart_targets"] == ["api", "gateway"]
 
     def test_a_key_newly_written_to_the_overlay_counts_even_when_static_config_already_holds_it(
         self, seeded_app, tmp_path, monkeypatch

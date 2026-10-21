@@ -55,6 +55,22 @@ FastAPI can read their contents from disk.
   username in the URL is not merely a convenience: git lets a credential helper
   override a URL-supplied username, so the URL alone would not reach git.
 - Registry lives in DuckDB table `marketplace_registry`.
+- **Token expiry.** An admin records when the credential expires
+  (`token_expires_at`, set with the token on `POST`/`PATCH /api/marketplaces`,
+  in the admin page's token form, or `agnes admin marketplace set-token <slug>
+  --expires-at YYYY-MM-DD`). The listing returns it beside `token_set_by` /
+  `token_set_at` as `token_expires_at`, `token_expires_in_days` and
+  `token_expiry_status` (`ok` / `expiring` / `expired`; `expiring` means within
+  seven days). A date without a time counts from the start of that day in UTC,
+  so the warning errs early rather than late. The admin table and `agnes admin marketplace list` show the
+  countdown, every sync logs a warning while the token is expiring or expired
+  (`token_warning` on a single sync, `warnings` on a bulk sync), and a sync the
+  host rejects for its credential is recorded as `credential rejected: check the
+  marketplace token (set by X on Y, expires Z)` instead of the bare git error.
+  The expiry is stored on the Postgres app-state backend only; an instance
+  still on the frozen DuckDB backend answers a typed `501` to a write that
+  carries one and shows no expiry. Never a secret: the token itself stays in
+  the vault.
 - A marketplace can be pinned to a fixed **tag name or full 40-char commit
   SHA** via `ref` (mutually exclusive with `branch` — 400 if both are set).
   Once set, nightly and manual syncs stay at that exact ref even when
@@ -66,6 +82,36 @@ FastAPI can read their contents from disk.
   list in `marketplace_plugins` (keyed by `(marketplace_id, plugin_name)`).
 - `src/marketplace.py` handles clone/fetch/reset with token redaction in any
   surfaced error message.
+
+### Durable credentials
+
+A marketplace sync runs under whatever credential the admin pasted, and a
+personal token dies with its owner's leave, their departure or its own expiry
+date: the sync then fails nightly until someone notices. Set the credential
+up once so that it is not tied to a person:
+
+- **Owned by a shared or bot account**, never a person's account: a machine
+  user, a service account or a team-owned bot that the organization controls,
+  with read access to the one marketplace repository and nothing else.
+- **Scoped to the one repository, read-only.** The sync only clones and
+  fetches; a write-capable or organization-wide credential is a liability
+  with no benefit.
+- **The longest expiry the host's policy allows, and recorded in Agnes.**
+  Agnes does not rotate credentials; it warns seven days before the recorded
+  expiry and names the rejected credential when a sync fails. Whoever sets
+  the token records its expiry in the same form (`token_expires_at`).
+
+Per host:
+
+| Host | Recommended credential |
+|---|---|
+| GitHub | A **fine-grained personal access token** on the bot account, *Repository access* limited to the marketplace repository, permission *Contents: Read-only* (and *Metadata: Read-only*, which GitHub adds on its own). A fine-grained token may be created with **no expiration**, but an organization's token-lifetime policy caps it (GitHub's default policy for organizations is **366 days**); pick the longest the policy allows and record it. A GitHub App installation token is an alternative only when the operator already runs the rotation it needs — installation tokens live one hour, and Agnes does not refresh them. |
+| Bitbucket Cloud | A **repository access token** (read on the one repository) registered with `https://x-token-auth@bitbucket.org/ws/repo.git`; workspace and project access tokens are the wider-scoped siblings. Bitbucket access tokens have a fixed expiry chosen at creation; record it. |
+| GitLab | A **project access token** with the `read_repository` scope and the *Reporter* role, registered with `https://oauth2@gitlab.com/group/repo.git`; GitLab requires an expiry on new tokens (at most one year by default), so record it. |
+
+When the token changes hands or hosts, revoke the previous credential after
+the first green sync with the new one; `agnes admin marketplace list` shows
+the state of the current token for every marketplace.
 
 ## Claude Code marketplace endpoint (re-serving)
 

@@ -18,7 +18,7 @@ alembic.ini                              ; Alembic config, no DB URL
 migrations/                              ; revision chain
   env.py                                 ; reads DATABASE_URL / AGNES_DB_URL (legacy alias)
   script.py.mako
-  shipped_revision_ids.txt               ; append-only ratchet — every id ever shipped (issue #2086)
+  shipped/                               ; append-only ratchet — one empty marker file per id ever shipped (issue #2086)
   versions/
     0001_baseline.py                     ; empty anchor
     0002_audit_log.py
@@ -76,8 +76,8 @@ docker compose up
 What the overlay does:
 
 - Adds a `postgres:16-alpine` service with a named volume (`postgres_data`).
-- Adds a one-shot `migrate` service that runs `alembic upgrade head`
-  against the Postgres above, then exits.
+- Adds a one-shot `migrate` service that runs `python -m app.db_migrate`
+  (shipped in the image) against the Postgres above, then exits.
 - Wires `DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes`
   into both `migrate` and `app`. The `app` service waits for `migrate`
   to exit 0 before booting uvicorn, so a botched upgrade blocks the
@@ -116,7 +116,7 @@ configparser's interpolation.
 
 ### Migration step in CI/CD
 
-Run `alembic upgrade head` against the production DB **before** the new
+Run `python -m app.db_migrate` against the production DB **before** the new
 image starts serving traffic — this is the standard expand-then-deploy
 pattern. The migration is idempotent (re-running on a head DB is a
 no-op), so a re-deploy after a failed image pull is safe.
@@ -126,7 +126,7 @@ no-op), so a re-deploy after a failed image pull is safe.
 docker run --rm \
   -e DATABASE_URL="${DATABASE_URL}" \
   ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic upgrade head
+  python -m app.db_migrate
 
 # Then deploy the app image. The image already contains alembic + the
 # migrations dir — no extra build step needed.
@@ -139,7 +139,7 @@ docker run --rm \
 > advisory lock, so concurrent replicas serialize and the late starter
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
-> pre-deploy `alembic upgrade head` above (the error names the current and
+> pre-deploy `python -m app.db_migrate` above (the error names the current and
 > head revisions). Two cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
 > image forward, never auto-downgrade), and a failed upgrade (never serve on
@@ -150,13 +150,26 @@ docker run --rm \
 
 For rollback discipline: every Alembic revision in this repo has a
 real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll back one revision in
-production:
+`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+process and use the helper, which takes the schema to the exact revision set of
+a release (run it from the image you are leaving, so it knows every applied
+revision):
 
 ```bash
+# From a checkout with the release tags (reads migrations/versions at the tag):
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0 --dry-run
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0
+
+# Inside the image there is no git history: name the target's head ids instead.
 docker run --rm -e DATABASE_URL=... ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic downgrade -1
+  python scripts/ops/alembic_downgrade.py --target-rev <head-id> --dry-run
 ```
+
+Never use `alembic downgrade -1` (or `<rev>-1`): it is a relative walk, so
+when the revision graph has more than one head it reverts an arbitrary branch,
+more than one revision, or fails with "Ambiguous walk". The helper reverts
+exactly one revision per step, only one that no other applied revision depends
+on.
 
 ### Connection-pool tuning
 
@@ -189,24 +202,120 @@ creation.
 ## Running migrations
 
 ```bash
-# Upgrade to head
-DATABASE_URL=... alembic upgrade head
+# Upgrade to every head (never `upgrade head`, which refuses several heads)
+DATABASE_URL=... alembic upgrade heads
 
-# Downgrade by one revision
-DATABASE_URL=... alembic downgrade -1
+# Downgrade to a release's revision set (never `alembic downgrade -1`)
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
 # Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade head --sql > /tmp/up.sql
+DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
 
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
 
+## Two pull requests on the same parent
+
+The chain is linear: each revision names the one before it in
+`down_revision`. Two pull requests written against the same `main` both name
+the same parent, and since they add different files git merges them without
+complaint; the clash used to surface only when Alembic loaded the merged tree,
+in the merge queue, as `Multiple head revisions are present` on every
+`test-pg` shard and in `docker-build`, after the queue had spent its run.
+
+`migrations/HEAD` turns that clash into a git conflict. It holds one line, the
+id of the chain's head, and every pull request that adds a revision rewrites
+that line to its own id. Two pull requests on the same parent rewrite the same
+line, so once one lands GitHub marks the other as conflicting with `main` —
+which wakes its session's CI monitor — and the merge queue removes it at once
+with `merge_conflict` instead of after its shards. Three guards keep the file
+honest: `tests/test_alembic_revision_ratchet.py` (in the smoke set) fails when
+it does not name the single head, `scripts/verify_syncmap.py` fails a diff
+that adds a revision without rewriting it, and a conflict resolved by keeping
+your own line without re-parenting leaves two heads that the same test catches
+on the pull request.
+
+`scripts/dev/pr_next_step.py` reports such a pull request as
+`migration-parent-taken` and prints the steps below. When a migration lands on
+`main`, the `migration-reparent-notice` workflow
+(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
+every open, non-draft pull request it left on an old parent. It reads the
+revision files as data and never runs a pull request's code, and it edits its
+comment instead of adding one until the author pushes. To resolve it, merge
+`main` and run:
+
+```bash
+python3 scripts/dev/renumber_migration.py
+```
+
+Before resolving anything, list the conflicts (`git diff --name-only
+--diff-filter=U`). A conflict inside `migrations/versions/` itself means both pull requests added a revision with
+the same id. The script cannot fix that: abort the merge and get a person to
+decide, because a database this branch's image already migrated may carry the
+id that now names `main`'s different revision (see *A database stranded by a
+renumbered revision* below). Otherwise resolve conflicts outside `migrations/`
+by hand, then run the script.
+
+A revision `origin/main` already has is never touched: every released image
+carries it, and renumbering one strands production databases (next section).
+Every other revision in your chain is re-parented onto `main`'s head and
+renumbered after `main`'s highest number, keeping its name: the file,
+`revision`, `down_revision`, the `Revises:` header, its `migrations/shipped/`
+marker, every mention of the old id in files your branch changed, and
+`migrations/HEAD`. A revision whose parent changes always gets a new id, and a
+new id never reuses an old id of the same branch. The script then checks that
+the chain has a single head, reading the revision files without importing them,
+and stages the result for you to review and commit.
+`--dry-run` prints the plan; `--base <ref>` targets a branch other than
+`origin/main`. It refuses a branch whose own revisions are not one linear
+chain.
+
+**Renumbering a pushed revision still strands its dev database.** An id
+`main` never had has not reached production, but it may have shipped
+somewhere else: `release.yml` builds a `:dev-<slug>` image on every branch
+push, and that image migrates its database at boot. Renumbering the id then
+leaves that database stamped at a string no image knows, which is how #2086
+(`0077_facts_ingest_runs`) and the seven source-access ids of #3428 were
+stranded. So when the commit that added an old id on your branch is on any
+remote branch (`refs/remotes/*` as of your last fetch), the script also writes
+`migrations/renumbered/<old id>.json`. So does an old id that your branch's own
+remote copy (the same branch name on a remote, or its upstream) still carries,
+which covers a pushed commit you have since rebased or amended. Another branch
+that happens to use the same id for its own migration does not count. The
+repair is computed from the pushed copy, not your current file: `apply` starts
+after the `main` revision the pushed copy descends from, so a revision you have
+since re-parented by hand still gets every revision its dev database skipped.
+When the pushed copy of the revision, or of any of your branch's revisions it
+sits on, differs from yours (compared as parsed code, so formatting and the
+docstring do not count, but a changed module-level helper does), no repair can
+be right, so none is written and the script prints a warning: that dev database
+refuses to boot as stranded and needs a reset. A new id
+also never reuses the key of an existing repair file:
+
+```json
+{
+  "apply": ["<main's revisions between the old parent and the new one>"],
+  "stamp": "<the new id>"
+}
+```
+
+`src/db_pg.py` loads every file there into `RENUMBERED_REVISION_REPAIRS`, so
+the next boot of the dev image repairs that database the same way as the
+cataloged repairs in the next section. When a later renumber moves an id that
+an existing file stamps to (a branch overtaken twice, as in #3428), that file
+is updated to apply the newly skipped revisions too and stamp the newest id,
+so every earlier id still repairs in one step. One file per stranded id, so
+two branches never conflict on them. Never delete one: a database may still
+sit on its key. `tests/test_alembic_revision_ratchet.py` checks that no key
+resolves, every `apply` and `stamp` id does, and no file repeats a cataloged
+key.
+
 ## A database stranded by a renumbered revision
 
 Revision ids are immutable once shipped — see
-`migrations/shipped_revision_ids.txt`, the append-only manifest
+`migrations/shipped/`, the append-only directory of marker files
 `tests/test_alembic_revision_ratchet.py` checks on every PR. This section is
 what to do when that discipline was violated before the ratchet existed
 (issue #2086: `facts_ingest_runs` shipped as `0077_facts_ingest_runs`, then
@@ -239,7 +348,9 @@ Alembic is concerned, that step is already behind it.
 
 **The automatic repair.** `src/db_pg.py`'s `RENUMBERED_REVISION_REPAIRS` maps
 a stranded id to the revision(s) that were inserted ahead of it and the id
-that now occupies its old position in the chain. `ensure_pg_at_head()` (the
+that now occupies its old position in the chain. It merges the hand-written
+`CATALOGED_REVISION_REPAIRS` with the `migrations/renumbered/*.json` files
+`scripts/dev/renumber_migration.py` writes (previous section). `ensure_pg_at_head()` (the
 self-migrating startup path — see "Adding a PG-only feature" below for how
 that path fits together) checks the DB's stamped revision against this map
 before its normal behind-head upgrade: on a match it applies the listed
@@ -383,11 +494,17 @@ repo module.
    "<table_name>"`. Read the generated file; verify `downgrade()` is the
    true inverse of `upgrade()`. Nothing lands in `src/db.py` —
    `SCHEMA_VERSION` does not move.
-   Then append the new revision id on its own line to
-   `migrations/shipped_revision_ids.txt` — the append-only manifest of every
-   id that ever shipped (issue #2086, see "A database stranded by a
-   renumbered revision" below); `tests/test_alembic_revision_ratchet.py`
-   fails until it is there.
+   Then run `python3 scripts/dev/renumber_migration.py`. It creates the empty
+   marker file named exactly like the new revision id,
+   `migrations/shipped/<revision_id>` — the append-only directory of every id
+   that ever shipped (issue #2086, see "A database stranded by a renumbered
+   revision" below) — and rewrites `migrations/HEAD` to the new id (see "Two
+   pull requests on the same parent" below); it also re-parents the revision if
+   `main` moved while you wrote it. `tests/test_alembic_revision_ratchet.py`
+   fails until both are there. One marker file per id, never a shared list: two
+   PRs adding different markers never conflict, which a single shared file did
+   in the merge queue. A marker is never deleted or renamed
+   (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash
    pytest tests/db_pg/test_alembic_skeleton.py tests/db_pg/test_alembic_roundtrip.py
@@ -611,6 +728,33 @@ CI matrices that want higher fidelity should set `container` explicitly.
 | _(unset)_ / `pgserver` | userland-bundled Postgres 16 from the `pgserver` PyPI package | default — works on any dev box, no install needed |
 | `container` | testcontainers boots `postgres:16-alpine` via Docker | CI or local fidelity runs with Docker |
 | `embedded` | pytest-postgresql + system `postgres` binary | dev laptop with Postgres installed |
+
+The `pgserver` cluster is disposable, so `tests/db_pg/conftest.py` turns its
+durability off (`fsync`, `synchronous_commit` and `full_page_writes` are
+`off`) and sizes `max_connections` to 32 per xdist worker, never below the
+Postgres default of 100. At 32 workers the default 100 produced about 2,300
+`too many clients` errors in one full run. Only the shared run server
+loses durability: a server from `_start_dedicated_pgserver` keeps the Postgres
+defaults, so a test that needs crash-safe writes starts one of those.
+
+`AGNES_TEST_PGDATA_ROOT=/dev/shm` is a test-harness setting, read by the pytest
+fixtures like `AGNES_TEST_PG_BACKEND` and never by the application. It puts only the Postgres data directory on a
+RAM disk (Linux). Pytest's own temp directory stays on disk because some tests
+refuse `/dev/shm` paths. The session-start reaper sweeps orphaned data dirs
+from this root as well as from the temp dir. On macOS leave it unset or point
+it at any writable directory.
+
+Every test that takes `pg_engine`, `pg_engine_at_head` or the `pg` leg of
+`state_backend` gets a database of its own. Each xdist worker builds
+`<worker db>_tmpl` at alembic head with the baseline seeds once, and each test
+gets `CREATE DATABASE … TEMPLATE …` of it (or of `template1` when the test asked
+for an empty `public`), with `STRATEGY FILE_COPY` on Postgres 15 and later,
+dropped `WITH (FORCE)` at teardown
+(`tests/db_pg/_clone_db.py`). Commits, locks, isolation levels and separate
+connections stay real. `pg_engine_with_schema` and fixtures that take
+`_pg_url` or `_pg_engine_session` directly still share the worker database.
+`build_seeded_client` reuses one app per worker; a test that changes the app's
+routes, middleware or anything `create_app()` reads passes `fresh_app=True`.
 
 ## Future improvements
 

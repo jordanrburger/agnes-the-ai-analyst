@@ -17,11 +17,9 @@ spot in ``marketplace_filter``, behind ``resolve_user_groups``).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 
 def _make_duckdb_repos(tmp_path):
@@ -46,17 +44,8 @@ def _make_duckdb_repos(tmp_path):
     }
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -77,13 +66,14 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repos(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield bundle
 
 
@@ -787,3 +777,23 @@ class TestLegacySystemFlag:
         assert repos["plugins"].list_legacy_system_keys() == []
         # Idempotent: this is what makes the reconciler's second boot cheap.
         assert repos["plugins"].clear_legacy_system_flags() == 0
+
+
+class TestTokenExpiryStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="exp-a", name="Exp A", url="https://example.test/a.git", token_env="X")
+        when = datetime(2027, 1, 15, tzinfo=UTC)
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_token_expiry("exp-a", when)
+            assert reg.get("exp-a").get("token_expires_at") is None
+            return
+        reg.set_token_expiry("exp-a", when)
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.register(id="exp-a", name="Exp A renamed", url="https://example.test/a.git", token_env="X")
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.set_token_expiry("exp-a", None)
+        assert reg.get("exp-a")["token_expires_at"] is None

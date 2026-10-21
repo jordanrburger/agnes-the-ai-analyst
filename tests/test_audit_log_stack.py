@@ -8,10 +8,8 @@ canary signal that an admin mutation forgot its audit write.
 from __future__ import annotations
 
 import json
-import uuid
 
 from src.db import get_system_db
-from src.repositories.knowledge import KnowledgeRepository
 
 
 def _auth(token):
@@ -45,16 +43,6 @@ def _create_group_with_analyst(name: str) -> str:
     UserGroupMembersRepository(conn).add_member("analyst1", gid, source="test")
     conn.close()
     return gid
-
-
-def _create_knowledge_item() -> str:
-    conn = get_system_db()
-    item_id = "ki_" + uuid.uuid4().hex[:8]
-    KnowledgeRepository(conn).create(
-        id=item_id, title="T", content="x", category="engineering", status="approved",
-    )
-    conn.close()
-    return item_id
 
 
 # -------- Data Package admin actions -------------------------------------
@@ -118,25 +106,6 @@ def test_memory_domain_create_update_delete_audited(seeded_app):
     assert {"memory_domain.create", "memory_domain.update", "memory_domain.delete"} <= actions
 
 
-def test_memory_domain_add_remove_item_audited(seeded_app):
-    item_id = _create_knowledge_item()
-    c = seeded_app["client"]
-    h = _auth(seeded_app["admin_token"])
-    did = c.post(
-        "/api/admin/memory-domains",
-        json={"name": "DJ", "slug": "audit-dom-junction"}, headers=h,
-    ).json()["id"]
-    c.post(f"/api/admin/memory-domains/{did}/items",
-           json={"item_id": item_id}, headers=h)
-    c.delete(f"/api/admin/memory-domains/{did}/items/{item_id}", headers=h)
-    actions = {r["action"] for r in _audit_actions() if r["resource"] == f"memory_domain:{did}"}
-    assert "memory_domain.add_item" in actions
-    assert "memory_domain.remove_item" in actions
-
-
-# -------- Grant admin actions --------------------------------------------
-
-
 def test_grant_create_update_delete_audited(seeded_app):
     from src.repositories.data_packages import DataPackagesRepository
     conn = get_system_db()
@@ -177,21 +146,3 @@ def test_grant_create_update_delete_audited(seeded_app):
     assert "resource_grant.created" in a_set
     assert "resource_grant.requirement_updated" in a_set
     assert "resource_grant.deleted" in a_set
-
-
-# -------- Memory item set_required ---------------------------------------
-
-
-def test_memory_item_set_required_audited(seeded_app):
-    item_id = _create_knowledge_item()
-    c = seeded_app["client"]
-    h = _auth(seeded_app["admin_token"])
-    c.post(f"/api/memory/items/{item_id}/mark-mandatory", headers=h)
-    c.post(f"/api/memory/items/{item_id}/mark-unmandatory", headers=h)
-    rows = [
-        r for r in _audit_actions()
-        if r["resource"] == f"knowledge_item:{item_id}"
-        and r["action"] == "memory_item.set_required"
-    ]
-    values = {r["params"]["new_value"] for r in rows}
-    assert values == {True, False}

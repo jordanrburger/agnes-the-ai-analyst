@@ -315,7 +315,7 @@
      disabled chrome and get skipped; the blue info vocabulary + an ⓘ badge
      in the gutter files them as "something you want to know" instead. */
   .sk-note { position: relative; font-size: 12.5px; line-height: 1.55; color: var(--ds-info-ink); background: var(--ds-info-bg); border: 1px solid color-mix(in srgb, var(--ds-info-line) 32%, transparent); border-left: 3px solid var(--ds-info-line); border-radius: 9px; padding: 9px 12px 9px 33px; margin: 14px 0 0; }
-  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-line); color: var(--ds-surface); font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; }
+  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-ink); color: var(--ds-surface); font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; }
   .sk-note a { color: var(--ds-info-ink); text-decoration: underline; }
   .sk-note strong { color: var(--ds-info-ink); font-weight: 650; }
   .sk-note code { background: color-mix(in srgb, var(--ds-info-line) 16%, transparent); color: var(--ds-info-ink); padding: 1px 5px; border-radius: 4px; }
@@ -374,7 +374,7 @@
 
   /* The attached file, once there is one. A solid card, not the dashed box:
      dashes mean "empty slot", and this slot is full. */
-  .sk-filecard { border: 1px solid var(--ds-border); border-radius: 12px; overflow: hidden; background: var(--ds-surface); margin: 14px 0 0; }
+  .sk-filecard { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); overflow: hidden; background: var(--ds-surface); margin: 14px 0 0; }
   .sk-filecard-hd { display: flex; align-items: center; gap: 11px; padding: 12px 14px; }
   .sk-filecard-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); }
   .sk-filecard-ico svg { width: 17px; height: 17px; }
@@ -392,7 +392,7 @@
   /* Preview aside. */
   .sk-preview { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 14px; }
   .sk-preview h3 { font-size: 14px; margin: 0 0 10px; }
-  .sk-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); overflow: hidden; }
+  .sk-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); overflow: hidden; }
   .sk-pv-hd { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--ds-border); }
   .sk-pv-hd .sk-ava { width: 32px; height: 32px; border-radius: 9px; }
   .sk-pv-name { font-size: 14px; font-weight: 650; color: var(--ds-text-primary); word-break: break-word; }
@@ -736,6 +736,7 @@
      conversation over while the DRAFT survives, which is the honest split
      (the draft is the work; the conversation is how you got there). */
   var builderTab = 'create';
+  var pvQSel = { rid: null, selected: {}, other: {} };
   var convs = { skill: [], plugin: [], agent: [] };
   var convBusy = false, convErr = null, convDraft = '';
   var justSaved = null;       // {id, label} — set once a save actually landed
@@ -928,6 +929,7 @@
   function isBlank() {
     return !(draft.name || '').trim() && !(draft.description || '').trim() &&
            !(draft.body || '').trim() && !draft.category && !bundle &&
+           !(draft.what_it_does || '').trim() && !(draft.try_asking || '').trim() &&
            /* A pending filename is a note to self about a file that was
               never read into anything — not work worth resuming on its own. */
            !componentIds().length;
@@ -1045,7 +1047,7 @@
     // where it is stored — both routes fill `body`. `source_file` is the
     // provenance of an uploaded one; unlike a plugin's .zip it survives a
     // reload, because the text itself is in the draft.
-    return { name: '', description: '', category: '', body: '', access: 'private',
+    return { name: '', description: '', what_it_does: '', try_asking: '', category: '', body: '', access: 'private',
              // Groups chosen under the "These groups" tier, denormalized
              // ({id, name}) so a resumed draft renders its own chips.
              share_groups: [],
@@ -1663,8 +1665,11 @@
      banner here — this page opens a new session when the draft changes
      (`sessionKey`), and no greeting, which is an agent's, not a draft's. */
   function previewParts() {
+    var q = preview.state.question;
+    if (q && pvQSel.rid !== q.request_id) pvQSel = { rid: q.request_id, selected: {}, other: {} };
     return BuilderShell.previewPane({
       pv: preview.state,
+      qSel: pvQSel,
       id: 'sk-pv-conv',
       icon: ICONS[type],
       emptyText: type === 'skill'
@@ -2859,6 +2864,18 @@
      nobody took, occupying the line above the thing they came to write. The
      picker is still how a type gets chosen; it is just chosen once. */
 
+  function pitchFieldsHtml() {
+    if (type !== 'skill') return '';
+    return '<label class="sk-field"><span>What it does' + OPT + '</span>' +
+        '<input type="text" data-sk-field="what_it_does" value="' + esc(draft.what_it_does) + '" maxlength="120" autocomplete="off">' +
+        '<span class="sk-hint">One sentence about the outcome, for the people who\'ll use it</span></label>' +
+      fieldErrHtml('what_it_does') +
+      '<label class="sk-field"><span>Try asking' + OPT + '</span>' +
+        '<input type="text" data-sk-field="try_asking" value="' + esc(draft.try_asking) + '" maxlength="200" autocomplete="off">' +
+        '<span class="sk-hint">An example question someone could ask an agent</span></label>' +
+      fieldErrHtml('try_asking');
+  }
+
   function stepsHtml(c, ns) {
     // Section 1 — Identity. Same fields for every type, so switching type
     // never moves the name field out from under the author.
@@ -2876,6 +2893,7 @@
                 '<textarea rows="2" data-sk-field="description" placeholder="' + esc(c.descPlaceholder) + '">' + esc(draft.description) + '</textarea>' +
                   '<span class="sk-hint">' + descCountHtml() + '</span></label>' +
               fieldErrHtml('description') +
+              pitchFieldsHtml() +
               '<label class="sk-field"><span>Category' + OPT + '</span>' +
                 '<div class="sk-selectwrap"><select id="sk-category" data-sk-field="category" class="ds-dropdown-native">' + catOptions() + '</select>' + catDropdownHtml() + '</div></label>' +
           fieldErrHtml('category') +
@@ -3387,6 +3405,8 @@
       'Name must be lowercase letters, digits and hyphens only, starting with a letter (max 64 characters).',
     title_required: 'Title is required.',
     title_too_long: 'Title is too long — max 100 characters.',
+    what_it_does_too_long: 'What it does is too long — max 120 characters.',
+    try_asking_too_long: 'Try asking is too long — max 200 characters.',
     tagline_too_long: 'Short description is too long — max 200 characters.',
     missing_name:
       'Name is required. Either fill it in here or add a `name:` field to your frontmatter.',
@@ -3520,6 +3540,10 @@
       skill_md: draft.body || '',
       publisher_kind: publisherKind()
     };
+    if (type === 'skill') {
+      p.what_it_does = draft.what_it_does || '';
+      p.try_asking = draft.try_asking || '';
+    }
     if (extra) Object.keys(extra).forEach(function (k) { p[k] = extra[k]; });
     return p;
   }
@@ -3902,6 +3926,8 @@
         description: (draft.description || '').trim(),
         category: draft.category || null,
         skill_md: draft.body || '',
+        what_it_does: editing.type === 'skill' ? (draft.what_it_does || '') : null,
+        try_asking: editing.type === 'skill' ? (draft.try_asking || '') : null,
       })
         .then(function (updated) {
           var pending = updated && updated.visibility_status === 'pending';
@@ -4597,11 +4623,31 @@
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
                              '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-restart],[data-ag-chip],' +
                              '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],[data-sk-peek],' +
+                             '[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
       // Outside the card but inside the overlay — the standard way out of a
       // modal, and the only one a pointer user reaches for first.
       if (pickerOpen && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
+      return;
+    }
+    var pvQ = preview.state.question, pvAppr = preview.state.approval;
+    if (t.hasAttribute('data-ag-qopt') && pvQ) {
+      BuilderShell.pickOption(pvQ, pvQSel, t.getAttribute('data-ag-qopt'), t.getAttribute('data-ag-qlabel'));
+      renderPreviewUpdate();
+      return;
+    }
+    if (t.hasAttribute('data-ag-qsubmit') && pvQ) {
+      var answers = BuilderShell.questionAnswers(pvQ, pvQSel);
+      if (Object.keys(answers).length) preview.answerQuestion(pvQ.request_id, { answers: answers });
+      return;
+    }
+    if (t.hasAttribute('data-ag-qdismiss') && pvQ) {
+      preview.answerQuestion(pvQ.request_id, { dismissed: true });
+      return;
+    }
+    if (t.hasAttribute('data-ag-approve') && pvAppr) {
+      preview.decideApproval(pvAppr.request_id, t.getAttribute('data-ag-approve'));
       return;
     }
     if (t.hasAttribute('data-ag-tab')) {
@@ -4990,6 +5036,8 @@
   });
 
   function handleFieldInput(e) {
+    var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
+    if (qo !== null && qo !== undefined) { pvQSel.other[qo] = e.target.value; return; }
     if (e.target.getAttribute && e.target.getAttribute('data-ag-search') === 'components') {
       poolQuery = e.target.value;
       renderPickerRows();
@@ -5296,6 +5344,8 @@
         draft.description = String(body.description || '');
         draft.category = String(body.category || '');
         draft.body = String(body.skill_md || '');
+        draft.what_it_does = String(body.what_it_does || '');
+        draft.try_asking = String(body.try_asking || '');
         draft.source_mode = 'write';
         // A pending review is not a mistake the author made, so it is stated
         // once, where every other refusal lands, and the primary carries the

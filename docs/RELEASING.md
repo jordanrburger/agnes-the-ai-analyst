@@ -19,7 +19,7 @@ behaviors, breaking changes, security fixes.
 - Create `changelog.d/<slug>.md` (any unique name; the branch slug works) with
   `### <Group>` headings and bullets — the format is `changelog.d/README.md`.
   Never write the bullet under `## [Unreleased]` in `CHANGELOG.md`: that
-  section is assembled by the daily cut, and `tests/test_changelog_integrity.py`
+  section is assembled by the release cut, and `tests/test_changelog_integrity.py`
   rejects an inline bullet. One file per PR is what makes two PRs unable to
   conflict on the changelog (#2295: 34 of 37 conflicts across two long runs).
 - The cut folds every fragment into `[Unreleased]` in filename order, renames
@@ -44,9 +44,13 @@ logic.
 **Feature PRs never bump `pyproject.toml`, rename `## [Unreleased]`, edit
 `CHANGELOG.md`, or touch `server.json`'s version field. They only ever add a
 `changelog.d/` fragment** (see the Changelog discipline section above).
-The version bump + CHANGELOG rename is cut once a day by
-`.github/workflows/daily-cut.yml`, which opens a PR labeled `release-cut` for
-a human to review and merge. It never merges or tags anything itself. The cut
+The version bump + CHANGELOG rename is cut on demand by
+`.github/workflows/daily-cut.yml`, dispatched with the release's calendar
+version (§ The version: `YYYY.W.P`); it has no schedule. It opens a PR labeled
+`release-cut` for a human to review and merge, and never merges or tags
+anything itself. Starting a release and taking it to the instances is the
+`agnes-release` skill in keboola/agnes-fleet: it dispatches this workflow with
+the version, waits for the tag and its image, and rolls the release out. The cut
 rewrites `uv.lock`'s own version line in place, exactly as it does
 `pyproject.toml`'s — the image installs from the lock behind CI's blocking
 `lock-check`, and a cut PR that skipped this would fail its own checks. It
@@ -61,8 +65,7 @@ race to merge. Two PRs racing for the same version number produced a
 duplicated `## [X.Y.Z]` heading once merged (see § CHANGELOG merge hazards
 below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
-root: there is exactly one writer of the version number and the rename, once
-a day.
+root: there is exactly one writer of the version number and the rename.
 
 **One cut at a time, but never forever.** `daily-cut.yml` skips while any open
 PR carries the `release-cut` label, because two open cuts would fight over the
@@ -72,7 +75,7 @@ and `main` requires an approving review — so an unnoticed cut waits for a
 human click indefinitely and every following cut waits behind it (#2330 sat
 nine days with 137 fragments stacked up). A cut PR is disposable and
 regenerable, so one open longer than **three days** is now closed by the next
-scheduled run, which then cuts fresh on current `main`. Nothing is lost: the
+run, which then cuts fresh on current `main`. Nothing is lost: the
 fragments it carried are still in `changelog.d/` and ride the replacement.
 
 ### The build stamps its own version — the cut is not in that path
@@ -155,11 +158,11 @@ the merge queue:
 
 | Step | Who |
 |---|---|
-| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, dispatched with the version (by the fleet's `agnes-release` skill) |
 | Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
-| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry, dispatch the `:vX.Y.Z` image build | `tag-release.yml`, fired by the version bump landing on `main` |
 
 `tag-release.yml` used to be dispatch-only, and at this repo's throughput
 nobody ran it: tags, Releases and registry publishes simply did not happen. It
@@ -186,7 +189,13 @@ comparing and editing are two operations, so a run asking about itself can
 read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
-the badge.
+the badge. It gives the badge only to a release whose tag has a `release.yml`
+run with a passed `smoke-test`: the highest such calendar version
+(`vYYYY.W.P`), or nobody new, so a version whose image failed its smoke test
+never takes it. Releases from before calendar versions are not candidates:
+their tags never had a version tag build. It runs after `build-image`, which waits for the `release.yml`
+run it dispatched on the tag and fails when that run's `smoke-test` did not
+pass.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
@@ -285,19 +294,24 @@ bridge approve as that person, which then failed on that person's own PRs with
 "Can not approve your own pull request" — and because the failure was fatal,
 every PR after it in that run went unprocessed too.
 
-### The three version segments
+### The version: `YYYY.W.P`
 
-- **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
-  scheduled (cron) run always use this. Every fragment accumulated under
-  `changelog.d/` since the last cut ships together.
-- **Patch (`X.Y.Z+1`) — emergency hotfix only.** Dispatch `daily-cut.yml`
-  manually with `bump: patch` (`gh workflow run daily-cut.yml -f bump=patch`)
-  to ship immediately, outside the daily cadence. It still ships *every*
-  pending fragment — if unrelated in-flight work has
-  already merged, prefer waiting for the next scheduled minor cut instead.
-- **Major (`X+1.0.0`) — milestone, human decision.** Dispatch with `bump:
-  major` only when the team has actually decided this cut is a milestone
-  boundary; never automatic.
+Agnes is versioned by the calendar. `YYYY.W` is the ISO year and week of the
+cut's date in Europe/Prague, without a leading zero; `P` counts the cuts in
+that week from 0. The first cut of week 42 of 2026 is `2026.42.0`, any further
+cut that week `2026.42.1`, `2026.42.2`. There is no minor, patch or major
+bump: a fix is simply the next cut. The version keeps three numeric parts, so
+everything that reads `X.Y.Z` (the CHANGELOG headings, `pyproject.toml`,
+`server.json`, `tag-release.yml`) still parses it, and `2026.42.0` sorts above
+`1.6.0`.
+
+The cut is dispatched with the exact version
+(`gh workflow run daily-cut.yml -f version=2026.42.0`; the fleet's
+`agnes-release` skill computes it from the cut date and the `v*` tags already
+in that week). `scripts/release_cut.py` refuses a version that is not
+`YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
+not above the current `pyproject.toml` version. Every pending fragment ships
+in the cut.
 
 ### Landing PRs through the merge queue
 
@@ -316,7 +330,12 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
   merge conflicts and review comments, and arm auto-merge. The only manual step
-  left is addressing what the review finds. Exception: on a PR that already
+  left is addressing what the review finds. The monitor does not see the merge
+  queue: CI there runs on `gh-readonly-queue/main/pr-<N>-<sha>` branches, so an
+  ejection (`failed_checks`, or a conflict with a PR queued ahead) leaves the
+  PR head green and turns auto-merge off without telling anyone. Use the
+  `merge-queue-babysit` skill (`python3 scripts/ci/mq_triage.py own`, then
+  `triage <N>`) to notice an ejection of your own PR and learn why. Exception: on a PR that already
   carries an approval from an earlier head (back to draft and out again, or
   commits pushed after the bridge approved), arm auto-merge only once Devin's
   status is on the current head — approvals survive a push here
@@ -356,7 +375,7 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
-  it rides the next day's cut. A cut PR that *does* conflict with `main` (one
+  it rides the next cut. A cut PR that *does* conflict with `main` (one
   cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
   `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
   cut is exactly the collision class the cut PR exists to prevent.
@@ -378,10 +397,85 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
   runs non-interactively.
 
+### Post-merge safety net: hourly full suite, bisect, revert PR
+
+`.github/workflows/postmerge.yml` runs hourly on weekdays (06-20 UTC) and on
+`workflow_dispatch`. It looks up `main`'s head and skips when a `ci.yml` run on
+that exact SHA already passed every `test-shard` and `test-pg` job (the merge
+queue's run, the nightly or an earlier hourly run); the check counts jobs, so a
+queue run that only ran a selected set of tests never counts. Otherwise it
+dispatches `ci.yml` with `suite_only=true` (the full suite without the image
+build, the wheel check, lint, `rich-extras` and `docker-e2e`), waits for it, and
+on a red result a triage job (`scripts/ci/postmerge_bisect.py`):
+
+1. reads the failing node ids from the failed shards' logs;
+2. re-runs them on the head; a test that passes the second time is flaky, is
+   reported and never bisected; a test matched by an unexpired entry of
+   `tests/quarantine.json` (optional; node id, node-id prefix or file) is skipped;
+3. finds the newest commit before the head with a full green run and bisects
+   the first-parent history between the two, running only the failing tests at
+   each step (each step retries once before it counts as a failure);
+4. names the culprit merge commit and PR. A test that already fails on the last
+   good commit has no culprit in range and is reported as such.
+
+The last job then opens a revert PR (`revert/<pr>-<short sha>`, `git revert -m 1`)
+reviewed by and assigned to the owner, mentioning the culprit PR's author.
+Nothing is merged automatically, at most 4 revert PRs open per day, and a
+release-cut PR is never reverted by the bot.
+
+Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
+secret (the nightly run's webhook), and only when the state of `main` changes:
+a message when `main` turned red (failing tests, the ones that passed on the
+re-run named as flaky, link to the run); a bisect result (culprit merge and PR
+with the revert PR link, or why none was opened: cap reached, release cut,
+revert does not apply, no culprit in range, more than 40 failures meaning an
+infrastructure break), repeated on a red `main` only when the culprit differs;
+a message when `main` is green again. A green head after a green head, and a
+skip because the head already has a full green run, post nothing unless they
+turn a red state green. A dry run sends the same messages prefixed `[dry-run]`
+and open nothing.
+
+The previous state is the artifact `postmerge-state` (`state.json`: state, head,
+run, reported culprits; 7 days retention) that every run uploads; the next run
+reads the newest unexpired one. No artifact counts as unknown: treated as not
+red, so a red head still posts the first message.
+
+Configuration is repository variables, not code: `POSTMERGE_OWNER` (default:
+`default_owner` of `tests/quarantine.json`, else `jhvlk-keb`) is the revert PR's
+assignee and reviewer; `POSTMERGE_LIVE=true` turns scheduled runs
+from dry run to live. A manual dispatch has its
+own `dry_run` input, true by default. A PR opened with `GITHUB_TOKEN` does not
+start `pull_request` CI; set the secret `POSTMERGE_BOT_TOKEN` (a fine-grained
+token or app token with contents and pull-requests write) and the job uses it
+instead.
+
+### The pull-request test selector: `PR_SELECTION`
+
+`ci.yml`'s `decide` job picks what a pull request runs. The repository
+variable `PR_SELECTION` chooses the selector:
+
+| Value | A pull request runs |
+|---|---|
+| unset, empty, `impacted` or anything else | the impacted lane and the stratified sample, as before |
+| `coverage` | `scripts/ci/coverage_select.py` on the diff, against the latest `coverage-map` artifact built on `main` by `coverage-map.yml` |
+
+Set it with `gh variable set PR_SELECTION --body coverage`, unset it with
+`gh variable delete PR_SELECTION`; it takes effect on the next run of any PR,
+no code change. The `full-ci` label, the full-suite triggers in
+`scripts/ci/selection_rules.json`, the docs lane and an unclassifiable diff
+behave the same under both values. With `coverage`, `decide` fetches the newest
+of the last five successful `coverage-map.yml` runs that still holds its
+artifact; none available means the rule layer alone selects, and the step
+summary says so. The summary also names the selector, the selection size
+(files and test ids) and its share of the recorded runtime. Merge queue
+entries and pushes are not affected by this variable.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
-build (`:stable`, `:stable-YYYY.MM.N`) — no extra step needed for the image.
+build (`:stable`, `:stable-YYYY.MM.N`), and `tag-release.yml` dispatches the
+`:vX.Y.Z` build of the cut commit once it has created the tag — no extra step
+needed for either image.
 The semver tag + GitHub Release are created automatically as well:
 `tag-release.yml` fires on the push to `main` that changed
 `pyproject.toml`'s version (its `detect` job proves the version moved — see
@@ -392,6 +486,25 @@ the repair is the manual dispatch the cut PR's body also carries:
 gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
+
+A re-run for a Release that is already published dispatches no image build,
+so when only the image is missing (`build-image` failed, or no `release.yml`
+run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
+instead, for a tag whose own `release.yml` has the version tag build (any tag
+cut after it landed); check that its `smoke-test` passed. When the image exists
+and only its smoke test failed, re-run that run's failed jobs
+(`gh run rerun <run id> --failed`) instead: a new dispatch is refused by the
+existing image. Once `smoke-test` passed, re-dispatch `tag-release.yml` with the
+same `-f tag=vX.Y.Z -f target=<cut merge commit>` as above; its
+`reconcile-latest` then gives the badge to the highest calendar version whose
+tag passed `smoke-test`, which is the repaired one only if no higher version
+passed. When `build-image` itself timed out, the
+`release.yml` run it dispatched (linked in its summary) keeps running: wait for
+it instead of dispatching another, and re-dispatch `tag-release.yml` once its
+`smoke-test` passed, since nothing reconciles the badge when it finishes late.
+A version image is never
+replaced: `release.yml` refuses a tag whose `:vX.Y.Z` already exists, so the
+`vX.Y.Z` build tag names one image, and a broken one is fixed by the next cut.
 
 (Name the cut's merge commit. `target` defaults to `main`'s current HEAD,
 which is wrong whenever anything merged after the cut, including a PR the
@@ -416,9 +529,9 @@ same pure logic `daily-cut.yml` calls — run it directly when you need a cut
 from an environment that can push branches but can't dispatch a workflow:
 
 ```bash
-python3 scripts/release_cut.py --bump patch   # or --bump minor / --bump major
+python3 scripts/release_cut.py --version 2026.42.0   # this week's next YYYY.W.P
 git checkout -b release-cut/v<version>
-git add CHANGELOG.md pyproject.toml server.json
+git add CHANGELOG.md pyproject.toml server.json uv.lock
 git add -A changelog.d   # the cut deleted the shipped fragments — stage the deletions
 git commit -m "release: <version>"
 git push -u origin HEAD
@@ -427,8 +540,8 @@ gh pr create --label release-cut --title "release: <version>" --body "..."
 
 `--dry-run --json` prints the computed plan (next version, the bullets it
 would ship) without writing anything — use it to sanity-check before
-committing. Nothing pending (no fragment, empty `[Unreleased]`) is a no-op
-(exit 0, nothing written), so running it speculatively is always safe.
+committing. With a version that passes the checks, nothing pending (no
+fragment, empty `[Unreleased]`) is a no-op (exit 0, nothing written).
 
 ## Release workflow — concrete recipe
 
@@ -477,14 +590,13 @@ That's it for a feature PR — no version bump, no tag, no Release. The cut
 (and everything after it) is a separate PR; see § Release-cut is a dedicated
 cut PR above.
 
-### Picking the version segment for a cut
+### Picking the version for a cut
 
-See § The three version segments above: minor is the default for the daily
-batch, patch is emergency-hotfix-only, major is a human milestone decision.
+See § The version: `YYYY.W.P` above: this week's year and week, and `P` one
+above the highest `vYYYY.W.*` tag of the week (0 when there is none).
 `scripts/release_cut.py` reads the CURRENT version straight out of
-`pyproject.toml` and bumps from there — since only the cut PR itself ever
-writes that field, there is no drift to reconcile and no need to cross-check
-`git tag -l` before naming (the old failure mode this used to guard against).
+`pyproject.toml` and refuses one that is not above it — since only the cut PR
+itself ever writes that field, there is no drift to reconcile.
 
 ### Authoring expectations on the PR
 
@@ -630,10 +742,9 @@ re-run click, not a second push.
   conflict by hand (see § Landing PRs through the merge queue above).
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
-  and the re-dispatch force-pushes over it when it computes the same version.
-- **Wrong version number tagged?** `git tag -d vX.Y.Z && git push --delete
-  origin vX.Y.Z` then re-tag against the right SHA. Update the GitHub Release if
-  you already created it.
+  and the re-dispatch force-pushes over it when it is given the same version.
+- **Wrong version number tagged?** Release tags never move and a version
+  image is never replaced, so the version is spent: cut the next one.
 
 ### CHANGELOG merge hazards
 
@@ -749,6 +860,25 @@ an image.
 - Push to non-main `<prefix>/<branch>` → `:dev`, `:dev-YYYY.MM.N`,
   `:dev-<branch-slug>`, and (when prefix isn't a Git Flow convention)
   `:dev-<prefix>-latest` alias.
+- Dispatch on a `vX.Y.Z` tag → `:vX.Y.Z` only (in GHCR and, when it is
+  configured, in the Artifact Registry mirror, one push so both carry the same
+  digest), built from the commit the tag names. `tag-release.yml` dispatches it when it creates or publishes the tag,
+  never for a release that was already published, and only when the tag's own
+  `release.yml` has this path (an older tag would run its old workflow and
+  publish a dev image, so it gets a warning and no build). The run refuses a
+  tag whose `:vX.Y.Z` already exists in either registry, so the image is
+  never replaced (a run that landed the GHCR tag but not the mirror's is
+  therefore not re-runnable: cut the next version);
+  `gh workflow run release.yml --ref vX.Y.Z` only builds a missing one, and
+  only for a tag whose own `release.yml` has this path. Runs
+  on a version tag queue instead of cancelling each other. The image carries
+  `AGNES_BUILD_TAG=vX.Y.Z`, `AGNES_COMMIT_SHA=<that commit>` and
+  `AGNES_VERSION=X.Y.Z+<year>.<month>.<run id>`, and the run refuses a tag
+  whose `pyproject.toml` version differs. It claims no CalVer tag, moves no
+  `:stable`, `:rapid`, `:daily` or `:dev-*` tag, and runs `smoke-test` but never `rollback-on-smoke-fail` or
+  `e2e-bind-mount`. This is the image the fleet cuts a release from: it reads
+  those three values and requires the run's own `smoke-test` job to have
+  passed.
 
 VMs that pin to a floating tag (`:dev`, `:dev-<prefix>-latest`) auto-upgrade
 within ~5 min via the cron in `agnes-auto-upgrade.sh`. Convenient for
@@ -820,14 +950,21 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
-  (never `:daily`, and never the Artifact Registry mirror) and the failed
-  image gains a `:deprecated-*` audit alias.
+  preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
+  GHCR, and in the Artifact Registry mirror when it is configured; never
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
   cancellation policy) so a rollback is never killed mid-flight.
+- To keep a build out of every fleet cut without rolling anything back, mark
+  it by hand: `gh workflow run rollback.yml -f failed_image_tag=vX.Y.Z -f
+  mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
+  `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
+  the mirror, re-points nothing and opens no issue. Use the workflow rather
+  than a local `docker` push: only these workflows can write to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 
@@ -853,9 +990,23 @@ them carry the build's own digest, and the workflow verifies every one before
 reporting success. Keep it for instances already pinned to it; pin `daily` for
 anything new.
 
-`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
-Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
-older name `standard`) or a CalVer tag, never `rapid`.
+### Artifact Registry mirror
+
+`release.yml`, `promote-daily.yml` and `rollback.yml` also
+publish to a private Artifact Registry repository when all five repository
+variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
+(the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
+service account holding `roles/artifactregistry.writer` on that repository).
+With any of them unset, every workflow skips the mirror. The workflows
+authenticate through GitHub OIDC and Workload Identity Federation
+(`id-token: write`); no service-account key is stored in GitHub. The mirror
+carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
+`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`vX.Y.Z` version-tag images built while it was enabled, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>` and `dev-<prefix>-latest`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -899,6 +1050,37 @@ instance follows (it equals `image_tag`, because a deployment's `.env` sets
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
 
+### Config hash — which host config an instance runs
+
+`GET /api/version` also returns `config_hash`: a sha256 over the host config
+files of the release the instance's stack was last recreated from — the compose
+files, `Caddyfile`, `static/maintenance.html` and
+`scripts/ops/agnes-compose-file.sh` (the list is
+`agnes_release_config_files` in that script). It is what the migration gate
+([#4400](https://github.com/keboola/agnes-the-ai-analyst/issues/4400), D1)
+compares: an instance whose `config_hash` equals the hash of release N's files
+runs N's compose, not an older refresh that failed best-effort. `unknown` means
+the instance never recorded one (not run by the boot or auto-upgrade scripts,
+or booted before this existed). The hash is taken over the pristine files the
+image ships, before per-instance edits (the data-app subdomain wiring of the
+`Caddyfile`), and excludes `docker-compose.gcp-logging.yml`, so two instances
+on one release report the same value.
+
+Compute the expected value for a release from its image (needs only `docker`,
+a registry login and bash):
+
+```bash
+docker run --rm --entrypoint bash "$IMAGE_REPO:$TAG" -c \
+  '. /opt/agnes-host/scripts/ops/agnes-compose-file.sh && agnes_config_hash /opt/agnes-host'
+```
+
+The host side records it with the same function: the boot startup script writes
+`/data/state/config-hash` and `agnes-auto-upgrade.sh` rewrites it on the tick
+that recreates the stack (or finds no config drift). The app reads that file on
+every request, so a refresh shows without a restart. It is a file in the state
+directory, not an `.env` variable, because the startup script rewrites `.env` on
+every boot and an `env_file` value is only read when a container is created.
+
 ### `prune-dev-tags.yml` — weekly CalVer + GHCR housekeeping
 
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
@@ -933,6 +1115,50 @@ protection rule, missing scope) or a GHCR API error turns the cron run
 red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
+
+### `ci-cost-report.yml` — weekly Actions cost and quality report
+
+Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+whole UTC days that ended at the start of yesterday (so every run in the window
+has finished, and consecutive weekly windows meet exactly), and the 7 before
+for the change, fetches each run's jobs (reruns included,
+`/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
+(skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
+$0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
+reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+the split by workflow, event and job (matrix legs grouped), runs per merged PR
+and the change against the previous window. Quality comes from the same API
+data: merge-queue pass rate, median and p90 queue wall time, nightly green
+nights and runs that needed a rerun. Test-level numbers from the Keboola
+test-results tables are skipped with a notice while those tables are not
+configured.
+
+The estimate is the default figure. If the token can read the billing usage API
+(`/organizations/<org>/settings/billing/usage`, which `GITHUB_TOKEN` usually
+cannot) that figure is shown as the source of truth beside it. `GITHUB_TOKEN`
+is limited to about 1,000 API requests an hour, and the repository runs
+thousands of workflow runs a week, so the script spends a request budget
+(`--max-requests`): when fetching every run would exceed it, runs are sampled
+per (workflow, event, conclusion), extrapolated by stratum, and the report says
+so. Job results are cached per run id (`actions/cache`), so the previous
+window is free after the first week.
+
+One job (`contents: read`, `actions: read`) writes the step summary, uploads the
+full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+Slack message through the same incoming webhook as the nightly report (secret
+`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+(red when above, green otherwise), change against the previous window, the top
+five cost drivers, the quality figures and whether the numbers were sampled.
+The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
+without job names and still sent. No issue is created or closed any more.
+
+The setting is a repository variable, not an `instance.yaml` key, because it
+configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
+Change it under Settings, Secrets and variables, Actions, Variables; the next
+run reads it. Run it now with
+`gh workflow run ci-cost-report.yml`; run the script locally with
+`python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning
 
@@ -1009,7 +1235,7 @@ the Keep-a-Changelog order.
 - Refactors, test additions, dependency bumps with no behavior change.
 ```
 
-The daily cut PR (`.github/workflows/daily-cut.yml`) folds every
+The cut PR (`.github/workflows/daily-cut.yml`) folds every
 `changelog.d/` fragment into `## [Unreleased]`, renames it to
 `## [X.Y.Z] - YYYY-MM-DD`, deletes the fragments, and adds a fresh empty
 `## [Unreleased]` on top — never a feature PR. CI publishes the matching
@@ -1032,3 +1258,33 @@ run is a dry-run (payload printed to the job log only). Manual test:
 `since` input you control the window explicitly. The formatter lives in
 `scripts/release_digest.py` (stdlib-only; unit tests in
 `tests/test_release_digest.py`).
+
+## CI test results in Keboola Storage
+
+Every CI run keeps its shard JUnit reports as `ci-results-*` artifacts for 30 days. When CI completes, `.github/workflows/ci-test-results.yml` (a `workflow_run` workflow, so a cancelled merge-queue run is recorded too) stores them in Keboola Storage through `scripts/ci/test_results_upload.py`, for every event (merge queue, `main` push, nightly, manual): table `test_results` holds only failed, errored and passed-on-rerun rows; table `test_runs` holds one row per run and job (event, `tests_run`, `tests_failed`, `tests_passed_on_rerun`), so a pass is implied by a test that ran in a run that recorded no failure for it; table `changed_files` holds the files each merge-queue run changed. The node ids of the tests each job ran (a shard that stops at its first failure lists only what it ran) are kept as gzipped lists in the `collected-tests-<ci-run-id>-<attempt>` artifact of the `CI test results` workflow run (`collected-tests-<job>-<shard>.txt.gz`, 30 days), never as Keboola rows. The upload is skipped while its secret is not set, and it never affects the gate.
+
+One-time setup, by a person with access to the chosen Keboola project:
+
+1. Create a bucket in the project (for example `in.c-agnes-ci-test-results`). The tables are created by the first upload.
+2. Create a Storage API token that is not the master token, with write access to that bucket only and nothing else.
+3. Run `gh secret set KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN` and paste the token when prompted.
+4. Run `gh variable set KEBOOLA_CI_TEST_RESULTS_API_URL` (the stack URL, `https://connection.<stack>.keboola.com`; only a GCP-hosted stack is supported) and `gh variable set KEBOOLA_CI_TEST_RESULTS_BUCKET` (the bucket id).
+5. Verify without writing rows: `KEBOOLA_STORAGE_TOKEN=... KEBOOLA_API_URL=... KEBOOLA_BUCKET=... python3 scripts/ci/test_results_upload.py --check`, with the token read from your password manager into the variable, never typed into shared history. It checks the token, the bucket and its write permission, and reports each table as existing or to be created. Add `--create-tables` to create the three empty tables now, which also proves the token can create them (no rows are written).
+
+### Durable backups in Keboola Files
+
+GitHub artifacts expire (the collected-test lists after 30 days, the coverage map after 90), and predictive test selection needs months of history, so two workflows also copy them to Keboola Storage Files through `scripts/ci/keboola_files.py` (`upload --path --tag ... [--permanent] [--once-tag]`, `prune --tag ... --keep N [--unique-tag-prefix P]`), using the same token, API URL and Storage client as the results upload:
+
+- `ci-test-results.yml` uploads one `collected-tests-<run-id>.tar.gz` per run that executed the full suite, tagged `agnes-ci`, `collected-tests`, `run-<id>`, `event-<event>`. Nightly and manual runs and every non-successful queue or `main` run are always kept; a successful queue or `main` run is kept at most once a day (`--once-tag daily-sample-<date>`), because ~2,300 queue runs a month would be ~27,000 files a year. The once-a-day check lists before it uploads, so two runs finishing together can both upload a sample; prune (`--unique-tag-prefix daily-sample-`) then deletes every file but the oldest per `daily-sample-<date>` tag before keeping the newest 1,500. The backup runs in its own `backup` job after `store`, from the `collected-tests-*` artifact, so it can never take time from the results upload.
+- `coverage-map.yml` uploads `coverage-map.json.gz` tagged `agnes-ci`, `coverage-map`, `commit-<sha>`, pruned to the newest 52 (a year of weekly maps).
+
+Files are uploaded with `isPermanent=1`, because Keboola deletes non-permanent files after its retention period. If the token is refused permanence, the upload degrades to a plain file with a warning (it then expires on Keboola's schedule). The token needs "Files: restricted access" only; it lists and deletes only its own files. The list endpoint matches files carrying any of the given `tags[]`, so the script keeps only the files carrying all of them, and treats a response that is not an array of files as an error: a warning, and that command then neither uploads nor deletes anything. Every step is `continue-on-error`, skips with a notice while the secret or variables are absent, and never affects the job that produced the data. Retrieve a file with the Storage UI (Files, filter by tag) or `GET /v2/storage/files?tags[]=coverage-map`.
+
+### Selection data: flakiness score, shadow recall
+
+Two scripts sit on top of the stored results and feed the work on predictive test selection; the project's one coverage map is the function-level map of `scripts/ci/coverage_map.py`, not a table here. Both skip with a notice while the Keboola configuration above is absent, and none can fail a gate.
+
+- **`scripts/ci/flakiness_score.py`.** Reads the last 14 days (`--days`) of `test_results`, `test_runs`, `changed_files` and gives each test a score, the posterior mean of its flaky-event rate under a Beta prior. A flaky event is a failure that passed on rerun in the same run (weight 1), a failure on a head commit that another complete attempt of the same commit did not fail (weight 1), or a failure in a run whose changed files do not touch the test's own file and that a later complete run did not fail (weight 0.5). Passes are not stored: a pass is a complete attempt with no failure row for the test, and the denominator of the score is the number of complete runs. An attempt is complete when its `test_runs` rows cover the expected shard roster (the jobs and shards present in at least half of the recorded attempts of the same event) and each has `tests_run` above zero, so a missing shard report never turns into passes. It writes `flakiness-report.json` and `flakiness-report.md`: the top candidates (at least `--min-events` 2 events and `--min-score` 0.03) with the run ids that are the evidence, and suggested `tests/quarantine.json` entries. It never edits that file; a person opens the issue, fills in `issue` and adds the entry.
+- **`scripts/ci/shadow_recall.py` and the weekly Slack message.** Replays every recorded run (nightly, manual, `main` push, merge queue) through the selector of the checkout it runs in, with the run's recorded changed files (a nightly or `main` run's diff is taken from its base commit or the previous run's commit), and compares the selection with the run's failures. The failures are those of the run's latest complete attempt, so a rerun that recovered a failure replaces it; a run with no complete attempt (a merge-queue run that stopped at its first failure) contributes the failures it recorded and is dropped when it recorded none. Failures of quarantined or flaky-scored tests, failures the previous run already had, and tests whose file no longer exists are not counted. It reports change-level recall (runs with a real failure where the selection contained at least one failing test file, and where it contained all of them), test-level recall, and the selection size as a share of the recorded runtime, per event and overall, plus the missed runs. `.github/workflows/selection-recall-weekly.yml` runs both scripts on Mondays and sends one Slack message through the `CI_NIGHTLY_SLACK_WEBHOOK` secret, built by `scripts/ci/recall_slack.py` the way the nightly and cost reports are (secret scan, rebuilt without test names on a hit); the message is red when any selector missed a real failure and green otherwise, and the full tables stay in the `selection-recall-reports` artifact. The same run also replays `scripts/ci/coverage_select.py` over the same runs (`--coverage-select`), using the newest successful `coverage-map` artifact of `coverage-map.yml` on `main`, or its rule layer alone when none exists yet, and says which in the message. Both selectors are scored side by side on the runs both could evaluate (the coverage selector needs the run's base and head commits in the checkout; a squashed or deleted commit counts as not evaluated). The gate for switching selectors reads straight from the message: at least 30 red runs with a real defect and 0 misses over 2 to 4 weeks. The selector is applied to the current tree, not to the tree of each historical commit, so a very old change is judged by today's file layout.
+
+To read the weekly message: a falling change-level recall means the selector missed a real failure, and the listed run ids say which; a high all-failures gap with a good change-level number means partial misses; a median size near 100% means the selector falls back to the full suite too often. Run the scripts by hand with `--from-dir <dir>` over `<table>.csv` exports to try a change without Keboola.

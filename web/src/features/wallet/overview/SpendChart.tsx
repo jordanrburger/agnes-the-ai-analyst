@@ -13,6 +13,7 @@ import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { AsOf, money } from '../ui'
 import { changeText, lastDayOf, periodText, usdUnits } from './spend'
+import { StateView } from '../../../patterns/StateView'
 
 type SpendDay = SpendTrend['days'][number]
 
@@ -294,9 +295,7 @@ export function SpendTrendSection({ period }: { period: SpendPeriod }) {
             {`Spend trend unknown: ${errorText(trend.error)}`}
           </p>
         ) : (
-          <p className="tw:m-0" style={MUTED}>
-            Loading the spend trend…
-          </p>
+          <StateView state="loading" message="Loading the spend trend…" />
         )}
       </section>
     </SectionCard>

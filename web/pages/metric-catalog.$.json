@@ -8,6 +8,7 @@
     "legacy": false,
     "title": "Metric",
     "chrome": "app",
+    "guard": "metric_governance",
     "admin": false,
     "entity": "metric"
   }

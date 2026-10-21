@@ -48,6 +48,7 @@ from app.auth.oauth_connect_state import ConnectStateInvalid, sign_connect_state
 from app.chat.session_principal_guard import deny_principal
 from app.secrets_vault import VaultKeyNotConfiguredError
 from connectors.mcp.client import exc_summary as _exc_summary
+from connectors.mcp.google_oauth import authorize_params_for, client_secret_for
 from src.net.ssrf_safe_client import SSRFRejected
 from src.repositories import (
     audit_repo,
@@ -139,7 +140,12 @@ def _err_redirect(
         return RedirectResponse(
             url=f"/admin/mcp-sources/{quote(source_id)}?connect_error={quote(code)}", status_code=303
         )
-    url = f"/me/connections?connect_error={quote(code)}"
+    if origin == "library" and source_id:
+        return RedirectResponse(
+            url=f"{_library_panel_path(source_id)}&connect_error={quote(code)}&retry={quote(source_id, safe='')}",
+            status_code=303,
+        )
+    url = f"/settings/connections?connect_error={quote(code)}"
     if retry_source_id:
         url += f"&retry={quote(retry_source_id)}"
     return RedirectResponse(url=url, status_code=303)
@@ -231,6 +237,7 @@ async def authorize_oauth_connect(
     scopes = client_row.get("scopes")
     if scopes:
         params["scope"] = scopes
+    params.update(authorize_params_for(client_row["authorization_endpoint"]))
     # The registered endpoint may already carry query parameters — join with
     # '&' in that case, never a second '?' (Devin Review on #1130).
     sep = "&" if urlparse(client_row["authorization_endpoint"]).query else "?"
@@ -356,7 +363,7 @@ async def oauth_connect_callback(
             token_set = await exchange_code_for_token(
                 token_endpoint=client_row["token_endpoint"],
                 client_id=client_row["client_id"],
-                client_secret=client_row.get("client_secret"),
+                client_secret=client_secret_for(client_row),
                 code=code,
                 redirect_uri=redirect_uri,
                 code_verifier=flow["pkce_verifier"],
@@ -404,7 +411,9 @@ async def oauth_connect_callback(
     await discover_after_connect(source_id, user["id"])
     if origin == "admin":
         return RedirectResponse(url=f"/admin/mcp-sources/{quote(source_id)}?connected=1", status_code=303)
-    return RedirectResponse(url=f"/me/connections?connected={quote(source_id)}", status_code=303)
+    if origin == "library":
+        return RedirectResponse(url=f"{_library_panel_path(source_id)}&connected={quote(source_id)}", status_code=303)
+    return RedirectResponse(url=f"/settings/connections?connected={quote(source_id)}", status_code=303)
 
 
 def _login_return_path(state: str | None) -> str:
@@ -412,10 +421,18 @@ def _login_return_path(state: str | None) -> str:
         try:
             peek = verify_connect_state(state)
         except ConnectStateInvalid:
-            return "/me/connections"
+            return "/settings/connections"
         if peek["origin"] == "admin" and peek["source_id"]:
             return f"/admin/mcp-sources/{quote(peek['source_id'], safe='')}"
-    return "/me/connections"
+        if peek["origin"] == "library" and peek["source_id"]:
+            return _library_panel_path(peek["source_id"])
+    return "/settings/connections"
+
+
+def _library_panel_path(source_id: str) -> str:
+    from app.services.per_user_connections import library_connection_href
+
+    return library_connection_href(source_id)
 
 
 def _return_origin(origin: str, user: dict) -> str:

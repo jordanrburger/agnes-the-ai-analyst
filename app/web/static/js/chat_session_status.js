@@ -68,6 +68,8 @@
    *  to `seenAt` (the `at` of the last status this reader looked at): an
    *  answer you already read leaves no tick behind. `cancelled` is never
    *  news — the reader is the one who cancelled it. */
+  const AVATAR_STATE = { running: "working", attention: "attention", done: "success", error: "error" };
+
   function deriveIndicator(status, seenAt) {
     if (!status || !status.state) return null;
     if (status.state === "running") return "running";
@@ -256,6 +258,11 @@
     if (session && session.status) record(chatId, session.status);
     const status = statusByChat.get(chatId) || null;
     const indicator = deriveIndicator(status, seen[chatId] || null);
+    const mark = li.querySelector(".agent-mark[data-agent-avatar-kind]");
+    if (mark) {
+      const face = AVATAR_STATE[indicator] || "idle";
+      if (mark.dataset.agentAvatarState !== face) mark.dataset.agentAvatarState = face;
+    }
     let dot = li.querySelector(".cloud-chat-list-status");
     if (!indicator) {
       if (dot) dot.remove();
@@ -273,6 +280,7 @@
       else li.appendChild(dot);
     }
     dot.dataset.state = indicator;
+    dot.classList.toggle("is-on-avatar", !!mark);
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
     dot.title = INDICATOR_LABEL[indicator] || "";
     syncChatsBadge();
@@ -557,17 +565,30 @@
    *  cached yet, so every `prev` is null and nothing notifies. On a later one
    *  it is the gap-healer: whatever changed while the socket was down is a
    *  real change the reader missed, and notifies exactly like a live frame. */
+  let firstHydrate = true;
+
   async function hydrate() {
     let sessions;
-    try {
-      const r = await fetch("/api/chat/sessions", {
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-      });
-      if (!r.ok) return;
-      sessions = await r.json();
-    } catch (_) {
-      return;
+    const seen = firstHydrate ? window.agnesSessionsSeen : null;
+    firstHydrate = false;
+    if (seen && (seen.at === 0 || Date.now() - seen.at < 5000)) {
+      try {
+        sessions = await seen.promise;
+      } catch (_) {
+        sessions = undefined;
+      }
+    }
+    if (sessions === undefined) {
+      try {
+        const r = await fetch("/api/chat/sessions", {
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        });
+        if (!r.ok) return;
+        sessions = await r.json();
+      } catch (_) {
+        return;
+      }
     }
     if (!Array.isArray(sessions)) return;
     for (const s of sessions) {
@@ -683,7 +704,47 @@
     attentionCount,
   };
 
+  const openedByLink =
+    window.parent === window &&
+    window.location.pathname.replace(/\/$/, "") === "/agents" &&
+    /[?&]open=/.test(window.location.search) &&
+    !/[?&](section|schedule|drawer|tpl|template|new)=/.test(window.location.search);
+  const waiting = [];
+  let released = !openedByLink;
+  function releaseAfterPaint() {
+    if (released) return;
+    released = true;
+    for (const run of waiting.splice(0)) run();
+  }
+  if (!released) {
+    window.addEventListener("message", (e) => {
+      if (e.origin === window.location.origin && e.data && e.data.type === "agnes:history-painted") releaseAfterPaint();
+    });
+    setTimeout(releaseAfterPaint, 2500);
+    const destination = () => {
+      const q = new URLSearchParams(window.location.search);
+      return window.location.pathname + "|" + q.get("open") + "|" + [...q.keys()].filter((k) => k !== "open" && k !== "session" && k !== "ask").join(",");
+    };
+    const original = destination();
+    const leftDestination = () => {
+      if (destination() !== original) releaseAfterPaint();
+    };
+    window.addEventListener("popstate", leftDestination);
+    for (const method of ["pushState", "replaceState"]) {
+      const native = window.history[method];
+      window.history[method] = function (...args) {
+        const result = native.apply(this, args);
+        leftDestination();
+        return result;
+      };
+    }
+  }
+  window.agnesAfterEmbeddedPaint = (run) => {
+    if (released) run();
+    else waiting.push(run);
+  };
+
   // `defer` means DOMContentLoaded has not fired yet but the document IS
   // parsed, so the lists exist and there is nothing to wait for.
-  connect();
+  window.agnesAfterEmbeddedPaint(connect);
 })();

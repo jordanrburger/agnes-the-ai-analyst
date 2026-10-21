@@ -17,6 +17,15 @@ in tests/test_web_semantic_layer_browse.py::TestFlatProjectionTabsFold.
 
 from __future__ import annotations
 
+import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
+
 
 def _direct_key() -> str:
     """The route's own key for "declared by no document", so a test asserting
@@ -27,9 +36,9 @@ def _direct_key() -> str:
     `seeded_app` fixture builds, and the half-initialised FastAPI/pydantic
     models that leaves behind fail the fixture's own build with a
     `TypeAdapter` error on an unrelated header parameter."""
-    from app.web.router import _DIRECT_KEY
+    from app.services.semantic_layer_list import DIRECT_KEY
 
-    return _DIRECT_KEY
+    return DIRECT_KEY
 
 
 def _auth(token: str) -> dict:
@@ -80,20 +89,6 @@ class TestCatalogSemanticsAuth:
         resp = c.get("/catalog/semantics", follow_redirects=False)
         assert resp.status_code in (302, 303, 307)
 
-    def test_analyst_can_load_page(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
-        assert resp.status_code == 200
-
-    def test_admin_can_also_load_page(self, seeded_app):
-        """Not admin-gated (matches GET /api/metrics / GET /api/glossary — both
-        get_current_user-only), but an admin should be able to load it too."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
-        assert resp.status_code == 200
-
 
 class TestCatalogSemanticsContent:
 
@@ -108,7 +103,7 @@ class TestCatalogSemanticsContent:
         )
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         body = resp.text
         assert "revenue" in body
         assert "engagement" in body
@@ -149,7 +144,7 @@ class TestCatalogSemanticsContent:
         )
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         body = resp.text
         assert ">JOIN<" in body
 
@@ -162,7 +157,7 @@ class TestCatalogSemanticsContent:
         )
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         body = resp.text
         # Jinja HTML-escapes the SQL (correct — it renders inside <code>);
         # single quotes come out as &#39;, everything else round-trips as-is.
@@ -181,7 +176,7 @@ class TestCatalogSemanticsContent:
         _make_metric(id="a/6", name="a6", category="a", source="keboola_metastore")
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         body = resp.text
         # 4-slot vocabulary: keboola_semantic_layer/keboola_metastore ->
         # success, yaml_import -> info, openmetadata -> warn, manual + unknown
@@ -203,11 +198,11 @@ class TestCatalogSemanticsContent:
         number to disagree and no fetch to keep in step."""
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        body = c.get("/semantic-layer?tab=all_glossary", headers=_auth(token)).text
+        body = c.get("/_legacy/semantic-layer?tab=all_glossary", headers=_auth(token)).text
         assert "/api/glossary?limit=" not in body
-        from app.web.router import _GLOSSARY_COUNT_LIMIT
+        from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT
 
-        assert _GLOSSARY_COUNT_LIMIT == 500
+        assert GLOSSARY_COUNT_LIMIT == 500
 
 
 class TestCatalogSemanticsRBAC:
@@ -244,7 +239,7 @@ class TestCatalogSemanticsRBAC:
         )
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
         assert "orders_total" not in body
@@ -262,7 +257,7 @@ class TestCatalogSemanticsRBAC:
         )
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
         assert "orders_total2" in body
@@ -278,7 +273,7 @@ class TestCatalogSemanticsRBAC:
         )
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
         assert "orders_total3" in body
@@ -300,7 +295,7 @@ class TestCatalogSemanticsWayOut:
     def _body(self, seeded_app) -> str:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         assert resp.status_code == 200
         return resp.text
 
@@ -321,7 +316,7 @@ class TestCatalogSemanticsDetailRendering:
     def _page(self, seeded_app) -> str:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/catalog/semantics", headers=_auth(token))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(token))
         assert resp.status_code == 200
         return resp.text
 
@@ -479,7 +474,7 @@ class TestCatalogSemanticsDetailCompleteness:
 
     def _page(self, seeded_app) -> str:
         c = seeded_app["client"]
-        resp = c.get("/catalog/semantics", headers=_auth(seeded_app["analyst_token"]))
+        resp = c.get("/_legacy/semantic-layer?legacy=1", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         return resp.text
 
@@ -583,7 +578,7 @@ class TestCatalogSemanticsDoorToTheDocument:
         )
 
     def _body(self, seeded_app, token_key: str) -> str:
-        resp = seeded_app["client"].get("/catalog/semantics", headers=_auth(seeded_app[token_key]))
+        resp = seeded_app["client"].get("/_legacy/semantic-layer?legacy=1", headers=_auth(seeded_app[token_key]))
         assert resp.status_code == 200
         return resp.text
 
@@ -680,7 +675,7 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
         )
 
     def _body(self, seeded_app, token_key: str = "admin_token") -> str:
-        resp = seeded_app["client"].get("/catalog/semantics", headers=_auth(seeded_app[token_key]))
+        resp = seeded_app["client"].get("/_legacy/semantic-layer?legacy=1", headers=_auth(seeded_app[token_key]))
         assert resp.status_code == 200
         return resp.text
 
@@ -848,7 +843,9 @@ class TestGlossaryRowExpansion:
 
         glossary_repo().create(id="gl_bench", term="Bench", definition="Unassigned but available time.")
         body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
+            seeded_app["client"]
+            .get("/_legacy/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
+            .text
         )
         row = body.split('id="glossary-list"', 1)[1].split("</div>", 1)[0]
         assert "data-has-more" not in row
@@ -871,7 +868,9 @@ class TestGlossaryRowExpansion:
             see_also=["Net revenue"],
         )
         body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
+            seeded_app["client"]
+            .get("/_legacy/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
+            .text
         )
         detail = body.split('id="glossary-list"', 1)[1].split('<div class="sl-detail">', 1)[1]
         detail = detail.split("</div>\n        </div>", 1)[0]
@@ -899,7 +898,9 @@ class TestGlossaryRowExpansion:
             ),
         )
         body = (
-            seeded_app["client"].get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"])).text
+            seeded_app["client"]
+            .get("/_legacy/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
+            .text
         )
         assert "data-has-more" not in body
 
@@ -928,7 +929,7 @@ class TestSemanticPageDetails:
         """A zero spent one of the card's three visible chips saying a thing is
         absent, which pushed the real counts behind a "+2" and truncated the
         survivors mid-word ("0 constrai…")."""
-        body = seeded_app["client"].get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for noun in ("constraint", "relationship", "glossary term", "dataset", "metric"):
             assert "0 %s" % noun not in body
 
@@ -948,7 +949,7 @@ class TestOneToolbarOverThreeBuckets:
     """
 
     def _body(self, seeded_app, tab=""):
-        url = f"/semantic-layer?tab={tab}" if tab else "/semantic-layer"
+        url = f"/_legacy/semantic-layer?tab={tab}" if tab else "/_legacy/semantic-layer"
         return seeded_app["client"].get(url, headers=_auth(seeded_app["admin_token"])).text
 
     def test_all_three_buckets_render_on_every_tab(self, seeded_app):
@@ -1126,7 +1127,7 @@ class TestSearchSpansTheTabs:
     badges move as you type, and there is no second copy of the data to drift."""
 
     def _body(self, seeded_app, tab=""):
-        url = f"/semantic-layer?tab={tab}" if tab else "/semantic-layer"
+        url = f"/_legacy/semantic-layer?tab={tab}" if tab else "/_legacy/semantic-layer"
         return seeded_app["client"].get(url, headers=_auth(seeded_app["admin_token"])).text
 
     def test_a_model_card_carries_the_search_index(self, seeded_app):
@@ -1172,7 +1173,7 @@ class TestEveryRowDeclaresItsBucket:
     def test_a_model_card_declares_its_bucket(self, seeded_app):
         _seed_model()
         body = seeded_app["client"].get(
-            "/semantic-layer", headers=_auth(seeded_app["admin_token"])
+            "/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])
         ).text
         card = body.split('<article class="fbar-card"', 1)[1].split(">", 1)[0]
         assert 'data-tab="models"' in card, card
@@ -1232,7 +1233,7 @@ class TestTheToolbarsRemainingControls:
         # correctly empty — which would pass this test for the wrong reason.
         _seed_model(datasets=[{"name": "orders", "source": "db.public.orders"}])
         body = seeded_app["client"].get(
-            "/semantic-layer", headers=_auth(seeded_app["admin_token"])
+            "/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])
         ).text
         assert "fbar-card__tag--more" not in body, "no counts hidden behind a +N"
         meta = body.split('class="fbar-card__meta"', 1)[1].split("</p>", 1)[0]

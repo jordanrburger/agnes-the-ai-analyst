@@ -39,7 +39,7 @@ def test_toolbar_own_endpoints_always_allowed():
 
 
 def test_background_pollers_skipped():
-    for p in ("/api/version", "/api/health", "/api/memory/stats", "/api/notifications"):
+    for p in ("/api/version", "/api/health", "/api/notifications"):
         assert _toolbar_show_callback(_Req(p, "empty"), None) is False, p
 
 

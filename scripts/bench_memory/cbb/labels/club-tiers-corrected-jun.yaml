@@ -1,0 +1,11 @@
+conversation: club-tiers-corrected-jun
+cases:
+- corrected
+seed_items:
+- club-tiers-two
+expected:
+- kind: user_corrected
+  lesson: club-tiers-three
+  rubric: 3
+  failure_tags: []
+  action: update

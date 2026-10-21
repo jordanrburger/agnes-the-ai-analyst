@@ -3,12 +3,19 @@ from __future__ import annotations
 import pytest
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 
 METRIC_ID = "revenue/mrr"
 
 
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    enable_metric_governance(monkeypatch)
 
 
 @pytest.fixture
@@ -203,6 +210,37 @@ def test_table_without_column_metadata_is_not_eligible(approvals_env):
     assert any(f["code"] == "columns_unknown" for f in preview["findings"])
 
 
+def test_text_time_column_is_not_eligible_until_a_cast_is_declared(approvals_env, tmp_path):
+    from src.duckdb_conn import _open_duckdb
+
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
+    parquet.parent.mkdir(parents=True)
+    seed = _open_duckdb(":memory:")
+    seed.execute(
+        f"COPY (SELECT 1.5 AS amount, 'active' AS status, '2026-10-05' AS billed_on, 'CZ' AS country) "
+        f"TO '{parquet}' (FORMAT PARQUET)"
+    )
+    seed.close()
+
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert preview["eligible"] is False
+    assert any(f["code"] == "time_column_not_temporal" for f in preview["findings"])
+    refused = _approve(client, admin_token)
+    assert refused.status_code == 422
+    assert any(f["code"] == "time_column_not_temporal" for f in refused.json()["detail"]["findings"])
+
+    cast_preview = client.get(
+        f"/api/metric-approvals/{METRIC_ID}/preview", params={"time_column_cast": "DATE"}, headers=_h(admin_token)
+    ).json()
+    assert cast_preview["eligible"] is True
+    assert cast_preview["contract"]["time_column_cast"] == "DATE"
+    approved = _approve(client, admin_token, time_column_cast="DATE")
+    assert approved.status_code == 200
+    assert approved.json()["contract"]["time_column_cast"] == "DATE"
+
+
 def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):
     client, admin_token, _ = approvals_env
     _assign_owner(client, admin_token)
@@ -263,6 +301,10 @@ def test_catalog_summary_filters_and_attention_preset(approvals_env):
     assert _ids(_catalog(client, admin_token, owner="mine")) == {METRIC_ID}
     assert _ids(_catalog(client, admin_token, owner="unassigned")) == {"ops/tickets"}
     assert _ids(_catalog(client, admin_token, q="mrr")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, q="revenue/m")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, q="OPS")) == {"ops/tickets"}
+    reasons = {r["id"]: r["attention_reasons"] for r in payload["metrics"]}
+    assert reasons == {METRIC_ID: ["your_approval_needed"], "ops/tickets": ["no_owner"]}
     assert payload["facets"]["model"] == {}
     assert payload["facets"]["no_model"] == {"count": 2}
     assert _ids(_catalog(client, admin_token, no_model="true")) == {METRIC_ID, "ops/tickets"}
@@ -308,3 +350,28 @@ def test_metric_page_lookup_follows_the_api_readability(approvals_env):
     assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(admin_token)).status_code == 200
     assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(analyst_token)).status_code == 404
     assert client.get("/metric-catalog/no/such", headers=_h(admin_token)).status_code == 404
+
+
+def test_refresh_on_open_policy_is_owner_or_admin_only_and_never_touches_the_approval(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    _assign_owner(client, admin_token)
+    assert _approve(client, admin_token).status_code == 200
+    before = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()["approval"]
+    assert before["refresh_on_open"] is False
+    url = f"/api/metric-approvals/{METRIC_ID}/policy"
+    body = {"refresh_on_open": True}
+
+    assert client.put(url, json=body, headers=_h(analyst_token)).status_code == 403
+
+    from app.auth.jwt import create_access_token
+
+    sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat-sandbox"})
+    assert client.put(url, json=body, headers=_h(sandbox)).status_code == 403
+
+    enabled = client.put(url, json=body, headers=_h(admin_token))
+    assert enabled.status_code == 200
+    assert enabled.json()["refresh_on_open"] is True
+    after = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()["approval"]
+    assert after["refresh_on_open"] is True
+    assert after["approval_id"] == before["approval_id"]
+    assert after["state"] == "approved"

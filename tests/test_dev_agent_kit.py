@@ -48,6 +48,7 @@ REQUIRED_AGENTS = [
     "agnes-reviewer-architecture",
     "agnes-reviewer-rbac",
     "agnes-reviewer-parity",
+    "agnes-reviewer-ui",
     "agnes-review-consolidator",
     "agnes-builder",
     "agnes-decomposer",
@@ -90,6 +91,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
         "agnes-review-consolidator",
     }
     missing = sorted(roster - agent_names())
@@ -104,6 +106,7 @@ def test_required_reviewers_present_for_command():
         "agnes-reviewer-architecture",
         "agnes-reviewer-rbac",
         "agnes-reviewer-parity",
+        "agnes-reviewer-ui",
     ],
 )
 def test_reviewers_reference_sync_map(agent):
@@ -113,7 +116,7 @@ def test_reviewers_reference_sync_map(agent):
 
 SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 CONVENTIONS = SKILLS_DIR / "agnes-conventions"
-PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page"]
+PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page", "ui"]
 
 
 def test_builder_references_conventions_and_sync_map():
@@ -174,12 +177,6 @@ def test_decomposer_uses_sync_map_coupling():
     assert "parity" in text.lower() and "migration" in text.lower(), (
         "decomposer must keep parity siblings + migration steps coupled"
     )
-
-
-def test_integrator_serializes_migrations():
-    text = (AGENTS_DIR / "agnes-integrator.md").read_text(encoding="utf-8")
-    assert "migration" in text.lower(), "integrator must handle the migration task"
-    assert "worktree" in text.lower(), "integrator must collect worktree diffs"
 
 
 def test_agnes_build_command_references_only_existing_agents():

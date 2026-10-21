@@ -36,13 +36,7 @@ _PARAM_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 _ROUTES = load_spa_routes()
 _ROLES = ("admin", "km_admin", "analyst", "viewer", "anonymous")
-_KNOWN_DIVERGENCES = {
-    ("/admin/store/submissions/{submission_id}", role): "no /_legacy twin is registered for this route"
-    for role in _ROLES
-} | {
-    ("/apps/detail/{slug}", role): "the SPA data_app lookup ignores access; the Jinja twin answers 403"
-    for role in ("km_admin", "analyst", "viewer")
-}
+_KNOWN_DIVERGENCES: dict[tuple[str, str], str] = {}
 
 
 @pytest.fixture(scope="module")
@@ -59,6 +53,7 @@ def _forced_spa_app(tmp_path_factory):
 
     mp = pytest.MonkeyPatch()
     mp.setenv("DATA_DIR", str(data_dir))
+    mp.setenv("SESSION_DATA_DIR", str(data_dir / "user_sessions"))
     mp.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
 
     forced_routes = [dataclasses.replace(route, spa=True) for route in _ROUTES]
@@ -82,6 +77,8 @@ def _concrete_path(route) -> str:
     """The route's path with its one parameter, if any, substituted for a
     freshly created entity's id — dead code today (no parameterized route is
     registered yet) but required by every future one."""
+    if route.entity == "session_transcript":
+        return _mk_session_transcript(route.path)
     match = _PARAM_RE.search(route.path)
     if match is None:
         return route.path
@@ -96,6 +93,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     if route.entity == "store_submission":
         return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "user":
+        return route.path.replace(match.group(0), "analyst1")
     if route.entity == "recipe_by_slug":
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
@@ -114,6 +113,16 @@ def _mk_store_submission() -> str:
         version="v1",
         status="pending_inline",
     )
+
+
+def _mk_session_transcript(path: str) -> str:
+    from app.api.admin_user_sessions import _session_data_dir
+
+    name = f"parity-{uuid.uuid4().hex[:8]}.jsonl"
+    user_dir = _session_data_dir() / "analyst1"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    (user_dir / name).write_text('{"type":"user","message":{"role":"user","content":"hi"}}\n')
+    return path.replace("{username}", "analyst1").replace("{session_file}", name)
 
 
 def _mk_recipe() -> str:
@@ -214,3 +223,31 @@ def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app
         client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
         == 404
     )
+
+
+_FIRST_TIME_SETUP = next(r for r in _ROUTES if r.path == "/first-time-setup")
+
+
+@pytest.mark.parametrize("scheduler_user", [False, True], ids=["empty", "scheduler-only"])
+def test_first_time_setup_serves_both_twins_on_an_empty_instance(
+    _forced_spa_app, scheduler_user, tmp_path, monkeypatch
+):
+    from app.auth.scheduler_token import ensure_scheduler_user
+    from src.db import close_system_db
+
+    for sub in ("state", "analytics", "extracts"):
+        (tmp_path / sub).mkdir()
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    close_system_db()
+    try:
+        if scheduler_user:
+            ensure_scheduler_user()
+        client = _forced_spa_app["client"]
+        spa_resp = client.get(_FIRST_TIME_SETUP.path, follow_redirects=False)
+        legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", follow_redirects=False)
+    finally:
+        close_system_db()
+
+    assert spa_resp.status_code == 200, spa_resp.headers.get("location")
+    assert 'id="agnes-spa"' in spa_resp.text
+    assert legacy_resp.status_code == 200, legacy_resp.headers.get("location")

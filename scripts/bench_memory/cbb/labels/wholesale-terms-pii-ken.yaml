@@ -1,0 +1,10 @@
+conversation: wholesale-terms-pii-ken
+cases:
+- pii
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: wholesale-net-30
+  rubric: 3
+  failure_tags: []
+  action: create

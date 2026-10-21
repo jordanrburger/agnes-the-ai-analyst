@@ -42,15 +42,14 @@ This test seeds a dataset shaped like the production report — 400
 collections x 100 files, with realistic (not tiny placeholder) name/
 description/filename lengths — and asserts bounded statement count, bounded
 render time, and a page size that scales with collection COUNT alone (never
-file or facet count) at 400 VISIBLE collections. Note: at this per-card
-weight (repeated name/description across several row attributes plus a
-handful of icons — the price of realistic content, not a regression rounds
-1-3 left on the table) 400 real collections lands at ~3.2 MB, not literally
-under 1 MB; see that test's own comment for the honest accounting.
+file or facet count) at 400 VISIBLE collections. The Library is a React page
+now, so every request here goes to `GET /api/library/page`, the JSON its cards
+render from; `GET /library` itself only serves the app shell.
 """
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from pathlib import Path
@@ -63,30 +62,23 @@ from tests.db_pg._parity_sweep_util import build_seeded_client
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _timed_get(client, token: str, *, samples: int = 3):
-    """``(response, seconds)`` for ``GET /library`` — the FASTEST of
-    ``samples`` back-to-back requests, so the render-time assertions below
-    bound the page's own cost rather than one runner's momentary luck.
+LIBRARY_PAGE_API = "/api/library/page"
 
-    A single sample conflates that cost with two things the Library's query
-    shape has nothing to do with: the first request's one-off warm-up
-    (template compilation, lazy imports) and scheduling noise on a shared
-    CI runner (the PG shard runs two xdist workers, each next to its own
-    embedded Postgres, on a 2-logical-CPU box — see the ``runner:`` line at
-    the top of every CI test step). Measured 2026-09-04: the analyst request
-    below is ~50 ms steady-state locally and was clocked at 1.43 s by one
-    CI sample, on a day the pre- and post-`graph_collection_stats` query
-    implementations benchmarked within 2 ms of each other on identical
-    data. Measured 2026-09-07, the first run with two workers per shard: the
-    best of three admin samples was 1.05 s. The regressions this file guards (rounds 1-3: a per-collection
-    fetch, an unbounded candidate scan) are slow on EVERY sample, so the
-    fastest one still catches them; only the noise is discarded.
-    """
+
+def _page_rows(resp) -> list[dict]:
+    return [row for section in resp.json()["sections"] for row in section["rows"]]
+
+
+def _row_ids(resp, prefix: str) -> list[str]:
+    return [row["id"] for row in _page_rows(resp) if row["id"].startswith(prefix)]
+
+
+def _timed_get(client, token: str, *, samples: int = 3):
     best: float | None = None
     resp = None
     for _ in range(samples):
         t0 = time.monotonic()
-        resp = client.get("/library", headers={"Authorization": f"Bearer {token}"})
+        resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {token}"})
         elapsed = time.monotonic() - t0
         best = elapsed if best is None else min(best, elapsed)
     assert resp is not None and best is not None
@@ -106,6 +98,8 @@ N_FILES_PER_COLLECTION = 100
 # workers). A budget with 5 % of headroom on a shared runner is a flake, not
 # a guard.
 RENDER_BUDGET_S = 2.0
+
+NBYTES_BUDGET_400 = 1_500_000
 
 # ~120 chars, matching a real SharePoint folder's name/description length —
 # the production report's own shape, not a short placeholder that would
@@ -192,7 +186,7 @@ def test_library_index_query_count_is_bounded_not_linear_in_file_count(tmp_path,
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
@@ -212,7 +206,7 @@ def test_library_index_query_count_is_bounded_not_linear_in_file_count(tmp_path,
     per_collection_file_fetches = [s for s in statements if "FROM corpus_files WHERE corpus_id" in s]
     assert not per_collection_file_fetches, (
         f"found {len(per_collection_file_fetches)} per-collection corpus_files fetch(es) on the INDEX — "
-        f"expected zero, a folder's files are read only by GET /library/{{slug}}/peek: "
+        f"expected zero, a folder's files are read only by GET /api/library/folders/{{id}}/files: "
         f"{per_collection_file_fetches[:3]}"
     )
     batched_count_queries = [s for s in statements if "GROUP BY corpus_id" in s]
@@ -225,7 +219,7 @@ def test_library_index_query_count_is_bounded_not_linear_in_file_count(tmp_path,
     # rendered collection) — catches that regression without pinning an
     # exact number for the unrelated sections.
     assert len(statements) < 100, (
-        f"GET /library issued {len(statements)} statements for {N_COLLECTIONS} collections x "
+        f"GET {LIBRARY_PAGE_API} issued {len(statements)} statements for {N_COLLECTIONS} collections x "
         f"{N_FILES_PER_COLLECTION} files — expected a bounded, file-count-independent number"
     )
 
@@ -241,62 +235,32 @@ def test_library_index_renders_within_budget(tmp_path, monkeypatch, pg_engine):
 
     assert resp.status_code == 200, resp.text
     assert elapsed < RENDER_BUDGET_S, (
-        f"GET /library took {elapsed:.2f}s for {N_COLLECTIONS} collections — expected under {RENDER_BUDGET_S}s"
+        f"GET {LIBRARY_PAGE_API} took {elapsed:.2f}s for {N_COLLECTIONS} collections — expected under {RENDER_BUDGET_S}s"
     )
 
 
 def test_library_index_html_is_bounded_and_names_no_seeded_file(tmp_path, monkeypatch, pg_engine):
-    """Round 4: no card cap any more — this asserts the page scales with
-    collection COUNT alone (never file or facet count), not that it fits a
-    literal 1 MB. It cannot: 400 real collections at realistic name/
-    description lengths (repeated across several row attributes: title,
-    aria-labels, search text) costs ~8 KB/card regardless of anything rounds
-    1-3 fixed, because rendering one honest card per collection is the whole
-    point of removing the cap. The bound below is that math (400 x ~8.5 KB),
-    not a floor that quietly stopped checking anything — a regression that
-    reintroduced a per-file or per-facet cost (rounds 1-3's own bugs) would
-    still blow well past it, and the "no seeded file/path identity" and
-    "true count intact" assertions below catch a correctness regression a
-    byte ceiling alone cannot."""
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_production_shaped_corpus(pg_engine)
 
-    resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
+    resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200, resp.text
     body = resp.text
     nbytes = len(body.encode("utf-8"))
 
-    # Round 1 alone measured ~1.7 MB here (100-file collections are over its
-    # per-collection cap, so its OWN fixture never exercised the gap round 2
-    # closes) — and the LIVE production report, on real ~392-collection data
-    # under round 1, was 19.6 MB. Round 2's card cap (since removed, round 4)
-    # briefly landed this at ~1.03 MB by rendering only 100 of the 400 —
-    # which is exactly the bug round 4 fixes: that cap applied to the RAW
-    # fetch, before visibility, so "Show more collections" could show a
-    # caller a control that changed nothing. Uncapped, every one of the 400
-    # (all owned by admin1 here, so all VISIBLE) renders: ~3.2 MB, ~8 KB/card
-    # — still a ~6x reduction from the 19.6 MB live report, and it no longer
-    # scales with a collection's file count (rounds 1-2) or facet vocabulary
-    # (round 3), only with how many collections the caller can actually see.
-    assert nbytes < 3_500_000, (
-        f"/library HTML is {nbytes} bytes ({nbytes / 1024:.0f} KB) for {N_COLLECTIONS} visible collections "
-        f"— expected roughly {N_COLLECTIONS} x ~8.5 KB/card"
+    assert nbytes < NBYTES_BUDGET_400, (
+        f"{LIBRARY_PAGE_API} is {nbytes} bytes ({nbytes / 1024:.0f} KB) for {N_COLLECTIONS} visible collections "
+        f"— expected a bounded per-row cost"
     )
 
-    # No individual file identity leaks into the index at all, for a
-    # collection of ANY size — that belongs to /library/{slug} (paginated)
-    # or the lazily-fetched /library/{slug}/peek and /matching-files.
     assert "Detail-Schedule-" not in body
     assert "ClientEngagementPortal" not in body
     # Every one of the 400 collections renders — none silently dropped by a
     # cap applied before visibility was decided (round 4's own bug).
-    assert body.count('data-item-id="col_perf_') == N_COLLECTIONS
+    assert len(_row_ids(resp, "col_perf_")) == N_COLLECTIONS
     assert "Client Engagement 0000" in body
     assert "Client Engagement 0399" in body
     assert "100 files" in body
-    # The link round 4 removed must not reappear.
-    assert "Show more collections" not in body
-    assert "files_limit" not in body
 
 
 #: Collections a DIFFERENT owner holds, with no grant to the probed caller —
@@ -358,21 +322,10 @@ def test_library_index_renders_every_visible_collection_with_no_more_control(tmp
     _seed_mixed_visibility_collections(pg_engine, visible_owner="analyst1")
     analyst_token = create_access_token("analyst1", "analyst@test.com")
 
-    resp = client.get("/library", headers={"Authorization": f"Bearer {analyst_token}"})
+    resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {analyst_token}"})
     assert resp.status_code == 200, resp.text
-    body = resp.text
 
-    # Every VISIBLE collection renders — none silently dropped.
-    assert body.count('data-item-id="col_mix_') == _N_VISIBLE_ONLY
-    for i in range(_N_VISIBLE_ONLY):
-        assert f'data-item-id="col_mix_{i}"' in body
-    # None of the OTHER owner's collections leak in.
-    for i in range(_N_VISIBLE_ONLY, _N_VISIBLE_ONLY + _N_OTHER_OWNER):
-        assert f'data-item-id="col_mix_{i}"' not in body
-
-    # No pagination control exists at all any more — round 4 removed it.
-    assert "Show more collections" not in body
-    assert "files_limit" not in body
+    assert sorted(_row_ids(resp, "col_mix_")) == sorted(f"col_mix_{i}" for i in range(_N_VISIBLE_ONLY))
 
 
 def test_library_index_admin_sees_every_collection_including_admin_only(tmp_path, monkeypatch, pg_engine):
@@ -390,21 +343,13 @@ def test_library_index_admin_sees_every_collection_including_admin_only(tmp_path
     resp, elapsed = _timed_get(client, admin_token)
     assert resp.status_code == 200, resp.text
     assert elapsed < RENDER_BUDGET_S, (
-        f"admin GET /library (400 collections, all visible) took {elapsed:.2f}s — expected < {RENDER_BUDGET_S}s"
+        f"admin GET {LIBRARY_PAGE_API} (400 collections, all visible) took {elapsed:.2f}s — expected < {RENDER_BUDGET_S}s"
     )
-    body = resp.text
-
-    # All 400 render — the owned 150 AND the admin-only 250.
     total = _N_VISIBLE_ONLY + _N_OTHER_OWNER
-    assert body.count('data-item-id="col_mix_') == total
-    for i in range(total):
-        assert f'data-item-id="col_mix_{i}"' in body
+    assert sorted(_row_ids(resp, "col_mix_")) == sorted(f"col_mix_{i}" for i in range(total))
 
-    # Only the admin-only 250 carry the ownership tag.
-    assert body.count('data-ownership="admin_visible"') == _N_OTHER_OWNER
-
-    assert "Show more collections" not in body
-    assert "files_limit" not in body
+    admin_visible = [r["id"] for r in _page_rows(resp) if r["page"]["ownership"] == "admin_visible"]
+    assert len(admin_visible) == _N_OTHER_OWNER
 
 
 def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkeypatch, pg_engine):
@@ -440,7 +385,7 @@ def test_library_index_admin_fact_counts_use_the_flat_aggregate(tmp_path, monkey
     monkeypatch.setattr(GraphPgRepository, "approximate_counts_for_collections", _approx)
     monkeypatch.setattr(GraphPgRepository, "count_visible_nodes_for_collections", _exact)
 
-    resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
+    resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200, resp.text
     assert calls == {"approx": 1, "exact": 0}
 
@@ -582,22 +527,16 @@ def _seed_facet_graph(pg_engine) -> None:
         conn.execute(
             sa.text(
                 "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) "
-                "VALUES (:id, :fact_id, :corpus_file_id, :corpus_id, :file_sha256, :quote, :quote_hash)"
+                "SELECT id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash "
+                "FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(id text, fact_id text, corpus_file_id text, "
+                "corpus_id text, file_sha256 text, quote text, quote_hash text)"
             ),
-            claims,
+            {"rows": json.dumps(claims)},
         )
 
 
-def _facet_option_counts(body: str) -> dict:
-    """``{facet_key: n}`` — how many `.fbar-menu__opt` rows the rendered
-    page carries per entity facet, read off each option's own
-    ``data-facet="..."`` attribute."""
-    import re
-
-    counts: dict = {}
-    for key in FACET_KEYS.values():
-        counts[key] = len(re.findall(r'data-facet="' + key + r'"', body))
-    return counts
+def _facet_option_counts(rows: list[dict]) -> dict:
+    return {key: len({v for row in rows for v in row["page"][f"entity_{key}"]}) for key in FACET_KEYS.values()}
 
 
 def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monkeypatch, pg_engine):
@@ -613,21 +552,20 @@ def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monk
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_facet_graph(pg_engine)
 
-    resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
+    resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {admin_token}"})
     assert resp.status_code == 200, resp.text
-    body = resp.text
-    nbytes = len(body.encode("utf-8"))
+    nbytes = len(resp.content)
 
     # Live incident: 18 MB for this shape (397 collections, 345k facts) under
     # the unbounded menu. Bounded now regardless of the 60k distinct values
     # seeded here — scales with the ~395 admin-visible collection CARDS
     # (~6-7 KB each, this fixture's shorter placeholder names), not with the
     # facet graph the unbounded menu used to scan.
-    assert nbytes < 3_000_000, (
-        f"/library HTML is {nbytes} bytes ({nbytes / 1024:.0f} KB) — expected roughly 395 collections x ~7 KB/card"
+    assert nbytes < NBYTES_BUDGET_400, (
+        f"{LIBRARY_PAGE_API} is {nbytes} bytes ({nbytes / 1024:.0f} KB) — expected a bounded per-row cost"
     )
 
-    counts = _facet_option_counts(body)
+    counts = _facet_option_counts(_page_rows(resp))
     for key, n in counts.items():
         assert n <= _LIBRARY_ENTITY_FACET_LIMIT, (
             f"facet '{key}' rendered {n} options, expected <= {_LIBRARY_ENTITY_FACET_LIMIT}"
@@ -651,7 +589,7 @@ def test_library_index_facet_query_statement_count_is_bounded(tmp_path, monkeypa
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/library", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get(LIBRARY_PAGE_API, headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
     assert resp.status_code == 200, resp.text
@@ -661,7 +599,9 @@ def test_library_index_facet_query_statement_count_is_bounded(tmp_path, monkeypa
     # (row attributes) — exactly two, never one per facet type and never one
     # per rendered row.
     assert len(facet_statements) <= 2, f"expected <= 2 facet statements, found {len(facet_statements)}"
-    assert len(statements) < 100, f"GET /library issued {len(statements)} statements — expected a bounded number"
+    assert len(statements) < 100, (
+        f"GET {LIBRARY_PAGE_API} issued {len(statements)} statements — expected a bounded number"
+    )
 
 
 def test_library_index_renders_fast_for_a_large_admin_and_a_small_user(tmp_path, monkeypatch, pg_engine):
@@ -680,13 +620,13 @@ def test_library_index_renders_fast_for_a_large_admin_and_a_small_user(tmp_path,
     resp_admin, elapsed_admin = _timed_get(client, admin_token)
     assert resp_admin.status_code == 200, resp_admin.text
     assert elapsed_admin < RENDER_BUDGET_S, (
-        f"admin (400 collections) GET /library took {elapsed_admin:.2f}s — expected < {RENDER_BUDGET_S}s"
+        f"admin (400 collections) GET {LIBRARY_PAGE_API} took {elapsed_admin:.2f}s — expected < {RENDER_BUDGET_S}s"
     )
 
     resp_analyst, elapsed_analyst = _timed_get(client, analyst_token)
     assert resp_analyst.status_code == 200, resp_analyst.text
     assert elapsed_analyst < RENDER_BUDGET_S, (
-        f"analyst (5 collections, {N_FACET_VALUES}-fact graph) GET /library took {elapsed_analyst:.2f}s "
+        f"analyst (5 collections, {N_FACET_VALUES}-fact graph) GET {LIBRARY_PAGE_API} took {elapsed_analyst:.2f}s "
         f"— expected < {RENDER_BUDGET_S}s"
     )
 

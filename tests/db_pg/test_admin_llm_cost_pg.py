@@ -12,7 +12,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from app.auth.jwt import create_access_token
-from src.observability.llm_context import LlmCallContext
+from connectors.internal.registry import ensure_internal_package_seeded, ensure_internal_tables_registered
+from src.observability.llm_context import LlmCallContext, current_llm_context, llm_context
 from src.observability.llm_record import build_record
 
 from ._parity_sweep_util import build_seeded_client
@@ -210,6 +211,88 @@ class TestLlmCalls:
         body2 = r2.json()
         assert len(body2["rows"]) == 1
         assert body2["rows"][0]["id"] not in first_page_ids
+
+    def test_an_admin_sees_no_conversation_behind_a_personal_memory_call_and_totals_hold(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import llm_calls_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+
+        def recorded(user_id="u-person", **labels):
+            with llm_context(user_id=user_id, **labels):
+                context = current_llm_context()
+            return build_record(
+                kind="generation",
+                context=context,
+                provider="anthropic",
+                upstream="anthropic",
+                model_requested="claude-sonnet-5",
+                model_response=None,
+                usage=_USAGE,
+                latency_ms=5,
+                status="ok",
+            )
+
+        records = [
+            recorded(
+                workload="corporate_memory",
+                purpose="personal_signal_pass",
+                subject_id="chat/thread-secret#0",
+                session_id="thread-secret",
+            ),
+            recorded(
+                workload="corporate_memory", purpose="personal_capture_gate", subject_id="personal_signal/sig-secret"
+            ),
+            recorded(workload="session_analysis", purpose="session_facets", subject_id="chat/thread-plain"),
+        ]
+        own = recorded(user_id="admin1", workload="corporate_memory", purpose="personal_signal_pass", subject_id="x")
+        llm_calls_repo().insert_batch([r.to_row() for r in [*records, own]])
+
+        listed = client.get(
+            "/api/admin/telemetry/llm-calls", params={"user_id": "u-person"}, headers=_auth(admin_token)
+        )
+        assert listed.status_code == 200, listed.text
+        assert "secret" not in listed.text
+        assert [row["purpose"] for row in listed.json()["rows"]] == ["session_facets"]
+
+        queried = client.post(
+            "/api/query",
+            json={
+                "sql": "SELECT purpose, subject_id, session_id, turn_id FROM agnes_llm_calls WHERE user_id = 'u-person'"
+            },
+            headers=_auth(admin_token),
+        )
+        assert queried.status_code == 200, queried.text
+        assert "secret" not in queried.text
+        assert [row[0] for row in queried.json()["rows"]] == ["session_facets"]
+
+        raw = client.post(
+            "/api/query",
+            json={
+                "sql": "SELECT a.purpose, l.subject_id FROM agnes_llm_calls a, llm_calls l WHERE l.user_id = 'u-person'"
+            },
+            headers=_auth(admin_token),
+        )
+        assert raw.status_code == 400, raw.text
+        assert "secret" not in raw.text
+
+        mine = client.get("/api/admin/telemetry/llm-calls", params={"user_id": "admin1"}, headers=_auth(admin_token))
+        assert [row["id"] for row in mine.json()["rows"]] == [own.id]
+
+        by_user = client.get(
+            "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}, headers=_auth(admin_token)
+        ).json()
+        spent = round(sum(r.cost_usd for r in records), 6)
+        assert {g["key"]: g["cost_usd"] for g in by_user["groups"]}["u-person"] == spent
+        assert {g["key"]: g["calls"] for g in by_user["groups"]}["u-person"] == len(records)
+        assert by_user["totals"]["cost_usd"] == round(spent + own.cost_usd, 6)
+
+        by_purpose = client.get(
+            "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "purpose"}, headers=_auth(admin_token)
+        ).json()
+        assert {g["key"]: g["calls"] for g in by_purpose["groups"]} == {"personal_memory": 3, "session_facets": 1}
 
 
 class TestFeedback:

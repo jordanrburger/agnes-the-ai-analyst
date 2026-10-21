@@ -160,15 +160,6 @@ class TestAutoProvision:
         projects = [P("516", "Agnes - test", "admin")]
         kprov.provision_projects(env["user"], projects, projects, "at-1")
 
-        real_verify = KeboolaStorageClient.verify_token
-
-        def dead_stored(self):
-            if self.token == "pat-516":
-                from connectors.keboola.storage_api import StorageApiError
-
-                raise StorageApiError("token was revoked", status=401)
-            return real_verify(self)
-
         # The replacement mint must produce a distinguishable token.
         monkeypatch.setattr(kp, "exchange_project_pat", lambda tok, pid, *, read_only: f"pat-{pid}-fresh")
 

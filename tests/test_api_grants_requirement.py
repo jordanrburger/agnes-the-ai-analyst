@@ -2,7 +2,7 @@
 
 The v49 ``resource_grants.requirement`` enum (``available`` / ``required``)
 must round-trip through ``POST /api/admin/grants`` so the inline RBAC
-matrices on /admin/tables, /admin/corporate-memory, and /catalog
+matrices on /admin/tables and /catalog
 (Edit Data Package / Edit Memory Domain / Edit Recipe) can set a grant
 to ``required`` in one round-trip.
 

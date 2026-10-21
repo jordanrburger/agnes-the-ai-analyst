@@ -17,9 +17,11 @@ from connectors.llm.deadline import call_with_deadline
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
+    LLMModelNotFoundError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -415,6 +417,10 @@ class OpenAICompatExtractor:
                 else:
                     response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
+                if response.choices[0].finish_reason == "length":
+                    raise LLMTruncatedError(
+                        f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}"
+                    )
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e
         except openai.InternalServerError as e:
@@ -428,6 +434,8 @@ class OpenAICompatExtractor:
             raise LLMRateLimitError(f"OpenAI-compat rate limited at {self._safe_url}") from e
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
             raise LLMTimeoutError(f"OpenAI-compat connection error at {self._safe_url} ({type(e).__name__})") from e
+        except openai.NotFoundError as e:
+            raise LLMModelNotFoundError(f"model {self._model!r} not available at {self._safe_url} (HTTP 404)") from e
         except openai.BadRequestError as e:
             # json_schema format not supported by this endpoint
             error_msg = str(e).lower()
@@ -438,10 +446,6 @@ class OpenAICompatExtractor:
             raise LLMFormatError(f"Bad request at {self._safe_url} ({type(e).__name__})") from e
 
         choice = response.choices[0]
-
-        # Check for truncation - raise and let outer retry loop handle it
-        if choice.finish_reason == "length":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name} at {self._safe_url}")
 
         # Check for refusal
         content = choice.message.content

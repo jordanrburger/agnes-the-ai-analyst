@@ -83,7 +83,7 @@
 }
 .devsw-item span { display: block; font-weight: 600; }
 .devsw-item small { display: block; color: var(--ds-text-muted); font-size: 11.5px; }
-.devsw-item:hover { background: var(--ds-surface-sunken); }
+.devsw-item:hover { background: var(--ds-state-hover); }
 .devsw-item.is-on { background: var(--ds-primary-light); }
 .devsw-item.is-on span { color: var(--ds-primary); }
 

@@ -113,6 +113,7 @@ def test_pr_3526_a_two_second_analysis_is_done_not_something_to_wait_for():
 def test_pr_3626_devin_resolved_every_thread_without_a_new_review_so_wait_for_the_bridge_not_a_review():
     signals = _ready(
         review_decision="REVIEW_REQUIRED",
+        auto_merge_since=_at(4),
         devin_status=DevinStatus("SUCCESS", "Completed analysis in 7m 9s", _at(7)),
         threads=tuple(_devin_thread(DEVIN_BOT) for _ in range(7)),
         bridge_last_success_at=_at(10),
@@ -182,12 +183,25 @@ STATE_CASES = [
         State.DEVIN_FINDINGS_OPEN,
         Verdict.ACT,
     ),
-    ({"checks": (Check("test", "IN_PROGRESS", _at(-20), None),)}, 41, State.CI_PENDING, Verdict.WAIT),
+    (
+        {"auto_merge_since": _at(4), "checks": (Check("test", "IN_PROGRESS", _at(-20), None),)},
+        41,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
     ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
     ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True}, 30, State.MIGRATION_PARENT_TAKEN, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True, "is_draft": True}, 30, State.CONFLICTS, Verdict.ACT),
+    (
+        {"last_removal": Removal("merge_conflict", _at(40)), "adds_migration": True},
+        45,
+        State.MIGRATION_PARENT_TAKEN,
+        Verdict.ACT,
+    ),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("failed_checks", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
     ({"last_removal": Removal("merge_conflict", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
@@ -211,10 +225,23 @@ STATE_CASES = [
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
     ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
     ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
-    ({"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)),)}, 30, State.CI_PENDING, Verdict.WAIT),
-    ({"checks": (Check("test", "IN_PROGRESS", _at(1), None),)}, 62, State.CI_PENDING, Verdict.ESCALATE),
     (
-        {"checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)), Check("test", "IN_PROGRESS", _at(65), None))},
+        {"auto_merge_since": _at(4), "checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)),)},
+        30,
+        State.CI_PENDING,
+        Verdict.WAIT,
+    ),
+    (
+        {"auto_merge_since": _at(4), "checks": (Check("test", "IN_PROGRESS", _at(1), None),)},
+        62,
+        State.CI_PENDING,
+        Verdict.ESCALATE,
+    ),
+    (
+        {
+            "auto_merge_since": _at(4),
+            "checks": (Check("docker-build", "SUCCESS", _at(1), _at(3)), Check("test", "IN_PROGRESS", _at(65), None)),
+        },
         70,
         State.CI_PENDING,
         Verdict.WAIT,
@@ -240,13 +267,17 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     (
-        {"checks": (Check("test", "IN_PROGRESS", _at(1), None), Check("docker-build", "IN_PROGRESS", _at(59), None))},
+        {
+            "auto_merge_since": _at(4),
+            "checks": (Check("test", "IN_PROGRESS", _at(1), None), Check("docker-build", "IN_PROGRESS", _at(59), None)),
+        },
         62,
         State.CI_PENDING,
         Verdict.ESCALATE,
     ),
     (
         {
+            "auto_merge_since": _at(4),
             "devin_verdict": DevinVerdict("issues", "f" * 40, _at(2)),
             "threads": (dataclasses.replace(_devin_thread(), review_commit="f" * 40),),
             "review_decision": "REVIEW_REQUIRED",
@@ -256,19 +287,75 @@ STATE_CASES = [
         Verdict.WAIT,
     ),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(-40)},
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(-40)},
         30,
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
     ),
-    ({"review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
+    ({"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"},
+        30,
+        State.APPROVAL_NEEDS_HUMAN,
+        Verdict.ESCALATE,
+    ),
+    (
+        {
+            "auto_merge_since": _at(4),
+            "review_decision": "REVIEW_REQUIRED",
+            "author_type": "Bot",
+            "author_association": "CONTRIBUTOR",
+        },
+        30,
+        State.APPROVAL_NEEDS_HUMAN,
+        Verdict.ESCALATE,
+    ),
+    (
+        {"auto_merge_since": _at(4), "review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
         34,
         State.AWAITING_APPROVAL,
         Verdict.ESCALATE,
     ),
     ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    (
+        {"review_decision": "REVIEW_REQUIRED", "checks": (Check("test", "IN_PROGRESS", _at(1), None),)},
+        6,
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+    ),
+    ({"release_cut": True, "author_type": "Bot"}, 30, State.RELEASE_CUT_TO_QUEUE, Verdict.ESCALATE),
+    ({"release_cut": True, "auto_merge_since": _at(21)}, 30, State.RELEASE_CUT_ARMED, Verdict.ACT),
+    ({"release_cut": True, "mergeable": "CONFLICTING"}, 30, State.RELEASE_CUT_CONFLICTS, Verdict.ESCALATE),
+    ({"release_cut": True, "review_decision": "REVIEW_REQUIRED"}, 30, State.RELEASE_CUT_UNAPPROVED, Verdict.WAIT),
+    (
+        {"release_cut": True, "review_decision": "REVIEW_REQUIRED"},
+        34,
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.ESCALATE,
+    ),
+    (
+        {
+            "release_cut": True,
+            "review_decision": "REVIEW_REQUIRED",
+            "checks": (Check("test", "ACTION_REQUIRED", None, _at(1)),),
+            "devin_status": None,
+        },
+        10,
+        State.RELEASE_CUT_UNAPPROVED,
+        Verdict.WAIT,
+    ),
+    (
+        {"release_cut": True, "last_removal": Removal("failed_checks", _at(40))},
+        45,
+        State.RELEASE_CUT_EJECTED,
+        Verdict.ESCALATE,
+    ),
+    (
+        {"release_cut": True, "last_removal": Removal("merge_conflict", _at(40))},
+        45,
+        State.RELEASE_CUT_CONFLICTS,
+        Verdict.ESCALATE,
+    ),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 30, State.IN_QUEUE, Verdict.WAIT),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
@@ -314,9 +401,10 @@ def test_parse_reads_resolver_and_last_reply_of_each_thread():
     assert all(t.opened_by == DEVIN for t in signals.threads)
 
 
-def test_more_than_one_page_of_threads_refuses_to_classify():
+@pytest.mark.parametrize("connection", ["reviewThreads", "labels"])
+def test_more_than_one_page_of_threads_or_labels_refuses_to_classify(connection):
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
-    raw["reviewThreads"]["pageInfo"]["hasNextPage"] = True
+    raw[connection]["pageInfo"]["hasNextPage"] = True
     with pytest.raises(SignalsUnavailable):
         parse_signals(raw, pushed_at=PUSHED, bridge_last_success_at=None)
 
@@ -379,6 +467,53 @@ def test_parse_reads_the_latest_devin_verdict_and_the_approval_after_it():
     assert signals.devin_verdict is not None and signals.devin_verdict.kind == "issues"
     assert signals.approved_at is not None and signals.approved_at > signals.devin_verdict.at
     assert signals.unanswered_devin_verdict is None
+
+
+def test_parse_reads_who_the_bridge_would_approve():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    pushed = datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC)
+    assert not parse_signals(raw, pushed_at=pushed, bridge_last_success_at=None).bridge_skips_author
+    raw.update(author={"login": "dependabot", "__typename": "Bot"}, authorAssociation="CONTRIBUTOR")
+    assert parse_signals(raw, pushed_at=pushed, bridge_last_success_at=None).bridge_skips_author
+
+
+def test_an_unapproved_release_cut_waits_for_its_own_approver_not_the_bridge():
+    decision = _decide(_ready(release_cut=True, author_type="Bot", review_decision="REVIEW_REQUIRED"))
+    assert (decision.state, decision.verdict) == (State.RELEASE_CUT_UNAPPROVED, Verdict.WAIT)
+    assert "release-cut-approve.yml" in decision.step
+
+
+@pytest.mark.parametrize(
+    ("changes", "minutes", "author_can_clear"),
+    [
+        ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, False),
+        ({"devin_status": None}, 30, True),
+    ],
+)
+def test_an_overdue_escalation_is_for_a_person_and_an_overdue_act_stays_with_the_author(
+    changes, minutes, author_can_clear
+):
+    decision = _decide(_ready(**changes), minutes=minutes)
+    assert decision.author_can_clear is author_can_clear
+
+
+def test_a_release_cut_is_never_told_to_arm_auto_merge():
+    decision = _decide(_ready(release_cut=True, author_type="Bot"))
+    assert "--auto" not in decision.step
+    assert f"gh pr merge {decision.pr} --merge" in decision.step
+
+
+def test_parse_reads_the_release_cut_label():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["labels"]["nodes"] = [{"name": "release-cut"}]
+    assert parse_signals(
+        raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None
+    ).release_cut
+
+
+def test_an_approved_pr_by_an_outside_collaborator_goes_on_to_the_queue():
+    decision = _decide(_ready(author_association="COLLABORATOR"))
+    assert decision.state == State.AUTO_MERGE_OFF
 
 
 def test_a_merged_pr_with_more_than_a_page_of_threads_is_still_done(monkeypatch):
@@ -483,11 +618,70 @@ class _Clock:
 
 def test_watch_returns_once_the_verdict_is_no_longer_wait():
     clock = _Clock()
-    states = iter([_ready(review_decision="REVIEW_REQUIRED"), _ready(review_decision="REVIEW_REQUIRED"), _ready()])
+    waiting = _ready(review_decision="REVIEW_REQUIRED", auto_merge_since=_at(4))
+    states = iter([waiting, waiting, _ready()])
     decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
     assert not gave_up
     assert (decision.state, decision.verdict) == (State.AUTO_MERGE_OFF, Verdict.ACT)
     assert clock.slept == [60.0, 60.0]
+
+
+def test_watch_returns_when_a_wait_moves_into_the_merge_queue():
+    clock = _Clock()
+    armed = _ready(auto_merge_since=_at(25))
+    states = iter([armed, armed, dataclasses.replace(armed, queued_since=_at(31))])
+    decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert (decision.state, decision.verdict) == (State.IN_QUEUE, Verdict.WAIT)
+    assert clock.slept == [60.0, 60.0]
+
+
+def test_watch_outlasts_its_limit_until_the_queue_deadline_escalates():
+    clock = _Clock()
+    queued = _ready(auto_merge_since=_at(25), queued_since=_at(30))
+    decision, _, gave_up = watch(lambda: queued, clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert (decision.state, decision.verdict) == (State.IN_QUEUE, Verdict.ESCALATE)
+    assert clock.now == _at(91)
+
+
+def test_a_queued_pr_reports_its_queue_position():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["mergeQueueEntry"] = {
+        "enqueuedAt": "2026-10-08T11:00:00Z",
+        "position": 6,
+        "state": "AWAITING_CHECKS",
+        "mergeQueue": {"entries": {"totalCount": 19}},
+    }
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
+    decision = classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC))
+    assert decision.as_dict()["queue"] == {"position": 6, "length": 19, "state": "AWAITING_CHECKS"}
+
+
+@pytest.mark.parametrize("change", [{"queue_position": 7}, {"queue_entry_state": "UNMERGEABLE"}])
+def test_watch_in_the_queue_wakes_on_a_setback_but_not_on_moving_forward(change):
+    clock = _Clock()
+    queued = _ready(auto_merge_since=_at(25), queued_since=_at(29), queue_entry_state="AWAITING_CHECKS")
+    positions = [dataclasses.replace(queued, queue_position=n) for n in (6, 5, 4)]
+    states = iter([*positions, dataclasses.replace(positions[-1], **change)])
+    decision, signals, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up and decision.state == State.IN_QUEUE
+    assert signals == dataclasses.replace(positions[-1], **change)
+
+
+def test_watch_started_after_the_queue_escalation_keeps_waiting_for_the_queue():
+    clock = _Clock()
+    overdue = _ready(auto_merge_since=_at(-45), queued_since=_at(-40), queue_entry_state="AWAITING_CHECKS")
+    states = iter([dataclasses.replace(overdue, queue_position=n) for n in (3, 3, 2, 1)])
+    decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert decision.queue is not None
+    assert (decision.verdict, decision.queue.position) == (Verdict.ESCALATE, 1)
+    assert len(clock.slept) == 3
+
+    still = dataclasses.replace(overdue, queue_position=3)
+    decision, _, gave_up = watch(lambda: still, clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up and decision.verdict == Verdict.ESCALATE
 
 
 def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():

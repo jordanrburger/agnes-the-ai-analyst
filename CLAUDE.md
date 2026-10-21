@@ -23,7 +23,7 @@ prose covers only what is not enforced yet.
 
 Each line: the rule, why, and what enforces it. "Review" means no check
 exists yet and a reviewer holds the line; reviewers, including Devin through
-[`REVIEW.md`](REVIEW.md), treat a violation as blocking (rule 13 is advice).
+[`REVIEW.md`](REVIEW.md), treat a violation as blocking (rule 13 is partly advice).
 Existing code is not precedent: a neighbour that breaks a rule is the thing to
 migrate, not the pattern to copy, and a mistake corrected twice is fixed in
 structure (a type, a guard in CI) before it becomes another rule —
@@ -82,8 +82,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     [`docs/artifacts.md`](docs/artifacts.md#invariants).
 13. **Tests are the exception, not the default.** A change is verified by running it; a new
     test is basic coverage of a new or uncovered feature or one of five named exceptions, named
-    in the PR, and API tests share `shared_app` / `seeded_app` — advice reviewers recommend, not
-    a merge block; `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
+    in the PR, and API tests share `shared_app` / `seeded_app`; the rest is advice —
+    `tests/test_test_value_ratchet.py` (banned kinds), `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
 14. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM startup script or
     the release channels reaches every fleet instance once adopted; Keboola's own instances
     live in a separate infra repository. Without access to the repository that defines an
@@ -109,14 +109,14 @@ Read the linked file before changing the area.
 
 | You are changing | Read |
 |---|---|
-| `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. |
+| `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. A SharePoint test tenant: [`sharepoint-test-tenant`](.claude/skills/sharepoint-test-tenant/SKILL.md) (explicit only). |
 | `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional), [`remote-table-support.md`](.claude/rules/remote-table-support.md) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
 | `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md) |
+| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
 | `web/**` (React pages; a page's two heads are the `mirror` and `staged` records in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
@@ -141,18 +141,18 @@ Read the linked file before changing the area.
 
 | Need | Use |
 |---|---|
-| Verify a change before calling it done | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md) |
+| Verify a change before calling it done; prove it in the running app | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md), [`verify-agnes-app`](.claude/skills/verify-agnes-app/SKILL.md) |
 | Decide whether a change needs a test; delete one with evidence; cut an area's tests down (explicit only) | [`agnes-test-writing`](.claude/skills/agnes-test-writing/SKILL.md), [`agnes-test-pruning`](.claude/skills/agnes-test-pruning/SKILL.md), [`agnes-test-review`](.claude/skills/agnes-test-review/SKILL.md) |
-| Review a diff | `/agnes-review` — scope-gated reviewers (including `agnes-reviewer-parity`) merged by `agnes-review-consolidator` |
+| Review a diff | `/agnes-review` — scope-gated reviewers (incl. `agnes-reviewer-parity`, `agnes-reviewer-ui`) merged by `agnes-review-consolidator` |
 | Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |
 | Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
 | Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |
 | Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
 | Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
-| Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
-| Regression-test a release candidate on a test instance (explicit invocation only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md) |
-| Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT |
-| Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
+| Triage user reports; file an issue when filing is justified | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md), [`agnes-backlog`](.claude/skills/agnes-backlog/SKILL.md) |
+| Regression-test a release candidate; bring the macOS app up to the web (explicit only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md), [`macos-desktop-parity`](.claude/skills/macos-desktop-parity/SKILL.md) |
+| Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT; a merge-queue ejection: [`merge-queue-babysit`](.claude/skills/merge-queue-babysit/SKILL.md) |
+| Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
 | Query real Agnes data (any instance) | read `cli/skills/agnes-data-querying.md` before the first query (discovery first, snapshots for remote tables) |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
@@ -161,21 +161,9 @@ ruff and mypy on every edited Python file.
 
 ## Codex and other agents
 
-Codex and other tools read this file through `AGENTS.md`, a symlink to it.
-The Claude Code kit under `.claude/` is the source of truth;
-`scripts/dev/sync_codex_kit.py` derives `.agents/skills/` and
-`.codex/agents/` from it, and `tests/test_codex_kit.py` fails when they are
-stale. `.codex/hooks.json` dispatches to `scripts/codex_hook.py`, which runs
-the same post-edit check. Setup and known gaps:
-[`docs/codex-development.md`](docs/codex-development.md). Where the kit names
-a Claude Code tool, use the Codex equivalent:
-
-| Claude Code | Codex |
-|---|---|
-| the `Skill` tool, `/agnes-review`, `/agnes-build` | a `$skill` mention: `$agnes-review`, `$agnes-build` |
-| `Task`, `TeamCreate`, a named agent | the Codex subagent of the same name |
-| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
-| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
+Codex reads this file through `AGENTS.md`, a symlink to it; the kit it derives
+from `.claude/`, setup and the Codex name for each Claude Code tool:
+[`docs/codex-development.md`](docs/codex-development.md#what-you-get).
 
 ## Commands
 

@@ -30,21 +30,27 @@ def test_logout_page_issues_cookie_and_embeds_matching_token(seeded_app):
     assert r.status_code == 200
     token = r.cookies.get("web_csrf")
     assert token, "GET /auth/logout must set the web_csrf cookie"
-    assert f'name="csrf_token" value="{token}"' in r.text
+    out = c.post(
+        "/auth/logout",
+        data={"csrf_token": token},
+        cookies=_admin_cookies(seeded_app, web_csrf=token),
+        follow_redirects=False,
+    )
+    assert out.status_code in (302, 303)
 
 
 def test_logout_page_reuses_existing_cookie_token(seeded_app):
     c = seeded_app["client"]
     r = c.get("/auth/logout", cookies=_admin_cookies(seeded_app, web_csrf=_CSRF))
     assert r.status_code == 200
-    assert f'name="csrf_token" value="{_CSRF}"' in r.text
+    assert r.cookies.get("web_csrf") in (None, _CSRF)
 
 
 def test_profile_page_issues_cookie(seeded_app):
     c = seeded_app["client"]
-    r = c.get("/me/profile", cookies=_admin_cookies(seeded_app))
+    r = c.get("/settings/profile", cookies=_admin_cookies(seeded_app))
     assert r.status_code == 200
-    assert r.cookies.get("web_csrf"), "GET /me/profile must set the web_csrf cookie"
+    assert r.cookies.get("web_csrf"), "GET /settings/profile must set the web_csrf cookie"
 
 
 def test_non_ascii_form_token_is_rejected_cleanly(seeded_app):

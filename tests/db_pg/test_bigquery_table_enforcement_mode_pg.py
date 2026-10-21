@@ -11,6 +11,7 @@ def _auth(token):
 def bq(seeded_app_both, monkeypatch, state_backend):
     from app.instance_config import reset_cache
 
+    monkeypatch.setattr("google.auth.compute_engine._metadata.is_on_gce", lambda request: False)
     fake_cfg = {"data_source": {"type": "bigquery", "bigquery": {"project": "my-test-project", "location": "us"}}}
     monkeypatch.setattr("app.instance_config.load_instance_config", lambda: fake_cfg, raising=False)
     reset_cache()
@@ -101,9 +102,8 @@ def test_inherit_clears_on_both_backends(bq):
     assert _registry_row(bq, "bq_t")["enforcement_mode"] is None
 
 
+@pytest.mark.pg_only
 def test_an_unrelated_edit_keeps_the_override(bq):
-    if not bq["pg"]:
-        pytest.skip("the override is Postgres-only")
     _seed("bq_t")
     assert _put(bq, "bq_t", {"enforcement_mode": "passthrough"}).status_code == 200
     r = _put(bq, "bq_t", {"description": "edited"})
@@ -123,9 +123,8 @@ def test_override_on_a_non_bigquery_row_is_422(bq):
     assert _put(bq, "kb_t", {"enforcement_mode": "passthrough"}).status_code == 422
 
 
+@pytest.mark.pg_only
 def test_passthrough_override_on_a_materialized_row_is_409(bq):
-    if not bq["pg"]:
-        pytest.skip("the override is Postgres-only")
     _seed("bq_mat", query_mode="materialized")
     r = _put(bq, "bq_mat", {"enforcement_mode": "passthrough"})
     assert r.status_code == 409, r.text
@@ -133,9 +132,8 @@ def test_passthrough_override_on_a_materialized_row_is_409(bq):
     assert r.json()["detail"]["tables"] == ["bq_mat"]
 
 
+@pytest.mark.pg_only
 def test_passthrough_override_refused_on_a_ducklake_file_catalog(bq, monkeypatch):
-    if not bq["pg"]:
-        pytest.skip("the override is Postgres-only")
     from src.source_access import modes
 
     monkeypatch.setattr(modes, "ducklake_file_catalog_active", lambda: True)
@@ -153,9 +151,8 @@ def test_editing_a_materialized_row_under_a_passthrough_connection_is_refused(bq
     assert r.json()["detail"]["reason"] == "local_copy_forbidden"
 
 
+@pytest.mark.pg_only
 def test_a_service_override_lets_a_materialized_row_live_under_a_passthrough_connection(bq):
-    if not bq["pg"]:
-        pytest.skip("the override is Postgres-only")
     _seed("bq_mat", query_mode="materialized")
     assert _put(bq, "bq_mat", {"enforcement_mode": "service"}).status_code == 200
     _set_connection_mode("passthrough")
@@ -216,11 +213,10 @@ def test_register_precheck_applies_the_same_refusal(bq):
     assert r.json()["detail"]["reason"] == "local_copy_forbidden"
 
 
+@pytest.mark.pg_only
 def test_widening_names_only_tables_whose_effective_mode_changes(bq):
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     _set_connection_mode("passthrough")
     _seed("bq_inherits", source_table="inherits")
     _seed("bq_pinned_passthrough", source_table="pinned")
@@ -246,23 +242,21 @@ def _refuse_separate_override_write(monkeypatch):
     monkeypatch.setattr(TableRegistryPgRepository, "set_enforcement_mode", refuse)
 
 
+@pytest.mark.pg_only
 def test_register_writes_the_override_in_the_same_statement(bq, monkeypatch):
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     _refuse_separate_override_write(monkeypatch)
     r = _register(bq, enforcement_mode="passthrough")
     assert r.status_code in (200, 201, 202), r.text
     assert table_registry_repo().get("bq_new")["enforcement_mode"] == "passthrough"
 
 
+@pytest.mark.pg_only
 def test_a_failed_register_with_an_override_leaves_no_row(bq, monkeypatch):
     from src.repositories import table_registry_repo
     from src.repositories.table_registry_pg import TableRegistryPgRepository
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     original = TableRegistryPgRepository.register
 
     def failing(self, *args, **kwargs):
@@ -280,11 +274,10 @@ def test_a_failed_register_with_an_override_leaves_no_row(bq, monkeypatch):
     assert table_registry_repo().get("bq_new") is None
 
 
+@pytest.mark.pg_only
 def test_registry_put_writes_the_override_with_the_row(bq, monkeypatch):
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     _seed("bq_t")
     _refuse_separate_override_write(monkeypatch)
     r = _put(bq, "bq_t", {"enforcement_mode": "passthrough", "description": "edited"})
@@ -315,11 +308,10 @@ def test_registry_rows_expose_the_inherited_mode_beside_an_override(bq):
     assert row["effective_enforcement_mode"] == "service"
 
 
+@pytest.mark.pg_only
 def test_a_service_override_on_the_row_a_twin_shares_needs_confirmation(bq):
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     _seed("bq_ue")
     _seed("bq_twin")
     table_registry_repo().set_enforcement_mode("bq_ue", "passthrough")
@@ -340,39 +332,45 @@ def test_a_service_override_on_the_row_a_twin_shares_needs_confirmation(bq):
     assert r.json()["enforcement_shared_with"] == ["bq_ue"]
 
 
+@pytest.mark.pg_only
 def test_concurrent_unregisters_cannot_widen_a_twin_unconfirmed(bq, monkeypatch):
+    import contextlib
     import threading
-    import time
 
     import app.api.admin as admin
+    from src import db_pg
     from src.repositories import table_registry_repo
     from src.source_access import modes
+    from tests._wait import wait_until
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     for row_id in ("bq_pt_a", "bq_pt_b", "bq_twin"):
         _seed(row_id, source_table="shared")
     table_registry_repo().set_enforcement_mode("bq_pt_a", "passthrough")
     table_registry_repo().set_enforcement_mode("bq_pt_b", "passthrough")
     monkeypatch.setattr(admin, "_materialize_bigquery_extract_bg", lambda: None)
     real_gate = modes.gate_table_change
-    in_flight = {row_id: threading.Event() for row_id in ("bq_pt_a", "bq_pt_b")}
+    real_lease = db_pg.bigquery_enforcement_lease
+    lease_attempts: list[int] = []
 
-    def slow_gate(*args, **kwargs):
+    @contextlib.contextmanager
+    def counting_lease():
+        lease_attempts.append(threading.get_ident())
+        with real_lease():
+            yield
+
+    def gate_held_until_both_contend(*args, **kwargs):
         change = real_gate(*args, **kwargs)
-        for event in in_flight.values():
-            event.wait(timeout=10)
-        time.sleep(0.3)
+        wait_until(lambda: len(set(lease_attempts)) >= 2, timeout=10)
         return change
 
-    monkeypatch.setattr(modes, "gate_table_change", slow_gate)
+    monkeypatch.setattr(db_pg, "bigquery_enforcement_lease", counting_lease)
+    monkeypatch.setattr(modes, "gate_table_change", gate_held_until_both_contend)
     results: dict[str, object] = {}
 
     def unregister(row_id):
-        in_flight[row_id].set()
         results[row_id] = bq["client"].delete(f"/api/admin/registry/{row_id}", headers=_auth(bq["token"]))
 
-    threads = [threading.Thread(target=unregister, args=(row_id,)) for row_id in in_flight]
+    threads = [threading.Thread(target=unregister, args=(row_id,)) for row_id in ("bq_pt_a", "bq_pt_b")]
     for t in threads:
         t.start()
     for t in threads:
@@ -385,14 +383,13 @@ def test_concurrent_unregisters_cannot_widen_a_twin_unconfirmed(bq, monkeypatch)
     assert refused.json()["detail"]["tables"] == ["bq_twin"]
 
 
+@pytest.mark.pg_only
 def test_concurrent_registrations_of_one_table_cannot_overwrite_each_other(bq, monkeypatch):
     import threading
 
     import app.api.admin as admin
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     monkeypatch.setattr(admin, "_materialize_bigquery_extract_bg", lambda: None)
     real_validate = admin._validate_bigquery_register_payload
     arrived = {mode: threading.Event() for mode in ("passthrough", "service")}
@@ -424,13 +421,12 @@ def test_concurrent_registrations_of_one_table_cannot_overwrite_each_other(bq, m
     assert table_registry_repo().get("bq_new")["enforcement_mode"] == winners[0]
 
 
+@pytest.mark.pg_only
 def test_a_mode_write_while_the_modes_are_unresolvable_answers_503_and_writes_nothing(bq):
     import sqlalchemy as sa
 
     from src.repositories import table_registry_repo
 
-    if not bq["pg"]:
-        pytest.skip("the enforcement snapshot is Postgres-only")
     _seed("bq_t")
     from src.db_pg import get_engine
 
@@ -442,11 +438,10 @@ def test_a_mode_write_while_the_modes_are_unresolvable_answers_503_and_writes_no
     assert table_registry_repo().get("bq_t")["enforcement_mode"] is None
 
 
+@pytest.mark.pg_only
 def test_a_table_mode_change_queues_the_rebuild(bq, monkeypatch):
     import app.api.admin as admin
 
-    if not bq["pg"]:
-        pytest.skip("table overrides are Postgres-only")
     _seed("bq_t")
     calls: list[int] = []
     monkeypatch.setattr(admin, "_schedule_bq_materialize", lambda background: calls.append(1) or False)

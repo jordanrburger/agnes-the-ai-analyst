@@ -69,7 +69,7 @@ but that ladder is **frozen** at `FROZEN_DUCKDB_SCHEMA_VERSION` (A3 —
 revision only — see `agnes-conventions/references/migration.md`:
 
 1. `migrations/versions/00NN_<desc>.py` chained to the current head, its id
-   appended to `migrations/shipped_revision_ids.txt`.
+   recorded as a marker file in `migrations/shipped/`.
 2. `src/db_pg.py` `Base.metadata` updated to match.
 3. A CHANGELOG fragment (`changelog.d/<slug>.md`, `### Internal`).
 4. Do NOT bump `SCHEMA_VERSION` or add a `_vN_to_v(N+1)` step.

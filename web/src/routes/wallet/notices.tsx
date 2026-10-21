@@ -20,7 +20,7 @@ function WalletNoticesRoute() {
   const shell = useWalletShell('notices')
   const overview = shell.overview.data
   const onSearch = (next: NoticeSearch) =>
-    void navigate({ search: validateNoticeSearch({ ...next }) })
+    void navigate({ resetScroll: false, search: validateNoticeSearch({ ...next }) })
 
   return (
     <IndexPage
@@ -38,8 +38,6 @@ function WalletNoticesRoute() {
           liveCount={overview ? liveConditions(overview).length : undefined}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

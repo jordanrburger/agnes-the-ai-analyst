@@ -794,10 +794,8 @@ class TestExtensionReattach:
     def test_reads_remote_attach_table(self, tmp_path, monkeypatch):
         """get_analytics_db_readonly() doesn't crash even when LOAD fails for missing extension."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         self._make_analytics_db(tmp_path)
         self._make_extract_db(tmp_path, "mysource", with_remote_attach=True)
@@ -814,10 +812,8 @@ class TestExtensionReattach:
     def test_reattach_attempts_load(self, tmp_path, monkeypatch):
         """Verify _reattach_remote_extensions reads _remote_attach and attempts LOAD."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         self._make_analytics_db(tmp_path)
         self._make_extract_db(tmp_path, "bqsource", with_remote_attach=True)
@@ -846,10 +842,8 @@ class TestExtensionReattach:
     def test_skips_missing_remote_attach(self, tmp_path, monkeypatch):
         """get_analytics_db_readonly() works fine when _remote_attach table is absent."""
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         self._make_analytics_db(tmp_path)
         self._make_extract_db(tmp_path, "localsource", with_remote_attach=False)
@@ -911,10 +905,8 @@ class TestReattachRemoteExtensionsBQ:
         from unittest.mock import MagicMock
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         self._make_analytics_db(tmp_path)
         self._make_bq_extract(tmp_path, "bigquery")
@@ -975,13 +967,6 @@ class TestReattachRemoteExtensionsBQ:
         """If GCE metadata is unreachable, _reattach_remote_extensions logs an
         ERROR and skips ATTACH — connection is still usable for local queries.
 
-        Uses a direct spy on ``logger.error`` instead of pytest's ``caplog``
-        because ``caplog`` was unreliable in CI when combined with the
-        ``importlib.reload(src.db)`` setup pattern (handler attachment / log-
-        propagation timing differed from the local pytest config and yielded
-        empty ``caplog.records``). A method-level spy is fully independent of
-        pytest's logging plumbing.
-
         Also stubs ``LOAD bigquery`` (and friends) via a connection proxy
         because CI runners don't have the BigQuery community extension cached
         on disk. Without the stub, ``conn.execute("LOAD bigquery;")`` inside
@@ -995,10 +980,8 @@ class TestReattachRemoteExtensionsBQ:
         from connectors.bigquery.auth import BQMetadataAuthError
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         self._make_analytics_db(tmp_path)
         self._make_bq_extract(tmp_path, "bigquery")
@@ -1072,10 +1055,8 @@ class TestGetAnalyticsDbReadonly:
     def test_analytics_readonly_rejects_malicious_dir_name(self, tmp_path, monkeypatch):
         """Directories with SQL-injection chars in their name are skipped."""
         _setup_data_dir(tmp_path, monkeypatch)
-        import importlib
         import src.db as db_module
 
-        importlib.reload(db_module)
 
         # Create the analytics DB first so get_analytics_db_readonly takes the read_only path
         analytics_dir = tmp_path / "analytics"
@@ -2040,8 +2021,13 @@ class TestCloseSingletonConnections:
 
         get_system_db().close()
         close_singleton_connections()
-        # Second call must not raise even though both globals are already None.
         close_singleton_connections()
+
+        import src.db as db_module
+
+        assert db_module._system_db_conn is None
+        assert db_module._analytics_db_conn is None
+        assert get_system_db().execute("SELECT 1").fetchone() == (1,)
 
     def test_also_closes_ducklake_sessions(self, tmp_path, monkeypatch):
         """A ducklake attach (file lock or PG catalog conn) must not survive

@@ -41,7 +41,7 @@ export interface Manifest {
 export interface SpaRoute {
   path: string
   spa: boolean
-  chrome: 'admin' | 'app'
+  chrome: 'admin' | 'app' | 'bare'
   legacy: boolean
 }
 
@@ -53,7 +53,7 @@ export function loadSpaRoutes(): SpaRoute[] {
   return routeRecords().map((r) => ({
     path: r.path,
     spa: Boolean(r.spa),
-    chrome: r.chrome === 'app' ? 'app' : 'admin',
+    chrome: r.chrome === 'app' || r.chrome === 'bare' ? r.chrome : 'admin',
     legacy: r.legacy !== false,
   }))
 }

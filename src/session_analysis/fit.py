@@ -40,7 +40,8 @@ def kmeans_fit(
     k: int,
     *,
     seed: int,
-    n_init: int = 3,
+    n_init: int = 10,
+    init: list[list[float]] | None = None,
 ) -> KMeansResult:
     """Cluster ``vectors`` into ``k`` groups; returns labels, centroids, distances.
 
@@ -53,15 +54,17 @@ def kmeans_fit(
         raise ValueError("kmeans_fit needs at least one vector")
     if k > len(vectors):
         raise ValueError(f"k={k} exceeds n={len(vectors)}")
+    if init is not None and len(init) != k:
+        raise ValueError(f"init has {len(init)} centres, k={k}")
 
     import numpy as np
-    from sklearn.cluster import MiniBatchKMeans  # type: ignore
+    from sklearn.cluster import KMeans  # type: ignore
 
     matrix = np.asarray(vectors, dtype=np.float32)
-    model = MiniBatchKMeans(
+    model = KMeans(
         n_clusters=k,
-        init="k-means++",
-        n_init=n_init,
+        init="k-means++" if init is None else np.asarray(init, dtype=np.float32),
+        n_init=n_init if init is None else 1,
         random_state=seed,
     ).fit(matrix)
 
@@ -73,6 +76,91 @@ def kmeans_fit(
         labels=[int(x) for x in labels],
         centroids=[[float(x) for x in row] for row in centroids],
         distances=[float(x) for x in distances],
+    )
+
+
+def warm_start_centres(
+    previous: list[list[float]],
+    vectors: list[list[float]],
+    k: int,
+) -> list[list[float]]:
+    if k <= 0:
+        raise ValueError(f"warm_start_centres needs k >= 1, got k={k}")
+    if k <= len(previous):
+        return [list(c) for c in previous[:k]]
+    if not vectors:
+        raise ValueError("warm_start_centres needs vectors to seed extra centres")
+
+    import numpy as np
+
+    matrix = np.asarray(vectors, dtype=np.float32)
+    centres = [np.asarray(c, dtype=np.float32) for c in previous]
+    nearest = np.full(len(matrix), np.inf, dtype=np.float32)
+    for centre in centres:
+        nearest = np.minimum(nearest, np.linalg.norm(matrix - centre, axis=1))
+    while len(centres) < k:
+        index = int(np.argmax(nearest))
+        centres.append(matrix[index])
+        nearest = np.minimum(nearest, np.linalg.norm(matrix - matrix[index], axis=1))
+    return [[float(x) for x in c] for c in centres]
+
+
+def cosine_matrix(rows: list[list[float]], cols: list[list[float]]) -> list[list[float]]:
+    if not rows or not cols:
+        return [[] for _ in rows]
+
+    import numpy as np
+
+    a = np.asarray(rows, dtype=np.float64)
+    b = np.asarray(cols, dtype=np.float64)
+    a = a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)
+    b = b / np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-12)
+    return [[float(x) for x in row] for row in a @ b.T]
+
+
+def max_weight_assignment(weights: list[list[float]]) -> list[tuple[int, int]]:
+    if not weights or not weights[0]:
+        return []
+
+    import numpy as np
+
+    w = np.asarray(weights, dtype=np.float64)
+    n_rows, n_cols = w.shape
+    size = max(n_rows, n_cols)
+    cost = np.zeros((size + 1, size + 1), dtype=np.float64)
+    cost[1 : n_rows + 1, 1 : n_cols + 1] = -w
+    u = np.zeros(size + 1, dtype=np.float64)
+    v = np.zeros(size + 1, dtype=np.float64)
+    owner = np.zeros(size + 1, dtype=np.int64)
+    way = np.zeros(size + 1, dtype=np.int64)
+    for row in range(1, size + 1):
+        owner[0] = row
+        col = 0
+        min_slack = np.full(size + 1, np.inf, dtype=np.float64)
+        used = np.zeros(size + 1, dtype=bool)
+        while True:
+            used[col] = True
+            current_row = owner[col]
+            free = ~used
+            slack = cost[current_row] - u[current_row] - v
+            better = free & (slack < min_slack)
+            min_slack[better] = slack[better]
+            way[better] = col
+            candidates = np.where(free, min_slack, np.inf)
+            next_col = int(np.argmin(candidates))
+            delta = candidates[next_col]
+            u[owner[used]] += delta
+            v[used] -= delta
+            min_slack[free] -= delta
+            col = next_col
+            if owner[col] == 0:
+                break
+        while col:
+            previous = way[col]
+            owner[col] = owner[previous]
+            col = previous
+    return sorted(
+        (int(owner[c]) - 1, c - 1) for c in range(1, size + 1) if 0 < owner[c] <= n_rows and c <= n_cols
     )
 
 

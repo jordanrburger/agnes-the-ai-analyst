@@ -176,7 +176,7 @@
            applied filter, and counted by the badge below — the label said which
            view was on but could not turn it off, and a chip plus a label is the
            same fact twice. #}
-        <span class="fbar-filter__n" hidden>0</span>
+        <span class="fbar-filter__n" hidden></span>
       </button>
       <div class="fbar-menu fbar-menu--cats" id="ch-filter-menu" role="menu" aria-label="Filter chats" hidden>
         <p class="fbar-menu__title" id="ch-status-label">Show</p>
@@ -452,7 +452,7 @@
          default one, which is the bug this row used to have. #}
       <span class="ch-agent">
         {%- if c.agent_kind != 'none' -%}
-        <span class="agent-mark agent-mark--{{ c.agent_kind }}" aria-hidden="true">
+        <span class="agent-mark agent-mark--{{ c.agent_kind }}" aria-hidden="true"{% if c.agent_kind == 'default' or c.agent_id %} data-agent-avatar="{{ c.agent_id or '' }}" data-agent-avatar-kind="{{ c.agent_kind }}"{% endif %}>
           {%- if c.agent_initials -%}{{ c.agent_initials }}
           {%- else -%}<svg class="agent-mark-ico" aria-hidden="true"><use href="#sparkles"/></svg>
           {%- endif -%}

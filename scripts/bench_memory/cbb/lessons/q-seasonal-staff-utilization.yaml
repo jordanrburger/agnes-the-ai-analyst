@@ -1,0 +1,14 @@
+id: q-seasonal-staff-utilization
+statement: 'Open question: do seasonal staff hours count toward store utilization?'
+audience: company
+route: open_question
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: seasonal-utilization-missing-cleo
+  user: cleo@outfitters.example
+  at: '2026-03-30T09:20:00Z'
+  kind: knowledge_missing
+questions: []

@@ -2,6 +2,8 @@ import { Badge, Button } from '@keboola/design'
 import {
   IndexBody,
   Note,
+  signInStatus,
+  type SignInState as SignInWord,
   type Column,
   type DetailSection,
   type PageHeaderFact,
@@ -31,7 +33,7 @@ function toolStatus(tool: SourceTool): Status {
 }
 
 interface SignInState {
-  status: Status
+  state: SignInWord
   hint: string
   action: string
   primary: boolean
@@ -40,7 +42,7 @@ interface SignInState {
 function signInState(source: SourceDetail): SignInState {
   if (source.state === 'connected') {
     return {
-      status: { label: 'Connected', color: 'green-inverse' },
+      state: 'connected',
       hint: 'Your agents use this connection as you.',
       action: 'Manage your sign-in',
       primary: false,
@@ -48,14 +50,14 @@ function signInState(source: SourceDetail): SignInState {
   }
   if (source.state === 'expired') {
     return {
-      status: { label: 'Sign-in expired', color: 'orange-inverse' },
+      state: 'expired',
       hint: 'Your agents cannot use this connection until you sign in again.',
       action: 'Sign in again',
       primary: true,
     }
   }
   return {
-    status: { label: 'Sign in needed', color: 'orange-inverse' },
+    state: 'needed',
     hint: 'Your agents cannot use this connection until you sign in.',
     action: 'Sign in',
     primary: true,
@@ -82,14 +84,14 @@ const TOOL_COLUMNS: Column<SourceTool>[] = [
   },
 ]
 
-const SIGN_IN_HREF = '/me/connections'
+const SIGN_IN_HREF = '/settings/connections'
 
 export function headerSignIn(
   source: SourceDetail,
 ): Pick<PageHeaderProps, 'status' | 'primaryAction' | 'secondaryAction'> {
   if (source.scope !== 'per_user') return {}
   const state = signInState(source)
-  const status = { label: state.status.label, color: state.status.color }
+  const status = signInStatus(state.state)
   if (state.primary) {
     return {
       status,
@@ -103,7 +105,7 @@ export function headerSignIn(
   return {
     status,
     secondaryAction: (
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a href={SIGN_IN_HREF}>{state.action}</a>
       </Button>
     ),

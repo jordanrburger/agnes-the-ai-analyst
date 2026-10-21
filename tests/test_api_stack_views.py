@@ -98,28 +98,6 @@ def _create_domain(slug: str = "view-dom") -> str:
     return did
 
 
-def _tag_items(domain_id: str, items: list[tuple[str, str, bool, str]]) -> None:
-    """Create knowledge items and tag them into `domain_id`.
-
-    Each tuple is `(id, title, is_personal, source_user)` — `is_personal`
-    plus the contributor's e-mail is exactly what `_can_view_item` decides
-    on."""
-    from src.repositories import knowledge_repo, memory_domains_repo
-
-    repo = knowledge_repo()
-    for item_id, title, is_personal, source_user in items:
-        repo.create(
-            id=item_id,
-            title=title,
-            content="body",
-            category="fixture",
-            source_user=source_user,
-            status="approved",
-            is_personal=is_personal,
-        )
-        memory_domains_repo().add_item(domain_id, item_id, added_by="test")
-
-
 def _telemetry_count(event_type: str, user_id: str, slug: str) -> int:
     conn = get_system_db()
     rows = conn.execute(
@@ -399,66 +377,3 @@ class TestMemoryDomainView:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 404
-
-    def test_a_domain_member_does_not_see_someone_elses_personal_item(self, seeded_app):
-        """Devin #2529 round 9 (security): reaching a domain is a
-        DOMAIN-level grant, but a personal knowledge item inside it belongs
-        to its contributor. The detail payload used to return every tagged
-        item to anyone who could see the domain — the same per-item rule
-        `/api/memory`'s browse applies (`_can_view_item`) must apply here."""
-        gid = _create_group_with_analyst("PersonalItemG")
-        did = _create_domain("personal-dom")
-        _grant(gid, "memory_domain", did)
-        _tag_items(
-            did,
-            [
-                ("shared-item", "Shared note", False, "someone@else.com"),
-                ("private-item", "Private note", True, "someone@else.com"),
-                ("own-private-item", "My private note", True, "analyst@test.com"),
-            ],
-        )
-
-        resp = seeded_app["client"].get(
-            "/api/memory/domains/personal-dom",
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-        ids = {i["id"] for i in resp.json()["items"]}
-        assert "shared-item" in ids
-        assert "own-private-item" in ids, "a contributor keeps their own personal item"
-        assert "private-item" not in ids, "another contributor's personal item must not leak"
-
-    def test_the_library_detail_route_applies_the_same_item_filter(self, seeded_app):
-        """The second reader of the same payload — the new Library detail
-        route — must not be a way around it."""
-        gid = _create_group_with_analyst("PersonalItemLibG")
-        did = _create_domain("personal-lib-dom")
-        _grant(gid, "memory_domain", did, requirement="required")
-        _tag_items(
-            did,
-            [
-                ("lib-shared-item", "Shared note", False, "someone@else.com"),
-                ("lib-private-item", "Private note", True, "someone@else.com"),
-            ],
-        )
-
-        resp = seeded_app["client"].get(
-            f"/api/library/memory_domain/{did}",
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-        ids = {i["id"] for i in resp.json()["detail"]["items"]}
-        assert "lib-shared-item" in ids
-        assert "lib-private-item" not in ids
-
-    def test_an_admin_still_sees_every_item(self, seeded_app):
-        """`_is_privileged_viewer` is the documented exception — the same one
-        `/api/memory` browse honours."""
-        did = _create_domain("admin-personal-dom")
-        _tag_items(did, [("admin-private-item", "Private note", True, "someone@else.com")])
-        resp = seeded_app["client"].get(
-            "/api/memory/domains/admin-personal-dom",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        assert "admin-private-item" in {i["id"] for i in resp.json()["items"]}

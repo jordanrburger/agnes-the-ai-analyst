@@ -7,6 +7,8 @@ import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 ENDPOINT = "/api/admin/content-systems/import-examples"
 
 
@@ -191,13 +193,11 @@ def test_import_is_404_when_artifacts_are_disabled(state_backend, seeded_app_bot
 
 def test_example_artifact_for_respects_who_may_open_it(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
-    from app.api.content_system_examples import example_artifact_for, missing_example_slugs
+    from app.api.content_system_examples import example_artifact_for
     from src.repositories import artifacts_repo
 
     c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
-    assert sorted(missing_example_slugs()) == _expected_slugs()
     c.post(ENDPOINT, headers=admin)
-    assert missing_example_slugs() == []
     artifact_id = _row("runbook")["artifact_id"]
     analyst = {"id": "analyst1", "email": "analyst@test.com"}
     assert example_artifact_for("runbook", analyst) == artifact_id

@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type {
   ApprovalBlock,
   ApprovalPreview,
@@ -7,7 +7,14 @@ import type {
   Contract,
   MetricCatalog,
   MetricRow,
+  MetricWaiting,
 } from './types'
+
+export type PolicyChange = {
+  refresh_on_open?: boolean
+  filterable_dimensions?: string[]
+  reader_time_range?: boolean
+}
 
 export function metricsApi(api: ApiClient) {
   return {
@@ -31,12 +38,34 @@ export function metricsApi(api: ApiClient) {
           },
         }),
       ),
+    waiting: async (metricId: string): Promise<MetricWaiting | null> => {
+      try {
+        return await unwrap(
+          api.GET('/api/metric-catalog/{metric_id}/waiting', {
+            params: { path: { metric_id: metricId } },
+          }),
+        )
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null
+        throw error
+      }
+    },
+    resolveReport: (feedbackId: string, note: string | null) =>
+      unwrap(
+        api.POST('/api/semantic-feedback/{feedback_id}/resolution', {
+          params: { path: { feedback_id: feedbackId } },
+          body: { resolution_note: note },
+        }),
+      ),
     detail: (metricId: string): Promise<MetricRow> =>
       unwrap(api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: metricId } } })),
-    preview: (metricId: string): Promise<ApprovalPreview> =>
+    preview: (metricId: string, timeColumnCast?: 'DATE' | 'TIMESTAMP'): Promise<ApprovalPreview> =>
       unwrap(
         api.GET('/api/metric-approvals/{metric_id}/preview', {
-          params: { path: { metric_id: metricId } },
+          params: {
+            path: { metric_id: metricId },
+            query: timeColumnCast ? { time_column_cast: timeColumnCast } : {},
+          },
         }),
       ),
     approve: (
@@ -60,6 +89,13 @@ export function metricsApi(api: ApiClient) {
         api.POST('/api/metric-approvals/{metric_id}/revoke', {
           params: { path: { metric_id: metricId } },
           body: { reason },
+        }),
+      ),
+    setPolicy: (metricId: string, change: PolicyChange): Promise<ApprovalBlock> =>
+      unwrap(
+        api.PUT('/api/metric-approvals/{metric_id}/policy', {
+          params: { path: { metric_id: metricId } },
+          body: change,
         }),
       ),
     assignOwner: (metricId: string, owner: string) =>

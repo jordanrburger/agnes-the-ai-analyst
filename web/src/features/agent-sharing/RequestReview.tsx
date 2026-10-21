@@ -2,8 +2,10 @@ import { Button, ButtonInline, Collapsible, TooltipProvider } from '@keboola/des
 import { Check, ChevronRight, History as HistoryIcon, UserX } from '@keboola/design/icons'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { KindTile, SidePanel, StateView } from '../../patterns'
+import { SidePanel, StateView, Timestamp } from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { History, ShareLine } from '../admin-agents/AgentPanel'
+import type { adminAgentsApi } from '../admin-agents/api'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
 import type {
   AgentShareEvent,
@@ -11,7 +13,7 @@ import type {
   SharePreview,
   SharePreviewItem,
 } from '../admin-agents/types'
-import { formatDay } from '../admin-agents/format'
+import { useAgentInstructions } from './api'
 import { ApprovalLines, ApprovalScope } from './ApprovalLines'
 import { STALE_CLASS } from './RequestList'
 import { ItemRow } from './ReviewItems'
@@ -19,7 +21,6 @@ import { SeverityPill } from './SeverityPill'
 import {
   GROUP_COLLAPSE_OVER,
   GROUP_SHOWN,
-  agoText,
   alreadyTheirs,
   composition,
   groupItems,
@@ -33,10 +34,11 @@ import {
   type Severity,
 } from './reviewModel'
 import {
-  ageText,
   askedByOwner,
+  askedText,
   askerName,
   audienceName,
+  quotedAudience,
   isStale,
   ownerIsGone,
   peopleCount,
@@ -45,6 +47,7 @@ import {
 } from './requests'
 
 export interface RequestReviewProps {
+  client: Client
   item: ShareRequest | null
   others: ShareRequest[]
   preview: UseQueryResult<SharePreview>
@@ -72,6 +75,16 @@ function Fold({ title, hint, children }: { title: string; hint?: string; childre
       <Collapsible.Content className="rd-fold__content">{children}</Collapsible.Content>
     </Collapsible>
   )
+}
+
+type Client = ReturnType<typeof adminAgentsApi>
+
+function Instructions({ client, agentId }: { client: Client; agentId: string }) {
+  const query = useAgentInstructions(client, agentId)
+  if (query.isPending) return <StateView state="loading" message="Loading its instructions…" />
+  if (query.isError) return <small>Its instructions couldn’t be loaded.</small>
+  if (!query.data) return <small>It has no instructions yet.</small>
+  return <p className="rd-note rd-note--fold tw:whitespace-pre-wrap">{query.data}</p>
 }
 
 function Rows({ items, owner }: { items: SharePreviewItem[]; owner: string }) {
@@ -162,14 +175,18 @@ function PastDeclines({ history }: { history: UseQueryResult<AgentShareHistory> 
     .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
   const [latest, ...rest] = declined
   if (!latest) return null
-  const day = formatDay(latest.at)
   return (
     <div className="rd-prior">
       <HistoryIcon aria-hidden />
       <span>
         Declined for {latest.is_everyone ? 'everyone' : latest.group}
-        {day ? ` on ${day}` : ''}: “{latest.note}”
-        {rest.length > 0 ? ` and ${rest.length} more` : ''}
+        {latest.at ? (
+          <>
+            {' · '}
+            <Timestamp value={latest.at} />
+          </>
+        ) : null}
+        : “{latest.note}”{rest.length > 0 ? ` and ${rest.length} more` : ''}
       </span>
     </div>
   )
@@ -193,6 +210,7 @@ function historyView(
 }
 
 export function RequestReview({
+  client,
   item,
   others,
   preview,
@@ -216,7 +234,6 @@ export function RequestReview({
   const severity: Severity | null = gone
     ? 'blocked'
     : (data?.severity ?? item?.request.severity ?? null)
-  const askedMs = item ? waitingMs(item.request, now) : 0
   const sharedWith = item?.row.shares ?? []
   const byOwner = item ? askedByOwner(item.row, item.request) : true
   const high = severity === 'high'
@@ -262,7 +279,9 @@ export function RequestReview({
     const past = historyView(history.data?.events, item, others)
     body = (
       <>
-        {blockBox ?? lowBox ?? <ApprovalLines lines={summaryLines(item, data)} people={item} />}
+        {blockBox ?? lowBox ?? (
+          <ApprovalLines lines={summaryLines(item, data)} people={item} client={client} />
+        )}
         {!gone && !unverified && <ApprovalScope owner={owner} />}
         {preview.isPending && !lowBox && !gone && (
           <div className="rd-wait">
@@ -280,6 +299,9 @@ export function RequestReview({
           />
         )}
         <div className="rd-t3">
+          <Fold title="What it does" hint="Instructions">
+            <Instructions client={client} agentId={item.row.id} />
+          </Fold>
           {theirs.length > 0 && (
             <Fold
               title="Already theirs"
@@ -328,7 +350,7 @@ export function RequestReview({
                     <li key={o.request.request_id}>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="secondary"
                         className="rv-wait"
                         onClick={() => onSwitch(o)}
                       >
@@ -338,7 +360,7 @@ export function RequestReview({
                             .join(' · ')}
                         </span>
                         <small className={isStale(ms) ? STALE_CLASS : 'rd-muted'}>
-                          waiting {ageText(ms)}
+                          asked {askedText(o.request, now)}
                         </small>
                       </Button>
                     </li>
@@ -364,7 +386,7 @@ export function RequestReview({
       onOpenChange={(open) => !open && onClose()}
       lockEscape={Boolean(dialogs)}
       flush
-      lead={<KindTile kind="agent" size={40} />}
+      lead={item ? <AgentAvatar seed={item.row.id} size={40} /> : undefined}
       title={item?.row.name ?? ''}
       subtitle={
         item && (
@@ -373,9 +395,10 @@ export function RequestReview({
               {severity && <SeverityPill severity={severity} inline />}
               {severity && ' · '}
               <b>{askerName(item.row, item.request)}</b>
-              {byOwner ? '' : ' (not the owner)'} wants to share it with <b>{target}</b>
+              {byOwner ? '' : ' (not the owner)'} wants to share it with{' '}
+              <b>{quotedAudience(item.request)}</b>
               {'\u00a0·\u00a0'}
-              <span className="rd-by__age">{agoText(askedMs)}</span>
+              <span className="rd-by__age">{askedText(item.request, now)}</span>
             </span>
             {role && (
               <p className="rd-role" title={role}>
@@ -392,7 +415,7 @@ export function RequestReview({
             <div className="rv-footer__buttons">
               <Button
                 type="button"
-                variant={gone ? 'primary' : 'outline'}
+                variant={gone ? 'primary' : 'secondary'}
                 disabled={actions.busy}
                 onClick={() => actions.onDecline(item.row, item.request)}
               >

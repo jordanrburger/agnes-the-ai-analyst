@@ -1,2 +1,0 @@
-### Added
-- `GET /api/store/guardrails` returns the content guardrail's floors a store submission must clear: minimum description length, minimum command description length, minimum distinct words and minimum body length. Any signed-in user can read them, and they follow `/admin/server-config` edits without a restart. The submission examples page reads them from here when it moves to the new frontend.

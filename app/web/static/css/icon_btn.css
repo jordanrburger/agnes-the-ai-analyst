@@ -6,7 +6,7 @@
     color: var(--ds-text-secondary); transition: all 0.15s;
     text-decoration: none; line-height: 1.4; white-space: nowrap;
 }
-.icon-btn:hover { color: var(--ds-text-primary); border-color: var(--ds-border); background: var(--ds-surface-dim); }
+.icon-btn:hover { color: var(--ds-text-primary); border-color: var(--ds-border); background: var(--ds-state-hover); }
 .icon-btn.primary { color: var(--ds-primary); border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent); }
 .icon-btn.primary:hover { background: var(--ds-primary-light); }
 .icon-btn.danger:hover { color: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-line); background: var(--ds-accent-danger-bg); }

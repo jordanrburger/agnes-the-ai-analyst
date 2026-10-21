@@ -336,7 +336,7 @@ function WatchForm({
                       </FormGroup>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="secondary"
                         disabled={busy === 'refresh'}
                         onClick={() => void refresh()}
                       >
@@ -377,14 +377,14 @@ function WatchForm({
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           onClick={() => void copyInstruction()}
                         >
                           {copied ? 'Copied' : 'Copy instruction'}
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={busy === 'refresh'}
                           onClick={() => void refresh()}
                         >
@@ -403,7 +403,7 @@ function WatchForm({
                       <div>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={busy === 'refresh'}
                           onClick={() => void refresh()}
                         >
@@ -440,7 +440,7 @@ function WatchForm({
                         value="agnes"
                         description={
                           <>
-                            The bell icon (top right) and the agent's conversation history —{' '}
+                            Your Inbox and the agent's conversation history —{' '}
                             <a href="/chats" target="_blank" rel="noopener">
                               see your conversations
                             </a>
@@ -531,7 +531,7 @@ function WatchForm({
         </div>
       </Modal.Body>
       <Modal.Footer>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="invisible" onClick={onCancel}>
           Cancel
         </Button>
         <Button

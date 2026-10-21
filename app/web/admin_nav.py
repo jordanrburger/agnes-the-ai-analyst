@@ -138,6 +138,7 @@ from urllib.parse import parse_qs
 # No `icon`: rows in this column are label-only (the icons belong to the
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
+IMPROVEMENT_PATH = "/admin/improvement"
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -295,6 +296,50 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
     },
     {
+        "key": "improvement",
+        "label": "Improvement",
+        "icon": "memory",
+        "href": IMPROVEMENT_PATH,
+        "when": "can_corporate_memory",
+        "tabs": [
+            {
+                "label": "Review",
+                "href": IMPROVEMENT_PATH,
+                "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+            },
+            {
+                "label": "Corporate memory",
+                "href": f"{IMPROVEMENT_PATH}/items",
+                "match": [f"{IMPROVEMENT_PATH}/items"],
+            },
+            {
+                "label": "Conflicts",
+                "href": f"{IMPROVEMENT_PATH}/conflicts",
+                "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+            },
+            {
+                "label": "Source gaps",
+                "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+            },
+            {
+                "label": "Open questions",
+                "href": f"{IMPROVEMENT_PATH}/questions",
+                "match": [f"{IMPROVEMENT_PATH}/questions"],
+            },
+            {
+                "label": "Loop health",
+                "href": f"{IMPROVEMENT_PATH}/health",
+                "match": [f"{IMPROVEMENT_PATH}/health"],
+            },
+            {
+                "label": "Impact",
+                "href": f"{IMPROVEMENT_PATH}/impact",
+                "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+        ],
+    },
+    {
         # Key stays `library` (it is the localStorage collapse key and the
         # active-section anchor — renaming it would forget every browser's
         # disclosure state); only the LABEL changes. "Library" here collided
@@ -404,12 +449,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "when": "can_studio",
             },
             {
-                "label": "Corporate memory",
-                "href": "/admin/corporate-memory",
-                "gloss": "Approve knowledge from analyst sessions",
-                "match": ["/admin/corporate-memory"],
-            },
-            {
                 "label": "Knowledge digests",
                 "href": "/admin/knowledge-digests",
                 "gloss": "Regenerated when their sources change",
@@ -463,9 +502,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             # the set an admin touches to change the INSTANCE, never to change
             # what a colleague can find.
             {
-                "label": "Server config",
+                "label": "Instance settings",
                 "href": "/admin/server-config",
-                "gloss": "Edit instance.yaml from the browser",
+                "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
             },
             # ONE row for what were two: the managed prompts and the template
@@ -835,6 +874,16 @@ def attention_counts(signals: Iterable[tuple[str, int]]) -> dict[str, int]:
     return counts
 
 
+def attention_hints(signals: Iterable[tuple[str, str]]) -> dict[str, str]:
+    parts: dict[str, list[str]] = {}
+    for path, phrase in signals:
+        for key in (resolve_active_href(path), resolve_active_section_key(path)):
+            if key:
+                slot = key if key.startswith("/") else "section:" + key
+                parts.setdefault(slot, []).append(phrase)
+    return {key: ", ".join(phrases) + " waiting" for key, phrases in parts.items()}
+
+
 def resolve_home_active(path: str) -> bool:
     """Whether the sidebar's first row (``ADMIN_NAV_HOME``) is the active one.
 
@@ -847,11 +896,18 @@ def resolve_home_active(path: str) -> bool:
 
 def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
+    pending_divider: str | None = None
     for section in ADMIN_NAV_SECTIONS:
-        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
-        if key is None:
-            out.append(section)
+        if section.get("when") and not is_enabled(section["when"]):
+            pending_divider = pending_divider or section.get("divider_before")
             continue
-        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
-        out.append({**section, key: entries})
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        shown = section
+        if key is not None:
+            entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+            shown = {**section, key: entries}
+        if pending_divider and not shown.get("divider_before"):
+            shown = {**shown, "divider_before": pending_divider}
+        pending_divider = None
+        out.append(shown)
     return out

@@ -92,7 +92,6 @@ KNOWN_DIRECT_LOG_CALLERS = frozenset(
         "app/api/marketplaces.py",
         "app/api/mcp_oauth_connect.py",
         "app/api/me.py",
-        "app/api/memory.py",
         "app/api/memory_domain_suggestions.py",
         "app/api/memory_domains.py",
         "app/api/my_stack.py",

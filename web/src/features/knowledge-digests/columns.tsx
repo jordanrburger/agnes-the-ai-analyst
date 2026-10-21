@@ -1,10 +1,8 @@
 import type { Column } from '../../patterns'
 import type { DigestPreview } from './types'
 
-export function matchesFilter(d: DigestPreview, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return d.slug.toLowerCase().includes(q) || d.title.toLowerCase().includes(q)
+export function searchText(d: DigestPreview): string[] {
+  return [d.slug, d.title]
 }
 
 export function StatusPill({ status, reason }: { status: string; reason?: string | null }) {

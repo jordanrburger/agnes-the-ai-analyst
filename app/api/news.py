@@ -12,12 +12,15 @@ a live render before saving.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db
+from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_news_enabled
 from src.repositories import (
     audit_repo,
     news_template_repo,
@@ -32,11 +35,44 @@ from src.sanitize_news import sanitize
 
 
 router = APIRouter(prefix="/api/admin/news", tags=["news"])
+reader_router = APIRouter(prefix="/api/news", tags=["news"])
 
 
 class NewsBody(BaseModel):
     intro: str = ""
     content: str = ""
+
+
+class NewsVersion(BaseModel):
+    id: str
+    version: int
+    intro: str | None
+    content: str | None
+    published: bool
+    created_at: str | None
+    updated_at: str | None
+    created_by: str | None
+    published_at: str | None
+    published_by: str | None
+
+
+class NewsVersionSummary(NewsVersion):
+    status: Literal["draft", "published"]
+    intro_preview: str
+    content_preview: str
+
+
+class NewsVersionList(BaseModel):
+    versions: list[NewsVersionSummary]
+
+
+class NewsNotPublished(BaseModel):
+    published: Literal[False]
+
+
+class NewsPreview(BaseModel):
+    intro: str
+    content: str
 
 
 def _serialize(row: dict | None) -> dict | None:
@@ -56,7 +92,7 @@ def _serialize(row: dict | None) -> dict | None:
 # -- read endpoints -----------------------------------------------------
 
 
-@router.get("/current", dependencies=[Depends(require_admin)])
+@router.get("/current", response_model=NewsVersion | NewsNotPublished, dependencies=[Depends(require_admin)])
 def get_current(conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
     """Latest published version (or {published: false} if none)."""
     row = news_template_repo().get_current_published()
@@ -65,7 +101,7 @@ def get_current(conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
     return _serialize(row)
 
 
-@router.get("/draft", dependencies=[Depends(require_admin)])
+@router.get("/draft", response_model=NewsVersion, dependencies=[Depends(require_admin)])
 def get_draft(conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
     """Active draft. 404 if none — UI shows 'create new draft' button."""
     row = news_template_repo().get_active_draft()
@@ -74,7 +110,7 @@ def get_draft(conn: duckdb.DuckDBPyConnection = Depends(_get_db)):
     return _serialize(row)
 
 
-@router.get("/versions", dependencies=[Depends(require_admin)])
+@router.get("/versions", response_model=NewsVersionList, dependencies=[Depends(require_admin)])
 def list_versions(
     limit: int = 50,
     offset: int = 0,
@@ -84,7 +120,7 @@ def list_versions(
     return {"versions": [_serialize(r) for r in rows]}
 
 
-@router.get("/versions/{version}", dependencies=[Depends(require_admin)])
+@router.get("/versions/{version}", response_model=NewsVersion, dependencies=[Depends(require_admin)])
 def get_version(
     version: int,
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -98,7 +134,7 @@ def get_version(
 # -- write endpoints ----------------------------------------------------
 
 
-@router.put("/draft", dependencies=[Depends(require_admin)])
+@router.put("/draft", response_model=NewsVersion, dependencies=[Depends(require_admin)])
 def put_draft(
     body: NewsBody,
     expected_version: int | None = None,
@@ -140,7 +176,7 @@ def put_draft(
     return _serialize(row)
 
 
-@router.post("/publish", dependencies=[Depends(require_admin)])
+@router.post("/publish", response_model=NewsVersion, dependencies=[Depends(require_admin)])
 def post_publish(
     expected_version: int | None = None,
     user: dict = Depends(require_admin),
@@ -177,7 +213,7 @@ def post_publish(
     return _serialize(row)
 
 
-@router.post("/unpublish/{version}", dependencies=[Depends(require_admin)])
+@router.post("/unpublish/{version}", response_model=NewsVersion, dependencies=[Depends(require_admin)])
 def post_unpublish(
     version: int,
     user: dict = Depends(require_admin),
@@ -199,7 +235,33 @@ def post_unpublish(
     return _serialize(row)
 
 
-@router.post("/preview", dependencies=[Depends(require_admin)])
+@router.post("/preview", response_model=NewsPreview, dependencies=[Depends(require_admin)])
 def post_preview(body: NewsBody):
     """Sanitize candidate intro + content and return — no DB writes."""
     return {"intro": sanitize(body.intro), "content": sanitize(body.content)}
+
+
+class PublishedNews(BaseModel):
+    version: int
+    intro: str
+    content: str
+    published_at: str | None
+    published_by: str | None
+
+
+@reader_router.get("", response_model=PublishedNews)
+def get_published_news(user: dict = Depends(get_current_user)) -> PublishedNews:
+    """The latest published news, as sanitized HTML. 404 when news is off or nothing is published yet."""
+    if not get_news_enabled():
+        raise HTTPException(status_code=404, detail="news_disabled")
+    row = news_template_repo().get_current_published()
+    if row is None:
+        raise HTTPException(status_code=404, detail="news_not_published")
+    published_at = row.get("published_at")
+    return PublishedNews(
+        version=row["version"],
+        intro=row.get("intro") or "",
+        content=row.get("content") or "",
+        published_at=published_at.isoformat() if hasattr(published_at, "isoformat") else published_at,
+        published_by=row.get("published_by"),
+    )

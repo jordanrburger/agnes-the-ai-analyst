@@ -1,20 +1,14 @@
 import { Badge } from '@keboola/design'
-import { RowActions, type Column } from '../../patterns'
+import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
 
-export function matchesFilter(s: SemanticSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.kind ?? '').toLowerCase().includes(q) ||
-    (s.adapter ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: SemanticSource): string[] {
+  return [s.name ?? '', s.kind ?? '', s.adapter ?? '']
 }
 
 function fmtLastSync(s: SemanticSource) {
   if (!s.last_sync_at) return <Badge color="gray-inverse">never synced</Badge>
-  const when = new Date(s.last_sync_at).toLocaleString()
+  const when = <Timestamp value={s.last_sync_at} />
   if (s.last_sync_status === 'error') {
     return (
       <>

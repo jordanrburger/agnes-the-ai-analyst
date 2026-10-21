@@ -122,9 +122,9 @@ multi-worker topology, with a fatal log line.
 1. At api.slack.com/apps → Create New App → From manifest, paste
    `services/slack_bot/manifest.yaml` (replace `YOUR-AGNES-HOST` with
    your server's public hostname).
-2. Install to your workspace; copy the Bot User OAuth Token to
-   `SLACK_BOT_TOKEN` and the Signing Secret to `SLACK_SIGNING_SECRET`
-   in Agnes env.
+2. Install to your workspace; save the Bot User OAuth Token as
+   `SLACK_BOT_TOKEN` and the Signing Secret as `SLACK_SIGNING_SECRET`
+   in `/admin/server-config` → Slack bot (stored in the vault).
 3. Slack users DM the bot to receive a 6-digit verification code,
    which they paste at `/setup` while logged into Agnes.
 
@@ -269,6 +269,20 @@ When the user reconnects (web or Slack), Agnes **resumes** the paused
 session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
+
+**Silent sockets.** A socket can stay `OPEN` in the browser after the path to
+the server has gone (a half-open TCP connection after a network change or a
+laptop sleep), so no `close` event ever starts that reconnect. The page sends
+`{type: "ping"}` when the socket opens and every 20 s; both conversation
+routes answer that socket with an unsequenced
+`{type: "pong", turn_in_flight}` from `ChatManager.is_turn_in_flight`. A ping
+left unanswered for 45 s (90 s while a turn is in flight and the socket has
+not delivered a frame yet) means the socket is dead. Two pongs in a row saying
+no turn is in flight, while the page still shows one running and has no send
+waiting for its `user_message_ack`, mean the socket is alive but the page
+missed the turn's end. Either way the page drops the socket and runs the
+ordinary reconnect, whose ticket, `ready` frame and history check bring the
+transcript and the working state back in line.
 
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
@@ -451,11 +465,16 @@ install offline, and therefore possible.
 
 ### Corporate memory in a chat session
 
-A knowledge item that is approved, marked **required** and whose domain is
-granted to one of the caller's groups reaches their session as
-`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
-`km_approved.md` — the directory Claude Code loads at session start. The
-selection is the body of `GET /api/memory/bundle`
+The memory items that reach the caller (an active item whose audience
+includes them and that sits in a memory domain granted to them, see
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
+their session as `.claude/rules/km_approved.md`, the core set within the
+organisation's part of the session's memory budget (see *One memory budget*
+in [`corporate-memory-v2.md`](corporate-memory-v2.md)) — the directory Claude
+Code loads at session start.
+There is no Required tier and no per-item `km_<id>.md` any more, and while
+`corporate_memory_v2` is off nothing is written. The selection is the body
+of `GET /api/memory/bundle`
 (`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
 caller's own `agnes pull` would not, and the rendering is the module
 `agnes pull` renders through (`src/memory_rules.py`), so a note reads
@@ -472,7 +491,7 @@ not write, so a revoked item leaves the sandbox. Co-drive sessions get none
 answer for a session several people drive) and reach the library through the
 intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
-never to run it, so "required" was inert on the surface most users are on.
+never to run it.
 
 ### Data overview
 
@@ -520,18 +539,26 @@ archive and the prompt are byte-for-byte what they were.
 ### User memory
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
-`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+both providers; needs a Postgres-backed instance and agent profiles.
 
-The note store is the notebook of the user's default agent
-(`agent_memories`). With the feature available, a plain solo session of that
-agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `&`, `<` and `>` written as entities,
-inside a fence the header names as saved data, and the recipe for
-proposing a new one
-(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/agent-memory.md`, is withheld for that session — nothing
-loads it, and it would otherwise carry the notes of a conversation started
-without memory.
+The note store is the user's own Memory Notes: memory items in the
+`user:<id>` scope, served as the notebook of the user's default agent. With
+the feature available, a Private Conversation of the user with their default
+agent or with an agent they own gets `.claude/rules/agnes_memory.md`: the
+user's active notes within the personal part of the session's memory budget,
+one per line with its id and the date it was observed, with `&`, `<` and `>`
+written as entities, inside a fence the header names as saved data. A
+Private Conversation has the user as its only reader, origin `session`,
+`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+authoring profile, and was not started without memory, and a delegated child is one only when every
+conversation above it is one, on agents the user owns; a conversation later
+shared or driven by someone else stops receiving the notes at its next spawn,
+and someone else's agent never receives them (its owner can read the
+conversations on it). The default agent's file also carries the recipe for
+proposing a new note (`app/chat/user_memory_rules.py`); an agent the user owns
+gets the notes read-only. The engine archive and the native workdir are built
+from the same selection (`app/chat/session_memory.py`), so both ship the same
+bytes.
 
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
@@ -566,6 +593,38 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 when the first message creates the session.
 
 The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
+
+The same notebook is reachable from a laptop (#4235). A Claude Code or Codex
+session holds a personal access token, not a chat session, so `remember`
+over the hosted MCP resolves such a caller to their default agent
+(`app/chat/user_memory.py::_local_caller`), and `POST /api/me/memory/notes`
+with `agnes memory notes add|suggest` do the same over REST
+(`app/api/me_memory.py`, which accepts the stack-surface PAT `agnes auth
+login` stores). There is no line: the person answered yes in their terminal,
+so a `personal` note is written and approved in one call (`active`) and an
+`organization` fact is written and suggested at once (`suggested`). The note
+records `client` and `client_session_id` (Postgres-only columns, migration
+`0274`): the laptop session the note came from, verified against
+`client_sessions` when telemetry already knows it. The rendered workspace
+`CLAUDE.md` carries the recipe (ask once, write only after a yes, repeat the
+undo line) when user memory is available on the instance. An admin's
+workspace-prompt override (`/admin/workspace-prompt`) replaces the shipped
+template wholesale, so an instance that overrides it adds the section
+itself; the live default on that page shows the text to copy. Only a
+person's own credential writes: a session or a personal PAT whose scope is
+one a person signs in with (`require_person_credential`), never a service
+account, a sandbox or a connector token.
+
+The default agent is seeded in `memory_write_mode: auto`, so personal notes
+save automatically unless the user picks **Ask before saving** (`propose`) or
+**Don't remember** (`off`) on `/settings/memory`; an agent created any other way
+still starts in `propose`. Migration `0324` switched every default agent
+still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
+first time such a person's notes are delivered to a chat session
+(`app/chat/session_memory.py::session_memory_members`),
+`app/services/memory_auto_default_notify.py` posts one Inbox item (kind
+`memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
+the stamp; a failure there never stops the chat.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -695,9 +754,20 @@ callback and never reaches a person. The runner therefore re-runs
 the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
-Allow once / Allow for session / Deny card; co-drive participants may
+card that asks the request as a question, with an outcome-named allow
+button and a decline button (no session-wide approval); co-drive participants may
 answer too), and resolves to allow or deny from the user's
-`approval_decision`. No answer within `chat.approval_timeout_seconds`
+`approval_decision`. Two artifact writes are answered `allow` by the manager
+without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
+when the artifact stays instance-only, and `artifact_update` on an
+instance-only artifact the session's own user owns and has not shared with
+anyone (no `everyone` audience, no group or person grants). The chat then shows the
+result inline with Open and Undo. Before each user message reaches the
+runner, the manager checks the artifacts this conversation created or
+updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
+when one was moved to the trash or restored since the agent was last told;
+the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
 resolve to deny. Set it in `instance.yaml`, not in the server's own
@@ -1018,7 +1088,7 @@ all deliberate:
     `uploads/`. Read-only matters at `/work` as well: a hard link shares the
     pool file's inode, so a write through a writable `/work/uploads` would
     change the file every other chat sees under that name.
-  - **Agent memory.** `.claude/agent-memory.md` is written into a private copy
+  - **Agent memory.** `.claude/rules/agent_memory.md` is written into a private copy
     of the session's `.claude`, never through the link into the shared
     workspace, so one agent's notebook never reaches another chat (an
     earlier write-through copy is removed when a session is prepared).
@@ -1206,7 +1276,13 @@ Requirements and semantics:
   sandbox infrastructure and credentials, `HOST_BROKER_MCP_URL` for the
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
-  required: the engine's LLM traffic rides `/api/broker/anthropic`.
+  required: the engine's LLM traffic rides `/api/broker/anthropic`. The chat
+  model is the engine's `LLM_MODEL_NAME` (Agnes ships `claude-opus-5-5`; the
+  `customer-instance` module writes it from `kai_agent_model`, and an
+  `LLM_MODEL_NAME` entry in `kai_agent_env` overrides it). Unset, the engine's
+  own older default wins; the `/admin/server-config` overview shows the model
+  the last chat turn ran on and warns when it is outside
+  `connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`.
 - **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
   egress upstream (the git broker for agents — see
   [`agent-credentials.md`](agent-credentials.md#git-broker)). The
@@ -1218,9 +1294,9 @@ Requirements and semantics:
 - **Session ids are UUIDs.** The engine stores the chat id in a uuid column,
   so engine-backed sessions are created with uuid ids (both the web path and
   the Slack producer path). A conversation created under the docker provider
-  (`chat_<hex>` id) cannot be resumed after switching the provider —
-  reopening it answers every message with a clear error card; users start a
-  new conversation.
+  (`chat_<hex>` id) reaches the engine through a generation-specific UUID
+  alias while Agnes retains its original ID. See the provider-switching
+  section for workspace preparation and compatibility limits.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
   decision is delivered to the engine's approval endpoint. Which calls ask is
@@ -1274,7 +1350,7 @@ docstring):
 - **Agent profiles and memories DO reach the engine; co-drive workspaces do
   not.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
-  identity skill, and the active memories at `.claude/agent-memory.md` —
+  identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
   (`app/api/kai.py::_agent_workspace_members`). A **chat profile** (Discuss
   in Agnes, the agent and data-package builders, the Studio authors) outranks
@@ -1818,6 +1894,26 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
           plain 404 here (no harvested-fallback distinction to make).
 ```
 
+## Native runtime: invariants for code changes
+
+- **Everything native is gated on the provider shape** —
+  `provides_own_credentials is not True` in `ChatManager`,
+  `native_session_context` in `WorkdirManager` — so an instance that keeps
+  `kai-agent` runs exactly the code it ran before the native runtime existed.
+  A change to the native path keeps that gate.
+- **Provider handoff preserves the conversation ID and the persisted
+  transcript** (`app/chat/runtime_handoff.py`). Durable per-chat state tracks
+  runtime generations; a new engine UUID prevents an earlier Kai process from
+  resuming stale context after another native period. Full paginated history,
+  including message parts and tool calls, accompanies a bounded prompt
+  excerpt. Shared and channel workspaces retain user files during handoff, and
+  native mode never contacts Kai to recover files.
+- **Enabling `docker` is deployment work**: the `customer-instance` module's
+  per-VM `chat_provider` provisions apps-runner, the sandbox image and
+  `AGNES_INTERNAL_URL`; saving the switch alone on a default VM fails the boot
+  gates loudly. `chat.llm.model` is resolved per turn and a pinned agent model
+  wins.
+
 ## Choosing a provider
 
 Both providers serve the same web/Slack surface; the trade is where the
@@ -1848,6 +1944,37 @@ the native runner's full feature surface — per-user durable workspaces,
 co-drive with host data access, agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
+
+## Switching the provider: prepare existing workspaces first
+
+`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
+messages, uploads and artifact objects. Durable per-chat state tracks runtime
+generations even after a sandbox reference is cleared.
+
+- **kai-agent → docker.** Before cutover, stop source writers and import a complete
+  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+  Native mode performs no Kai recovery requests. A missing, stale or invalid
+  snapshot blocks the chat. Restoration verifies checksums, replaces user files
+  and keeps previous host files for recovery. The runner receives a bounded prompt
+  excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
+  message parts and tool-call records.
+- **docker → kai-agent.** Handoff first stops the old native writer through
+  apps-runner; failure blocks the transition. The engine uses a generation-specific
+  UUID in routes, request bodies and token scope while Agnes retains its chat ID.
+  The first engine turn receives a history excerpt, the full transcript at
+  `.agnes/history.md` and supported user workspace files, including `outputs/`,
+  empty directories and Git metadata. The history seed remains pending until an
+  engine answer arrives. Shared and channel workspaces use the same preservation
+  rules. Unsupported user links, missing source directories or archive limits
+  block transfer instead of producing a partial workspace.
+
+Every subsequent Kai-to-native switch requires a fresh complete export. Kai's
+file-browser API omits hidden/internal files and refuses some downloads, so it
+cannot prove a complete export. An operator must obtain the archive through the
+sandbox provider's administrative export facility. Managed roots are preserved
+in the private source archive but regenerated in the active workspace; custom
+skills or changes to managed scripts require explicit migration. Fully automatic
+switching with complete functional parity is not supported by this release.
 
 ## LLM provider: Google Vertex AI
 
@@ -1930,7 +2057,7 @@ The engine is not part of this repository or its release train, so a feature
 that spans both sides (the session-files download route is the canonical
 example) is **two independent rollouts**:
 
-- **Agnes half** rides the normal release process — daily cut → tag →
+- **Agnes half** rides the normal release process — release cut → tag →
   instance auto-upgrade. Nothing manual.
 - **Engine half, per deployment.** The canonical image is built by the
   engine repository's own CI into its own registry, which Agnes VMs cannot
@@ -1981,10 +2108,12 @@ only had the Impress component installed for `.pptx`. Since contract `8` the
 image installs `mcp` 2.x (and `claude-agent-sdk` 0.2.140 or newer, the first
 release that accepts it): the `agnes mcp` stdio server is written against the
 2.x SDK, so on an older image it fails to import and the agent again runs
-without any Agnes tool. After upgrading Agnes,
+without any Agnes tool. Contract `9` requires `claude-agent-sdk` 0.2.163 or
+newer (the runner relies on its hooks and task-stop API) and a Node.js release
+the pinned Claude CLI accepts. After upgrading Agnes,
 rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `8`:
+— and confirm the contract label reads `9`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -2083,6 +2212,17 @@ chat turn a recorded thing instead of an in-memory one. See
 - **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
   next to the running indicator, every pending turn and the turns asked for,
   so a page can learn how a turn it showed ended.
+- **Stop without durable turns.** A conversation durable turns do not track
+  stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
+  server answers that socket with an unsequenced `cancel_result` frame naming
+  `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
+  When the socket is not open, or neither `cancel_result` nor the turn's end
+  arrives within five seconds, the page posts `turns/cancel` with an empty
+  `turn_ids`, which sends the same untargeted cancel from the server and reports
+  its `signal`. The page always shows the result: "Stop sent", "Nothing is
+  running to stop" or "Stop not confirmed".
 
 ## Known limitations (v1)
 
@@ -2106,3 +2246,37 @@ chat turn a recorded thing instead of an in-memory one. See
   configuration choice, not a hot standby: if the configured provider's
   backing (the engine sidecar, or the Docker daemon/sidecar) is down, chat
   returns 503 until it recovers.
+
+### Bundled native runtime releases
+
+For an existing instance, follow the [manual native runtime migration
+runbook](native-runtime-migration.md), including complete workspace transfer,
+shared host capacity, backup verification and managed boot reconciliation.
+
+The manually dispatched **Native runtime release variant** workflow takes a
+published application digest and its full revision. It builds the sandbox from
+that image's own context and publishes a separate `native-runtime-<run>-<attempt>`
+application variant containing the sandbox archive and checksum manifest. It
+never moves `stable`, `rapid`, `daily` or another release channel.
+
+Use manual upgrades for this opt-in deployment: older automatic upgraders do not
+refresh the bundle helper or enforce its refusal status. Pin the variant by
+digest and set the existing `chat.docker_image` to the
+`sandbox_tag` from `deployment-release.json`. For the managed Terraform module,
+set its existing `image_tag` to the manifest's `managed_image_tag`, which is
+`native-runtime-<run>-<attempt>@sha256:<digest>`. The existing repository-plus-colon
+construction then produces the valid immutable Docker reference
+`repository:tag@sha256:<digest>`; do not place a bare digest or full repository
+reference in that field. An explicitly requested sandbox tag must match the
+manifest or the helper refuses it. The host image helper verifies the
+archive, application revision, sandbox configuration and filesystem layers before
+loading it. A corrupted bundle fails deployment; it never falls back to rebuilding
+from dependency ranges. An ordinary image with no bundle retains the existing
+build behavior. The same helper works on-premises with Docker and Python, without
+any cloud service; copy its adjacent Python helper when installing host scripts.
+
+The bundle adds the compressed sandbox archive to the application image, so allow
+additional registry transfer and host disk space. SDK import checks in the build
+are not a workload or migration rehearsal. Deploy the same digest through those
+checks before changing an instance's provider, and retain that compatible image
+when handing conversations back to the previous provider.

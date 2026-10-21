@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import type { FacetSelection } from './facets'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
@@ -74,7 +75,7 @@ describe('IndexPage — state derivation', () => {
           label: 'Filter',
           value: 'zzz',
           onChange: () => {},
-          matches: (row: Row, term: string) => row.name.includes(term),
+          searchText: (row: Row) => row.name,
         }}
       />,
     )
@@ -85,7 +86,7 @@ describe('IndexPage — state derivation', () => {
 })
 
 describe('IndexPage — search', () => {
-  it('filters rows through the supplied matches function', () => {
+  it('list-quick-filter: filters rows through the supplied searchText', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
@@ -93,12 +94,79 @@ describe('IndexPage — search', () => {
           label: 'Filter',
           value: 'alp',
           onChange: () => {},
-          matches: (row: Row, term: string) => row.name.includes(term),
+          searchText: (row: Row) => row.name,
         }}
       />,
     )
     expect(screen.getByText('alpha')).toBeInTheDocument()
     expect(screen.queryByText('beta')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: ignores case and accents and requires every word', () => {
+    const rows: Row[] = [
+      { id: '1', name: 'Skupina sdílených dat' },
+      { id: '2', name: 'Skupina soukromých dat' },
+    ]
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: rows })}
+        search={{
+          label: 'Filter',
+          value: ' SDILENYCH  skupina ',
+          onChange: () => {},
+          searchText: (row: Row) => row.name,
+        }}
+      />,
+    )
+    expect(screen.getByText('Skupina sdílených dat')).toBeInTheDocument()
+    expect(screen.queryByText('Skupina soukromých dat')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: searches every field a row names', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{
+          label: 'Filter',
+          value: 'alpha 1',
+          onChange: () => {},
+          searchText: (row: Row) => [row.name, row.id],
+        }}
+      />,
+    )
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.queryByText('beta')).not.toBeInTheDocument()
+  })
+
+  it('list-quick-filter: shows every row again once the term is cleared', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, searchText: (r: Row) => r.name }}
+        />
+      )
+    }
+    render(<Harness />)
+    expect(screen.getByText('No matches')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.getByText('beta')).toBeInTheDocument()
+  })
+
+  it('list-quick-filter: leaves a server-searched collection to the query', () => {
+    render(
+      <IndexPage
+        header={{ title: 'Rows' }}
+        query={{ isPending: false, isError: false, data: ROWS }}
+        body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
+        search={{ label: 'Filter', value: 'zzz', onChange: () => {}, server: true as const }}
+      />,
+    )
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+    expect(screen.getByText('beta')).toBeInTheDocument()
+    expect(screen.queryByText('No matches')).not.toBeInTheDocument()
   })
 
   it('calls onChange as the search field is typed into', async () => {
@@ -107,7 +175,7 @@ describe('IndexPage — search', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
-        search={{ label: 'Filter', value: '', onChange, matches: () => true }}
+        search={{ label: 'Filter', value: '', onChange, searchText: (row: Row) => row.name }}
       />,
     )
     await user.type(screen.getByRole('searchbox', { name: 'Filter' }), 'a')
@@ -139,22 +207,184 @@ describe('IndexPage — primary action', () => {
     const link = screen.getByRole('link', { name: 'New row' })
     expect(link).toHaveAttribute('href', '/admin/rows/new')
   })
+
+  it('empty-state-next-step: an empty collection offers the primary action', () => {
+    const onClick = vi.fn()
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: [] })}
+        primaryAction={{ label: 'New row', onClick }}
+      />,
+    )
+    fireEvent.click(screen.getAllByRole('button', { name: 'New row' }).at(-1)!)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('empty-state-next-step: nothing found offers clearing the search', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, searchText: (r: Row) => r.name }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
+
+  it('empty-state-next-step: a server search with no results offers clearing it', () => {
+    function Harness() {
+      const [value, setValue] = useState('zzz')
+      return (
+        <IndexPage
+          {...baseProps({ isPending: false, isError: false, data: value ? [] : ROWS })}
+          search={{ label: 'Filter', value, onChange: setValue, server: true as const }}
+        />
+      )
+    }
+    render(<Harness />)
+    fireEvent.click(screen.getAllByRole('button', { name: /clear/i }).at(-1)!)
+    expect(screen.getByText('alpha')).toBeInTheDocument()
+  })
 })
 
 describe('IndexPage — filter slot', () => {
-  it('renders the filter in the toolbar ahead of the trailing group', () => {
+  it('renders the filter in the toolbar', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
         filter={<span>status facet</span>}
+      />,
+    )
+    expect(screen.getByText('status facet').closest('.index-toolbar')).not.toBeNull()
+  })
+})
+
+describe('IndexPage — the page header carries the primary action', () => {
+  it('puts it in the header, not the toolbar', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{ label: 'Filter', value: '', onChange: () => {}, server: true as const }}
         primaryAction={{ label: 'New row', onClick: () => {} }}
       />,
     )
-    const filter = screen.getByText('status facet')
-    const end = screen.getByRole('button', { name: 'New row' }).closest('.index-toolbar__end')
-    expect(filter.closest('.index-toolbar')).not.toBeNull()
-    expect(end).not.toBeNull()
-    expect(end).not.toContainElement(filter)
+    const button = screen.getByRole('button', { name: 'New row' })
+    expect(button.closest('.page-header__actions')).not.toBeNull()
+    expect(button.closest('.index-toolbar')).toBeNull()
+  })
+
+  it('repeats it in the empty state unless the body sets emptyAction to null', () => {
+    const query = { isPending: false, isError: false, data: [] }
+    const { unmount } = render(
+      <IndexPage {...baseProps(query)} primaryAction={{ label: 'New row', onClick: () => {} }} />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(2)
+    unmount()
+    const props = baseProps(query)
+    render(
+      <IndexPage
+        {...props}
+        body={{ ...props.body, emptyAction: null }}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    expect(screen.getAllByRole('button', { name: 'New row' })).toHaveLength(1)
+  })
+
+  it('draws no toolbar when the page has only a primary action', () => {
+    const { container } = render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+  })
+})
+
+describe('IndexPage — views, filter menu and display', () => {
+  const FACETS = [{ key: 'name', label: 'Name', values: (r: Row) => [r.name] }]
+
+  function Harness({ initial = {} as FacetSelection, display = false }) {
+    const [selection, setSelection] = useState<FacetSelection>(initial)
+    return (
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        views={<nav aria-label="Views">tabs</nav>}
+        facets={{
+          label: 'Filter rows',
+          list: FACETS,
+          selection,
+          onChange: setSelection,
+          noun: 'row',
+        }}
+        display={display ? <button type="button">Display</button> : undefined}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'toolbar-test' }}
+      />
+    )
+  }
+
+  it('renders the views row ahead of the toolbar', () => {
+    render(<Harness />)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const toolbar = document.querySelector('.index-toolbar') as HTMLElement
+    expect(views.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('narrows the rows by the applied facets and shows chips with the count', () => {
+    render(<Harness initial={{ name: ['alpha'] }} />)
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('cell', { name: 'alpha' })).toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: 'beta' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear all' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 rows')
+  })
+
+  it('clears the facets from the chip row', async () => {
+    render(<Harness initial={{ name: ['alpha'] }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.getByRole('cell', { name: 'beta' })).toBeInTheDocument()
+  })
+
+  it('keeps the cards toggle without a display menu and drops it with one', () => {
+    const { rerender } = render(<Harness />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toBeInTheDocument()
+    rerender(<Harness display />)
+    expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' }).closest('.index-toolbar')).not.toBeNull()
+  })
+})
+
+describe('IndexPage — controlled layout with a display menu', () => {
+  function Controlled() {
+    const [view, setView] = useState<'table' | 'cards'>('table')
+    return (
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        display={
+          <button type="button" onClick={() => setView(view === 'table' ? 'cards' : 'table')}>
+            Layout
+          </button>
+        }
+        cards={{
+          card: (r: Row) => <strong>{r.name} card</strong>,
+          view,
+          onViewChange: setView,
+        }}
+      />
+    )
+  }
+
+  it('lets the display menu drive table and cards, with no toggle of its own', async () => {
+    render(<Controlled />)
+    expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Layout' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
   })
 })
 

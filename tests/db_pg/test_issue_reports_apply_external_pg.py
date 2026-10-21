@@ -29,8 +29,6 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Deliberately in the PAST rather than "now" or later. One test asserts that
@@ -42,17 +40,10 @@ T0 = datetime(2026, 9, 10, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.issue_reports_pg import IssueReportsPgRepository
 
-    return IssueReportsPgRepository(pg_engine)
+    return IssueReportsPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture
@@ -331,6 +322,23 @@ class TestTheExternalKey:
         )
         assert repo.get(issue["id"])["external_key"] == "EXT-123"
 
+    def test_a_push_of_a_second_ticket_does_not_relink_a_filed_report(self, repo, issue):
+        assert repo.mark_external_filed(issue["id"], external_key="SUP-1") is True
+
+        outcome = repo.apply_external_change(
+            issue["id"],
+            status="resolved",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[_comment("120771")],
+            external_key="SUP-2",
+        )
+
+        row = repo.get(issue["id"])
+        assert (row["external_key"], row["status"]) == ("SUP-1", "open")
+        assert (outcome["applied"], outcome["reason"]) == (False, "other_ticket")
+        assert repo.list_comments(issue["id"]) == []
+
 
 class TestResolutionBookkeeping:
     def test_resolving_stamps_resolved_at_from_the_external_timestamp(self, repo, issue):
@@ -415,34 +423,23 @@ class TestActivityAndResolutionBookkeeping:
 
         assert repo.get(issue["id"])["last_activity_at"] == settled
 
-    def test_reopening_clears_the_resolution_note(self, repo, issue):
-        """A note explains ONE resolution.
-
-        Left behind on a reopen it reads as the explanation for whatever
-        resolution comes next, and shows on a report that says open in the
-        meantime.
-        """
+    @pytest.mark.parametrize(
+        ("status", "note"),
+        [("open", None), ("resolved", "fixed in version 1")],
+        ids=["reopen-clears-it", "resolved-keeps-it"],
+    )
+    def test_only_a_reopen_clears_the_resolution_note(self, repo, issue, pg_engine_at_head, status, note):
         repo.resolve(issue["id"], resolved_by="admin@example.com", resolution_note="fixed in version 1")
-        assert repo.get(issue["id"])["resolution_note"] == "fixed in version 1"
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_reports SET external_key = 'EXT-123' WHERE id = :id"), {"id": issue["id"]}
+            )
 
         repo.apply_external_change(
-            issue["id"], status="open", external_category=None, external_updated_at=T0, comments=[]
+            issue["id"], status=status, external_category=None, external_updated_at=T0, comments=[]
         )
 
-        row = repo.get(issue["id"])
-        assert row["status"] == "open"
-        assert row["resolution_note"] is None
-        assert row["resolved_at"] is None and row["resolved_by"] is None
-
-    def test_a_resolved_snapshot_keeps_the_note_it_already_had(self, repo, issue):
-        """Clearing on reopen must not mean clearing on every apply."""
-        repo.resolve(issue["id"], resolved_by="admin@example.com", resolution_note="fixed in version 1")
-
-        repo.apply_external_change(
-            issue["id"], status="resolved", external_category=None, external_updated_at=T0, comments=[]
-        )
-
-        assert repo.get(issue["id"])["resolution_note"] == "fixed in version 1"
+        assert repo.get(issue["id"])["resolution_note"] == note
 
 
 class TestAtomicity:

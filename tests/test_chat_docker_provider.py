@@ -461,7 +461,10 @@ def test_spawn_refuses_past_the_global_sandbox_cap(tmp_path: Path):
     async def _run():
         client = _fake_client()
         client.list_sandboxes = AsyncMock(
-            return_value=[{"name": f"agnes-chatsbx-x{i}", "chat_id": f"x{i}"} for i in range(2)]
+            return_value=[
+                {"name": "agnes-chatsbx-x0", "chat_id": "x0", "networks": ["agnes-apps"]},
+                {"name": "agnes-chatsbx-x1", "chat_id": "x1", "networks": ["agnes-apps-internal"]},
+            ]
         )
         prov = _provider(client, max_total_sandboxes=2)
         with pytest.raises(RuntimeError, match="docker_max_total_sandboxes"):
@@ -477,7 +480,9 @@ def test_spawn_cap_ignores_this_chat_own_leftover_container(tmp_path: Path):
 
     async def _run():
         client = _fake_client()
-        client.list_sandboxes = AsyncMock(return_value=[{"name": container_name("chat1"), "chat_id": "chat1"}])
+        client.list_sandboxes = AsyncMock(
+            return_value=[{"name": container_name("chat1"), "chat_id": "chat1", "networks": ["agnes-apps"]}]
+        )
         prov = _provider(client, max_total_sandboxes=1)
         await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
         client.up.assert_awaited_once()
@@ -495,8 +500,8 @@ def test_spawn_cap_ignores_stopped_leftovers(tmp_path: Path):
         client = _fake_client()
         client.list_sandboxes = AsyncMock(
             return_value=[
-                {"name": "agnes-chatsbx-dead1", "chat_id": "d1", "status": "stopped"},
-                {"name": "agnes-chatsbx-live1", "chat_id": "l1", "status": "running"},
+                {"name": "agnes-chatsbx-dead1", "chat_id": "d1", "status": "stopped", "networks": ["agnes-apps"]},
+                {"name": "agnes-chatsbx-live1", "chat_id": "l1", "status": "running", "networks": ["agnes-apps"]},
             ]
         )
         prov = _provider(client, max_total_sandboxes=2)
@@ -861,7 +866,8 @@ def test_destroy_swallows_errors():
         client = _fake_client()
         client.rm = AsyncMock(side_effect=SandboxRunnerUnavailable("down"))
         prov = _provider(client)
-        await prov.destroy(sandbox_id="agnes-chatsbx-dead")
+        assert await prov.destroy(sandbox_id="agnes-chatsbx-dead") is None
+        client.rm.assert_awaited_once_with("agnes-chatsbx-dead")
 
     asyncio.run(_run())
 
@@ -886,7 +892,15 @@ def test_list_sandboxes_exposes_the_ownership_sweep_input():
     async def _run():
         client = _fake_client()
         client.list_sandboxes = AsyncMock(
-            return_value=[{"name": "agnes-chatsbx-a", "chat_id": "a", "age_seconds": 900.0, "status": "running"}]
+            return_value=[
+                {
+                    "name": "agnes-chatsbx-a",
+                    "chat_id": "a",
+                    "age_seconds": 900.0,
+                    "status": "running",
+                    "networks": ["agnes-apps"],
+                }
+            ]
         )
         prov = _provider(client)
         rows = await prov.list_sandboxes()
@@ -983,10 +997,59 @@ def test_spawn_cap_raises_the_typed_capacity_error(tmp_path: Path):
     async def _run():
         client = _fake_client()
         client.list_sandboxes = AsyncMock(
-            return_value=[{"name": f"agnes-chatsbx-x{i}", "chat_id": f"x{i}"} for i in range(2)]
+            return_value=[
+                {"name": f"agnes-chatsbx-x{i}", "chat_id": f"x{i}", "networks": ["agnes-apps"]} for i in range(2)
+            ]
         )
         prov = _provider(client, max_total_sandboxes=2)
         with pytest.raises(SandboxCapacityError):
             await prov.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
 
     asyncio.run(_run())
+
+
+def test_spawn_capacity_does_not_count_another_instance(tmp_path: Path):
+    async def run():
+        client = _fake_client()
+        client.list_sandboxes = AsyncMock(
+            return_value=[
+                {"name": "agnes-chatsbx-other", "status": "running", "networks": ["other-apps"]},
+                {"name": "agnes-chatsbx-other-internal", "status": "paused", "networks": ["other-apps-internal"]},
+            ]
+        )
+        provider = _provider(client, max_total_sandboxes=1)
+        handle = await provider.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
+        assert handle.sandbox_id == container_name("chat1")
+        await handle.kill(grace_sec=0.01)
+
+    asyncio.run(run())
+
+
+def test_sandbox_discovery_never_adopts_unknown_network_metadata():
+    async def run():
+        client = _fake_client()
+        client.list_sandboxes = AsyncMock(
+            return_value=[
+                {"name": "agnes-chatsbx-legacy"},
+                {"name": "agnes-chatsbx-null", "networks": None},
+                {"name": "agnes-chatsbx-text", "networks": "agnes-apps"},
+                {"name": "agnes-chatsbx-object", "networks": {"agnes-apps": {}}},
+                {"name": "agnes-chatsbx-number", "networks": [123]},
+            ]
+        )
+        assert await _provider(client).list_sandboxes() == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("metadata", [{}, {"networks": []}, {"networks": "agnes-apps"}])
+def test_spawn_refuses_unverifiable_capacity(tmp_path: Path, metadata):
+    async def run():
+        client = _fake_client()
+        client.list_sandboxes = AsyncMock(return_value=[{"name": "agnes-chatsbx-unknown", **metadata}])
+        provider = _provider(client, max_total_sandboxes=1)
+        with pytest.raises(RuntimeError, match="sandbox network metadata"):
+            await provider.spawn(workdir=_session_dir(tmp_path), env=dict(ENV), argv=list(ARGV))
+        client.up.assert_not_awaited()
+
+    asyncio.run(run())

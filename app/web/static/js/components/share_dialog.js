@@ -63,7 +63,7 @@
       '  <div class="share-dialog__err" role="alert" hidden></div>' +
       '  <div class="share-dialog__foot">' +
       '    <span class="share-dialog__summary" aria-live="polite"></span>' +
-      '    <button type="button" class="btn btn-secondary" data-share-close>Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-share-close>Cancel</button>' +
       '    <button type="button" class="btn btn-primary" data-share-save>Save</button>' +
       '  </div>' +
       '</div>';
@@ -656,9 +656,9 @@
 
   function agentNoteLines(opts) {
     var lines = [];
-    lines.push("Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached."
-      + (opts.approvalRequired ? ' Approval also covers later changes.' : ''));
-    if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });
+    lines.push("Members can chat with it and see how it's set up, but not change it. It answers each of them with their own access, limited to what you attached."
+      + (opts.approvalRequired ? " Later edits don't need a new approval." : ''));
+    if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. You can remove who has it, but mark it ready before you share it with anyone new.' });
     return lines;
   }
 
@@ -809,6 +809,7 @@
       : (detail && typeof detail === 'object' && detail.error) ? detail.error : '';
     console.error('share: save failed', res.status, code || detail);
     if (code === 'group_not_shareable') return "You can only share with groups you're in.";
+    if (code === 'agent_not_ready') return "Mark this agent ready before you share it with anyone new.";
     if (res.status === 403) return "You can't change sharing for this agent.";
     if (res.status === 409 && typeof detail === 'string' && /\s/.test(detail) && /[a-z]/i.test(detail)) return detail;
     return "Sharing couldn't be saved. Try again.";

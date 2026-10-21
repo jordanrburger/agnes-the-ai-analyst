@@ -16,8 +16,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (not bare `duckdb.connect`) so the session
@@ -38,18 +36,8 @@ def _make_duckdb_repo(tmp_path):
     }
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -68,13 +56,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         bundle = _make_duckdb_repo(tmp_path)
         yield bundle
         bundle["conn"].close()
     else:
-        bundle = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        bundle = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield bundle
 
 
@@ -363,6 +352,33 @@ class TestScanUnprocessedFor:
         pa = _processed_at_utc(repos, "verification", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+        assert _processed_at_utc(repos, "verification", "alice/a.jsonl") == pa
+
+    def test_an_old_file_verified_inside_the_window_is_settled_once(self, repos, tmp_path):
+        sess = tmp_path / "sessions"
+        p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
+        read_at = datetime.now(UTC) - timedelta(seconds=5)
+        repos["repo"].mark_processed(
+            processor_name="verification",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash=_md5(p),
+            read_at=read_at,
+        )
+        mtime = read_at - timedelta(milliseconds=10)
+        _set_mtime(p, mtime)
+        assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+        settled = _processed_at_utc(repos, "verification", "alice/a.jsonl")
+        assert settled - mtime > timedelta(milliseconds=50)
+
+        p.write_text('{"x":1}\n{"x":2}\n')
+        _set_mtime(p, mtime)
+        assert repos["repo"].scan_unprocessed_for("verification", sess) == []
+
+        _set_mtime(p, settled + timedelta(seconds=1))
+        found = repos["repo"].scan_unprocessed_for("verification", sess)
+        assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
     def test_outside_skew_window_is_skipped_even_when_content_changed(self, repos, tmp_path):
         """Pins the RESIDUAL gap the 50 ms window does NOT close: a final append

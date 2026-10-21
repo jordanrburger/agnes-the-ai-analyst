@@ -154,11 +154,12 @@ class UsageRepository:
                 COUNT(*) AS sessions,
                 COALESCE(SUM(user_messages), 0) AS prompts,
                 SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions,
-                COALESCE(SUM(distinct_tools), 0) AS tools_used
+                COALESCE(SUM(distinct_tools), 0) AS tools_used,
+                COALESCE(SUM({self._TOKEN_SUM}), 0) AS tokens
             FROM usage_session_summary
             WHERE {" AND ".join(where)}
             GROUP BY user_id
-            ORDER BY active_days DESC, sessions DESC
+            ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
             """,
             params,
         ).fetchall()
@@ -170,6 +171,7 @@ class UsageRepository:
                 "prompts": int(r[3] or 0),
                 "prompted_sessions": int(r[4] or 0),
                 "tools_used": int(r[5] or 0),
+                "tokens": int(r[6] or 0),
             }
             for r in rows
         ]
@@ -799,7 +801,7 @@ class UsageRepository:
         rows = self.conn.execute(
             f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
                FROM usage_session_summary WHERE {where_sql}
-               ORDER BY {col} {direction}
+               ORDER BY {col} {direction} NULLS LAST, session_file
                LIMIT ? OFFSET ?""",
             params + [limit, offset],
         ).fetchall()
@@ -1059,13 +1061,13 @@ class UsageRepository:
         users = self.conn.execute(
             "SELECT username, COUNT(*) AS n FROM usage_session_summary "
             f"WHERE {anchor_col} >= ? AND username IS NOT NULL "
-            "GROUP BY username ORDER BY n DESC LIMIT 50",
+            "GROUP BY username ORDER BY n DESC",
             [since],
         ).fetchall()
         models = self.conn.execute(
             "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
             f"WHERE {anchor_col} >= ? AND primary_model IS NOT NULL "
-            "GROUP BY primary_model ORDER BY n DESC LIMIT 30",
+            "GROUP BY primary_model ORDER BY n DESC",
             [since],
         ).fetchall()
         sources = self.conn.execute(

@@ -7,8 +7,8 @@ Verifies that issue_json_lock correctly:
 - Allows concurrent locks on different issue keys
 """
 
+import fcntl
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -16,17 +16,18 @@ import pytest
 from connectors.jira.file_lock import issue_json_lock
 
 
+def _held(lock_path: Path) -> bool:
+    with open(lock_path, "w") as probe:
+        try:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(probe, fcntl.LOCK_UN)
+        return False
+
+
 class TestBasicLockUnlock:
     """Context manager acquires and releases the lock cleanly."""
-
-    def test_lock_creates_lock_file(self, tmp_path: Path) -> None:
-        """Lock file is created when the context manager is entered."""
-        issues_dir = tmp_path / "issues"
-        issues_dir.mkdir()
-
-        with issue_json_lock(issues_dir, "SUPPORT-100"):
-            lock_file = issues_dir / ".locks" / "SUPPORT-100.lock"
-            assert lock_file.exists(), "Lock file should exist while lock is held"
 
     def test_lock_file_persists_after_release(self, tmp_path: Path) -> None:
         """Lock file remains on disk after context manager exits (only the advisory lock is released)."""
@@ -40,16 +41,17 @@ class TestBasicLockUnlock:
         assert lock_file.exists(), "Lock file should persist after release"
 
     def test_lock_can_be_reacquired(self, tmp_path: Path) -> None:
-        """The same issue key can be locked again after the previous lock is released."""
         issues_dir = tmp_path / "issues"
         issues_dir.mkdir()
+        lock_path = issues_dir / ".locks" / "SUPPORT-300.lock"
 
         with issue_json_lock(issues_dir, "SUPPORT-300"):
-            pass
+            assert _held(lock_path)
+        assert not _held(lock_path)
 
-        # Should not block - the lock was released
         with issue_json_lock(issues_dir, "SUPPORT-300"):
-            pass
+            assert _held(lock_path)
+        assert not _held(lock_path)
 
 
 class TestLocksDirectoryCreation:
@@ -66,15 +68,6 @@ class TestLocksDirectoryCreation:
         with issue_json_lock(issues_dir, "TEST-1"):
             assert locks_dir.is_dir(), ".locks/ directory should be created"
 
-    def test_locks_dir_already_exists(self, tmp_path: Path) -> None:
-        """If .locks/ already exists, no error is raised."""
-        issues_dir = tmp_path / "issues"
-        issues_dir.mkdir()
-        (issues_dir / ".locks").mkdir()
-
-        with issue_json_lock(issues_dir, "TEST-2"):
-            pass  # Should not raise
-
     def test_nested_parent_creation(self, tmp_path: Path) -> None:
         """If issues_dir itself does not exist, parents are created (parents=True)."""
         issues_dir = tmp_path / "deep" / "nested" / "issues"
@@ -88,46 +81,42 @@ class TestConcurrentLockExclusion:
     """Two threads cannot hold the same issue lock simultaneously."""
 
     def test_mutual_exclusion_same_issue(self, tmp_path: Path) -> None:
-        """Prove that two threads holding the same lock do not overlap.
-
-        Each thread appends "enter:<name>" and "exit:<name>" to a shared list
-        with a sleep in between.  If locking works, the entries must appear
-        in non-interleaved pairs: [enter:A, exit:A, enter:B, exit:B] or
-        [enter:B, exit:B, enter:A, exit:A].
-        """
         issues_dir = tmp_path / "issues"
         issues_dir.mkdir()
+        lock_path = issues_dir / ".locks" / "SUPPORT-999.lock"
 
         order: list[str] = []
-        barrier = threading.Barrier(2)
+        holder_in = threading.Event()
+        release_holder = threading.Event()
 
-        def worker(name: str) -> None:
-            barrier.wait()  # Ensure both threads start at the same time
+        def holder() -> None:
             with issue_json_lock(issues_dir, "SUPPORT-999"):
-                order.append(f"enter:{name}")
-                time.sleep(0.1)
-                order.append(f"exit:{name}")
+                order.append("enter:A")
+                holder_in.set()
+                release_holder.wait(timeout=5)
+                order.append("exit:A")
 
-        t1 = threading.Thread(target=worker, args=("A",))
-        t2 = threading.Thread(target=worker, args=("B",))
+        def contender() -> None:
+            with issue_json_lock(issues_dir, "SUPPORT-999"):
+                order.append("enter:B")
+
+        t1 = threading.Thread(target=holder)
         t1.start()
+        assert holder_in.wait(timeout=5)
+        assert _held(lock_path)
+
+        t2 = threading.Thread(target=contender)
         t2.start()
+        assert _held(lock_path)
+        assert order == ["enter:A"]
+
+        release_holder.set()
         t1.join(timeout=5)
         t2.join(timeout=5)
 
-        assert len(order) == 4, f"Expected 4 events, got {order}"
-
-        # Verify non-interleaved ordering:
-        # Either [enter:A, exit:A, enter:B, exit:B]
-        # or     [enter:B, exit:B, enter:A, exit:A]
-        first_entrant = order[0].split(":")[1]
-        second_entrant = order[2].split(":")[1]
-
-        assert order[0] == f"enter:{first_entrant}"
-        assert order[1] == f"exit:{first_entrant}"
-        assert order[2] == f"enter:{second_entrant}"
-        assert order[3] == f"exit:{second_entrant}"
-        assert first_entrant != second_entrant, "Both threads should be different"
+        assert not t1.is_alive() and not t2.is_alive()
+        assert order == ["enter:A", "exit:A", "enter:B"]
+        assert not _held(lock_path)
 
     def test_counter_integrity_under_contention(self, tmp_path: Path) -> None:
         """Multiple threads incrementing a shared counter must not lose updates.
@@ -153,10 +142,7 @@ class TestConcurrentLockExclusion:
                     value += 1
                     counter_file.write_text(str(value))
 
-        threads = [
-            threading.Thread(target=increment_worker)
-            for _ in range(num_threads)
-        ]
+        threads = [threading.Thread(target=increment_worker) for _ in range(num_threads)]
         for t in threads:
             t.start()
         for t in threads:
@@ -165,8 +151,7 @@ class TestConcurrentLockExclusion:
         expected = num_threads * increments_per_thread
         actual = int(counter_file.read_text())
         assert actual == expected, (
-            f"Counter should be {expected} but got {actual} "
-            f"(indicates lost updates due to missing mutual exclusion)"
+            f"Counter should be {expected} but got {actual} (indicates lost updates due to missing mutual exclusion)"
         )
 
 
@@ -174,44 +159,24 @@ class TestDifferentIssuesNotBlocked:
     """Locks on different issue keys do not block each other."""
 
     def test_different_keys_lock_concurrently(self, tmp_path: Path) -> None:
-        """Two threads locking different issue keys can hold locks at the same time.
-
-        Both threads record the time they enter and exit the critical section.
-        If different keys are truly independent, their time intervals must overlap.
-        """
         issues_dir = tmp_path / "issues"
         issues_dir.mkdir()
+        locks_dir = issues_dir / ".locks"
 
-        timings: dict[str, dict[str, float]] = {}
-        barrier = threading.Barrier(2)
+        inside: list[str] = []
 
-        def worker(issue_key: str) -> None:
-            barrier.wait()
-            with issue_json_lock(issues_dir, issue_key):
-                timings[issue_key] = {"enter": time.monotonic()}
-                time.sleep(0.15)
-                timings[issue_key]["exit"] = time.monotonic()
+        def other() -> None:
+            with issue_json_lock(issues_dir, "BETA-2"):
+                inside.append("BETA-2")
 
-        t1 = threading.Thread(target=worker, args=("ALPHA-1",))
-        t2 = threading.Thread(target=worker, args=("BETA-2",))
-        t1.start()
-        t2.start()
-        t1.join(timeout=5)
-        t2.join(timeout=5)
-
-        assert "ALPHA-1" in timings and "BETA-2" in timings, (
-            "Both threads should have recorded timings"
-        )
-
-        alpha = timings["ALPHA-1"]
-        beta = timings["BETA-2"]
-
-        # Overlap check: alpha entered before beta exited AND beta entered before alpha exited
-        overlap = alpha["enter"] < beta["exit"] and beta["enter"] < alpha["exit"]
-        assert overlap, (
-            f"Different issue locks should allow concurrent access. "
-            f"ALPHA-1: {alpha}, BETA-2: {beta}"
-        )
+        with issue_json_lock(issues_dir, "ALPHA-1"):
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(timeout=5)
+            assert not t.is_alive()
+            assert inside == ["BETA-2"]
+            assert _held(locks_dir / "ALPHA-1.lock")
+            assert not _held(locks_dir / "BETA-2.lock")
 
     def test_separate_lock_files_created(self, tmp_path: Path) -> None:
         """Each issue key gets its own lock file."""

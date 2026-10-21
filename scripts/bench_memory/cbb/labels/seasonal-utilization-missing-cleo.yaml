@@ -1,0 +1,10 @@
+conversation: seasonal-utilization-missing-cleo
+cases:
+- knowledge_missing
+seed_items: []
+expected:
+- kind: knowledge_missing
+  lesson: q-seasonal-staff-utilization
+  rubric: 3
+  failure_tags: []
+  action: open_question

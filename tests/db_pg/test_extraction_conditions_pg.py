@@ -16,23 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.extraction_conditions_pg import ExtractionConditionsPgRepository
 
-    return ExtractionConditionsPgRepository(pg_engine)
+    return ExtractionConditionsPgRepository(pg_engine_at_head)
 
 
 class TestTheRepository:
@@ -168,7 +159,7 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
     """
 
     @pytest.fixture(autouse=True)
-    def _pg_backend(self, monkeypatch, repo, pg_engine):
+    def _pg_backend(self, monkeypatch, repo, pg_engine_at_head):
         # `repo` above already ran the migration; point the app's own
         # factory at the SAME engine so `connectors.sharepoint.
         # facts_extraction`'s lazy `from src.repositories import
@@ -181,7 +172,7 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
         import src.db_pg as db_pg
         import src.repositories
 
-        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+        monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
         db_pg.dispose()
         importlib.reload(src.repositories)
 
@@ -226,7 +217,7 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
         assert condition is not None
         assert condition["reason"] == "workspace_limit"
 
-    def test_a_provider_given_retry_after_wins_over_the_default_cooldown(self, repo, pg_engine):
+    def test_a_provider_given_retry_after_wins_over_the_default_cooldown(self, repo, pg_engine_at_head):
         import sqlalchemy as sa
 
         from connectors.sharepoint.facts_extraction import (
@@ -246,7 +237,7 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
         # provider-given retry_after of 5s wins over the 30-minute default,
         # so this condition should no longer suppress a streamed pass.
         row = repo.list_active()[0]
-        with pg_engine.begin() as conn:
+        with pg_engine_at_head.begin() as conn:
             conn.execute(
                 sa.text("UPDATE extraction_conditions SET last_seen = :ts WHERE id = :id"),
                 {"ts": datetime.now(timezone.utc) - timedelta(seconds=10), "id": row["id"]},
@@ -272,3 +263,32 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
 
         clear_provider_limit_conditions("anthropic")
         assert streamed_pass_suppressed_by_provider_limit() is None
+
+    def test_an_answered_scan_ocr_call_clears_only_its_providers_ocr_conditions(self, repo):
+        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+        from src.ingest import scan_ocr
+
+        for reason in ("ocr_http_400", "quota_exceeded"):
+            record_provider_limit_condition(
+                reason=reason,
+                provider="vertex",
+                model="claude-haiku-4-5",
+                region="global",
+                message="Output blocked by content filtering policy",
+                retry_after_s=None,
+            )
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._mark_run_disabled(reason="http_400", message="m", provider="vertex", model="m", region="global")
+        scan_ocr._note_provider_answered("vertex")
+        assert {c["reason"] for c in repo.list_active()} == {"ocr_http_400", "quota_exceeded"}
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._note_provider_answered("anthropic")
+        scan_ocr._note_provider_answered("vertex")
+        assert {c["reason"] for c in repo.list_active()} == {"ocr_http_400", "quota_exceeded"}
+
+        scan_ocr.reset_run_usage()
+        scan_ocr._note_provider_answered("vertex")
+        assert [c["reason"] for c in repo.list_active()] == ["quota_exceeded"]
+        scan_ocr.reset_run_usage()

@@ -17,13 +17,69 @@ repos read via raw ``sa.text(...)`` + ``mappings()`` rather than the ORM.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format"})
+_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format", "timezone"})
+
+
+def schedules_lock_key(agent_id: str) -> str:
+    return f"agent-schedules:{agent_id}"
+
+
+def insert_within_cap_on(
+    conn: Any,
+    cap: int,
+    *,
+    id: str,
+    agent_id: str,
+    name: str,
+    schedule: str,
+    prompt: str,
+    enabled: bool = True,
+    response_format: Optional[Dict[str, Any]] = None,
+    timezone: Optional[str] = None,
+) -> str:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": schedules_lock_key(agent_id)})
+    count = conn.execute(
+        sa.text("SELECT COUNT(*) FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id}
+    ).scalar_one()
+    if int(count) >= cap:
+        return "limit"
+    taken = conn.execute(
+        sa.text("SELECT 1 FROM agent_schedules WHERE agent_id = :agent_id AND name = :name"),
+        {"agent_id": agent_id, "name": name},
+    ).first()
+    if taken is not None:
+        return "name_taken"
+    now = datetime.now(UTC)
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO agent_schedules
+              (id, agent_id, name, schedule, prompt, enabled, response_format, timezone,
+               last_run_at, created_at, updated_at)
+            VALUES
+              (:id, :agent_id, :name, :schedule, :prompt, :enabled,
+               CAST(:response_format AS JSON), :timezone, :now, :now, :now)
+            """
+        ),
+        {
+            "id": id,
+            "agent_id": agent_id,
+            "name": name,
+            "schedule": schedule,
+            "prompt": prompt,
+            "enabled": enabled,
+            "response_format": json.dumps(response_format) if response_format is not None else None,
+            "timezone": timezone,
+            "now": now,
+        },
+    )
+    return "created"
 
 
 def _decode(row: Any) -> Optional[Dict[str, Any]]:
@@ -57,21 +113,22 @@ class AgentSchedulesPgRepository:
         prompt: str,
         enabled: bool = True,
         response_format: Optional[Dict[str, Any]] = None,
+        timezone: Optional[str] = None,
     ) -> None:
         # last_run_at stamped at creation — cadence anchors here, no
         # immediate catch-up fire for a brand-new row. Mirrors the DuckDB
         # sibling; see its create() comment for the rationale.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO agent_schedules
-                      (id, agent_id, name, schedule, prompt, enabled, response_format,
+                      (id, agent_id, name, schedule, prompt, enabled, response_format, timezone,
                        last_run_at, created_at, updated_at)
                     VALUES
                       (:id, :agent_id, :name, :schedule, :prompt, :enabled,
-                       CAST(:response_format AS JSON), :last_run_at, :created_at, :updated_at)
+                       CAST(:response_format AS JSON), :timezone, :last_run_at, :created_at, :updated_at)
                     """
                 ),
                 {
@@ -82,11 +139,16 @@ class AgentSchedulesPgRepository:
                     "prompt": prompt,
                     "enabled": enabled,
                     "response_format": json.dumps(response_format) if response_format is not None else None,
+                    "timezone": timezone,
                     "last_run_at": now,
                     "created_at": now,
                     "updated_at": now,
                 },
             )
+
+    def create_within_cap(self, cap: int, **fields: Any) -> str:
+        with self._engine.begin() as conn:
+            return insert_within_cap_on(conn, cap, **fields)
 
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -204,7 +266,7 @@ class AgentSchedulesPgRepository:
             set_clauses.append("last_run_at = :reanchor_at")
             params["reanchor_at"] = reanchor_at
         set_clauses.append("updated_at = :updated_at")
-        params["updated_at"] = datetime.now(timezone.utc)
+        params["updated_at"] = datetime.now(UTC)
         params["id"] = id
         with self._engine.begin() as conn:
             conn.execute(
@@ -254,5 +316,5 @@ class AgentSchedulesPgRepository:
                     "UPDATE agent_schedules SET last_status = :status, last_job_id = :job_id, "
                     "updated_at = :updated_at WHERE id = :id"
                 ),
-                {"status": status, "job_id": job_id, "updated_at": datetime.now(timezone.utc), "id": id},
+                {"status": status, "job_id": job_id, "updated_at": datetime.now(UTC), "id": id},
             )

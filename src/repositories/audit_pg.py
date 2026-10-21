@@ -92,7 +92,7 @@ _UNIFIED_UNION_SQL = """
 
     UNION ALL
 
-    SELECT id, created_at AS timestamp, NULL::text AS user_id,
+    SELECT id, created_at AS timestamp, CASE WHEN pg_input_is_valid(effective_scope, 'jsonb') THEN effective_scope::jsonb ->> 'caller_user_id' END AS user_id,
            'agent.spawn.scope' AS action,
            'agent:' || agent_id AS resource,
            jsonb_build_object('session_id', session_id, 'effective_scope', effective_scope) AS params,
@@ -649,6 +649,24 @@ class AuditPgRepository:
                 {"since": since},
             ).first()
         return int(row[0] or 0) if row else 0
+
+    def mcp_tool_call_groups(self, since: datetime) -> "list[dict[str, Any]]":
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT CAST((timestamp AT TIME ZONE 'UTC') AS DATE) AS day, user_id, client_ip,
+                              params ->> 'client' AS client,
+                              COUNT(*) AS calls, MAX(timestamp) AS last_at
+                         FROM audit_log
+                        WHERE action = 'mcp.tool_call'
+                          AND timestamp >= :since
+                          AND user_id IS NOT NULL
+                          AND COALESCE(params ->> 'surface', '') != 'channel'
+                        GROUP BY 1, 2, 3, 4"""
+                ),
+                {"since": since},
+            ).fetchall()
+        return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: Any) -> "dict[str, Any]":
         """Mirror of the DuckDB sibling — same filter kwargs, same output

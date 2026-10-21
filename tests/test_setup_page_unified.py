@@ -43,7 +43,7 @@ def test_setup_page_renders_unified_layout(client):
       `agnes auth whoami` pair).
     - Four steps, so Confirm = step 4 for every caller.
     """
-    resp = client.get("/setup", follow_redirects=True)
+    resp = client.get("/_legacy/setup", follow_redirects=True)
     assert resp.status_code == 200
     text = resp.text
     # Unified flow markers.
@@ -59,8 +59,8 @@ def test_setup_page_ignores_role_query_param(client):
     ignores unknown query params silently — `/setup?role=admin` still
     serves the unified layout. No 422, no redirect, no behavior delta
     vs. bare `/setup`."""
-    bare = client.get("/setup", follow_redirects=True)
-    with_role = client.get("/setup?role=admin", follow_redirects=True)
+    bare = client.get("/_legacy/setup", follow_redirects=True)
+    with_role = client.get("/_legacy/setup?role=admin", follow_redirects=True)
     assert bare.status_code == 200
     assert with_role.status_code == 200
     # Both responses contain the unified-flow marker.
@@ -99,7 +99,7 @@ def test_setup_page_renders_marketplace_for_user_with_grants(client, monkeypatch
 
     client.app.dependency_overrides[get_optional_user] = _admin_user
     try:
-        resp = client.get("/setup", follow_redirects=True)
+        resp = client.get("/_legacy/setup", follow_redirects=True)
     finally:
         client.app.dependency_overrides.pop(get_optional_user, None)
 
@@ -125,6 +125,11 @@ def test_install_legacy_path_redirects_to_setup(client):
     assert "/setup" in resp.headers["location"]
 
 
+def test_first_time_setup_serves_spa_shell_on_empty_instance(client):
+    resp = client.get("/first-time-setup", follow_redirects=False)
+    assert resp.status_code == 200
+
+
 def test_first_time_setup_renders_all_wizard_fields(client):
     """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
     still renders every field end-to-end through the real Jinja/route stack
@@ -137,7 +142,7 @@ def test_first_time_setup_renders_all_wizard_fields(client):
     was lost when the login-card wrapper divs were removed and that the page
     is genuinely on base_ds (footer copyright + nav header), not base_login.
     """
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
     text = resp.text
     # Every wizard field marker survives the wrapper-div removal.
@@ -173,7 +178,7 @@ def test_first_time_setup_has_no_csv_dead_end(client):
     First Sync" with no upload UI. It is replaced by the same honest-guidance
     pattern already shipped on `/admin/data-sources`: files enter through the
     Library, not a connector."""
-    resp = client.get("/first-time-setup", follow_redirects=False)
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
     assert resp.status_code == 200
     text = resp.text
     # The dead-end tile is gone from both the native select and the custom
@@ -184,3 +189,15 @@ def test_first_time_setup_has_no_csv_dead_end(client):
     # Honest guidance pane in its place.
     assert "ds-wguide" in text
     assert "/library" in text
+
+
+def test_first_time_setup_ignores_seeded_system_identities(client):
+    from app.auth.system_users import (
+        ensure_memory_check_runner_user,
+        ensure_memory_curator_user,
+    )
+
+    ensure_memory_curator_user()
+    ensure_memory_check_runner_user()
+    resp = client.get("/_legacy/first-time-setup", follow_redirects=False)
+    assert resp.status_code == 200

@@ -1,4 +1,4 @@
-import { FactList, Note, type Fact } from '../../patterns'
+import { FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { StateBadge } from './columns'
 import {
   ageLabel,
@@ -6,7 +6,6 @@ import {
   asContractFields,
   contractAggregate,
   contractTable,
-  fmtTime,
 } from './state'
 import type { ApprovalBlock } from './types'
 
@@ -22,13 +21,18 @@ export function SavedApproval({ approval }: { approval: ApprovalBlock }) {
     facts.push(
       { label: 'Registered table', value: contractTable(approval.contract) },
       { label: 'Aggregate', value: <code>{contractAggregate(approval.contract)}</code> },
-      { label: 'Time column', value: contract.time_column },
+      {
+        label: 'Time column',
+        value: contract.time_column_cast
+          ? `${contract.time_column} (text converted to ${contract.time_column_cast.toLowerCase()})`
+          : contract.time_column,
+      },
       { label: 'Required predicates', value: list(contract.required_predicates) },
       { label: 'Dimensions', value: list(contract.dimensions) },
       { label: 'Grains', value: list(contract.grains) },
       { label: 'Maximum age of a number', value: ageLabel(approval.max_age_s) },
       { label: 'Approved by', value: approverLabel(approval) },
-      { label: 'Approved at', value: fmtTime(approval.approved_at) },
+      { label: 'Approved at', value: <Timestamp value={approval.approved_at} /> },
     )
   }
   return (

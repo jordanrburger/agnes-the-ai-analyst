@@ -50,6 +50,7 @@ from app.secrets_vault import (
     can_store_secrets,
 )
 from connectors.mcp import classifier as mcp_classifier
+from connectors.mcp.google_oauth import uses_sign_in_client
 from src import mcp_source_health
 from src.audit_helpers import log_safe
 from src.identifier_validation import is_safe_identifier
@@ -212,6 +213,8 @@ class MCPOAuthClient(BaseModel):
     authorization_endpoint: str | None = None
     token_endpoint: str | None = None
     scopes: str | None = None
+    google_sign_in_client: bool = False
+    redirect_uri: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
 
@@ -537,6 +540,8 @@ def _serialize_oauth_client(row: dict[str, Any]) -> dict[str, Any]:
         "authorization_endpoint": row.get("authorization_endpoint"),
         "token_endpoint": row.get("token_endpoint"),
         "scopes": row.get("scopes"),
+        "google_sign_in_client": uses_sign_in_client(row),
+        "redirect_uri": _oauth_redirect_uri_if_configured(),
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
@@ -1038,6 +1043,7 @@ def _merge_tool_patch(existing: dict[str, Any], patch: UpdateToolRequest) -> dic
             "enabled",
             bool(existing.get("enabled")) if existing.get("enabled") is not None else True,
         ),
+        "read_only_hint": existing.get("read_only_hint"),
     }
 
 
@@ -1566,9 +1572,7 @@ async def update_mcp_source(
     still_oauth = (merged.get("auth_method") or "").strip().lower() == "oauth"
     if still_oauth and not was_oauth:
         scheduled = sorted(
-            t["exposed_name"]
-            for t in tool_registry_repo().list_for_source(source_id)
-            if t.get("mode") == "materialize"
+            t["exposed_name"] for t in tool_registry_repo().list_for_source(source_id) if t.get("mode") == "materialize"
         )
         if scheduled:
             raise HTTPException(
@@ -1852,6 +1856,13 @@ def _refuse_materialize_on_oauth_source(src: dict[str, Any], mode: str | None) -
         )
 
 
+def _oauth_redirect_uri_if_configured() -> str | None:
+    from app.instance_config import get_public_url
+
+    base = get_public_url()
+    return f"{base}/api/mcp/oauth-client/callback" if base else None
+
+
 def _oauth_redirect_uri() -> str:
     """``{server_url}/api/mcp/oauth-client/callback`` — the outbound
     client's callback path, deliberately distinct from the inbound issuer's
@@ -1865,7 +1876,7 @@ def _oauth_redirect_uri() -> str:
             detail={
                 "error": "public_url_not_configured",
                 "message": "no public URL is configured for this server — required to build the OAuth "
-                "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+                "redirect_uri. Set one at /admin/server-config (Instance settings, server.public_url), "
                 "then retry.",
             },
         )
@@ -1891,6 +1902,7 @@ async def register_oauth_client(
     import httpx
 
     from connectors.mcp.client import exc_summary as _exc_summary
+    from connectors.mcp.google_oauth import published_scopes, sign_in_client_for
     from connectors.mcp.oauth_client import (
         ManualClientRequired,
         OAuthDiscoveryError,
@@ -1934,6 +1946,7 @@ async def register_oauth_client(
     # server, and relaxing the client to reach one on the intranet would give
     # up the guard that makes every OAuth hop safe (Devin on #1204).
     as_metadata: dict[str, Any] | None = None
+    resource_meta: dict[str, Any] | None = None
     try:
         async with build_oauth_http_client() as http_client:
             resource_meta = await discover_protected_resource_metadata(src["url"], client=http_client)
@@ -1947,7 +1960,8 @@ async def register_oauth_client(
             # stored row pointed at a cancelled registration and every user
             # silently lost access (Devin Review on #1124). A failed revoke
             # merely leaves a dangling upstream registration (harmless).
-            registered = await register_dynamic_client(
+            sign_in_client = sign_in_client_for(src["url"], as_metadata, resource_meta, scopes)
+            registered = sign_in_client or await register_dynamic_client(
                 as_metadata,
                 redirect_uri=redirect_uri,
                 scopes=scopes,
@@ -1980,6 +1994,9 @@ async def register_oauth_client(
                 value = as_metadata.get(key)
                 if value:
                     detail[key] = value
+        suggested_scopes = published_scopes(resource_meta) if resource_meta else None
+        if suggested_scopes:
+            detail["scopes"] = suggested_scopes
         raise HTTPException(status_code=502, detail=detail)
     except SSRFRejected as exc:
         # The discovery target (or an endpoint it advertised) resolved to a
@@ -2110,7 +2127,7 @@ async def register_oauth_client(
         "mcp_oauth.client_register",
         f"mcp_source:{source_id}",
         {
-            "method": "dcr",
+            "method": "google_sign_in_client" if sign_in_client else "dcr",
             "issuer": registered.issuer,
             "client_id": registered.client_id,
             "re_registered": bool(existing),
@@ -2307,7 +2324,7 @@ class PreviewIntrospectRequest(BaseModel):
         return _validate_auth_method(v) if v is not None else None
 
 
-@router.post("/mcp-sources/preview-introspect")
+@router.post("/mcp-sources/preview-introspect", response_model=MCPSourceIntrospection)
 async def preview_introspect_mcp_source(
     payload: PreviewIntrospectRequest,
     user: dict = Depends(require_admin),

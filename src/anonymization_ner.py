@@ -481,9 +481,7 @@ def default_model() -> str:
     branch simply does not go through it — the endpoint is the authority on
     what it serves.
 
-    Otherwise: ``corporate_memory.extraction.model`` (where corporate-memory
-    extraction reads its own) wins, then a top-level ``extraction.model``,
-    then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
+    Otherwise: ``extraction.model``, then :data:`FALLBACK_MODEL`. Tier names (``haiku``/``sonnet``/``opus``)
     are resolved to concrete ids by the shared factory, and a typo raises
     there rather than at first call.
     """
@@ -495,11 +493,9 @@ def default_model() -> str:
     try:
         from app.instance_config import get_value
 
-        for path in (("corporate_memory", "extraction", "model"), ("extraction", "model")):
-            value = get_value(*path, default="")
-            if isinstance(value, str) and value.strip():
-                raw = value.strip()
-                break
+        value = get_value("extraction", "model", default="")
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
     except Exception:  # noqa: BLE001 — no config package/instance.yaml is fine
         raw = ""
     if not raw:
@@ -742,7 +738,13 @@ def resolve_llm_provider(*own_setting_path: str) -> tuple[str, str]:
     return "anthropic", "ai.provider"
 
 
-def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, ...] = ()) -> tuple[Any, str]:
+def build_client(
+    model: str,
+    timeout_s: float,
+    *,
+    own_setting_path: tuple[str, ...] = (),
+    resolved_provider: str | None = None,
+) -> tuple[Any, str]:
     """Build the Anthropic (direct or Vertex) client for ``model``; returns
     ``(client, model)``.
 
@@ -767,7 +769,7 @@ def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, .
     somewhere that cannot read them and silently override an operator's
     explicit per-stage model choice.
     """
-    provider, _source = resolve_llm_provider(*own_setting_path)
+    provider = resolved_provider or resolve_llm_provider(*own_setting_path)[0]
 
     if provider == "vertex":
         vertex = _vertex_config()

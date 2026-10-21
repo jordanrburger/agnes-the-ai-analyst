@@ -14,30 +14,21 @@ _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repos(pg_engine_at_head, monkeypatch):
     from src import repositories
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
     from src.repositories.agents_pg import AgentsPgRepository
 
-    runs, schedules = AgentRunsPgRepository(pg_engine), AgentSchedulesPgRepository(pg_engine)
-    AgentsPgRepository(pg_engine).create(id="ag_1", owner_user_id="u_owner", name="a", slug="a", status="ready")
+    runs, schedules = AgentRunsPgRepository(pg_engine_at_head), AgentSchedulesPgRepository(pg_engine_at_head)
+    AgentsPgRepository(pg_engine_at_head).create(id="ag_1", owner_user_id="u_owner", name="a", slug="a", status="ready")
     schedules.create(id="sch_1", agent_id="ag_1", name="Hourly freshness", schedule="every 1h", prompt="p")
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: runs)
     monkeypatch.setattr(repositories, "agent_schedules_repo", lambda: schedules)
-    sent: list[tuple[str, dict]] = []
+    sent: list[tuple[str, dict, dict]] = []
     from app import notifications
 
-    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload: sent.append((user, payload)))
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: sent.append((user, payload, kw)))
     return runs, sent
 
 
@@ -61,12 +52,13 @@ def _fail(runs, rid, hours, **kw):
 def test_the_first_failure_notifies_with_a_way_there(repos):
     runs, sent = repos
     assert _fail(runs, "r1", 1) is True
-    [(user, payload)] = sent
+    [(user, payload, kw)] = sent
+    assert kw == {"inbox": False}
     assert user == "u_owner"
     assert payload["title"] == "Hourly freshness"
     assert payload["body"] == "Run failed: daily budget used up"
     assert payload["message"] == "The daily budget is used up."
-    assert payload["url"] == "/agents/schedules?show=attention"
+    assert payload["url"] == "/agents?open=ag_1&run=r1"
     assert payload["event_key"] == "agent_run:r1:attention"
     assert payload["target_type"] == "agent_schedule" and payload["target_id"] == "sch_1"
     assert "The daily budget" not in payload["body"]
@@ -123,3 +115,52 @@ def test_known_error_codes_read_as_plain_words_and_unknown_ones_are_never_shown(
     assert _inbox_body({"status": "failed", "error_code": "never_seen_before"}) == "Run failed"
     assert _inbox_body({"status": "failed", "error_code": None}) == "Run failed"
     assert all("_" not in reason for reason in FAILURE_REASONS.values())
+
+
+def _open(runs, rid, minutes_ago, **kw):
+    runs.open_run(
+        id=rid,
+        agent_id="ag_1",
+        owner_user_id="u_owner",
+        trigger_kind="schedule",
+        prompt="p",
+        trigger_ref="sch_1",
+        started_at=datetime.now(UTC) - timedelta(minutes=minutes_ago),
+        **kw,
+    )
+    runs.mark_running(rid)
+
+
+def test_a_run_going_for_over_an_hour_needs_you_until_dismissed(repos):
+    runs, _ = repos
+    _open(runs, "r1", 90)
+    assert runs.count_attention_for_owner("u_owner") == 1
+    assert list(runs.stuck_by_schedule("u_owner")) == ["sch_1"]
+
+    assert runs.dismiss_stuck("r1", "u_owner", "u_owner") is True
+    assert runs.count_attention_for_owner("u_owner") == 0
+
+
+def test_a_run_under_an_hour_is_not_stuck(repos):
+    runs, _ = repos
+    _open(runs, "r1", 30)
+    assert runs.count_attention_for_owner("u_owner") == 0
+
+
+def test_a_dismissed_stuck_run_that_then_fails_still_reaches_you(repos):
+    from app.services.agent_attention_notify import notify_if_new_problem
+
+    runs, sent = repos
+    _open(runs, "r1", 90)
+    runs.dismiss_stuck("r1", "u_owner", "u_owner")
+    runs.close_run("r1", "failed", error_code="daily_budget", error_message="budget")
+    assert notify_if_new_problem(runs.get("r1")) is True
+    assert runs.count_attention_for_owner("u_owner") == 1
+
+
+def test_only_the_schedules_newest_run_can_be_stuck(repos):
+    runs, _ = repos
+    _open(runs, "r_old", 180)
+    _open(runs, "r_new", 5)
+    assert runs.count_attention_for_owner("u_owner") == 0
+    assert runs.stuck_by_schedule("u_owner") == {}

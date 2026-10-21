@@ -188,7 +188,7 @@ function CopyObtainedValue({
             message={copyFailedText}
             action={
               !revealed && (
-                <Button type="button" variant="outline" onClick={openReveal}>
+                <Button type="button" variant="secondary" onClick={openReveal}>
                   {revealLabel}
                 </Button>
               )

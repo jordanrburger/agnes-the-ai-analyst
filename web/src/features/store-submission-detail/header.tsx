@@ -1,9 +1,8 @@
 import { Button } from '@keboola/design'
-import type { DetailHeader } from '../../patterns'
+import { Timestamp, type DetailHeader } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import type { PageHeaderStatus } from '../../patterns/PageHeader'
 import { fmtSize, storeDisplayName } from '../store-submissions/columns'
-import { fmtUtc, relativeTime } from './format'
 import type { StoreSubmissionAdminItem, StoreSubmissionDetailResponse } from './types'
 
 export type ConfirmTarget = 'rescan' | 'retry' | 'delete'
@@ -133,8 +132,7 @@ function headerFacts(d: StoreSubmissionDetailResponse): DetailHeader['facts'] {
   if (sub.updated_at) {
     facts.push({
       label: 'Last update',
-      value: relativeTime(sub.updated_at, Date.now()),
-      hint: fmtUtc(sub.updated_at),
+      value: <Timestamp value={sub.updated_at} />,
     })
   }
   if (sub.file_size) facts.push({ label: 'Bundle size', value: fmtSize(sub.file_size) })
@@ -193,7 +191,7 @@ export function submissionHeader(
     ) : undefined,
     secondaryAction: retry ? (
       <Button
-        variant="outline"
+        variant="secondary"
         title="Retry the automated LLM review"
         onClick={() => confirm('retry')}
       >
@@ -201,7 +199,7 @@ export function submissionHeader(
       </Button>
     ) : rescan ? (
       <Button
-        variant="outline"
+        variant="secondary"
         title="Re-run review checks against current rules"
         onClick={() => confirm('rescan')}
       >

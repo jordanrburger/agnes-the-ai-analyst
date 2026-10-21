@@ -23,10 +23,10 @@ def _auth(token: str) -> dict:
 
 class TestAdminUsageDropdown:
     def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/telemetry", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/telemetry", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "js/components/ds_dropdown.js" in resp.text
 
     def test_non_admin_gets_403(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/telemetry", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/telemetry", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 403

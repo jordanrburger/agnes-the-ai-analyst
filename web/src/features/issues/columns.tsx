@@ -1,16 +1,6 @@
-import { Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { AppLink, Timestamp, type Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
-
-export function fmtTime(t: string | null | undefined): string {
-  if (!t) return ''
-  try {
-    return new Date(t).toLocaleString()
-  } catch {
-    return t
-  }
-}
 
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
@@ -67,7 +57,7 @@ export function issueColumns(
       header: 'Title',
       className: 'iss-title-cell',
       cell: (r) => (
-        <Link
+        <AppLink
           href={issueDetailHref(r, basePath)}
           title={r.title || undefined}
           className="tw:block tw:max-w-md tw:truncate"
@@ -78,7 +68,7 @@ export function issueColumns(
           }}
         >
           {r.title || ''}
-        </Link>
+        </AppLink>
       ),
     },
   ]
@@ -95,8 +85,12 @@ export function issueColumns(
   }
   columns.push(
     { id: 'status', header: 'Status', cell: (r) => statusBadge(r, viewer) },
-    { id: 'updated', header: 'Updated', cell: (r) => fmtTime(r.last_activity_at || r.created_at) },
-    { id: 'created', header: 'Created', cell: (r) => fmtTime(r.created_at) },
+    {
+      id: 'updated',
+      header: 'Updated',
+      cell: (r) => <Timestamp value={r.last_activity_at || r.created_at} />,
+    },
+    { id: 'created', header: 'Created', cell: (r) => <Timestamp value={r.created_at} /> },
   )
   return columns
 }

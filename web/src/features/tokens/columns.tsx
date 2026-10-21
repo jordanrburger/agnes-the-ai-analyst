@@ -4,6 +4,7 @@ import {
   AVATAR,
   CARD_BODY,
   CHIP_MONO,
+  NOWRAP,
   pillDotStyle,
   pillStyle,
   REVOKE_BUTTON,
@@ -11,6 +12,7 @@ import {
   STRUCK,
   TOKEN_MAIN,
   TOKEN_META,
+  TOKEN_META_WRAP,
   TOKEN_NAME,
   TOKEN_TEXT,
   USAGE,
@@ -83,16 +85,18 @@ function ExpiryPart({ t, now }: { t: AdminToken; now: number }) {
   return <>No expiry</>
 }
 
-function TokenMeta({ t, now }: { t: AdminToken; now: number }) {
+function TokenMeta({ t, now, wrap }: { t: AdminToken; now: number; wrap?: boolean }) {
   return (
-    <span className="token-meta" style={TOKEN_META}>
+    <span className="token-meta" style={wrap ? TOKEN_META_WRAP : TOKEN_META}>
       <span className="chip-mono" style={CHIP_MONO}>
         {t.prefix}&hellip;
       </span>
       <span aria-hidden="true"> &middot; </span>
-      <span>Created {relTime(t.created_at)}</span>
+      <span style={wrap ? NOWRAP : undefined}>Created {relTime(t.created_at)}</span>
       <span aria-hidden="true"> &middot; </span>
-      <ExpiryPart t={t} now={now} />
+      <span style={wrap ? NOWRAP : undefined}>
+        <ExpiryPart t={t} now={now} />
+      </span>
     </span>
   )
 }
@@ -122,7 +126,7 @@ function Usage({ t }: { t: AdminToken }) {
   )
 }
 
-function TokenName({ t }: { t: AdminToken }) {
+function TokenName({ t, wrap }: { t: AdminToken; wrap?: boolean }) {
   return (
     <span className="token-text" style={TOKEN_TEXT}>
       <span
@@ -132,7 +136,7 @@ function TokenName({ t }: { t: AdminToken }) {
       >
         {t.name}
       </span>
-      <TokenMeta t={t} now={Date.now()} />
+      <TokenMeta t={t} now={Date.now()} wrap={wrap} />
     </span>
   )
 }
@@ -165,7 +169,7 @@ export function tokenCard(t: AdminToken) {
   return (
     <div className="token-card-body" style={CARD_BODY}>
       <Owner t={t} />
-      <TokenName t={t} />
+      <TokenName t={t} wrap />
       <Usage t={t} />
       <span title={statusTooltip(t, status)}>
         <StatusPill status={status} />

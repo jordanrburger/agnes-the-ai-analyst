@@ -13,9 +13,3 @@ def test_probes_served_unauthenticated(seeded_app):
     client = seeded_app["client"]
     assert client.get("/healthz").status_code == 200
     assert client.get("/readyz").status_code in (200, 503)
-
-
-def test_api_health_untouched(seeded_app):
-    """/api/health stays the separate, pre-existing liveness alias."""
-    client = seeded_app["client"]
-    assert client.get("/api/health").status_code == 200

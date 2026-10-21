@@ -1319,7 +1319,12 @@
     background: var(--ds-primary-hover, var(--ds-primary-dark)); color: var(--ds-primary-ink);
     border-color: var(--ds-primary-hover, var(--ds-primary-dark));
   }
-  .detail-hero--compact .detail-hero__actions .btn-secondary,
+  .detail-hero--compact .detail-hero__actions .btn-secondary {
+    background: color-mix(in srgb, var(--ds-primary) 10%, transparent); color: var(--ds-primary); border: 1px solid transparent;
+  }
+  .detail-hero--compact .detail-hero__actions .btn-secondary:hover {
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent); color: var(--ds-primary-dark, var(--ds-primary));
+  }
   .detail-hero--compact .detail-hero__actions .btn-danger {
     background: var(--ds-surface); color: var(--ds-text-primary); border: 1px solid var(--ds-border);
   }

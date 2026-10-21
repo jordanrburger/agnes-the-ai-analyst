@@ -45,7 +45,6 @@ def _llm(**overrides):
         "user_acknowledgment": False,
         "follow_up_question": False,
         "task_completed": True,
-        "estimated_satisfaction": 4,
         "user_sentiment": "neutral",
         "task_success_confidence": 0.8,
         "explicit_feedback": "",

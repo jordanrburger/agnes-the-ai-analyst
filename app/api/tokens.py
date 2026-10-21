@@ -1,6 +1,7 @@
 """Personal access token endpoints (#12)."""
 
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
@@ -21,8 +22,10 @@ from src.repositories import (
     audit_repo,
 )
 
-_MAX_PAT_TTL_DAYS = 365
-_MAX_PAT_TTL_SECONDS = _MAX_PAT_TTL_DAYS * 86400
+logger = logging.getLogger(__name__)
+
+MAX_PAT_TTL_DAYS = 365
+_MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -141,18 +144,22 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
         raise HTTPException(
             status_code=400,
-            detail=f"A token must expire: set expires_in_days (at most {_MAX_PAT_TTL_DAYS})",
+            detail=f"A token must expire: set expires_in_days (at most {MAX_PAT_TTL_DAYS})",
         )
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise HTTPException(status_code=400, detail="expires_in_days must be a positive integer")
-    if payload.ttl_seconds is None and payload.expires_in_days is not None and payload.expires_in_days > _MAX_PAT_TTL_DAYS:
-        raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {_MAX_PAT_TTL_DAYS} (1 year)")
+    if (
+        payload.ttl_seconds is None
+        and payload.expires_in_days is not None
+        and payload.expires_in_days > MAX_PAT_TTL_DAYS
+    ):
+        raise HTTPException(status_code=400, detail=f"expires_in_days must not exceed {MAX_PAT_TTL_DAYS} (1 year)")
     if payload.ttl_seconds is not None and payload.ttl_seconds <= 0:
         raise HTTPException(status_code=400, detail="ttl_seconds must be a positive integer")
     if payload.ttl_seconds is not None and payload.ttl_seconds > _MAX_PAT_TTL_SECONDS:
         raise HTTPException(
             status_code=400,
-            detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({_MAX_PAT_TTL_DAYS} days)",
+            detail=f"ttl_seconds must not exceed {_MAX_PAT_TTL_SECONDS} ({MAX_PAT_TTL_DAYS} days)",
         )
 
     never_expires = payload.scope == TELEMETRY_SCOPE and payload.expires_in_days is None and payload.ttl_seconds is None
@@ -295,6 +302,17 @@ async def get_token(
     return _row_to_item(row)
 
 
+def _disable_push_devices(token_id: str, reason: str) -> None:
+    from src.repositories import RequiresPostgresBackend, push_devices_repo
+
+    try:
+        push_devices_repo().disable_for_token(token_id, reason)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("could not disable push devices bound to revoked token %s", token_id)
+
+
 @router.delete("/{token_id}", status_code=204)
 async def revoke_token(
     token_id: str,
@@ -306,6 +324,7 @@ async def revoke_token(
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
+    _disable_push_devices(token_id, "token_revoked")
     _audit(conn, user["id"], "token.revoke", token_id)
 
 
@@ -335,4 +354,5 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
+    _disable_push_devices(token_id, "token_revoked_by_admin")
     _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

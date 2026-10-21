@@ -213,7 +213,7 @@ html[data-ui-layout="rail"] .rdb {
    answered a pointer three different ways. */
 .rdb-action:hover:not(:disabled) {
     border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
-    background: var(--ds-primary-light);
+    background: var(--ds-state-hover);
 }
 
 .rdb-action:focus-visible {
@@ -396,7 +396,7 @@ html[data-ui-layout="rail"] .rdb {
    nowhere (a box that materializes on hover is the worst of both). */
 #chat-suggested .rdb-action:hover:not(:disabled) {
     border-color: transparent;
-    background: var(--ds-primary-light);
+    background: var(--ds-state-hover);
 }
 #chat-suggested .rdb-action-icon {
     /* Muted, not `--ds-primary`. Four identical accent glyphs in a column

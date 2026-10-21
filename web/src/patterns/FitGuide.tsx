@@ -1,13 +1,22 @@
 import { CheckIcon, XIcon } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
 
 export interface FitGuideProps {
-  fits: string[]
-  misfits: string[]
+  fits: ReactNode[]
+  misfits: ReactNode[]
   fitsLabel?: string
   misfitsLabel?: string
 }
 
-function Panel({ tone, label, items }: { tone: 'fit' | 'misfit'; label: string; items: string[] }) {
+function Panel({
+  tone,
+  label,
+  items,
+}: {
+  tone: 'fit' | 'misfit'
+  label: string
+  items: ReactNode[]
+}) {
   const Icon = tone === 'fit' ? CheckIcon : XIcon
   return (
     <section className="fit-guide__panel" data-tone={tone} aria-label={label}>

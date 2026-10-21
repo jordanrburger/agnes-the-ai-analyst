@@ -43,7 +43,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +311,14 @@ def crawl_items_apply(kind: str, connection_id: str, deltas: Dict[str, Dict[str,
             empty=deltas["empty_items"],
         )
     return True
+
+
+def crawl_item_has_ctag(connection_id: str, kinds: Sequence[str], stable_id: str, ctag: str) -> bool:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return False
+    return bool(_crawl_items_repo().has_ctag(connection_id, kinds, stable_id, ctag))
 
 
 def delete(kind: str, connection_id: str) -> None:

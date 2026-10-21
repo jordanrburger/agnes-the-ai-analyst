@@ -27,17 +27,14 @@ def _auth(token):
 
 def test_admin_tables_register_dropdown_lists_connectors(seeded_app):
     """The `+ Register new table ▾` dropdown lists the connectors that
-    have a register flow (BigQuery + Keboola). Jira is webhook-only —
-    appears as a docs link, not a register trigger."""
+    have a register flow (BigQuery + Keboola)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     html = r.text
     # The two register entry points are present (in the dropdown).
     assert "openRegisterModal('bigquery')" in html
     assert "openRegisterModal('keboola')" in html
-    # Jira's read-only nature is communicated via a docs link.
-    assert "docs/connectors/jira.md" in html
 
 
 def test_admin_tables_toolbar_holds_no_package_verbs(seeded_app):
@@ -47,7 +44,7 @@ def test_admin_tables_toolbar_holds_no_package_verbs(seeded_app):
     layout underneath them."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     assert 'onclick="openCreateDataPackageModal' not in html
     assert 'onclick="groupTablesByBucket()"' not in html
     assert "onclick=\"openBulkAssignModal('')\"" not in html
@@ -92,7 +89,7 @@ def test_databricks_only_instance_keeps_the_full_register_menu_reachable(seeded_
 
     reset_cache()
     try:
-        r = c.get("/admin/tables", headers=_auth(token))
+        r = c.get("/_legacy/admin/tables", headers=_auth(token))
         assert r.status_code == 200
         html = r.text
         # Precondition: this IS the configuration that arms the shortcut.
@@ -122,7 +119,6 @@ def test_databricks_only_instance_keeps_the_full_register_menu_reachable(seeded_
         # …and the items it reveals are still all there.
         assert "openRegisterModal('bigquery')" in html
         assert "openRegisterModal('keboola')" in html
-        assert "docs/connectors/jira.md" in html
     finally:
         reset_cache()
 
@@ -150,7 +146,7 @@ def test_registry_listing_renders_manage_access_button(seeded_app):
         },
     )
 
-    r = c.get("/admin/tables", headers=auth)
+    r = c.get("/_legacy/admin/tables", headers=auth)
     body = r.text
     # The manageAccess() helper still exists in the JS (deep-links to the
     # group list scoped to a table_id).
@@ -166,7 +162,7 @@ def test_admin_tables_runs_the_shared_toolbar_engine(seeded_app):
     filtering by rules nothing else in the product uses."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     assert "js/filter_toolbar.js" in html
     assert "FilterToolbar.init(" in html
     # The private engine's entry points are gone; what is left delegates.
@@ -206,7 +202,7 @@ def test_add_to_package_creates_a_package_from_the_typed_name_without_the_drawer
     prompt. A slug collision answers with a sentence, not a crash."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     js = _add_to_package_js(html)
     assert "__create__" not in html
     # Only the chip-input's own "+ Create new" tail still opens the drawer.
@@ -228,7 +224,7 @@ def test_add_to_package_shows_server_truth_after_assigning(seeded_app):
     the server says."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     js = _add_to_package_js(html)
     assert "agnes_tables_flash" in js
     assert "sessionStorage.setItem('agnes_tables_flash'" in js
@@ -244,7 +240,7 @@ def test_add_to_package_reload_drops_the_pages_one_shot_params(seeded_app):
     the filters."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     js = _add_to_package_js(html)
     for param in ("edit", "assign_to", "edit_package", "new_package", "group_by_bucket"):
         assert "'" + param + "'" in js, param
@@ -265,7 +261,7 @@ def test_unregister_is_offered_regardless_of_package_membership(seeded_app):
     """
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
 
     # The row action and the bulk button are present…
     assert 'data-act="delete"' in html
@@ -288,7 +284,7 @@ def test_unregister_confirm_names_the_package_and_access_consequence(seeded_app)
     packaged branch additionally names the package removal."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     # Grant revocation is named in the single-row (both branches) and bulk
     # confirms — never hidden behind the generic "cleans up subscriptions".
     assert html.lower().count("revokes any direct access grants") >= 3

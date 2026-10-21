@@ -43,7 +43,7 @@ from app.api.data_apps import (
     _feature_gate,
     _get_row_or_404,
     _reject_linked,
-    _require_owner_or_admin,
+    _require_app_editor,
 )
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
@@ -52,7 +52,7 @@ from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_data_dir
 from src.audit_helpers import log_safe
-from src.data_apps import tables, tables_service, tables_store
+from src.data_apps import files_service, tables, tables_service, tables_store
 from src.repositories import data_app_tables_repo, data_apps_repo, users_repo
 
 logger = logging.getLogger(__name__)
@@ -126,7 +126,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     ``allow_viewer=True`` (ONLY the ``POST .../rows`` append route) additionally
     accepts a ``DataAppViewerPrincipal`` (a viewer-mode app writing with the
     viewer data token, `app/auth/data_app_viewer.py`) pinned to THIS exact
-    app. Declarations and stats are owner/Admin reads (docs/RBAC.md) and
+    app. Declarations and stats are owner/Admin/collaborator reads (docs/RBAC.md) and
     schema management is an app-level action the app performs with its own
     service token, so list/show/declare/delete refuse every principal. Both
     ``slug`` and ``app_id`` must match, so a token minted for app A can never
@@ -134,7 +134,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     attribute-based rather than an ``isinstance`` on the class so the two
     modules stay decoupled; every other restricted principal
     (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
-    branch runs BEFORE ``_require_owner_or_admin``, which indexes ``user["id"]``
+    branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
     and would crash on the frozen dataclass.
     """
     if isinstance(user, PRINCIPAL_TYPES):
@@ -151,7 +151,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
         return "viewer_token", submitted_by, viewer_user_id
 
     _pin_service_scope(request, slug)
-    _require_owner_or_admin(user, row)
+    _require_app_editor(user, row)
     _reject_linked(row)
     return _via_for(request), None, user["id"]
 
@@ -281,6 +281,8 @@ async def append_data_app_table_rows(
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
     except tables.SchemaError as exc:
         raise HTTPException(status_code=_rows_error_status(exc.code), detail={"error": exc.code, **exc.detail}) from exc
+    except tables_service.IdempotencyKeyConflict as exc:
+        raise HTTPException(status_code=409, detail={"error": "idempotency_key_conflict"}) from exc
     except tables_service.QuotaExceeded as exc:
         raise HTTPException(status_code=413, detail={"error": exc.code, **exc.detail}) from exc
     except tables_service.TooFragmented as exc:
@@ -308,7 +310,7 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is not None and app_row.get("state") != "linked_hidden":
         _pin_service_scope(request, slug)
-        _require_owner_or_admin(user, app_row)
+        _require_app_editor(user, app_row)
         if _token_payload(request).get("scope", "").startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
             raise HTTPException(status_code=403, detail="service_token_cannot_delete")
         _reject_linked(app_row)
@@ -337,6 +339,21 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         await run_in_threadpool(tables_service.delete_table, app_id, table, actor_id=user["id"])
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
+    except tables_service.TableInDataPackages as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "table_in_data_packages", "packages": _packages_visible_to(user, exc.packages)},
+        ) from exc
+
+
+def _packages_visible_to(user: Any, packages: list[dict]) -> list[dict]:
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    if not is_user_admin(user["id"]):
+        visible = {e.id for e in StackResolver().browse(user["id"], ResourceType.DATA_PACKAGE)}
+        packages = [p for p in packages if p["id"] in visible]
+    return [{"id": p["id"], "slug": p["slug"], "name": p["name"]} for p in packages]
 
 
 def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) -> tuple[str, dict]:
@@ -448,6 +465,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
     rebuilt = await run_in_threadpool(tables_service.rebuild_if_owed, sorted(touched_sources))
     rebuild_pending = tables_service.pending_rebuild_sources()
 
+    orphan_files = await run_in_threadpool(_purge_orphaned_files)
+
     log_safe(
         user_id=user["id"],
         action="data_app.tables_compact",
@@ -458,6 +477,8 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
             "errors": len(errors),
             "rebuilt": rebuilt,
             "rebuild_pending": len(rebuild_pending),
+            "orphan_files_deleted": orphan_files["deleted"],
+            "orphan_files_failed": orphan_files["failed"],
         },
     )
     return {
@@ -466,4 +487,17 @@ async def compact_data_app_tables(user: dict = Depends(require_admin)):
         "errors": errors,
         "rebuilt": rebuilt,
         "rebuild_pending": rebuild_pending,
+        "orphan_files": orphan_files,
     }
+
+
+def _purge_orphaned_files() -> dict[str, int]:
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return files_service.purge_orphaned()
+    except RequiresPostgresBackend:
+        return {"deleted": 0, "failed": 0}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compact-tables: orphaned file sweep failed: %s", exc)
+        return {"deleted": 0, "failed": 0}

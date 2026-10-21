@@ -90,9 +90,16 @@ active.
      the user's message bubble) and legacy assistant callouts not yet
      migrated to `--ds-assistant`. Never reused for structural UI.
    - Status: `--ds-accent-{info,warn,success,danger}-{bg,ink,line}`.
-5. **Shape contrast is meaningful.** Every labelled button — primary,
+5. **One button style per job (decision D23).** `primary` is the one
+   main action; `secondary` (a primary-tinted fill, no border) is every
+   other visible action; `ghost` (classic) / `invisible` (React) is a
+   quiet control and every Cancel in a dialog or panel; `danger` is a
+   button that deletes or revokes (row Delete, danger zone, destructive
+   Confirm). React `outline` is retired and lint-refused.
+   Never restyle `.btn-*` in page CSS to get another look.
+6. **Shape contrast is meaningful.** Every labelled button — primary,
    secondary, ghost, toolbar CTA, detail-header CTA — wears
-   `--ds-radius-btn` (12px), the same radius as the toolbar controls and
+   `--ds-radius-btn` (10px, decision D21), the same radius as the toolbar controls and
    inputs it stands beside. Pill radius (`--ds-radius-pill`) is the
    BADGE language: category tags, status chips, counters, avatars, dots,
    and circular icon-only buttons. Never on a labelled button, never on

@@ -97,7 +97,7 @@ def test_forward_threads_the_caller_id(monkeypatch):
             tool_id=None,
         )
     )
-    assert out == "ok"
+    assert out.content[0].text == "ok"
     assert captured["caller_user_id"] == "analyst1"
     assert captured["arguments"] == {"q": "Alice"}
 

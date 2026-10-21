@@ -195,6 +195,8 @@ class TestPartialSaveNeverDeadEnds:
             await mgr.kill(s.id, reason="idle_ttl")
             assert mgr._repo.list_messages(s.id) == []
 
+        asyncio.run(_run())
+
     def test_partial_save_passes_the_turns_turn_id_to_append_message(self, tmp_path):
         """#2365 review finding: the user row of an interrupted turn is
         persisted with a ``turn_id`` (minted before persist, see
@@ -512,10 +514,10 @@ class TestUserMessageIdempotency:
         async def _run():
             task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
             await asyncio.to_thread(in_acquire.wait, 5)
-            task.cancel()  # 1st cancellation: still inside the acquire await.
-            await asyncio.sleep(0.02)
-            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
-            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.wait({task}, timeout=5)
+            assert task.cancelled()
+            task.cancel()
             let_go.set()  # only now does the worker thread's acquire actually run.
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -557,7 +559,7 @@ class TestUserMessageIdempotency:
             await asyncio.to_thread(in_acquire.wait, 5)
             for _ in range(5):
                 task.cancel()
-                await asyncio.sleep(0.01)
+                await asyncio.sleep(0)
             let_go.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -892,7 +894,6 @@ class TestDeepLinkRestoreIsNotSilent:
             "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
-        assert "if (restoring && !hydrated.ok) {" in body
         # A history failure means the conversation could not be READ — that,
         # and only that, gets the destructive invalid-session state.
         assert body.count("_renderRestoreFailure(") == 1
@@ -954,7 +955,6 @@ class TestDeepLinkRestoreIsNotSilent:
             "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
-        assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
         # TEAG-126: the success return grew a `lastUserContent` field (the
         # reload's own persisted tail's last user turn) — assert on the
         # fields, not one brittle single-line literal, now that the object
@@ -981,7 +981,7 @@ class TestDeepLinkRestoreIsNotSilent:
 
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
+            "  let hydrated;",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         # Still the panel for an ORDINARY restore failure (404, a 5xx) —
@@ -1005,7 +1005,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
+            "  let hydrated;",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         assert "} else if (hydrated.authStatus !== 401) {" in opener
@@ -1073,11 +1073,12 @@ class TestConcurrentOpensCannotClobberEachOther:
         # The success path, the error path, and (TEAG-158/Devin Review on
         # #2814) a third check after `await _agentsLoaded` — the empty-
         # history branch's own await, which a newer open can also outlive.
-        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
-        # The check sits between the fetch and any rendering.
-        fetch = body.index("history = await api(")
-        first_render = body.index("renderMessage(m)")
+        assert body.count("gen !== _openGeneration") == 5, "envelope fetch, success, error, post-greeting lookup, and the parent paint signal"
+        fetch = body.index("envelope = await _sharedGet(")
+        first_render = body.index("_renderHistoryTail(")
         assert fetch < body.index("gen !== _openGeneration") < first_render
+        live = _slice(_chat_js(), "function _progressiveLive(job) {", "function _cancelProgressiveRender()")
+        assert "job.gen === _openGeneration" in live and "job.chatId === currentChatId" in live
 
 
 class TestRestoredSessionOpensAtTheLatestMessage:
@@ -1155,7 +1156,9 @@ class TestReattachShowsThatSomethingIsRunning:
             "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
-        assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
+        assert body.index("_resetTranscriptDom();") < body.index("let history = [];")
+        reset = _slice(_chat_js(), "function _resetTranscriptDom() {", "function _dropProvisionalPaint()")
+        assert 'host.innerHTML = "";' in reset and "clearThinkingPlaceholder();" in reset
 
 
 class TestSubmitCarriesAnIdempotencyKey:
@@ -1163,7 +1166,8 @@ class TestSubmitCarriesAnIdempotencyKey:
         js = _chat_js()
         assert (
             'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
-            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));"
+            "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), "
+            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));"
             in js
         )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")

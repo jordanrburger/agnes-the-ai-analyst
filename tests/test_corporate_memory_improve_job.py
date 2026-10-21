@@ -24,7 +24,7 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {"model": "m1"})
     monkeypatch.setattr(mod, "_require_postgres", lambda: None)
-    monkeypatch.setattr(mod, "_build_extractor", lambda model: ("extractor", model))
+    monkeypatch.setattr(mod, "_build_extractor", lambda: "extractor")
     monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
     seen = {}
@@ -38,9 +38,9 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
         "status": "ok",
         "created": 1,
         "stopped_early": False,
-        "checks": {"status": "not_available", "milestone": "M4", "proposal_ids": []},
+        "checks": {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": []},
     }
-    assert seen == {"extractor": ("extractor", "m1"), "policy": "policy", "embed": None}
+    assert seen == {"extractor": "extractor", "policy": "policy", "embed": None}
 
 
 def test_an_unusable_llm_configuration_raises(monkeypatch):
@@ -50,7 +50,7 @@ def test_an_unusable_llm_configuration_raises(monkeypatch):
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {"model": None})
     monkeypatch.setattr(mod, "_require_postgres", lambda: None)
 
-    def boom(model):
+    def boom():
         raise ValueError("no LLM credentials")
 
     monkeypatch.setattr(mod, "_build_extractor", boom)
@@ -77,7 +77,7 @@ def _ready(monkeypatch, mod, seen):
     monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {"model": "m1"})
     monkeypatch.setattr(mod, "_require_postgres", lambda: None)
-    monkeypatch.setattr(mod, "_build_extractor", lambda model: "extractor")
+    monkeypatch.setattr(mod, "_build_extractor", lambda: "extractor")
     monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
 
@@ -114,7 +114,11 @@ def test_the_job_hands_its_proposals_to_the_memory_check_hook(monkeypatch):
     seen = {}
     _ready(monkeypatch, mod, seen)
     out = mod.run_corporate_memory_improve({"only": "direct"})
-    assert out["checks"] == {"status": "not_available", "milestone": "M4", "proposal_ids": ["prop_1"]}
+    assert out["checks"] == {
+        "status": "disabled",
+        "reason": "corporate_memory_v2 disabled",
+        "proposal_ids": ["prop_1"],
+    }
 
 
 def test_enqueue_direct_improvement_queues_one_job(monkeypatch):

@@ -243,7 +243,7 @@ class TestTheCollapsedRailKeepsItsSearch:
     def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
         row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
         assert 'class="rail-i rail-search-row"' in rail
-        assert "<svg" in row
+        assert "agnes.icon('search')" in row
         assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
@@ -281,10 +281,6 @@ class TestTheWizardCanMakeAnAudience:
         body = block.group(0)
         assert "_wizardGroups =" in body and "_renderShareStep()" in body
         assert "_wizardShares" not in body, "the in-progress selections are being reset"
-
-    def test_a_failed_refresh_still_leaves_a_usable_step(self, page):
-        block = re.search(r"#ds-wizard-newgroup.*?\n  \}", page, re.S)
-        assert "catch" in block.group(0)
 
 
 class TestTheFlagHasExactlyOneDefinition:

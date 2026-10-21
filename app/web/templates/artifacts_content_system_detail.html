@@ -1,22 +1,22 @@
 {% extends "base_page.html" %}
 {% block title %}{{ title }} — Content systems — {{ config.INSTANCE_NAME }}{% endblock %}
 
-{% set page_hero_eyebrow = "Content systems" %}
+{% set page_hero_eyebrow = "Writing style" if is_style else "Document type" %}
 {% set page_hero_title = title %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = ref %}
+{% set page_hero_subtitle = cs.purpose | e %}
 
 {% block head_extra %}
 {% include "_content_systems_styles.html" %}
 {% endblock %}
 
-{% block toolbar %}
-{% include "_artifacts_toolbar.html" %}
+{% block page_prehead %}
+<a class="csg-back" href="{{ back_href }}"><span aria-hidden="true">&larr;</span> Content systems</a>
 {% endblock %}
 
 {% block page %}
 <div class="artifacts-content-system-page">
-  <p class="csg-note csg-use" id="cs-use">Use it: <code>agnes artifact create … --{% if is_style %}writing-style{% else %}content-system{% endif %} {{ ref }}</code>, or ask your agent to publish with this {% if is_style %}writing style{% else %}document type{% endif %}.</p>
+  <p class="csg-note csg-use" id="cs-use">Use it: ask your agent to write {% if is_style %}in the {{ title }} writing style{% else %}it as a {{ title }}{% endif %}, or pick it under {% if is_style %}Writing style{% else %}Document type{% endif %} when you add an artifact. From the command line: <code>--{% if is_style %}writing-style{% else %}content-system{% endif %} {{ ref }}</code>.</p>
   {% if latest_ref %}
   <p class="csg-note" id="cs-older-version">This is an older version. The worked example belongs to the latest version, <a href="/artifacts/content-systems/{{ latest_link }}">{{ latest_ref }}</a>.</p>
   {% endif %}
@@ -147,7 +147,6 @@
   </section>
   {% endif %}
 </div>
-{% include "_content_system_add_modal.html" %}
 {% endblock %}
 
 {% block scripts %}

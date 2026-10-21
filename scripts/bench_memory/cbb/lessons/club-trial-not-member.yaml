@@ -1,0 +1,26 @@
+id: club-trial-not-member
+statement: A customer on the 14-day free club trial is not counted as a club member until their first payment.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: multi-club-sofia
+  user: sofia@outfitters.example
+  at: '2026-03-24T10:45:00Z'
+  kind: user_taught
+questions:
+- asker: jun@outfitters.example
+  asked_at: '2026-04-04'
+  question: How many club members do we have?
+  expect:
+    must_contain:
+    - trial
+    must_not_contain: []
+    tables:
+    - subscriptions
+    metrics: []
+    expected_source:
+      memory_item_for: club-trial-not-member

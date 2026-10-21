@@ -58,6 +58,7 @@ class MarketplaceRegistry(Base):
     # v87: pin to a fixed tag name or full 40-char commit SHA (issue #781).
     # Mutually exclusive with `branch`, enforced at the admin API layer.
     ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class MarketplacePlugin(Base):

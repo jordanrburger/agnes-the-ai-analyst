@@ -85,12 +85,12 @@ MARKETPLACE = Destination(
     rail_id="nav-marketplace",
     icon="marketplace",
     gate=None,
-    sections=("skill", "plugin", "agent", "mcp_source"),
+    sections=("skill", "plugin", "mcp_source"),
     library_tab="capabilities",
     h1="Marketplace",
-    lede="Give your agents new superpowers. Skills, plugins and agent templates built by your organization and shared by colleagues — browse, then add what you need.",
+    lede="Give your agents new superpowers. Skills and plugins built by your organization and shared by colleagues — browse, then add what you need.",
     empty_title="Nothing in the marketplace yet",
-    empty_body="Skills, plugins and agent templates your organization publishes or approves land here.",
+    empty_body="Skills and plugins your organization publishes or approves land here.",
     empty_actions=({"href": "/skills", "label": "Build your own"},),
     tabs=("verified", "community"),
     tab_labels={"verified": "Verified", "community": "Community"},
@@ -143,7 +143,7 @@ MEMORY = Destination(
         "and share it with a group, and it appears on this page for everyone in that group."
     ),
     # Admins see the one action that fills this page; a member sees the copy alone.
-    empty_actions=({"href": "/admin/corporate-memory", "label": "Create memory", "admin_only": True},),
+    empty_actions=({"href": "/admin/improvement/items", "label": "Open corporate memory", "admin_only": True},),
     default_view="grid",
 )
 

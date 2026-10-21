@@ -31,7 +31,6 @@ beforeEach(() => {
   seen = []
   events = []
   for (const [name, fn] of listeners) document.addEventListener(name, fn)
-  vi.stubGlobal('appToast', () => undefined)
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
@@ -124,12 +123,30 @@ describe('ShareDialogIsland', () => {
     })
   })
 
-  it('dismisses a decline right away and tells the host', async () => {
+  it('clears a decline only on Save, then tells the host', async () => {
     mount()
     openFor()
-    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss Everyone' }))
-    await waitFor(() => expect(seen).toEqual([{ group_id: 'everyone' }]))
-    expect(events.map((e) => e.name)).toContain(DECLINES_SEEN)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Got it, keep Everyone declined' }),
+    )
+    expect(seen).toEqual([])
+    expect(events).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(events.map((e) => e.name)).toEqual([DECLINES_SEEN, CLOSED]))
+    expect(seen).toEqual([{ group_id: 'everyone' }])
+    expect(puts).toHaveLength(0)
+  })
+
+  it('does not clear a decline the owner discards', async () => {
+    mount()
+    openFor()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Got it, keep Everyone declined' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(events.map((e) => e.name)).toEqual([CLOSED]))
+    expect(seen).toEqual([])
   })
 
   it('does not save staged changes the owner discards', async () => {

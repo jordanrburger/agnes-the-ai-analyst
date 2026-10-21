@@ -45,8 +45,25 @@ def test_status_json_shape_when_signed_in(monkeypatch):
         },
     )
     body = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
-    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at"}
+    assert set(body) == {"signed_in", "credential", "account_id", "instance_id", "expires_at", "profile", "server"}
+    assert body["profile"] == "default"
     assert body["signed_in"] is True
+
+
+def test_status_json_server_is_the_effective_target_or_null_never_the_localhost_default(monkeypatch, tmp_path):
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: None)
+    monkeypatch.delenv("AGNES_SERVER", raising=False)
+    unconfigured = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert unconfigured["server"] is None
+
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "config.yaml").write_text("server: https://saved.example.com/\n")
+    saved = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert saved["server"] == "https://saved.example.com"
+
+    monkeypatch.setenv("AGNES_SERVER", "https://env.example.com")
+    from_env = json.loads(runner.invoke(app, ["auth", "status", "--json"]).stdout)
+    assert from_env["server"] == "https://env.example.com"
 
 
 def test_status_json_when_signed_out_is_not_an_error(monkeypatch):
@@ -283,6 +300,7 @@ def test_auth_status_payload_no_token_is_signed_out_with_no_http_call(monkeypatc
         "account_id": None,
         "instance_id": None,
         "expires_at": None,
+        "verified": None,
     }
 
 
@@ -301,6 +319,7 @@ def test_auth_status_payload_success_reads_real_api_me_fields(monkeypatch):
         mock_get.return_value = _json_response(200, server_body, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is True
     assert payload["credential"] == "user_pat"
     assert payload["account_id"] == "u_42"
     assert payload["instance_id"] == "i_9"
@@ -322,6 +341,7 @@ def test_auth_status_payload_rejected_credential_is_signed_out(monkeypatch):
         mock_get.return_value = _json_response(401, {"detail": "Token revoked"}, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is False
+    assert payload["verified"] is False
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None
@@ -343,6 +363,7 @@ def test_auth_status_payload_unreachable_server_stays_signed_in(monkeypatch):
         mock_get.side_effect = httpx.ConnectError("refused")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is None
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None

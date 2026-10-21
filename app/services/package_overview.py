@@ -11,6 +11,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel
 
 from src import grant_scopes
+from src.registry_view_name import display_name_for_registry_row
 from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -30,10 +31,11 @@ _QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
 }
 
 
-def _mode_words(query_mode: str | None) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``."""
+def _mode_words(query_mode: str | None, server_only: bool = False) -> dict[str, str]:
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
+    if server_only:
+        label = _QUERY_MODE_WORDS["server_only"][0]
     return {"label": label, "word": word}
 
 
@@ -113,6 +115,7 @@ class OverviewTableMode(BaseModel):
 class OverviewTable(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     bucket: Optional[str] = None
     source_type: Optional[str] = None
     mode: OverviewTableMode
@@ -254,16 +257,17 @@ def build_package_overview(
             OverviewTable(
                 id=tid,
                 name=row.get("name") or tid,
+                display_name=display_name_for_registry_row(row),
                 bucket=row.get("bucket") or "",
                 source_type=row.get("source_type") or "",
-                mode=OverviewTableMode(**_mode_words(row.get("query_mode"))),
+                mode=OverviewTableMode(**_mode_words(row.get("query_mode"), bool(row.get("server_only")))),
                 last_sync=last.isoformat() if last else None,
                 age_minutes=int((now - last).total_seconds() // 60) if last else None,
                 status=st.get("status") or "",
                 missing=False,
             )
         )
-    tables.sort(key=lambda t: t.name)
+    tables.sort(key=lambda t: t.display_name or t.name)
     source_types = sorted({t.source_type for t in tables if t.source_type})
 
     # ── Who can use it ───────────────────────────────────────────────────
@@ -338,9 +342,7 @@ def build_package_overview(
         optional = _people([s for s in sharing if s.requirement != "required"])
         cutoff = now - timedelta(days=delivery.cutoff_days)
         pulled = sum(
-            1
-            for uid in auto
-            if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
+            1 for uid in auto if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
         )
         delivery = OverviewDelivery(
             auto_people=len(auto),

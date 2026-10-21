@@ -67,7 +67,7 @@ def test_home_not_onboarded_user_sees_setup_view(fresh_db):
         close_system_db()
 
     c = _client()
-    resp = c.get("/home", cookies={"access_token": sess})
+    resp = c.get("/_legacy/home", cookies={"access_token": sess})
     assert resp.status_code == 200
     body = resp.text
     assert "Install Claude Code" in body  # step 1 label
@@ -97,7 +97,7 @@ def test_home_not_onboarded_hero_title_html_renders_unescaped(fresh_db, monkeypa
     finally:
         conn.close()
         close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
+    body = _client().get("/_legacy/home", cookies={"access_token": sess}).text
     assert 'Acme is your team\'s <span class="accent">AI workspace.</span>' in body
     assert "&lt;span class=" not in body, (
         "literal `<span>` chars are HTML-encoded — the Markup~str concat "
@@ -121,7 +121,7 @@ def test_home_not_onboarded_hero_title_html_escapes_brand(fresh_db, monkeypatch)
     finally:
         conn.close()
         close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
+    body = _client().get("/_legacy/home", cookies={"access_token": sess}).text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;EvilCo" in body
     assert "<script>alert(1)</script>EvilCo" not in body
 
@@ -140,7 +140,7 @@ def test_home_hero_short_brand_is_escaped(fresh_db, monkeypatch):
     finally:
         conn.close()
         close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
+    body = _client().get("/_legacy/home", cookies={"access_token": sess}).text
     assert "Call me &lt;script&gt;alert(1)&lt;/script&gt;EvilCo." in body
     assert "<script>alert(1)</script>EvilCo" not in body
 
@@ -179,59 +179,12 @@ def test_home_reads_onboarded_through_repo_factory_not_raw_duckdb(fresh_db, monk
 
     monkeypatch.setattr(router, "users_repo", lambda: _FakeUsersRepo())
 
-    resp = _client().get("/home", cookies={"access_token": sess})
+    resp = _client().get("/_legacy/home", cookies={"access_token": sess})
     assert resp.status_code == 200
     # Honors the repo (onboarded=True) → nav-hub view, not the stale
     # DuckDB FALSE → setup view.
     assert_element(resp.text, "div", class_="offboard-strip")
     assert 'class="install-block"' not in resp.text
-
-
-# ── GWS Email-admin button render tests (admin_email knob coverage) ────────
-
-
-def test_home_no_longer_shows_email_admin_button(fresh_db, monkeypatch):
-    """The Email-admin mailto CTA used to live inside the /home GWS
-    connector tile. With the dedicated `<details data-section="connectors">`
-    block removed (see test_connectors_section_removed_from_home above),
-    the button has no rendering site even when admin_email is set + GWS
-    is unconfigured. The escalation path lives inside the install
-    script's GWS step now — Claude prompts the user with the admin
-    email when the connector setup hits an OAuth gating wall, so the
-    affordance moves to the surface where it's actually useful."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "ops@example.com")
-    monkeypatch.delenv("AGNES_GWS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("AGNES_GWS_CLIENT_SECRET", raising=False)
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
-    assert "Email admin" not in body
-    assert "mailto:ops@example.com" not in body
-
-
-def test_home_hides_email_admin_button_when_gws_configured(fresh_db, monkeypatch):
-    """Even with admin_email set, when GWS OAuth is operator-provisioned
-    (gws_oauth.configured = True), the Email-admin CTA is redundant —
-    user can just connect. Template gates on `not gws_oauth.configured`."""
-    monkeypatch.setenv("AGNES_INSTANCE_ADMIN_EMAIL", "ops@example.com")
-    monkeypatch.setenv("AGNES_GWS_CLIENT_ID", "abc.apps.googleusercontent.com")
-    monkeypatch.setenv("AGNES_GWS_CLIENT_SECRET", "GOCSPX-secret")
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
-    assert "Email admin" not in body
 
 
 # `test_home_renders_connector_prompts_from_shared_module` was dropped here
@@ -269,7 +222,7 @@ def test_step2_windows_command_is_single_line(fresh_db):
         conn.close()
         close_system_db()
 
-    body = _client().get("/home", cookies={"access_token": sess}).text
+    body = _client().get("/_legacy/home", cookies={"access_token": sess}).text
 
     m = re.search(r'id="install-cmd-mkdir-windows">(.*?)</span>', body, re.DOTALL)
     assert m, "Step 2 Windows command span not found"
@@ -310,8 +263,8 @@ def test_release_smoke_gate_assertions_hold_against_the_shipped_page(fresh_db):
         close_system_db()
 
     c = _client()
-    body = c.get("/home", cookies={"access_token": sess}).text
-    assert body.strip(), "/home rendered empty — the smoke gate reads this as a renderer crash"
+    body = c.get("/_legacy/home", cookies={"access_token": sess}).text
+    assert body.strip(), "/_legacy/home rendered empty — the smoke gate reads this as a renderer crash"
     for name in ("Asana", "Google Workspace", "Atlassian"):
         assert name in body, (
             f"/home no longer names {name!r}; scripts/smoke-test.sh step 11 greps for it "

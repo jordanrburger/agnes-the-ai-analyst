@@ -17,20 +17,24 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
+from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
     record_agent_share_removed,
+    release_store_review,
 )
+from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
@@ -54,6 +58,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -216,14 +221,14 @@ async def get_resource_types(
 # ---------------------------------------------------------------------------
 
 
-def _search_corpus_files(q: str, limit: int) -> list[dict]:
+def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     """``corpus_file`` search: a real query, not a filter over
     ``_corpus_file_blocks()`` — that projection is now capped per
     collection (see its docstring) and would miss most files."""
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(q, limit=limit)
+    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope if scope.sp_active else None)
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -258,6 +263,7 @@ async def search_grantable_resources(
     q: str = Query(..., min_length=2, max_length=200),
     limit: int = Query(50, ge=1, le=200),
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Bounded, on-demand search over one resource type's grantable items.
 
@@ -279,14 +285,14 @@ async def search_grantable_resources(
         return []
 
     if rtype == ResourceType.CORPUS_FILE:
-        return _search_corpus_files(q_norm, limit)
+        return _search_corpus_files(q_norm, limit, scope)
 
-    from app.resource_types import RESOURCE_TYPES
+    from app.resource_types import RESOURCE_TYPES, list_blocks_for
 
     spec = RESOURCE_TYPES[rtype]
     q_low = q_norm.lower()
     out: list[dict] = []
-    for block in spec.list_blocks():
+    for block in list_blocks_for(spec, scope):
         for item in block.get("items", []):
             hay = " ".join(
                 str(item.get(k) or "") for k in ("name", "slug", "resource_id", "description", "owner_email")
@@ -326,9 +332,77 @@ def _mcp_tool_grants() -> dict:
     return out
 
 
-@router.get("/access-overview", response_model=dict)
-async def access_overview(
+class AccessOverviewGroup(BaseModel):
+    id: str
+    name: str
+    display_name: str
+    description: str | None = None
+    is_system: bool
+    created_by: str | None = None
+    origin: Any = None
+    is_google_managed: bool
+    mapped_email: str | None = None
+    created_at: str | None = None
+    member_count: int
+    grant_count: int
+    is_everyone: bool
+
+
+class AccessOverviewAudience(BaseModel):
+    id: str
+    kind: str
+    name: str
+    reaches_all: bool
+    grant_count: int
+    member_count: int | None = None
+    origin: Any = None
+
+
+class AccessOverviewGrant(BaseModel):
+    id: str
+    group_id: str
+    resource_type: str
+    resource_id: str
+    dangling_status: str | None = None
+    requirement: str
+    assigned_by: str | None = None
+    assigned_by_name: str | None = None
+    source: str | None = None
+    managed_by: Any = None
+    section: Any = None
+    audience: str | None = None
+    scope: str | None = None
+
+
+class AccessOverviewResource(BaseModel):
+    type_key: str
+    type_display: str
+    type_description: str | None = None
+    family: str
+    family_display: str
+    blocks: list[dict[str, Any]]
+
+
+class AccessOverviewFamily(BaseModel):
+    key: str
+    display_name: str
+    blurb: str | None = None
+
+
+class AccessOverviewResponse(BaseModel):
+    groups: list[AccessOverviewGroup]
+    audiences: list[AccessOverviewAudience]
+    grants: list[AccessOverviewGrant]
+    resources: list[AccessOverviewResource]
+    mcp_tool_grants: dict[str, dict[str, Any]]
+    families: list[AccessOverviewFamily]
+    account_total: int
+
+
+@router.get("/access-overview", response_model=AccessOverviewResponse)
+def access_overview(
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """One-shot snapshot for the group detail page's Access tab.
 
@@ -362,6 +436,7 @@ async def access_overview(
             {
                 "id": g["id"],
                 "name": g["name"],
+                "display_name": google_group_display_name(g["name"], _derive_origin(g)),
                 "description": g.get("description"),
                 "is_system": bool(g.get("is_system", False)),
                 "created_by": g.get("created_by"),
@@ -412,9 +487,9 @@ async def access_overview(
     # a flag on the plugin decided reach without any grant row saying so.
     # 0098 deleted the flag, so a marketplace_plugin grant is a grant, and
     # what it says about itself is the whole answer.
-    def _managed_by(source: str | None):
+    def _managed_by(source: str | None, resource_type: str | None = None):
         """The surface that owns this grant, when it is not this page."""
-        return describe_grant_source(source)
+        return describe_grant_source(source, resource_type)
 
     # Sharers by id → display name, once. `library_sharing` records the
 
@@ -506,7 +581,7 @@ async def access_overview(
             # actionable — two halves of the payload disagreeing about the
             # same grant.
             "source": resolve_source(r.get("source"), r.get("assigned_by")),
-            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by"))),
+            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by")), r["resource_type"]),
             # Which of the page's two sections this row belongs in — the
             # effort's ticket 10. Sent rather than re-derived client-side so
             # the rule lives in ONE place (`grant_sources.revocable`) and a
@@ -601,7 +676,7 @@ async def access_overview(
     # surfaces here, no extra wiring. Disabled types (none as of v19 — see
     # `is_resource_type_enabled`) are skipped so the admin UI does not render
     # a chip for grants the runtime cannot enforce yet.
-    from app.resource_types import RESOURCE_FAMILIES, enabled_resource_types
+    from app.resource_types import RESOURCE_FAMILIES, enabled_resource_types, list_blocks_for
 
     # `family` rides along per type so the page can group by it without a
     # second copy of the mapping in Jinja or JS — the registry stays the one
@@ -632,7 +707,7 @@ async def access_overview(
             "type_description": spec.description,
             "family": spec.family.value,
             "family_display": RESOURCE_FAMILIES[spec.family].display_name,
-            "blocks": spec.list_blocks(),
+            "blocks": list_blocks_for(spec, scope),
         }
         for spec in sorted(
             (s for s in enabled_resource_types() if s.offered_on_access),
@@ -809,7 +884,7 @@ def _group_to_response(
 
 
 @router.get("/groups", response_model=list[GroupResponse])
-async def list_groups(
+def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1369,12 +1444,7 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
     refuse_purchased_access_source(grant.get("resource_id"), user_id=user.get("id"), surface=surface)
 
 
-@router.post("/grants", response_model=GrantResponse, status_code=201)
-async def create_grant(
-    payload: CreateGrantRequest,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
+def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     if rt.value == "artifact":
         # Artifact sharing has ONE writer, the sharing API: it takes the
@@ -1393,6 +1463,19 @@ async def create_grant(
                 ),
             },
         )
+    if rt == ResourceType.AGENT:
+        from app.services.library_sharing import agent_is_ready
+        from src.repositories import agents_repo
+
+        agent_row = agents_repo().get_by_id(payload.resource_id)
+        if agent_row and not agent_row.get("deleted_at") and not agent_is_ready(payload.resource_id):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "agent_not_ready",
+                    "message": "This agent is still a draft. Its owner marks it ready before it can be shared.",
+                },
+            )
     # Feature gate: refuse to mint grants for a resource type disabled by
     # `is_resource_type_enabled` (all types are enabled unconditionally as of
     # v19 — this exists for a future type whose runtime enforcement isn't
@@ -1407,13 +1490,17 @@ async def create_grant(
         )
     if not payload.resource_id.strip():
         raise HTTPException(status_code=400, detail="resource_id is required")
+    if rt == ResourceType.AGENT:
+        from src.personal_agent.provisioning import is_personal_agent
+
+        if is_personal_agent(payload.resource_id.strip()):
+            raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
     if rt.value == "mcp_source":
         from app.api.mcp_policy import refuse_purchased_access_source
 
         refuse_purchased_access_source(payload.resource_id.strip(), user_id=user.get("id"), surface="grant_create")
     if not user_groups_repo().get(payload.group_id):
         raise HTTPException(status_code=404, detail="Group not found")
-    grants = resource_grants_repo()
     # v49 ``requirement`` is part of the create-grant contract. Validate
     # the enum here so the 422 message matches the endpoint contract
     # rather than leaking a ValueError from the repo layer.
@@ -1450,30 +1537,20 @@ async def create_grant(
     # gets a 409 instead of a row whose `group_id` is their own guess.
     if scope is not None and carrier_group_id() is None:
         raise HTTPException(status_code=409, detail="everyone_carrier_group_missing")
+    return rt, scope
+
+
+def _finish_create_grant(
+    rt: ResourceType,
+    payload: CreateGrantRequest,
+    scope: str | None,
+    grant_id: str,
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    grants = resource_grants_repo()
     group_id = payload.group_id
-    try:
-        grant_id = grants.create(
-            # This page IS the source. Recorded rather than left NULL: "an
-            # admin did this here" and "nobody wrote down where this came
-            # from" are different facts, and only one of them is reassuring.
-            source=ACCESS_PAGE,
-            group_id=group_id,
-            resource_type=rt.value,
-            resource_id=payload.resource_id,
-            assigned_by=user.get("email"),
-            requirement=payload.requirement,
-            scope=scope,
-        )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Both backends must surface a duplicate as the same 409 — on
-        # Postgres the unique violation arrives as SQLAlchemy IntegrityError,
-        # which previously fell through to a 500 and made batch-granting
-        # clients (e.g. the /admin/linked-apps wizard) misreport an
-        # already-granted row as a failure (Devin Review on #1116).
-        raise HTTPException(
-            status_code=409,
-            detail="Grant already exists for this group/resource_type/resource_id",
-        )
     if payload.requirement == "required":
         # An everyone-scoped grant is deliberately NOT fanned out here: this
         # eager pass walks ONE group's members, and "every account" has no
@@ -1533,6 +1610,43 @@ async def create_grant(
                 logger.warning(
                     "access: could not record the share event for agent %s", payload.resource_id, exc_info=True
                 )
+    if rt == ResourceType.STORE_ENTITY:
+        try:
+            approve_pending_for_grant(
+                rt.value, payload.resource_id, fresh["group_id"], actor_id=user["id"], via="access_page"
+            )
+        except Exception:
+            logger.exception("access: grant %s created but its template share request could not be closed", grant_id)
+        release_store_review(rt.value, payload.resource_id, background_tasks)
+    return fresh
+
+
+@router.post("/grants", response_model=GrantResponse, status_code=201)
+def create_grant(
+    payload: CreateGrantRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    rt, scope = _check_create_grant(payload, user)
+    grants = resource_grants_repo()
+    group_id = payload.group_id
+    try:
+        grant_id = grants.create(
+            source=ACCESS_PAGE,
+            group_id=group_id,
+            resource_type=rt.value,
+            resource_id=payload.resource_id,
+            assigned_by=user.get("email"),
+            requirement=payload.requirement,
+            scope=scope,
+        )
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise HTTPException(
+            status_code=409,
+            detail="Grant already exists for this group/resource_type/resource_id",
+        )
+    fresh = _finish_create_grant(rt, payload, scope, grant_id, user, conn, background_tasks)
     return _grant_to_response(fresh)
 
 
@@ -1696,18 +1810,12 @@ async def update_grant_requirement(
     return _grant_to_response(fresh)
 
 
-@router.delete("/grants/{grant_id}", status_code=204)
-async def delete_grant(
-    grant_id: str,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    grants = resource_grants_repo()
-    existing = grants.get(grant_id)
+def _check_delete_grant(grant_id: str, user: dict, *, last_group_check: bool = True) -> dict:
+    existing = resource_grants_repo().get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
     _refuse_purchased_grant(existing, user, "grant_delete")
-    if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+    if last_group_check and existing["resource_type"] == ResourceType.MCP_SOURCE.value:
         from app.services.mcp_member_access import is_last_group
 
         if is_last_group(existing["resource_id"]):
@@ -1736,8 +1844,10 @@ async def delete_grant(
     # load-bearing: deleting it cannot remove the plugin from anyone, because
     # the flag serves it regardless. Turning the plugin Optional again is the
     # one control that changes that, and it lives on /admin/marketplaces.
+    return existing
 
-    grants.delete(grant_id)
+
+def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
     # v24: re-grant of the same plugin must reset every user to the default
     # (subscribed). Drop matching subscriptions at the same time we drop the
@@ -1781,6 +1891,358 @@ async def delete_grant(
         record_agent_share_removed(
             existing["resource_id"], existing["group_id"], actor_id=user["id"], via="access_page"
         )
+
+
+@router.delete("/grants/{grant_id}", status_code=204)
+def delete_grant(
+    grant_id: str,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    existing = _check_delete_grant(grant_id, user)
+    _delete_one_grant(grant_id, existing)
+    _finish_delete_grant(grant_id, existing, user, conn)
+
+
+def _delete_one_grant(grant_id: str, existing: dict) -> None:
+    from src.repositories import use_pg
+
+    grants = resource_grants_repo()
+    guarded = _member_access_sources([existing])
+    if not (guarded and use_pg()):
+        grants.delete(grant_id)
+        return
+    from src.db_pg import get_engine
+
+    try:
+        with get_engine().begin() as tx:
+            grants.lock_for_resource(ResourceType.MCP_SOURCE.value, guarded[0], conn=tx)
+            grants.delete(grant_id, conn=tx)
+            _refuse_ungated_sources(grants, guarded, tx)
+    except McpSourceLeftUngated:
+        raise HTTPException(status_code=409, detail=_LAST_GROUP_RACE)
+
+
+_BATCH_STATUS_ERRORS = {400: "invalid", 404: "not_found", 409: "conflict", 422: "invalid"}
+
+
+class GrantBatchItem(BaseModel):
+    op: Literal["create", "delete"]
+    grant_id: str | None = None
+    group_id: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
+    requirement: str | None = None
+    scope: str | None = None
+
+
+class GrantBatchRequest(BaseModel):
+    items: list[GrantBatchItem] = Field(min_length=1, max_length=500)
+
+
+class GrantBatchItemError(BaseModel):
+    index: int
+    status: int
+    error: str
+    message: str
+
+
+class GrantBatchResponse(BaseModel):
+    created: list[GrantResponse]
+    deleted: list[str]
+    follow_up_failed: list[str] = []
+
+
+def _batch_item_error(index: int, exc: HTTPException) -> GrantBatchItemError:
+    detail = exc.detail
+    if isinstance(detail, dict):
+        error = str(detail.get("error") or _BATCH_STATUS_ERRORS.get(exc.status_code, "invalid"))
+        message = str(detail.get("message") or error)
+    else:
+        message = str(detail)
+        error = message if message and " " not in message else _BATCH_STATUS_ERRORS.get(exc.status_code, "invalid")
+    return GrantBatchItemError(index=index, status=exc.status_code, error=error, message=message)
+
+
+def _refuse_batch(user: dict, errors: list[GrantBatchItemError], total: int) -> None:
+    log_safe(
+        user_id=user.get("id"),
+        action="resource_grant.batch_applied",
+        result="error.refused",
+        params={"items": total, "errors": len(errors)},
+    )
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "grant_batch_refused",
+            "message": "Nothing was changed: fix the listed items and send the batch again.",
+            "items": [e.model_dump() for e in errors],
+        },
+    )
+
+
+def _mcp_last_group_errors(
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
+    deletes: list[tuple[int, str, dict]],
+) -> list[GrantBatchItemError]:
+    from app.services.mcp_member_access import get_member_access, member_access_group_ids
+
+    removed: dict[str, list[tuple[int, str]]] = {}
+    for index, _grant_id, existing in deletes:
+        if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+            removed.setdefault(existing["resource_id"], []).append((index, existing["group_id"]))
+    added: dict[str, set[str]] = {}
+    for _index, request, rt, _scope in creates:
+        if rt == ResourceType.MCP_SOURCE:
+            added.setdefault(request.resource_id.strip(), set()).add(request.group_id)
+    errors: list[GrantBatchItemError] = []
+    for source_id, items in removed.items():
+        if get_member_access(source_id) is None:
+            continue
+        remaining = set(member_access_group_ids(source_id)) - {gid for _i, gid in items}
+        if remaining | added.get(source_id, set()):
+            continue
+        errors.extend(
+            GrantBatchItemError(
+                index=i,
+                status=409,
+                error="member_access_last_group",
+                message="After this batch the MCP source would be enabled for no group, which makes it visible to everyone.",
+            )
+            for i, _gid in items
+        )
+    return errors
+
+
+class McpSourceLeftUngated(Exception):
+    pass
+
+
+def _member_access_sources(rows: Any) -> list[str]:
+    from app.services.mcp_member_access import get_member_access
+
+    ids = sorted({r["resource_id"] for r in rows if r["resource_type"] == ResourceType.MCP_SOURCE.value})
+    return [sid for sid in ids if get_member_access(sid) is not None]
+
+
+def _refuse_ungated_sources(grants: Any, source_ids: list[str], conn: Any) -> None:
+    for source_id in source_ids:
+        if grants.lock_for_resource(ResourceType.MCP_SOURCE.value, source_id, conn=conn) == 0:
+            raise McpSourceLeftUngated(source_id)
+
+
+_LAST_GROUP_RACE = {
+    "error": "member_access_last_group",
+    "message": (
+        "Another change removed this MCP source's other groups first; this one would leave it enabled for no "
+        "group, which makes it visible to everyone. Nothing was changed."
+    ),
+}
+
+
+def _write_batch(
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
+    deletes: list[tuple[int, str, dict]],
+    user: dict,
+) -> list[str]:
+    from src.repositories import use_pg
+
+    grants = resource_grants_repo()
+
+    def write(conn: Any) -> list[str]:
+        created_ids = [
+            grants.create(
+                source=ACCESS_PAGE,
+                group_id=request.group_id,
+                resource_type=rt.value,
+                resource_id=request.resource_id,
+                assigned_by=user.get("email"),
+                requirement=request.requirement,
+                scope=scope,
+                conn=conn,
+            )
+            for _index, request, rt, scope in creates
+        ]
+        for _index, grant_id, _existing in deletes:
+            grants.delete(grant_id, conn=conn)
+        return created_ids
+
+    if use_pg():
+        from src.db_pg import get_engine
+
+        guarded = _member_access_sources(existing for _i, _g, existing in deletes)
+        with get_engine().begin() as conn:
+            for source_id in guarded:
+                grants.lock_for_resource(ResourceType.MCP_SOURCE.value, source_id, conn=conn)
+            created_ids = write(conn)
+            _refuse_ungated_sources(grants, guarded, conn)
+            return created_ids
+    return _write_batch_compensating(grants, creates, deletes, user)
+
+
+def _write_batch_compensating(
+    grants: Any,
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]],
+    deletes: list[tuple[int, str, dict]],
+    user: dict,
+) -> list[str]:
+    created_ids: list[str] = []
+    removed: list[dict] = []
+    try:
+        for _index, request, rt, scope in creates:
+            created_ids.append(
+                grants.create(
+                    source=ACCESS_PAGE,
+                    group_id=request.group_id,
+                    resource_type=rt.value,
+                    resource_id=request.resource_id,
+                    assigned_by=user.get("email"),
+                    requirement=request.requirement,
+                    scope=scope,
+                )
+            )
+        for _index, grant_id, existing in deletes:
+            grants.delete(grant_id)
+            removed.append(existing)
+    except Exception:
+        for grant_id in created_ids:
+            grants.delete(grant_id)
+        for row in removed:
+            grants.create(
+                source=row.get("source"),
+                group_id=row["group_id"],
+                resource_type=row["resource_type"],
+                resource_id=row["resource_id"],
+                assigned_by=row.get("assigned_by"),
+                requirement=row.get("requirement"),
+                scope=row.get("scope"),
+            )
+        raise
+    return created_ids
+
+
+@router.post("/grants:batch", response_model=GrantBatchResponse)
+def batch_grants(
+    payload: GrantBatchRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Create and revoke several grants in one all-or-nothing request.
+
+    Every item is checked exactly as ``POST /grants`` and ``DELETE /grants/{id}``
+    check it, except that an MCP source's last-group rule is checked against the
+    groups left after the whole batch. When any item is refused nothing is
+    written, and the ``422`` body lists each refused item with its index,
+    status and error code. When every item passes, all rows are written in one
+    transaction, then each item runs the same follow-up work and writes the
+    same audit row as its single-item route. A grant whose follow-up work
+    failed is listed in ``follow_up_failed``; its row is written.
+    """
+    grants = resource_grants_repo()
+    errors: list[GrantBatchItemError] = []
+    creates: list[tuple[int, CreateGrantRequest, ResourceType, str | None]] = []
+    deletes: list[tuple[int, str, dict]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    seen_ids: set[str] = set()
+    for index, item in enumerate(payload.items):
+        try:
+            if item.op == "create":
+                if not (item.group_id and item.resource_type and item.resource_id):
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "error": "invalid",
+                            "message": "create needs group_id, resource_type and resource_id",
+                        },
+                    )
+                request = CreateGrantRequest(
+                    group_id=item.group_id,
+                    resource_type=item.resource_type,
+                    resource_id=item.resource_id,
+                    requirement=item.requirement,
+                    scope=item.scope,
+                )
+                rt, scope = _check_create_grant(request, user)
+                holder = (carrier_group_id() if scope is not None else None) or request.group_id
+                key = (holder, rt.value, request.resource_id)
+                if key in seen_keys:
+                    raise HTTPException(status_code=409, detail="duplicate_in_batch")
+                seen_keys.add(key)
+                if grants.has_grant([holder], rt.value, request.resource_id, include_everyone=False):
+                    raise HTTPException(status_code=409, detail="grant_exists")
+                creates.append((index, request, rt, scope))
+            else:
+                if not item.grant_id:
+                    raise HTTPException(
+                        status_code=422, detail={"error": "invalid", "message": "delete needs grant_id"}
+                    )
+                if item.grant_id in seen_ids:
+                    raise HTTPException(status_code=409, detail="duplicate_in_batch")
+                seen_ids.add(item.grant_id)
+                deletes.append((index, item.grant_id, _check_delete_grant(item.grant_id, user, last_group_check=False)))
+        except HTTPException as exc:
+            errors.append(_batch_item_error(index, exc))
+    errors.extend(_mcp_last_group_errors(creates, deletes))
+    if errors:
+        _refuse_batch(user, sorted(errors, key=lambda e: e.index), len(payload.items))
+
+    try:
+        created_ids = _write_batch(creates, deletes, user)
+    except McpSourceLeftUngated as exc:
+        ungated = exc.args[0]
+        _refuse_batch(
+            user,
+            [
+                GrantBatchItemError(index=i, status=409, **_LAST_GROUP_RACE)
+                for i, _g, existing in deletes
+                if existing["resource_type"] == ResourceType.MCP_SOURCE.value and existing["resource_id"] == ungated
+            ],
+            len(payload.items),
+        )
+        raise
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        log_safe(
+            user_id=user.get("id"),
+            action="resource_grant.batch_applied",
+            result="error.conflict",
+            params={"items": len(payload.items)},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "grant_batch_conflict",
+                "message": "Another change to these grants landed first. Nothing was changed; reload and try again.",
+            },
+        )
+
+    created: list[GrantResponse] = []
+    follow_up_failed: list[str] = []
+    for (_index, request, rt, scope), grant_id in zip(creates, created_ids):
+        try:
+            created.append(
+                _grant_to_response(_finish_create_grant(rt, request, scope, grant_id, user, conn, background_tasks))
+            )
+        except Exception:
+            logger.exception("grants:batch: grant %s written but its follow-up work failed", grant_id)
+            follow_up_failed.append(grant_id)
+    for _index, grant_id, existing in deletes:
+        try:
+            _finish_delete_grant(grant_id, existing, user, conn)
+        except Exception:
+            logger.exception("grants:batch: grant %s removed but its follow-up work failed", grant_id)
+            follow_up_failed.append(grant_id)
+    log_safe(
+        user_id=user.get("id"),
+        action="resource_grant.batch_applied",
+        result="success",
+        params={"created": len(created_ids), "deleted": len(deletes), "follow_up_failed": len(follow_up_failed)},
+    )
+    return GrantBatchResponse(
+        created=created,
+        deleted=[grant_id for _i, grant_id, _e in deletes],
+        follow_up_failed=follow_up_failed,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1941,6 +2403,38 @@ async def remove_user_from_group(
     )
 
 
+class UserShareGrant(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    by_owner: bool
+    by: str
+    requirement: str
+
+
+class UserShareItem(BaseModel):
+    kind: str
+    id: str
+    name: str
+    href: str | None = None
+    grants: list[UserShareGrant]
+
+
+class UserSharesResponse(BaseModel):
+    owned: list[UserShareItem]
+    shared: int
+    kinds_covered: list[str]
+    kinds_missing: list[str]
+
+
+@router.get("/users/{user_id}/shares", response_model=UserSharesResponse)
+def user_shares(user_id: str, user: dict = Depends(require_admin)):
+    """What this person owns that is shared, and with which groups."""
+    target = users_repo().get_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return shares_owned_by(str(target["id"]))
+
+
 class EffectiveAccessItem(BaseModel):
     resource_type: str
     resource_id: str
@@ -1968,7 +2462,7 @@ def _via(grant: dict) -> dict:
     """One `via_groups` entry, from a row `grants_reaching_user` tagged.
 
     The field keeps its name and its two original keys — three readers
-    (`/me/profile`, `/admin/users/{id}`, the Access page's person lens) print
+    (`/settings/profile`, `/admin/users/{id}`, the Access page's person lens) print
     `group_name` and link on `group_id` — and gains `kind`, which is what
     lets a reader tell a group from the audience that is not one without
     recognising the sentinel.
@@ -1980,10 +2474,10 @@ def _via(grant: dict) -> dict:
     }
 
 
-def _resource_display_index(types_needed: set) -> dict:
+def _resource_display_index(types_needed: set, scope: ReadScope | None = None) -> dict:
     """`(resource_type, resource_id)` -> `{"name", "href"}` for the types asked for.
 
-    Both effective-access surfaces — `/me/profile` and `/admin/users/{id}` —
+    Both effective-access surfaces — `/settings/profile` and `/admin/users/{id}` —
     rendered raw primary keys: `DATA PACKAGE pkg_03ab1c829864`, `MEMORY DOMAIN
     md_24992ef123b2`, `CHAT chat`. These are the two screens a member opens to
     answer "what do I have" and an admin opens to answer "why can she see
@@ -1998,7 +2492,7 @@ def _resource_display_index(types_needed: set) -> dict:
     whole table for its type, and an instance grants a handful of the sixteen
     registered types.
     """
-    from app.resource_types import RESOURCE_TYPES, ResourceType
+    from app.resource_types import RESOURCE_TYPES, ResourceType, list_blocks_for
 
     index: dict = {}
     for raw in types_needed:
@@ -2009,7 +2503,7 @@ def _resource_display_index(types_needed: set) -> dict:
         if spec is None:
             continue
         try:
-            blocks = spec.list_blocks()
+            blocks = list_blocks_for(spec, scope)
         except Exception:
             # One unreadable projection must not blank the whole page; those
             # rows fall back to their ids.
@@ -2076,6 +2570,21 @@ class TableAccessDiagnosis(BaseModel):
     readable: bool = True
 
 
+class AddablePackage(BaseModel):
+    id: str
+    name: str | None = None
+
+
+class TableStackHint(BaseModel):
+    """A table the caller cannot read yet but is entitled to: data packages
+    already granted to them carry it and are not in their stack, so a
+    subscription is all that is missing. Only ever names packages the caller
+    can already browse."""
+
+    table_id: str
+    available_in: list[AddablePackage]
+
+
 class EffectiveAccessResponse(BaseModel):
     is_admin: bool
     items: list[EffectiveAccessItem]
@@ -2088,6 +2597,16 @@ class EffectiveAccessResponse(BaseModel):
     # carry zero `resource_type='table'` rows at all). Additive: `items`
     # keeps its existing shape and meaning untouched.
     tables: list[TableAccessDiagnosis] = []
+    table_stack_hint: TableStackHint | None = None
+
+
+def _table_stack_hint(user: dict, table: str | None, conn: duckdb.DuckDBPyConnection) -> TableStackHint | None:
+    if not table:
+        return None
+    from src.rbac import unsubscribed_package_hint
+
+    hint = unsubscribed_package_hint(user, table, conn)
+    return TableStackHint(**hint) if hint else None
 
 
 def _table_access_diagnoses(
@@ -2129,13 +2648,10 @@ def _table_access_diagnoses(
         rows = repo.list_all()
         unreachable: list[dict] = []
     else:
-        rows = []
-        for table_id in accessible:
-            row = repo.get(table_id)
-            if row:
-                rows.append(row)
+        by_id = {row["id"]: row for row in repo.list_all()} if accessible or include_unreachable else {}
+        rows = [by_id[table_id] for table_id in accessible if table_id in by_id]
         reachable_ids = {row["id"] for row in rows}
-        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
+        unreachable = [row for row in by_id.values() if row["id"] not in reachable_ids] if include_unreachable else []
 
     out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
@@ -2306,6 +2822,7 @@ async def user_effective_access(
     user_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """List resources the user effectively has access to, with which group
     grants each one. ``is_admin`` reflects the real Admin-group check but
@@ -2345,7 +2862,7 @@ async def user_effective_access(
     # Resolve display names once for the types actually granted, then sort by
     # NAME rather than id — an id sort is alphabetical over opaque keys, which
     # is no order at all to a reader.
-    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
     for gr in sorted(
@@ -2525,12 +3042,20 @@ me_router = APIRouter(prefix="/api/me", tags=["me"])
     "/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def my_effective_access(
+def my_effective_access(
+    table: str | None = Query(
+        default=None,
+        description=(
+            "Registered table id or name. When the caller cannot read it but a data package already "
+            "granted to them carries it, `table_stack_hint` names that package."
+        ),
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Same payload as /api/admin/users/{id}/effective-access but scoped to
-    the calling user. Drives the /me/profile page's read-only access summary —
+    the calling user. Drives the /settings/profile page's read-only access summary —
     so non-admin callers can self-audit without elevation. Admins get the
     same explicit grant breakdown as everyone else (no short-circuit) so
     the profile page audits the actual grant graph; runtime authorization
@@ -2542,6 +3067,15 @@ async def my_effective_access(
     ``surface='stack'`` admin token (the ``agnes init`` default) audits
     itself as filtered, exactly like a live ``agnes query`` call with that
     same token would be (§12: "policies follow the credential surface").
+
+    ``table`` asks the one question the positive-only ``tables`` list cannot
+    answer: "I cannot read this table — is it one subscription away?". When
+    the caller cannot read it but a data package already granted to them
+    carries it and is not in their stack, ``table_stack_hint`` names those
+    packages. Every other case leaves it null — the table does not exist, no
+    package granted to the caller carries it, the caller already reads it, or
+    the instance runs auto-membership — so a table the caller is not entitled
+    to answers exactly like one that does not exist.
     """
     # A RESTRICTED principal answers this itself rather than being indexed.
     # `get_current_user` returns `AgentPrincipal` / `SessionPrincipal` /
@@ -2595,7 +3129,7 @@ async def my_effective_access(
     # Names come only for grants that reach THIS caller (`grants_rows` is
     # already scoped to them), so a name never names something the caller
     # cannot see. An item that no longer resolves keeps the id-only shape.
-    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows}, scope)
 
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
     for gr in sorted(
@@ -2624,4 +3158,5 @@ async def my_effective_access(
         is_admin=is_user_admin(user_id),
         tables=tables,
         items=list(grouped.values()),
+        table_stack_hint=_table_stack_hint(user, table, conn),
     )

@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 fakeredis = pytest.importorskip("fakeredis")
+_basefakesocket = pytest.importorskip("fakeredis._basefakesocket")
 
 from app.coordination.base import CoordinationUnavailable  # noqa: E402
 from app.coordination.memory import MemoryCoordinationBackend  # noqa: E402
@@ -57,6 +59,22 @@ def backend(request):
         close()
 
 
+@pytest.fixture
+def advance_clock(backend, monkeypatch):
+    offset = [0.0]
+    if isinstance(backend, RedisCoordinationBackend):
+        real_time = _basefakesocket.time.time
+        monkeypatch.setattr(_basefakesocket, "time", SimpleNamespace(time=lambda: real_time() + offset[0]))
+    else:
+        real_now = backend._now
+        monkeypatch.setattr(backend, "_now", lambda: real_now() + offset[0])
+
+    def advance(seconds: float) -> None:
+        offset[0] += seconds
+
+    return advance
+
+
 class TestKV:
     def test_set_get_roundtrip(self, backend):
         backend.kv_set("k1", "v1", ttl_s=60)
@@ -65,10 +83,11 @@ class TestKV:
     def test_get_missing_returns_none(self, backend):
         assert backend.kv_get("nope") is None
 
-    def test_ttl_expiry(self, backend):
-        backend.kv_set("k2", "v2", ttl_s=1)
+    def test_ttl_expiry(self, backend, advance_clock):
+        backend.kv_set("k2", "v2", ttl_s=60)
+        advance_clock(59)
         assert backend.kv_get("k2") == "v2"
-        time.sleep(1.3)
+        advance_clock(2)
         assert backend.kv_get("k2") is None
 
     def test_delete_returns_value_and_removes_key(self, backend):
@@ -115,9 +134,11 @@ class TestIncr:
         assert backend.incr("c2", ttl_s=60) == 2
         assert backend.incr("c2", ttl_s=60) == 3
 
-    def test_ttl_only_set_on_first_incr(self, backend):
-        backend.incr("c3", ttl_s=1)
-        time.sleep(1.3)
+    def test_ttl_only_set_on_first_incr(self, backend, advance_clock):
+        backend.incr("c3", ttl_s=60)
+        advance_clock(30)
+        assert backend.incr("c3", ttl_s=600) == 2
+        advance_clock(31)
         # window fully expired -> a fresh window starts at 1, not 2
         assert backend.incr("c3", ttl_s=60) == 1
 
@@ -176,9 +197,14 @@ class TestLease:
         backend.lease_release("l4", "holder-a")
         assert backend.lease_acquire("l4", "holder-b", ttl_s=60) is True
 
-    def test_renew_fails_after_expiry(self, backend):
-        backend.lease_acquire("l6", "holder-a", ttl_s=1)
-        time.sleep(1.3)
+    def test_fractional_ttl_lease_is_exclusive_and_renewable(self, backend):
+        assert backend.lease_acquire("l8", "holder-a", ttl_s=780.0) is True
+        assert backend.lease_acquire("l8", "holder-b", ttl_s=780.0) is False
+        assert backend.lease_renew("l8", "holder-a", ttl_s=0.5) is True
+
+    def test_renew_fails_after_expiry(self, backend, advance_clock):
+        backend.lease_acquire("l6", "holder-a", ttl_s=60)
+        advance_clock(61)
         assert backend.lease_renew("l6", "holder-a", ttl_s=60) is False
 
     def test_only_one_of_many_concurrent_acquires_wins(self, backend):
@@ -206,9 +232,11 @@ class TestLease:
         backend.lease_acquire("l9", "holder-a", ttl_s=60)
         assert backend.lease_owner("l9") == "holder-a"
 
-    def test_lease_owner_returns_none_after_expiry(self, backend):
-        backend.lease_acquire("l10", "holder-a", ttl_s=1)
-        time.sleep(1.3)
+    def test_lease_owner_returns_none_after_expiry(self, backend, advance_clock):
+        backend.lease_acquire("l10", "holder-a", ttl_s=60)
+        advance_clock(59)
+        assert backend.lease_owner("l10") == "holder-a"
+        advance_clock(2)
         assert backend.lease_owner("l10") is None
 
     def test_lease_owner_returns_none_after_release(self, backend):
@@ -216,9 +244,9 @@ class TestLease:
         backend.lease_release("l11", "holder-a")
         assert backend.lease_owner("l11") is None
 
-    def test_lease_owner_reflects_new_holder_after_takeover(self, backend):
-        backend.lease_acquire("l12", "holder-a", ttl_s=1)
-        time.sleep(1.3)
+    def test_lease_owner_reflects_new_holder_after_takeover(self, backend, advance_clock):
+        backend.lease_acquire("l12", "holder-a", ttl_s=60)
+        advance_clock(61)
         assert backend.lease_acquire("l12", "holder-b", ttl_s=60) is True
         assert backend.lease_owner("l12") == "holder-b"
 
@@ -239,12 +267,24 @@ class TestPubSub:
         backend.publish("chan2", "one")
         _wait_for(lambda: received == ["one"])
         unsubscribe()
-        backend.publish("chan2", "two")
-        time.sleep(0.3)
+        later: list[str] = []
+        unsubscribe_later = backend.subscribe("chan2", later.append)
+        try:
+            backend.publish("chan2", "two")
+            _wait_for(lambda: later == ["two"])
+        finally:
+            unsubscribe_later()
         assert received == ["one"]
 
     def test_publish_with_no_subscriber_is_a_noop(self, backend):
-        backend.publish("nobody-home", "x")  # must not raise
+        backend.publish("nobody-home", "x")
+        received: list[str] = []
+        unsubscribe = backend.subscribe("nobody-home", received.append)
+        try:
+            backend.publish("nobody-home", "y")
+            _wait_for(lambda: received == ["y"])
+        finally:
+            unsubscribe()
 
     def test_multiple_subscribers_all_receive(self, backend):
         received_a: list[str] = []

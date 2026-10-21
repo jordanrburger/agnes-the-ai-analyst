@@ -133,7 +133,7 @@ default connection's project, or its own `bq_fqn`.
 Three things have no table to decide from, so they turn on as soon as any
 BigQuery connection or table is `passthrough`, including a passthrough
 connection with no tables yet: the BigQuery data scope in the Google sign-in
-consent, the BigQuery card on [My connections](/me/connections), and the
+consent, the BigQuery card on [My connections](/settings/connections), and the
 user guide's page on connecting a BigQuery account.
 
 ## Turning passthrough on
@@ -334,10 +334,27 @@ non-admin that is about to run under the service identity must name BigQuery
 objects only by their catalog names, the names `agnes catalog` lists. Agnes
 alone turns a catalog name into a physical BigQuery path. The statement is
 refused `403 passthrough_path_unsupported` (`found` says what was seen, the
-hint says to use the catalog name) when, outside string literals and comments
+hint says to use the catalog name; when a path the statement writes is the
+physical location of a registered table the caller may read, `catalog_names`
+maps that path to the table's catalog name and the hint lists the pairs, up
+to ten, so the statement can be rewritten in one step; the location is
+matched exactly, a two-part path in the project the job runs in, and a table
+the caller may not read is never named) when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
-- a backtick, anywhere;
+- a backtick-quoted name that could be part of a path: anything between
+  backticks that is not a plain identifier (a letter or underscore, then
+  letters, digits or underscores; so a dot, a dash, a space, a backslash, a
+  leading digit or nothing at all), or a quoted name directly followed by a
+  `.` (a quoted project, dataset, table or alias used as a qualifier, as in
+  `` `ds`.t `` or `` `t`.col ``); an unterminated backtick is refused too. A
+  plain quoted identifier that is not followed by a `.` stays allowed: a
+  column or alias quoted to escape a reserved word (`` r.`orders` ``,
+  `` AS `group` ``) and a one-part table name (`` FROM `orders` ``), which is
+  read as the same single-part name as the unquoted one. Naming a project or
+  dataset takes a dot: inside the backticks or after them it is refused by
+  this rule, and before them it makes a multi-part table reference, refused
+  by the next one;
 - a table reference of two or more parts (`dataset.table`,
   `project.dataset.table`, `bq.dataset.table`, a quoted or dashed variant)
   that is not a catalog name. A table reference is what follows `FROM`
@@ -515,7 +532,7 @@ never loops.
 
 Anyone reconnecting, or who skipped that step, uses the explicit connect flow:
 
-- **Web:** [My connections](/me/connections) → the BigQuery card →
+- **Web:** [My connections](/settings/connections) → the BigQuery card →
   **Connect Google account**. The card shows *Connected*, *Expired* or *Not
   connected*, the connected account, and a **Disconnect** button.
 - **CLI:** `agnes sources connect bigquery` prints the connect URL and, in a
@@ -584,7 +601,9 @@ and the callback on the canonical host does not see it.
   analytics connection or the DuckLake reader.
 - The statement runs through BigQuery `jobs.query`. The consent scope is
   read-only, which `jobs.insert` refuses, so passthrough has no dry run and no
-  byte estimate before execution. Instead BigQuery enforces
+  byte estimate before execution (`POST /api/query` with `dry_run` makes no
+  BigQuery call for such a statement and reports `estimated_bytes: null`).
+  Instead BigQuery enforces
   `maximumBytesBilled` = `data_source.bigquery.bq_max_scan_bytes` (default
   5 GiB); a query over the cap answers `400 remote_scan_too_large` with no
   snapshot suggestion. Setting `bq_max_scan_bytes` to `0` disables the cap,
@@ -802,7 +821,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 |---|---|
 | web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
-| routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
+| a Slack channel thread answered by a channel-bound agent (`slack_routed`): everyone in the channel reads it | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
 | driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
 | shared by its starter with someone else (`shared`, set by an invite) | refused from then on |
@@ -883,7 +902,7 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 | Entry point | Private session | Answer |
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
-| `GET /api/chat/sessions/{id}/messages`, `/next-actions/memory`, and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
+| `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
 | `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
 | `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
@@ -920,7 +939,7 @@ query.
 | `principal_unresolvable` | no single person behind the request (service credential, agent PAT, refused chat session, view-as) | make the request as a signed-in person, or start a new conversation of your own |
 | `session_not_private` | a delegated read inside a chat session that cannot be private to the reader: shared, co-driven, joined, someone else's agent, a Slack channel thread, a delegated child whose parent cannot be private to the same person, or a reader who is not the starter (see [Private sessions](#private-sessions)) | start your own conversation and ask there |
 | `session_private` | sharing, joining or forking a conversation that already read data as its starter, or delegating from it to someone else's agent (a `denied` delegation result, not an HTTP error) | only the starter can use it; start a new conversation to share or to ask that agent |
-| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/me/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
+| `identity_mismatch` | at connect: the Google account is not the Agnes account (shown on [My connections](/settings/connections) as `connect_error=identity_mismatch`, not as a JSON body) | connect the Google account that matches your sign-in |
 | `cross_source_passthrough_unsupported` (400) | a passthrough table mixed with another source in one statement | query the BigQuery tables on their own |
 | `enforcement_unresolvable` (503, `Retry-After`) | Agnes cannot work out the table's mode right now (see [When a mode cannot be worked out](#when-a-mode-cannot-be-worked-out)); nothing ran | retry; if it persists, an admin checks the BigQuery connections and the table's mode |
 | `mixed_enforcement_unsupported` (400) | passthrough and service BigQuery tables in one statement; `passthrough_tables` and `service_tables` name them | split the query, or ask an admin to give the tables one mode |
@@ -1025,8 +1044,11 @@ id.
 - **Daily byte quota** under-counts queries over row-level-security tables,
   because BigQuery does not report their bytes.
 - **Non-admins name tables by catalog name** on the service path while any
-  table reads as passthrough: backticks, multi-part table names and project
-  numbers are refused, and so is a correlated array path written as a table.
+  table reads as passthrough: backtick-quoted paths (a quoted name holding
+  a dot, dash or space, or followed by a dot), multi-part table names and
+  project numbers are refused, and so is a correlated array path written as
+  a table. A plain quoted identifier, such as a column `` r.`orders` ``,
+  stays allowed.
 - **Some BigQuery syntax is refused on the service path** while any table
   reads as passthrough, because the parser does not know it: `APPENDS`,
   `CHANGES`, `ML.EVALUATE`, `ML.TRANSFORM`, `ML.ENTITY_FEATURES_AT_TIME`,

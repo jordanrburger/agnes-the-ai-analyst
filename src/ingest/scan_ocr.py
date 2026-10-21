@@ -91,9 +91,7 @@ per run; see :func:`ScanTranscriber._ensure_client`). The model is resolved
 from configuration (``extraction.scan_ocr.model`` → ``extraction.model`` →
 the existing ``AGNES_VISION_MODEL`` knob → :data:`FALLBACK_MODEL`) through
 ``connectors.llm.factory.resolve_model_tier``, so ``haiku``/``sonnet``/``opus``
-work as well as a pinned id. (``src/ingest/vision.py::extract_image_text``
-walks a similar-looking but INDEPENDENT ladder for ad hoc image ingest — it
-still resolves a static key ahead of Vertex, and is out of scope here.)
+work as well as a pinned id.
 
 A provider refusal Agnes recognizes as PERMANENT — a 400/401/403, or the
 closed-set ``workspace_limit``/``quota_exceeded``/``billing_disabled``
@@ -213,6 +211,10 @@ class ScanOcrUnavailable(RuntimeError):
 
 class _PageFailed(RuntimeError):
     """Internal: one page could not be rendered or transcribed."""
+
+
+class _PageFiltered(_PageFailed):
+    pass
 
 
 # --------------------------------------------------------------------------
@@ -846,7 +848,7 @@ def encode_page_image(pil_image: Any) -> tuple[bytes, str]:
 _PROVIDER_SETTING_PATH = ("extraction", "scan_ocr", "provider")
 
 
-def build_client(model: str, timeout_s: float) -> tuple[Any, str]:
+def build_client(model: str, timeout_s: float, *, resolved_provider: str | None = None) -> tuple[Any, str]:
     """Build the Anthropic (direct or Vertex) client for ``model``; returns
     ``(client, model)``.
 
@@ -861,7 +863,7 @@ def build_client(model: str, timeout_s: float) -> tuple[Any, str]:
     from src.anonymization_ner import DetectionUnavailable, build_client as _build
 
     try:
-        return _build(model, timeout_s, own_setting_path=_PROVIDER_SETTING_PATH)
+        return _build(model, timeout_s, own_setting_path=_PROVIDER_SETTING_PATH, resolved_provider=resolved_provider)
     except DetectionUnavailable as exc:
         raise ScanOcrUnavailable(
             f"scan OCR needs LLM credentials: {exc}. Set extraction.scan_ocr.enabled "
@@ -922,6 +924,20 @@ def _is_retryable(exc: BaseException) -> bool:
     )
 
 
+_CONTENT_FILTER_MARKERS = ("content filtering policy", "output blocked by content")
+
+
+def _is_content_filtered(exc: BaseException) -> bool:
+    if getattr(exc, "status_code", None) != 400:
+        return False
+    lowered = str(exc).lower()
+    return any(marker in lowered for marker in _CONTENT_FILTER_MARKERS)
+
+
+def _counts_as_leading_failure(exc: _PageFailed) -> int:
+    return 0 if isinstance(exc, _PageFiltered) else 1
+
+
 def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
     """One of the closed set of reasons the facts pass already recognizes as
     a whole-account/workspace/region refusal
@@ -938,9 +954,11 @@ def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
     finding this closes (TCRD-296 gap #68) was a 400 whose message the
     classifier happened to match, but scan OCR has no per-document
     "prompt is too long" failure mode the way facts extraction does (a
-    page image is never too long), so a 400/401/403 here is never
-    legitimately document-specific — it is always the provider refusing
-    the credential/request shape outright.
+    page image is never too long). The one page-specific 400 it does have
+    is the provider's content filter blocking a page's output
+    (:data:`_CONTENT_FILTER_MARKERS`) — that page alone fails; every other
+    400/401/403 is the provider refusing the credential/request shape
+    outright.
     """
     try:
         from connectors.sharepoint.facts_extraction import classify_provider_limit_error
@@ -952,6 +970,8 @@ def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
         return limit_reason
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and status in (400, 401, 403):
+        if _is_content_filtered(exc):
+            return None
         return f"http_{status}"
     return None
 
@@ -985,6 +1005,8 @@ class _PermanentProviderRefusal(RuntimeError):
 #: alongside the token-usage state it already guards — one lock for every
 #: piece of module-level run state this file publishes).
 _RUN_DISABLED: Optional[dict[str, str]] = None
+
+_RUN_ANSWERED_PROVIDER: Optional[str] = None
 
 #: Whether :func:`_log_provider_once` has already logged for this run —
 #: reset alongside :data:`_RUN_DISABLED` by :func:`reset_run_usage`.
@@ -1232,6 +1254,10 @@ class ScanTranscriber:
                     limit_reason = _permanent_refusal_reason(exc)
                     if limit_reason is not None:
                         raise _PermanentProviderRefusal(limit_reason, str(exc)) from exc
+                    if _is_content_filtered(exc):
+                        raise _PageFiltered(
+                            f"page {index + 1} output blocked by the provider's content filter"
+                        ) from exc
                     break
                 if attempt == self.settings.max_attempts:
                     break
@@ -1247,6 +1273,7 @@ class ScanTranscriber:
                 continue
 
             self._record(response)
+            _note_provider_answered(self._resolved_provider or "anthropic")
             return _reply_text(response).strip()
 
         if last_error is not None:
@@ -1318,7 +1345,7 @@ class ScanTranscriber:
                 image, media_type = self._render_page(pdf, index)
                 text = self._transcribe_page(index, image, media_type)
             except _PageFailed as exc:
-                leading_failures += 1
+                leading_failures += _counts_as_leading_failure(exc)
                 chunks.append(self._note_failed_page(exc))
                 self._guard_leading_failures(leading_failures, chunks, exc)
                 continue
@@ -1373,7 +1400,7 @@ class ScanTranscriber:
                             raise entry
                         text = entry.result()
                     except _PageFailed as exc:
-                        leading_failures += 1
+                        leading_failures += _counts_as_leading_failure(exc)
                         chunks.append(self._note_failed_page(exc))
                         try:
                             self._guard_leading_failures(leading_failures, chunks, exc)
@@ -1651,6 +1678,7 @@ class ScanTranscriber:
 _NON_ADDITIVE_USAGE = frozenset({"concurrency"})
 
 _USAGE_LOCK = threading.Lock()
+_CONDITION_LOCK = threading.Lock()
 _LAST_USAGE: dict[str, int | str] = dict(_empty_usage())
 _RUN_USAGE: dict[str, int] = _empty_usage()
 
@@ -1777,28 +1805,52 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
     so the prefix would only be noise there.
     """
     global _RUN_DISABLED
-    with _USAGE_LOCK:
-        if _RUN_DISABLED is not None:
-            return
-        _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
-    logger.warning(
-        "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
-        reason,
-        message,
-    )
-    try:
-        from connectors.sharepoint.facts_extraction import record_provider_limit_condition
-
-        record_provider_limit_condition(
-            reason=f"ocr_{reason}",
-            provider=provider,
-            model=model,
-            region=region,
-            message=message,
-            retry_after_s=None,
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_DISABLED is not None:
+                return
+            _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
+        logger.warning(
+            "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
+            reason,
+            message,
         )
-    except Exception:  # noqa: BLE001 — observability, never load-bearing
-        logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+        try:
+            from connectors.sharepoint.facts_extraction import record_provider_limit_condition
+
+            record_provider_limit_condition(
+                reason=f"ocr_{reason}",
+                provider=provider,
+                model=model,
+                region=region,
+                message=message,
+                retry_after_s=None,
+            )
+        except Exception:  # noqa: BLE001 — observability, never load-bearing
+            logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)
+
+
+def _note_provider_answered(provider: str) -> None:
+    global _RUN_ANSWERED_PROVIDER
+    with _USAGE_LOCK:
+        if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+            return
+    with _CONDITION_LOCK:
+        with _USAGE_LOCK:
+            if _RUN_ANSWERED_PROVIDER is not None or _RUN_DISABLED is not None:
+                return
+        try:
+            from src.repositories import RequiresPostgresBackend, extraction_conditions_repo
+
+            try:
+                extraction_conditions_repo().clear_for_provider(provider, reason_prefix="ocr_")
+            except RequiresPostgresBackend:
+                pass
+        except Exception:  # noqa: BLE001
+            logger.debug("scan OCR: could not clear the provider_limit conditions — retrying", exc_info=True)
+            return
+        with _USAGE_LOCK:
+            _RUN_ANSWERED_PROVIDER = provider
 
 
 def _log_provider_once(*, provider: str, model: str, region: Optional[str]) -> None:
@@ -1819,12 +1871,13 @@ def reset_run_usage() -> None:
     """Zero the run totals (token/call usage, triage decision counters, AND
     the permanent-refusal pause state). A crawl calls this once, before its
     first file."""
-    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED
+    global _RUN_USAGE, _LAST_USAGE, _TRIAGE_RUN, _RUN_DISABLED, _PROVIDER_LOGGED, _RUN_ANSWERED_PROVIDER
     with _USAGE_LOCK:
         _RUN_USAGE = _empty_usage()
         _LAST_USAGE = dict(_empty_usage())
         _TRIAGE_RUN = _empty_triage_usage()
         _RUN_DISABLED = None
+        _RUN_ANSWERED_PROVIDER = None
         _PROVIDER_LOGGED = False
 
 

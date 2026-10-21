@@ -1,7 +1,7 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
-import { approverLabel, fmtTime, stateBadge } from './state'
+import { AppLink, Timestamp, type Column } from '../../patterns'
+import { approverLabel, attentionLabel, stateBadge } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
 
@@ -26,13 +26,14 @@ export function metricColumns(
   governance: boolean,
   onOpen: (row: MetricRow) => void,
   fromChat?: string,
+  showReasons = false,
 ): Column<MetricRow>[] {
   const columns: Column<MetricRow>[] = [
     {
       id: 'metric',
       header: 'Metric',
       cell: (row) => (
-        <Link
+        <AppLink
           href={metricPath(row.id) + (fromChat ? `?from_chat=${encodeURIComponent(fromChat)}` : '')}
           onClick={(event) => {
             if (!isPlainClick(event)) return
@@ -41,7 +42,7 @@ export function metricColumns(
           }}
         >
           {metricTitle(row)}
-        </Link>
+        </AppLink>
       ),
     },
     {
@@ -63,6 +64,23 @@ export function metricColumns(
   if (!governance) return columns
   return [
     ...columns,
+    ...(showReasons
+      ? [
+          {
+            id: 'reasons',
+            header: 'Why it needs attention',
+            cell: (row: MetricRow) => (
+              <span className="tw:flex tw:flex-wrap tw:gap-1">
+                {(row.attention_reasons ?? []).map((code) => (
+                  <Badge key={code} variant="pill" color="amber-inverse" data-reason={code}>
+                    {attentionLabel(code)}
+                  </Badge>
+                ))}
+              </span>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'owner',
       header: 'Owner',
@@ -77,9 +95,13 @@ export function metricColumns(
       id: 'approved',
       header: 'Approved by / at',
       cell: (row) =>
-        row.approval?.approved_at
-          ? `${approverLabel(row.approval)} · ${fmtTime(row.approval.approved_at)}`
-          : '',
+        row.approval?.approved_at ? (
+          <>
+            {approverLabel(row.approval)} · <Timestamp value={row.approval.approved_at} />
+          </>
+        ) : (
+          ''
+        ),
     },
   ]
 }

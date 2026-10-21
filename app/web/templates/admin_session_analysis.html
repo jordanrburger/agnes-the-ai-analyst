@@ -34,7 +34,7 @@
 
 .sa-charts{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
 @media(max-width:800px){ .sa-charts{ grid-template-columns:1fr; } }
-.sa-chart-card{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); padding:11px 14px; }
+.sa-chart-card{ border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); padding:11px 14px; }
 .sa-chart-card .ct{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .sa-chart-card .cv{ font-size:18px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
 .sa-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
@@ -149,7 +149,7 @@
 .sa-audit-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
 @media(max-width:1200px){ .sa-audit-grid{ grid-template-columns:repeat(3,1fr); } }
 @media(max-width:900px){ .sa-audit-grid{ grid-template-columns:repeat(2,1fr); } }
-.sa-audit-card{ padding:11px 14px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); }
+.sa-audit-card{ padding:11px 14px; border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); }
 .sa-audit-card.is-flagged{ border-color:var(--ds-accent-warn-line); background:var(--ds-accent-warn-bg); }
 .sa-audit-v{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
 .sa-audit-card.is-flagged .sa-audit-v{ color:var(--ds-accent-warn-ink); }
@@ -212,6 +212,13 @@
     {% endcall %}
   </div>
 
+  <div id="sa-failure" hidden>
+    {% call ds.info_panel_accent(title="Facet extraction is failing", accent="danger") %}
+      <span id="sa-failure-text"></span>
+      <a href="/admin/server-config#session_analysis">Check the model in Configure</a>.
+    {% endcall %}
+  </div>
+
   <section class="sa-manage" aria-label="Feature management">
     <div class="sa-manage-facts">
       <div class="sa-fact"><span class="sa-fact-label">State</span><span class="sa-fact-value" id="m-state">—</span></div>
@@ -248,7 +255,7 @@
   </section>
 
   <section class="obs-kpis" aria-label="Session analysis metrics">
-    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub" id="k-total-sub">conversations</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Success rate</span><span class="obs-kpi-value" id="k-rate">—</span><span class="obs-kpi-sub" id="k-rate-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Failures</span><span class="obs-kpi-value" id="k-failed">—</span><span class="obs-kpi-sub" id="k-failed-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Technical</span><span class="obs-kpi-value" id="k-tech">—</span><span class="obs-kpi-sub">our plumbing broke</span></div>
@@ -277,7 +284,7 @@
     <div class="sa-section-head"><h2>Breakdowns</h2><span class="hint">selected window</span></div>
     <div class="sa-grid">
       <div class="sa-panel"><h3>Why conversations failed</h3><table class="sa-table" id="sa-failures"></table></div>
-      <div class="sa-panel"><h3>Sentiment</h3><table class="sa-table" id="sa-sentiment"></table></div>
+      <div class="sa-panel"><h3>Sentiment in multi-turn conversations</h3><table class="sa-table" id="sa-sentiment"></table></div>
       <div class="sa-panel"><h3>By corpus</h3><table class="sa-table" id="sa-sources"></table></div>
       <div class="sa-panel"><h3>Most-used tools</h3><table class="sa-table" id="sa-tools"></table></div>
     </div>
@@ -440,6 +447,7 @@
     const behav = d.behavioral_failures ?? 0;
 
     $('k-total').textContent    = fmtN(d.total);
+    $('k-total-sub').textContent = d.probes ? `conversations · ${fmtN(d.probes)} probe & test not counted` : 'conversations';
     $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
     $('k-rate-sub').textContent = `${fmtN(d.succeeded)} of ${fmtN(d.total)}`;
     $('k-failed').textContent   = fmtN(failed);
@@ -1063,6 +1071,21 @@
     return Math.round(secs / 86400) + 'd ago';
   }
 
+  const FAILURE_REASONS = {
+    model_not_found: 'the provider does not serve model',
+    auth: 'the provider rejected the credentials for model',
+    quota_exhausted: 'the provider budget is spent for model',
+  };
+
+  function renderFailure(failure) {
+    $('sa-failure').hidden = !failure;
+    if (!failure) return;
+    const when = failure.at ? new Date(failure.at).toLocaleString() : 'recently';
+    $('sa-failure-text').textContent =
+      `The ${failure.corpus} run failed: ${FAILURE_REASONS[failure.kind] || 'the provider refused model'} ` +
+      `${failure.model} (${failure.kind.replaceAll('_', ' ')}), last at ${when}. No ${failure.corpus} conversations are analyzed until it is fixed.`;
+  }
+
   async function loadStatus() {
     const resp = await fetch('/api/admin/session-analysis/status');
     if (!resp.ok) return;
@@ -1075,6 +1098,7 @@
       ? st.max_conversations_per_run + ' max' : '—';
     $('m-last').textContent     = fmtAgo(st.last_analyst_run);
     $('m-run').disabled = !st.enabled;
+    renderFailure(st.last_failure);
     // The scheduler re-derives its job rows every minute, so a config save
     // starts (or re-times) the schedule within about a minute.
     $('m-note').textContent = st.enabled
@@ -1199,6 +1223,7 @@
   <div class="sa-manage" aria-label="Topic run management">
     <div class="sa-manage-facts">
       <div class="sa-fact"><span class="sa-fact-label">Fitted</span><span class="sa-fact-value" id="tp-fitted">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Fit</span><span class="sa-fact-value" id="tp-mode">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Topics (k)</span><span class="sa-fact-value" id="tp-k">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Conversations</span><span class="sa-fact-value" id="tp-n">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Drift since fit</span><span class="sa-fact-value" id="tp-drift">—</span></div>
@@ -1302,6 +1327,7 @@
 
   function renderBanner(run, drift, pendingEmbeddings) {
     $('tp-fitted').textContent = run ? fmtWhen(run.completed_at) : 'never';
+    $('tp-mode').textContent = !run ? '—' : (run.fit_mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch');
     $('tp-k').textContent = (run && run.k != null) ? fmtN(run.k) : '—';
     $('tp-n').textContent = (run && run.n_conversations != null) ? fmtN(run.n_conversations) : '—';
     const total = drift ? drift.total : 0;

@@ -55,7 +55,7 @@ def authed_cookie(web_client):
 
 
 def test_slack_bind_unauthed_redirects_to_login(web_client):
-    resp = web_client.get("/slack/bind?code=123456", follow_redirects=False)
+    resp = web_client.get("/_legacy/slack/bind?code=123456", follow_redirects=False)
     assert resp.status_code == 302
     loc = resp.headers["location"]
     assert "/login" in loc and "next=" in loc
@@ -70,7 +70,7 @@ def test_slack_bind_get_does_not_redeem(web_client, authed_cookie):
     code = issue_verification_code(conn, slack_user_id="U_NOREDEEM")
     conn.close()
 
-    resp = web_client.get(f"/slack/bind?code={code}", cookies=authed_cookie)
+    resp = web_client.get(f"/_legacy/slack/bind?code={code}", cookies=authed_cookie)
     assert resp.status_code == 200
     assert "Link my Slack" in resp.text  # confirm button, not a success message
     assert "Slack connected" not in resp.text
@@ -90,7 +90,7 @@ def test_slack_bind_post_with_csrf_binds_the_signed_in_account(web_client, authe
     conn.close()
 
     web_client.cookies.set("access_token", authed_cookie["access_token"])
-    get_resp = web_client.get(f"/slack/bind?code={code}")
+    get_resp = web_client.get(f"/_legacy/slack/bind?code={code}")
     csrf = _extract_csrf(get_resp.text)
 
     resp = web_client.post("/slack/bind", data={"code": code, "csrf_token": csrf})
@@ -113,7 +113,7 @@ def test_slack_bind_post_without_valid_csrf_is_rejected(web_client, authed_cooki
     conn.close()
 
     web_client.cookies.set("access_token", authed_cookie["access_token"])
-    web_client.get(f"/slack/bind?code={code}")  # sets a real csrf cookie
+    web_client.get(f"/_legacy/slack/bind?code={code}")
 
     resp = web_client.post("/slack/bind", data={"code": code, "csrf_token": "forged-token"})
     assert resp.status_code == 400
@@ -127,7 +127,7 @@ def test_slack_bind_post_without_valid_csrf_is_rejected(web_client, authed_cooki
 def test_slack_bind_post_bad_code_shows_invalid(web_client, authed_cookie):
     web_client.cookies.set("access_token", authed_cookie["access_token"])
     # Prime a csrf cookie via a GET with any code, then POST a bad code with it.
-    get_resp = web_client.get("/slack/bind?code=000000")
+    get_resp = web_client.get("/_legacy/slack/bind?code=000000")
     csrf = _extract_csrf(get_resp.text)
     resp = web_client.post("/slack/bind", data={"code": "000000", "csrf_token": csrf})
     assert resp.status_code == 200

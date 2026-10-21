@@ -37,7 +37,7 @@ def test_each_app_renders_exactly_one_library_row(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     _seed_app(slug="once-app", name="Once App")
     c = seeded_app["client"]
-    body = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert body.count('data-href="/apps/detail/once-app"') == 1
 
 
@@ -46,7 +46,7 @@ def test_non_owner_without_grant_sees_no_app_row(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     _seed_app(slug="private-app", name="Private app", owner_id="admin1")
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     assert 'href="/apps/detail/private-app"' not in resp.text
 
@@ -60,7 +60,7 @@ def test_soon_badge_gone_from_files_band(seeded_app, monkeypatch):
     c = seeded_app["client"]
     r = c.post("/api/collections", json={"name": "Badge probe"}, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 201, r.text
-    resp = c.get("/library", headers=_auth(seeded_app["admin_token"]))
+    resp = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     body = resp.text
     assert "Badge probe" in body  # the Files band really rendered
@@ -77,10 +77,10 @@ def test_admin_sees_only_own_and_granted_apps(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     _seed_app(slug="analyst-private", name="Analyst private app", owner_id="analyst1")
     c = seeded_app["client"]
-    body = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     assert "Analyst private app" not in body
     # The analyst (owner) still sees it.
-    body = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
+    body = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Analyst private app" in body
 
 
@@ -94,7 +94,7 @@ def test_app_row_sharing_badge_is_not_the_store_explainer(seeded_app, monkeypatc
     monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
     _seed_app(slug="badge-probe", name="Badge probe app")
     c = seeded_app["client"]
-    body = c.get("/library", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/library", headers=_auth(seeded_app["admin_token"])).text
     row_at = body.index("Badge probe app")
     row = body[row_at - 2000 : row_at + 3000]
     assert 'data-share-info="badge-probe"' not in row
@@ -110,16 +110,15 @@ def test_memory_rows_survive_a_count_failure(seeded_app, monkeypatch):
 
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     dom = band._make_domain("lib-cnt-fail", "Lib CountFail")
-    band._make_item("lib_cntfail_1", "Note", dom)
     band._grant_domain("Everyone", dom, users=["analyst1"])
 
-    from src.repositories.memory_domains import MemoryDomainsRepository
+    import src.corporate_memory.domain_items as domain_items
 
-    def _boom(self):
+    def _boom(*_a, **_kw):
         raise RuntimeError("simulated count failure")
 
-    monkeypatch.setattr(MemoryDomainsRepository, "count_items_by_domain", _boom)
+    monkeypatch.setattr(domain_items, "counts_by_domain", _boom)
     c = seeded_app["client"]
-    resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get("/_legacy/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200
     assert "Lib CountFail" in resp.text

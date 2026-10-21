@@ -52,6 +52,8 @@ from app.api.artifacts_models import (
     ArtifactDiffJson,
     ArtifactEmbedCodesResponse,
     ArtifactFacetsResponse,
+    ArtifactFilteredRun,
+    ArtifactFilteredRunRequest,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
@@ -139,6 +141,8 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
     out: dict[str, Any] = {"id": human_id(user), "agent_id": getattr(user, "agent_id", None)}
     if isinstance(user, PRINCIPAL_TYPES):
         out["principal"] = user
+    if isinstance(user, dict) and user.get("pat_kind") == "agent_pat":
+        out["pat_kind"] = "agent_pat"
     if level is not None:
         out["level"] = level
     return out
@@ -194,6 +198,21 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    actions: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Report actions for this first version: a list of {id, label, agent_id, task, inputs} "
+            "(needs the report_actions switch)."
+        ),
+    )
+    starter: Literal["report"] | None = Field(
+        default=None,
+        description=(
+            "Start from an Artifact starter ('report'). Fills the design system and content system the instance "
+            "recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. "
+            "Anything sent explicitly wins; design_system: null starts without a design system."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).
@@ -247,6 +266,14 @@ class VersionSubmit(BaseModel):
             "Live-data bundle for this version. Omitted or null keeps the base "
             "version's bundle (carried forward unchanged); [] removes it; a list "
             "replaces it."
+        ),
+    )
+    actions: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Report actions for this version: a list of {id, label, agent_id, task, inputs}, where task holds "
+            "{alias} placeholders and inputs maps each alias to a query name of this version (needs the "
+            "report_actions switch). Omitted or null keeps the base version's actions; [] removes them."
         ),
     )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
@@ -350,6 +377,10 @@ class WebhookCreate(BaseModel):
 
 class VisibilityUpdate(BaseModel):
     visibility: Literal["instance", "public"]
+    password: str | None = Field(
+        default=None,
+        description="Reader password set in the same write; only with visibility 'public'. Omit to keep the current one.",
+    )
 
 
 class PasswordUpdate(BaseModel):
@@ -722,11 +753,26 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     if not isinstance(user, AgentPrincipal):
         pub_access.require_person(user)
     cfg = artifacts_config()
+    actor = _actor(user)
+    content = None
+    design_system, content_system = body.design_system, body.content_system
     try:
+        if body.starter:
+            from src.artifacts.report_starter import resolve_artifact_starter
+
+            starter = resolve_artifact_starter(body.starter, actor)
+            if "design_system" not in body.model_fields_set:
+                design_system = starter["design_system"]
+            if "content_system" not in body.model_fields_set:
+                content_system = starter["content_system"]
+            if body.html is None and body.markdown is None:
+                content = {"html": starter["skeleton_html"], "markdown_source": starter["skeleton_markdown"]}
+        if content is None:
+            content = body.content()
         pub = svc.create(
-            actor=_actor(user),
+            actor=actor,
             title=body.title,
-            content=body.content(),
+            content=content,
             visibility=body.visibility or cfg["default_visibility"],
             instance_audience=body.instance_audience or "shared",
             comments_open=True if body.comments_open is None else body.comments_open,
@@ -734,10 +780,11 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
             reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
-            design_system_ref=body.design_system,
-            content_system_ref=body.content_system,
+            design_system_ref=design_system,
+            content_system_ref=content_system,
             writing_style_ref=body.writing_style,
             queries=body.queries,
+            actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
             cover=body.cover,
@@ -835,14 +882,16 @@ def update_artifact_settings(
 def set_visibility(body: VisibilityUpdate, ctx: Any = Depends(_require_owner), svc: Any = Depends(_service)) -> dict:
     user, pub, level = ctx
     try:
-        updated = svc.set_visibility(actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility)
+        updated = svc.set_visibility(
+            actor=_actor(user, level=level), artifact_id=pub["id"], visibility=body.visibility, password=body.password
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(
         user_id=human_id(user),
         action="artifact.visibility.update",
         resource=pub["id"],
-        params={"visibility": body.visibility},
+        params={"visibility": body.visibility, "password_set": body.password is not None},
     )
     return updated
 
@@ -935,6 +984,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
             writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
             queries=body.queries,
+            actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
             require_head=body.require_head,
@@ -1686,6 +1736,113 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
         return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+def _run_surface(pub: dict, ref: str, name: str, run_key: str, payload: dict) -> dict:
+    from src.artifacts.agent_access import artifact_identity
+
+    return {
+        **payload,
+        **artifact_identity(pub),
+        "result_url": f"/api/artifacts/{ref}/data/{name}/runs/{run_key}",
+    }
+
+
+def _hold_filtered_viewer_data(pub: dict) -> None:
+    if (pub.get("data_mode") or "none") != "viewer":
+        return
+    from src.artifacts.code_review import hold_error, viewer_hold
+
+    hold = viewer_hold(pub, pub.get("head_version"))
+    if hold is not None:
+        raise hold_error(hold)
+
+
+@router.post(
+    "/{artifact_id}/data/{name}/runs",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run was queued or is already in flight."}},
+)
+def create_filtered_run(
+    artifact_id: str,
+    name: str,
+    body: ArtifactFilteredRunRequest,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
+) -> dict:
+    """Run a verified-metric entry with the caller's own filters.
+
+    `200` with the result when an identical run is cached; `202` with the
+    `run_key` and `result_url` to poll when it was queued (`shared` mode) or is
+    already in flight; `viewer` mode runs inline as the caller. Filters must be
+    ones the entry (`reader_filters`), the approved contract and the metric
+    owner's live policy all allow (`403 filter_not_allowed`); values are typed
+    and never coerced (`422 invalid_filters`). Counts against the artifact's and
+    the data identity's hourly filtered-run budgets and the daily refresh cap
+    (`429`); a cache hit or a wait on an in-flight run costs nothing.
+    """
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        status, payload, plan = filtered_runs().admit(
+            pub,
+            name,
+            body.filters,
+            body.time_range,
+            viewer=user if isinstance(user, dict) else None,
+            requested_by=human_id(user),
+            http_request=request,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.data.filtered_run",
+        resource=pub["id"],
+        params={
+            "query": name,
+            "filter_keys": list(plan.filter_keys),
+            "time_range": plan.used_range,
+            "run_key": plan.run_key,
+            "status": payload["status"],
+        },
+    )
+    response.status_code = status
+    return _run_surface(pub, artifact_id, name, plan.run_key, payload)
+
+
+@router.get(
+    "/{artifact_id}/data/{name}/runs/{run_key}",
+    response_model=ArtifactFilteredRun,
+    response_model_exclude_unset=True,
+    responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
+)
+def get_filtered_run(
+    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+) -> dict:
+    """One filtered run's state: `202` while it runs, `200` with rows and the
+    verification projection when ready (or failed, with `error`). Only the
+    principal that started the run can read it; an expired run is
+    `404 run_not_found`. Every serve re-checks the artifact's access, the
+    approval, the owner's live policy and the identity's table grants."""
+    from src.artifacts.filtered_runs import filtered_runs
+
+    user, pub, _level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        _hold_filtered_viewer_data(pub)
+        payload = filtered_runs().result(
+            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    response.status_code = 202 if payload["status"] == "running" else 200
+    return _run_surface(pub, artifact_id, name, run_key, payload)
 
 
 # ---------------------------------------------------------------------------

@@ -1408,3 +1408,112 @@ def test_status_reports_plugin_owner(acme_env):
     rows = {r["artifact"]: r for r in json.loads(result.stdout)["artifacts"]}
     assert rows["plugins-owner"]["detail"] == "user-scope plugins come from profile 'default'"
     assert rows["plugins"]["state"] == "disabled"
+
+
+def test_probe_and_command_timeouts_are_generous():
+    assert gs_module._MCP_PROBE_TIMEOUT_S >= 120
+    assert gs_module._MCP_CMD_TIMEOUT_S >= 120
+
+
+def test_probe_retries_once_after_a_timeout(monkeypatch, env):
+    calls = []
+
+    def flaky(cmd, *a, **k):
+        calls.append(list(cmd))
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+        return subprocess.CompletedProcess(args=[], returncode=1, stdout='No MCP server named "agnes".', stderr="")
+
+    monkeypatch.setattr(gs_module.subprocess, "run", flaky)
+    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert len(calls) == 2
+
+
+def test_probe_gives_up_after_the_second_timeout(monkeypatch, env):
+    calls = []
+
+    def hung(cmd, *a, **k):
+        calls.append(list(cmd))
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", hung)
+    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert len(calls) == 2
+
+
+def test_add_gets_a_single_attempt_and_a_timeout_fails_the_stage(monkeypatch, env):
+    rec = env["rec"]
+    adds = []
+    real = rec.run
+
+    def hung(cmd, *a, **k):
+        if list(cmd[1:3]) == ["mcp", "add"]:
+            adds.append(list(cmd))
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", hung)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 1, result.output
+    assert len(adds) == 1
+
+
+def test_unverifiable_entry_is_a_failed_stage_and_a_nonzero_exit(monkeypatch, env):
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None))
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 1, result.output
+    stage = next(r for r in json.loads(result.output)["report"] if r["stage"] == "mcp")
+    assert stage["status"] == "error"
+    assert "left untouched" in stage["detail"]
+
+
+def _payload_helper(monkeypatch, platform, binary, profile="default"):
+    monkeypatch.setattr(gs_module.sys, "platform", platform)
+    monkeypatch.setattr(gs_module, "_agnes_binary", lambda: binary)
+    monkeypatch.setattr(gs_module, "_profile", lambda: profile)
+    return json.loads(gs_module._http_mcp_payload("https://x.example/api/mcp/http"))["headersHelper"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "binary", "expected"),
+    [
+        ("win32", r"C:\Users\u\.local\bin\agnes.EXE", r"C:\Users\u\.local\bin\agnes.EXE mcp headers"),
+        ("win32", r"C:\Users\my user\bin\agnes.EXE", r'"C:\Users\my user\bin\agnes.EXE" mcp headers'),
+        ("linux", "/opt/my bin/agnes", "'/opt/my bin/agnes' mcp headers"),
+    ],
+)
+def test_http_helper_quotes_the_launcher_per_platform(monkeypatch, env, platform, binary, expected):
+    assert _payload_helper(monkeypatch, platform, binary) == expected
+
+
+def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env, tmp_path):
+    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\my user\bin\agnes.EXE")
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"agnes_server": {"headersHelper": helper}}}))
+    monkeypatch.setattr("cli.lib.session_paths.claude_json_path", lambda: claude_json)
+    assert gs_module._recorded_http_mcp_is_ours() is True
+
+
+def test_disable_removal_is_bounded_and_a_stall_keeps_the_flag_on(monkeypatch, env):
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    ours = subprocess.CompletedProcess(
+        args=[],
+        returncode=0,
+        stdout=_mcp_get_stdout("User config (available in all your projects)", command=env["agnes_bin"]),
+        stderr="",
+    )
+    removes = []
+    real = env["rec"].run
+
+    def stalled(cmd, *a, **k):
+        if list(cmd[1:4]) == ["mcp", "get", "agnes"]:
+            return ours
+        if list(cmd[1:3]) == ["mcp", "remove"]:
+            removes.append(k.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=k.get("timeout"))
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", stalled)
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 1, result.output
+    assert removes == [gs_module._MCP_CMD_TIMEOUT_S]

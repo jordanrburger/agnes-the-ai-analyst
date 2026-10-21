@@ -1,21 +1,4 @@
 #!/bin/bash
-# Build the chat sandbox image an instance running `chat.provider: docker`
-# spawns its sessions from.
-#
-# The image is operator-built by design — the release pipeline does not publish
-# it (see app/initial_workspace_default/docker-sandbox/README.md). Its build
-# context ships INSIDE the app image, so extracting it from the very image this
-# VM runs keeps the sandbox and the server on one release rather than on
-# whatever a curl from a moving branch would hand over.
-#
-# Idempotent. The built image carries the context's own hash as a label, so a
-# second call is a no-op and an app upgrade that actually changed the sandbox
-# Dockerfile rebuilds exactly once. Callers run under `set -e`: invoke as
-# `agnes-chat-sandbox-image.sh "$IMAGE" || echo "WARN: ..."` — a failed build
-# must not abort a boot, the app's own chat gate already refuses (loudly) when
-# the image is missing.
-#
-# Usage: agnes-chat-sandbox-image.sh <app-image-ref> [sandbox-tag]
 set -uo pipefail
 
 APP_IMAGE="${1:-}"
@@ -45,6 +28,18 @@ context_fingerprint() {
 if [ -z "$APP_IMAGE" ]; then
     echo "usage: agnes-chat-sandbox-image.sh <app-image-ref> [sandbox-tag]" >&2
     exit 2
+fi
+
+BUNDLE_HELPER="$(dirname "$0")/agnes-native-runtime-bundle.py"
+if [ -f "$BUNDLE_HELPER" ]; then
+    python3 "$BUNDLE_HELPER" "$APP_IMAGE" "${2:-}"
+    BUNDLE_STATUS=$?
+    if [ "$BUNDLE_STATUS" -eq 0 ]; then
+        exit 0
+    fi
+    if [ "$BUNDLE_STATUS" -ne 3 ]; then
+        exit 78
+    fi
 fi
 
 TMP_CTX=$(mktemp -d)

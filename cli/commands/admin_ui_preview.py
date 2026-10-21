@@ -13,7 +13,7 @@ admin_ui_preview_app = typer.Typer(help="Opt-in UI previews: visits, votes and c
 
 @admin_ui_preview_app.command("feedback")
 def feedback(
-    key: str = typer.Argument(..., help="Preview key, e.g. artifacts-list"),
+    key: str = typer.Argument(..., help="Preview key"),
     limit: int = typer.Option(200, "--limit", help="Max comments to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

@@ -20,6 +20,7 @@ class IngestResult:
     sessions: int
     changed_sessions: tuple[str, ...]
     conflicts: int
+    private: int = 0
 
 
 _EMPTY = IngestResult(0, 0, (), 0)
@@ -61,25 +62,20 @@ def ingest(
     by_session = defaultdict(list)
     for event in events:
         by_session[(event.client, event.client_session_id)].append(event)
-    ordered = sorted(by_session.items())
-    stored = conflicts = 0
+    keys = sorted({*by_session, *claims})
+    stored = conflicts = private = 0
+    refs: list[str] = []
+    unreferenced = False
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
-        repo.insert_batch_in(
-            conn,
-            received_at=at,
-            signal=signal,
-            token_id=token_id,
-            owner_user_id=None if shared else token_user["id"],
-            body=body,
-        )
+        repo.lock_private_marks_in(conn, [sid for _, sid in keys])
         identities: dict = {}
         if shared:
-            wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
+            wanted = {claims[key].identity for key in keys if key in claims and claims[key].identity}
             for identity in sorted(wanted, key=lambda i: (i.kind, i.value)):
                 identities[identity] = repo.upsert_identity_in(conn, identity, at)
-        for key, group in ordered:
+        for key in keys:
             claim = claims.get(key) or _no_claim(key)
             identity_id, assigned = identities.get(claim.identity, (None, None)) if claim.identity else (None, None)
             resolved = resolve_owner(
@@ -89,16 +85,47 @@ def ingest(
                 user_by_id=users.get_by_id,
                 assigned_user_id=assigned,
             )
+            group = by_session.get(key)
+            if not group:
+                private += repo.is_private_to_any_in(conn, key[0], key[1], (resolved.user_id,))
+                row_id = repo.session_row_id_in(conn, *key)
+                if row_id:
+                    refs.append(row_id)
+                else:
+                    unreferenced = True
+                continue
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
             try:
-                [result] = repo.append_in(conn, group, source="telemetry", owner=owner, received_at=at)
-            except SessionOwnerConflict:
+                [result] = repo.append_in(
+                    conn, group, source="telemetry", owner=owner, received_at=at, os_type=claim.os_type
+                )
+            except SessionOwnerConflict as conflict:
                 savepoint.rollback()
                 conflicts += 1
+                private += repo.is_private_to_any_in(
+                    conn, key[0], key[1], (conflict.current_user_id, conflict.new_user_id)
+                )
+                row_id = repo.session_row_id_in(conn, *key)
+                if row_id:
+                    refs.append(row_id)
+                else:
+                    unreferenced = True
                 continue
             savepoint.commit()
+            refs.append(result.session_id)
+            private += result.private
             stored += result.inserted + result.replaced
             if result.changed:
                 changed.append(result.session_id)
-    return IngestResult(stored, len(by_session), tuple(changed), conflicts)
+        if not private and not unreferenced:
+            repo.insert_batch_in(
+                conn,
+                received_at=at,
+                signal=signal,
+                token_id=token_id,
+                owner_user_id=None if shared else token_user["id"],
+                body=body,
+                session_refs=refs,
+            )
+    return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

@@ -18,7 +18,7 @@ import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { ContainmentDialog, personLabel } from '../ui'
 import { AllowanceForm, type AllowanceDraft } from './AllowanceForm'
-import { allowanceColumns, matchesAllowance } from './columns'
+import { allowanceColumns, allowanceSearchText } from './columns'
 import { allowanceControlState } from './controlState'
 import {
   DEFAULT_ALLOWANCE_SORT,
@@ -168,7 +168,7 @@ export function AllowancesPanel({
           placeholder: 'Search by name or email…',
           value: filter,
           onChange: setFilter,
-          matches: matchesAllowance,
+          searchText: allowanceSearchText,
         }}
         count={{ noun: 'allowance' }}
         empty={

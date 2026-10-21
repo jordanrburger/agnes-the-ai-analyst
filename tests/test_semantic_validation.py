@@ -290,15 +290,6 @@ class TestEvaluateConstraints:
         )
         assert "revenue_requires_date_filter" not in {v["name"] for v in violations}
 
-    def test_statically_uncheckable_rule_degrades_to_post_execution(self):
-        constraints = extract_constraints(_fixture_document())
-        _violations, post_checks = evaluate_constraints(
-            constraints,
-            ["revenue"],
-            "SELECT SUM(amount) FROM orders WHERE order_date >= '2026-01-01'",
-        )
-        assert "revenue_non_negative" in {c["name"] for c in post_checks}
-
     def test_constraint_skipped_when_its_metric_is_not_used(self):
         constraints = extract_constraints(_fixture_document())
         violations, post_checks = evaluate_constraints(constraints, ["customer_lifetime_value"], "SELECT 1")

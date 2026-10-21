@@ -175,17 +175,51 @@ def _publish(session_id: str, command: str, extra: dict[str, Any]) -> None:
     asyncio.run(inbound.publish_control(session_id, command, extra={k: v for k, v in extra.items() if v}))
 
 
-def signal_run(session_id: str, turn_id: str | None, run_id: str) -> str:
+def signal_run(session_id: str, turn_id: str | None, run_id: str, *, running_only: bool = False) -> str:
+    only = {"running_only": True} if running_only else {}
     manager, loop = _manager_and_loop()
     if manager is not None and loop is not None:
-        outcome = _on_loop(loop, manager.cancel(session_id, expected_turn_id=turn_id, run_id=run_id))
+        outcome = _on_loop(loop, manager.cancel(session_id, expected_turn_id=turn_id, run_id=run_id, **only))
         return SIGNAL_FORWARDED if outcome == "published" else str(outcome)
     from app.chat import routing
 
     if routing.owner_of(session_id) is None:
         return SIGNAL_NOT_RUNNING_HERE
-    _publish(session_id, CONTROL_CANCEL, {"turn_id": turn_id, "run_id": run_id})
+    _publish(session_id, CONTROL_CANCEL, {"turn_id": turn_id, "run_id": run_id, **{k: "1" for k in only}})
     return SIGNAL_FORWARDED
+
+
+def stop_chat_turn(chat_id: str, turn_id: str, actor_id: str) -> None:
+    if _chat_stops_enabled():
+        request_turn_cancel(chat_id, [turn_id], actor_id)
+    else:
+        signal_turn(chat_id, turn_id)
+
+
+def stop_turns_of_paused_agents(limit: int = SWEEP_BATCH) -> int:
+    from src.repositories import agent_pauses_repo
+    from src.repositories.agent_pauses_pg import PAUSE_CANCELLER
+
+    stopped = 0
+    for row in agent_pauses_repo().active_chat_turns_of_paused_agents(limit):
+        try:
+            agent_id = str(row["agent_id"])
+            with agent_pauses_repo().dispatch_guard(agent_id) as paused:
+                if not paused:
+                    continue
+                agent_pauses_repo().flag_run(str(row["run_id"]))
+            if not agent_pauses_repo().is_paused(agent_id):
+                continue
+            stop_chat_turn(str(row["session_id"]), str(row["turn_id"]), PAUSE_CANCELLER)
+            stopped += 1
+        except Exception:
+            logger.warning(
+                "paused agent: stopping the chat turn %s of %s failed",
+                row.get("turn_id"),
+                row.get("session_id"),
+                exc_info=True,
+            )
+    return stopped
 
 
 def request_turn_cancel(chat_id: str, turn_ids: list[str], user_id: str) -> list[dict[str, Any]]:

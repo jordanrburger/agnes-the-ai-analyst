@@ -1,0 +1,11 @@
+conversation: shrink-contradiction-cleo
+cases:
+- contradiction
+seed_items:
+- shrink-includes-damaged
+expected:
+- kind: user_corrected
+  lesson: shrink-excludes-damaged
+  rubric: 3
+  failure_tags: []
+  action: resolve_conflict

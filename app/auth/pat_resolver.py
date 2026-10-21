@@ -44,10 +44,17 @@ ResolutionReason = Literal[
     "agent_pat_wrong_surface",
     "agent_pat_agent_deleted",
     "agent_owner_deactivated",
+    "agent_paused",
+    "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
     "session_revoked",
     "wrong_token_type",
+    "channel_capability_not_allowed",
+    "channel_turn_not_running",
+    "channel_scope_not_shared",
+    "channel_sealed",
+    "chat_channels_disabled",
 ]
 
 # Path prefixes an agent PAT (typ="agent_pat") is allowed to authenticate
@@ -97,6 +104,7 @@ def _agent_pat_path_allowed(method: str, path: str) -> bool:
         return True
     return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _AGENT_PAT_ALLOWED_PATTERNS)
 
+
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
 # last-used bookkeeping) below.
@@ -117,7 +125,7 @@ ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
 # is refused before any lookup. `None` is the claim-less chat-runner token
 # (`app.auth.access.mint_session_jwt`, `scope="chat"`).
 GENERAL_AUTH_TOKEN_TYPES = frozenset(
-    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer"}
+    {None, "session", "pat", "agent_pat", "co_session", "agent_session", "data_app_viewer", "channel_session"}
 )
 
 
@@ -344,7 +352,10 @@ _DATA_APP_ALLOWED_SUBTREES = (
 # token's own `data-app:<slug>` scope here — the caller can name any app's
 # tables in the path, so pinning "this token's slug == this path's slug" is
 # the route handler's job, not this gate's.
-_DATA_APP_ALLOWED_PATTERNS = (re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),)
+_DATA_APP_ALLOWED_PATTERNS = (
+    re.compile(r"^/api/data-apps/[^/]+/tables(?:/[^/]+(?:/rows)?)?$"),
+    re.compile(r"^/api/data-apps/[^/]+/files(?:/.+)?$"),
+)
 
 
 def _data_app_path_allowed(path: str) -> bool:
@@ -475,7 +486,30 @@ def resolve_token_to_user(
     typ = payload.get("typ")
     co_session_id = payload.get("chat_session_id")
 
-    if typ == "co_session" or co_session_id:
+    if typ == "channel_session":
+        from src.chat_channels.capabilities import CAPABILITY_REFUSAL_CODE, channel_capability_allowed
+        from src.chat_channels.rules import build_channel_principal
+
+        path = request.url.path if request is not None else ""
+        method = getattr(request, "method", "") if request is not None else ""
+        if not channel_capability_allowed(method, path):
+            return None, CAPABILITY_REFUSAL_CODE
+        session_id = payload.get("chat_session_id")
+        turn_id = payload.get("channel_turn_id")
+        attempt = payload.get("channel_attempt")
+        if not session_id or not turn_id or not isinstance(attempt, int):
+            return None, "invalid_token"
+        channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
+        if channel_principal is None:
+            return None, channel_reason or "invalid_token"
+        from app.auth.run_identity import session_agent_is_paused
+
+        if session_agent_is_paused(session_id):
+            return None, "agent_paused"
+        _stash_payload(request, payload)
+        return channel_principal, None
+
+    if typ in ("co_session", "agent_session") or co_session_id:
         # Route chat-session reads through the repo factory so co-session
         # resolution works on either backend (DuckDB or Postgres). The old
         # path read these tables off the always-DuckDB system connection, so on
@@ -508,9 +542,12 @@ def resolve_token_to_user(
             # but names a session/agent/owner that no longer resolves must
             # never fall through to the owner-identity path below.
             from app.auth.session_principal import AgentPrincipal
-            from src.agent_scope_intersection import resolve_agent_authority
+            from src.agent_action_policy import is_action_mode_session
+            from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
+            if not co_session_id:
+                return None, "invalid_token"
             session = chat_session_repo().get_session(co_session_id)
             if session is None:
                 return None, "invalid_token"
@@ -523,14 +560,16 @@ def resolve_token_to_user(
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
-            # The principal below runs on the OWNER's authority — a shared
-            # agent answers a colleague with its owner's access. A deactivated
-            # owner has none to lend: their own tokens die at the `active`
-            # check further down, and an agent session driven by someone else
-            # must die the same way, or a leaver's agent keeps their reach
-            # alive for whoever it was shared with (TCRD-282).
             if not bool(owner.get("active", True)):
                 return None, "agent_owner_deactivated"
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(agent_id):
+                return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
             # C2.3 caller binding: WHO is actually driving this turn — the
             # owner when they run their own agent, a different user when the
             # agent was shared to them. The JWT itself carries no identity
@@ -548,14 +587,17 @@ def resolve_token_to_user(
             caller = users_repo().get_by_email(session.user_email)
             if not caller:
                 return None, "invalid_token"
+            if not bool(caller.get("active", True)):
+                return None, "deactivated"
             agent_principal = AgentPrincipal(
                 session_id=co_session_id,
                 agent_id=agent_id,
                 owner_user_id=owner["id"],
                 owner_email=owner["email"],
-                intersection=resolve_agent_authority(agent_id),
+                intersection=resolve_caller_authority(agent_id, caller["id"]),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
+                action_mode=is_action_mode_session(session),
             )
             _stash_payload(request, payload)
             return agent_principal, None
@@ -565,6 +607,17 @@ def resolve_token_to_user(
         session = chat_session_repo().get_session(co_session_id)
         if session is not None and bool(session.is_co_session):
             return None, "invalid_token"  # FAIL CLOSED
+        if session is not None and getattr(session, "channel_thread_id", None):
+            return None, "invalid_token"
+        if session is not None and getattr(session, "agent_id", None):
+            from app.auth.run_identity import agent_is_paused
+
+            if agent_is_paused(session.agent_id):
+                return None, "agent_paused"
+            from app.auth.run_identity import session_run_is_yielded
+
+            if session_run_is_yielded(co_session_id):
+                return None, "task_yielded"
 
     from src.repositories import access_token_repo, users_repo
 
@@ -620,6 +673,7 @@ def resolve_token_to_user(
         if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
             return None, "session_revoked"
 
+        user.setdefault("credential_surface", "all")
         _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
@@ -673,6 +727,10 @@ def resolve_token_to_user(
         agent = agents_repo().get_by_id(payload.get("agent_id", ""))
         if not agent or agent.get("deleted_at") is not None:
             return None, "agent_pat_agent_deleted"
+        from app.auth.run_identity import agent_is_paused
+
+        if agent_is_paused(agent["id"]):
+            return None, "agent_paused"
 
     # First-use-from-new-IP audit entry (#12 acceptance criterion).
     # Only emit when the IP changes on a *subsequent* use — the very

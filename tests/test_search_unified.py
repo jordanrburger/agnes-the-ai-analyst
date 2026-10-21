@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from tests.helpers.read_scope import collection_scope
+
 TABLES = [
     {"id": "t_orders", "name": "orders", "description": "customer orders and revenue", "columns_json": None},
     {"id": "t_web", "name": "web_sessions", "description": "web analytics sessions", "columns_json": None},
@@ -29,8 +31,8 @@ METRICS = [
 ]
 
 
-def _fake_chunks(corpus_ids, query, k=10):
-    if not corpus_ids:
+def _fake_chunks(scope, query, k=10):
+    if not scope.accessible_collection_ids:
         return []
     return [
         {
@@ -47,17 +49,16 @@ def _fake_chunks(corpus_ids, query, k=10):
     ]
 
 
-def _fake_knowledge(query, **kw):
-    if not kw.get("granted_domains") and not kw.get("user_groups"):
-        return []
-    return [
-        {
-            "id": "ki1",
-            "title": "Billing policy",
-            "content": "We invoice monthly in EUR.",
-            "domain": "finance",
-        }
-    ]
+_KNOWLEDGE_HITS = [
+    {
+        "type": "knowledge",
+        "id": "ki1",
+        "title": "Billing policy",
+        "snippet": "We invoice monthly in EUR.",
+        "domain": "finance",
+        "score": 1.0,
+    }
+]
 
 
 def _always_hit_spies():
@@ -67,11 +68,7 @@ def _always_hit_spies():
         calls.append("chunk")
         return [dict(_CHUNK_HIT)]
 
-    def knowledge(query, **kw):
-        calls.append("knowledge")
-        return [dict(_KNOWLEDGE_HIT)]
-
-    return chunks, knowledge, calls
+    return chunks, calls
 
 
 _CHUNK_HIT = {
@@ -85,8 +82,6 @@ _CHUNK_HIT = {
     "score": 0.9,
     "confidence": "high",
 }
-
-_KNOWLEDGE_HIT = {"id": "ki1", "title": "Billing revenue", "content": "We invoice monthly in EUR.", "domain": "finance"}
 
 
 def _no_glossary(query, limit=10):
@@ -103,16 +98,14 @@ def test_merges_all_five_sources():
 
     with (
         patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
         patch("src.search.unified._glossary_search", _fake_glossary),
     ):
         hits = unified_search(
             "invoices orders revenue",
-            corpus_ids=["c1"],
-            user_groups=["g1"],
-            granted_domains=["d1"],
+            scope=collection_scope(["c1"]),
             tables=TABLES,
             metrics=METRICS,
+            knowledge_hits=_KNOWLEDGE_HITS,
             k=10,
         )
     types = {h["type"] for h in hits}
@@ -139,16 +132,15 @@ def test_glossary_is_public_independent_of_grants():
     where the knowledge source is fail-closed."""
     from src.search.unified import unified_search
 
-    chunks, knowledge, calls = _always_hit_spies()
+    chunks, calls = _always_hit_spies()
     with (
         patch("src.search.unified._chunk_search", chunks),
-        patch("src.search.unified._knowledge_search", knowledge),
         patch("src.search.unified._glossary_search", _fake_glossary),
     ):
-        hits = unified_search("revenue", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], metrics=[], k=10)
+        hits = unified_search("revenue", scope=collection_scope([]), tables=[], metrics=[], k=10)
     types = {h["type"] for h in hits}
     assert "glossary" in types  # public
-    assert "knowledge" not in types  # fail-closed with zero grants
+    assert "knowledge" not in types
     assert calls == []
 
 
@@ -159,12 +151,11 @@ def test_metrics_absent_when_not_passed():
 
     with (
         patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
         patch("src.search.unified._glossary_search", _no_glossary),
     ):
-        hits = unified_search("revenue", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], metrics=[], k=10)
+        hits = unified_search("revenue", scope=collection_scope([]), tables=[], metrics=[], k=10)
         # omitted entirely (default None) behaves the same
-        hits2 = unified_search("revenue", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], k=10)
+        hits2 = unified_search("revenue", scope=collection_scope([]), tables=[], k=10)
     assert not any(h["type"] == "metric" for h in hits)
     assert not any(h["type"] == "metric" for h in hits2)
 
@@ -172,15 +163,12 @@ def test_metrics_absent_when_not_passed():
 def test_fail_closed_per_source():
     from src.search.unified import unified_search
 
-    chunks, knowledge, calls = _always_hit_spies()
+    chunks, calls = _always_hit_spies()
     with (
         patch("src.search.unified._chunk_search", chunks),
-        patch("src.search.unified._knowledge_search", knowledge),
         patch("src.search.unified._glossary_search", _no_glossary),
     ):
-        hits = unified_search(
-            "invoices", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], metrics=[], k=10
-        )
+        hits = unified_search("invoices", scope=collection_scope([]), tables=[], metrics=[], k=10)
     assert hits == []
     assert calls == []
 
@@ -219,16 +207,14 @@ def test_semantic_buckets_capped_so_legacy_types_not_displaced():
 
     with (
         patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
         patch("src.search.unified._glossary_search", many_glossary),
     ):
         hits = unified_search(
             "revenue orders",
-            corpus_ids=["c1"],
-            user_groups=["g"],
-            granted_domains=["d"],
+            scope=collection_scope(["c1"]),
             tables=TABLES,
             metrics=many_metrics,
+            knowledge_hits=_KNOWLEDGE_HITS,
             k=10,
         )
 
@@ -243,40 +229,6 @@ def test_semantic_buckets_capped_so_legacy_types_not_displaced():
     # Legacy types must still appear.
     assert by_type.get("chunk", 0) >= 1
     assert by_type.get("table", 0) >= 1
-
-
-def test_none_grants_mean_unfiltered_privileged_viewer():
-    """None (admin) must NOT be treated as fail-closed — repo gets None filters."""
-    from src.search.unified import unified_search
-
-    captured = {}
-
-    def spy_knowledge(query, **kw):
-        captured.update(kw)
-        return [{"id": "ki1", "title": "T", "content": "C", "domain": "d"}]
-
-    with (
-        patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", spy_knowledge),
-        patch("src.search.unified._glossary_search", _no_glossary),
-    ):
-        hits = unified_search(
-            "invoices", corpus_ids=["c1"], user_groups=None, granted_domains=None, tables=[], metrics=[], k=5
-        )
-    assert any(h["type"] == "knowledge" for h in hits)
-    assert captured["user_groups"] is None
-    assert captured["granted_domains"] is None
-
-
-# ── #1956 item 5: one document must not take the whole result list ──────────
-#
-# Reported as two symptoms with one cause: searching a table name returned
-# "only unrelated documents — the same document repeated up to 6x", and the
-# table that actually carried the name never appeared. A document is chunked,
-# every chunk is scored separately, and `_minmax` maps the bucket's best hit to
-# 1.0 — so six passages of one file arrive as six near-perfect hits and take
-# the slots the table hit needed. Deduplicating by document fixes the visible
-# repetition and the missing table in one move.
 
 
 def _chunks_of_one_file(n):
@@ -330,14 +282,11 @@ def test_one_document_yields_one_hit_not_one_per_chunk():
 
     with (
         patch("src.search.unified._chunk_search", _six_chunks_of_one_file),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope(["c1"]),
             tables=CHARGEABILITY_TABLES,
             k=8,
         )
@@ -361,14 +310,11 @@ def test_a_lone_document_keeps_every_passage():
 
     with (
         patch("src.search.unified._chunk_search", _six_chunks_of_one_file),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope(["c1"]),
             tables=[],
             k=8,
         )
@@ -383,14 +329,11 @@ def test_a_matching_table_is_not_crowded_out_by_one_documents_chunks():
     with (
         # Eight passages, k=8: without dedup the document fills every slot.
         patch("src.search.unified._chunk_search", _chunks_of_one_file(8)),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope(["c1"]),
             tables=CHARGEABILITY_TABLES,
             k=8,
         )
@@ -412,12 +355,9 @@ def test_distinct_documents_are_all_kept():
 
     with (
         patch("src.search.unified._chunk_search", _two_files),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
-        hits = unified_search(
-            "bi_chargeability", corpus_ids=["c1"], user_groups=None, granted_domains=None, tables=[], k=8
-        )
+        hits = unified_search("bi_chargeability", scope=collection_scope(["c1"]), tables=[], k=8)
 
     assert {h["file_id"] for h in hits if h["type"] == "chunk"} == {"fa", "fb"}
 
@@ -450,14 +390,11 @@ def test_an_installed_plugin_is_findable_by_name():
 
     with (
         patch("src.search.unified._chunk_search", lambda *a, **k: []),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "sales_proposal",
-            corpus_ids=[],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope([]),
             tables=[],
             plugins=PLUGINS,
             k=8,
@@ -486,14 +423,11 @@ def test_the_named_plugin_outranks_a_metric_that_merely_mentions_it():
     ]
     with (
         patch("src.search.unified._chunk_search", lambda *a, **k: []),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "sales_proposal",
-            corpus_ids=[],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope([]),
             tables=[],
             metrics=metrics,
             plugins=PLUGINS,
@@ -509,12 +443,9 @@ def test_plugins_are_absent_when_the_caller_was_granted_none():
 
     with (
         patch("src.search.unified._chunk_search", lambda *a, **k: []),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
-        hits = unified_search(
-            "sales_proposal", corpus_ids=[], user_groups=None, granted_domains=None, tables=[], plugins=[], k=8
-        )
+        hits = unified_search("sales_proposal", scope=collection_scope([]), tables=[], plugins=[], k=8)
 
     assert not [h for h in hits if h["type"] == "plugin"]
 
@@ -535,14 +466,11 @@ def test_chunk_hits_override_skips_internal_chunk_search():
 
     with (
         patch("src.search.unified._chunk_search", _boom),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "invoices",
-            corpus_ids=["c1"],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope(["c1"]),
             tables=[],
             chunk_hits=[
                 {
@@ -572,14 +500,11 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
 
     with (
         patch("src.search.unified._chunk_search", _boom),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
         hits = unified_search(
             "invoices",
-            corpus_ids=["c1"],
-            user_groups=None,
-            granted_domains=None,
+            scope=collection_scope(["c1"]),
             tables=[],
             chunk_hits=[],
             k=10,

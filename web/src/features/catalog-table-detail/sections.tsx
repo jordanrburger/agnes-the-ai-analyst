@@ -11,11 +11,13 @@ import {
   type Column,
   type DetailSection,
   type PageHeaderFact,
+  formatExact,
+  formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { StateView } from '../../patterns/StateView'
 import { shapeFacts } from '../catalog-common/shape'
-import { exactDate, formatBytes, formatRows, relativeDay } from './format'
+import { formatBytes, formatRows } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
 
 const COLUMN_COLUMNS: Column<TableColumn>[] = [
@@ -166,8 +168,8 @@ export function headerFacts(table: CatalogTableDetail): PageHeaderFact[] {
       ? [
           {
             label: 'Updated',
-            value: relativeDay(table.last_sync) ?? '',
-            hint: exactDate(table.last_sync) ?? undefined,
+            value: formatTimestamp(table.last_sync),
+            hint: formatExact(table.last_sync),
           },
         ]
       : []),
@@ -218,7 +220,9 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
 
   const reference = [
     ...(headerFacts(table).length < 2 ? [{ label: 'Query mode', value: table.query_mode }] : []),
-    ...(table.id !== table.name ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
+    ...(table.id !== (table.display_name || table.name)
+      ? [{ label: 'Identifier', value: <code>{table.id}</code> }]
+      : []),
   ]
   if (reference.length > 0)
     sections.push({

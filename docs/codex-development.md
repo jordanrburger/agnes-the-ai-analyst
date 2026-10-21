@@ -38,7 +38,11 @@ one-time setup and what differs.
 | the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
 | the `PostToolUse` PR hook (`pr_next_step.py --hook` after a push or `gh pr …`) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call |
+| the UI review gate (`ui_review_gate.py`): a first UI edit refused until the catalogue and UI playbook are read, a turn that changed UI files held until `agnes-reviewer-ui` reviews them | the same script, through `scripts/codex_hook.py` on edits, shell commands, `Stop` and `SubagentStop` |
 | path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
+| `Task`, `TeamCreate`, a named agent | the Codex subagent of the same name |
+| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
+| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
 
 ## Check that it loaded
 
@@ -72,6 +76,9 @@ hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.
 - **Implicit rule skills are unreliable.** Codex does not always pick up the
   `frontend-patterns` skill on its own; the pre-edit hook is what delivers the
   rule.
+- **The UI review gate counts a shell read.** Codex reads files through shell
+  commands, so `scripts/dev/ui_review_gate.py` counts the catalogue or the UI
+  playbook as read once a shell command names its path (`cat`, `sed -n`).
 - **Network in the sandbox.** Reviewers call `gh`; your Codex sandbox may need
   to approve that network access.
 - **Claude Code may learn to read `.agents/skills/`.** If it does, the thin

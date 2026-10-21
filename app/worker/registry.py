@@ -100,6 +100,8 @@ class JobKind:
 #: ``app/main.py`` lifespan ordering).
 JOB_KINDS: dict[str, JobKind] = {}
 
+CHAT_BOUND_JOB_KINDS = frozenset({"corporate-memory-check", "corporate-memory-recheck"})
+
 #: ``JobsRepository``/``JobsPgRepository.enqueue()``'s own default
 #: ``max_attempts`` — named here so a call site never repeats the literal
 #: ``3`` it actually means. See :func:`job_max_attempts`.
@@ -139,6 +141,9 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
     "corpus-extraction": 25,
     "corpus-extraction-shard": 25,
     "sharepoint-facts-extraction": 25,
+    "sp-content-delta": 25,
+    "sp-directory-delta": 5,
+    "private-session-batch-purge": 10,
 }
 
 

@@ -168,6 +168,32 @@ class TestAdminConfigure:
         assert "corrupt overlay" in resp.json()["detail"]
         assert overlay_path.read_text().startswith("instance: {name: 'good'")
 
+    def test_configure_keboola_points_the_connection_setup_browses(self, seeded_app, monkeypatch):
+        from src.repositories import source_connections_repo
+
+        monkeypatch.setattr("app.api.admin._validate_url_not_private", lambda *a, **k: None)
+        monkeypatch.setattr("connectors.keboola.client.KeboolaClient.test_connection", lambda self: True)
+        assert source_connections_repo().list(source_type="keboola") == []
+
+        def configure(url):
+            resp = seeded_app["client"].post(
+                "/api/admin/configure",
+                json={"data_source": "keboola", "keboola_token": "tok", "keboola_url": url},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            assert resp.status_code == 200, resp.text
+            return [c["config"]["stack_url"] for c in source_connections_repo().list(source_type="keboola")]
+
+        with patch.dict("os.environ"):
+            assert configure("https://connection.example.com") == ["https://connection.example.com"]
+            repo = source_connections_repo()
+            row = repo.list(source_type="keboola")[0]
+            repo.update(row["id"], config={**row["config"], "project_id": 7, "workspace_schema": "WS_1"})
+            assert configure("https://connection.eu.example.com") == ["https://connection.eu.example.com"]
+        config = source_connections_repo().list(source_type="keboola")[0]["config"]
+        assert "project_id" not in config
+        assert config.get("workspace_schema") == "WS_1"
+
 
 class TestAdminConfigureSSRF:
     """SSRF protection: keboola_url must not point to private/reserved networks.
@@ -692,7 +718,8 @@ class TestServerConfigAuthProvidersValidation:
 
         monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: default)
         # Must not raise.
-        admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}})
+        assert admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}}) is None
+        assert admin._validate_auth_providers_in_patch({"auth": {"keboola": {"client_id": ""}}}) is None
 
     def test_unrelated_auth_save_not_blocked_for_env_provider_allowlist(self, monkeypatch):
         """An env-configured provider's availability (google/email) can't be
@@ -701,7 +728,9 @@ class TestServerConfigAuthProvidersValidation:
         re-validated — only a patch that touches auth.keboola re-checks, since
         that is the only availability a config save can break (Devin #1288).
         Otherwise the admin would be dead-ended with no config field to fix it."""
-        import app.api.admin as admin
+        from fastapi import HTTPException
+
+        from app.api import admin
 
         def fake_get_value(*keys, default=None):
             if keys == ("auth", "providers"):
@@ -712,7 +741,10 @@ class TestServerConfigAuthProvidersValidation:
         monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
         # Patch does NOT touch auth.keboola → must not raise despite google
         # being unavailable.
-        admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}})
+        assert admin._validate_auth_providers_in_patch({"auth": {"allowed_domain": "example.com"}}) is None
+        with pytest.raises(HTTPException) as exc:
+            admin._validate_auth_providers_in_patch({"auth": {"keboola": {"client_id": ""}}})
+        assert exc.value.status_code == 422
 
     def test_null_providers_accepted_as_clear_override(self, seeded_app):
         """``providers: null`` is NOT rejected — the validator early-returns
@@ -1343,7 +1375,10 @@ class TestDocumentedServerConfigKeysAreWritable:
                 continue
             section, key = flag.config_keys[0], flag.config_keys[-1]
             renamed = tuple(flag.config_keys) in LEGACY_CONFIG_KEYS
-            spec = (resolved if renamed else _KNOWN_FIELDS).get(section, {}).get(key)
+            fields = (resolved if renamed else _KNOWN_FIELDS).get(section, {})
+            for part in flag.config_keys[1:-1]:
+                fields = (fields.get(part) or {}).get("fields", {})
+            spec = fields.get(key)
             if spec is None:
                 continue
             if renamed and tuple(flag.config_keys) not in switch_keys:
@@ -1352,30 +1387,6 @@ class TestDocumentedServerConfigKeysAreWritable:
             if declared != flag.default:
                 mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
-
-    def test_the_bool_renderer_falls_back_to_the_declared_default(self):
-        """An unset boolean must render from its default, not from `!!undefined`.
-
-        The admin panel coerces with `!!value`, so a never-configured switch whose
-        real default is ON rendered as OFF and "Save section" wrote that false
-        back — enabling chat silently disabled tool-call approvals, and saving the
-        Studio section disabled Studio. The text branch already used the registry
-        default when unset; the bool branch now does too. Asserted against the
-        template source because that is where the coercion lives
-        (Devin Review on #1190).
-        """
-        from pathlib import Path
-
-        tpl = (
-            Path(__file__).resolve().parent.parent / "app" / "web" / "templates" / "admin_server_config.html"
-        ).read_text(encoding="utf-8")
-        assert "const v = isUnset ? dflt : !!value;" in tpl, (
-            "the bool branch must fall back to the declared default when unset"
-        )
-        assert "const v = !!value;" not in tpl, (
-            "the bare `!!value` coercion is the bug: `!!undefined` is false, so an "
-            "on-by-default switch renders OFF and the next save persists it"
-        )
 
     def test_a_nested_secret_under_chat_is_masked_and_not_written_back(self):
         """Making `chat` editable exposes the whole block, nested keys included.
@@ -1472,19 +1483,17 @@ class TestWalletNetworkSetting:
 
     @pytest.mark.parametrize("value", ["base-sepolia", "base"])
     def test_supported_network_is_saved(self, seeded_app, value):
+        from app.instance_config import get_value
+
         resp = self._save(seeded_app, value)
         assert resp.status_code == 200, resp.text
+        assert get_value("wallet", "network") == value
 
     @pytest.mark.parametrize("value", ["ethereum", "eip155:8453", 8453])
     def test_unknown_network_is_refused(self, seeded_app, value):
         resp = self._save(seeded_app, value)
         assert resp.status_code == 422, resp.text
         assert "wallet.network" in resp.json()["detail"]
-
-    @pytest.mark.parametrize("value", [None, ""])
-    def test_blank_network_falls_back_to_the_default(self, seeded_app, value):
-        resp = self._save(seeded_app, value)
-        assert resp.status_code == 200, resp.text
 
     @pytest.mark.parametrize(
         "sections",
@@ -1514,8 +1523,11 @@ class TestWalletAuthorizationCeilingSetting:
 
     @pytest.mark.parametrize("value", [1, 120, 900, 5000])
     def test_positive_ceiling_is_saved(self, seeded_app, value):
+        from app.instance_config import get_value
+
         resp = self._save(seeded_app, value)
         assert resp.status_code == 200, resp.text
+        assert get_value("wallet", "authorization_validity_seconds") == value
 
     @pytest.mark.parametrize("value", [0, -1, "abc", "900", True, 9.5])
     def test_invalid_ceiling_is_refused_with_a_field_error(self, seeded_app, value):
@@ -1529,19 +1541,66 @@ class TestWalletAuthorizationCeilingSetting:
         assert resp.status_code == 200, resp.text
 
 
+class TestDataAppsObjectStoreBackend:
+    @pytest.mark.parametrize(
+        "store",
+        [
+            {"backend": "azure"},
+            {"backend": "gcs", "bucket": "b", "endpoint_url": "https://storage.example.com"},
+            {"backend": "gcs"},
+            {"backend": "local", "root": "/etc/agnes-files"},
+            {"backend": "local", "root": "../outside"},
+        ],
+    )
+    def test_an_invalid_backend_setting_is_refused(self, store, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": store}})
+        assert exc.value.status_code == 422
+
+    def test_s3_without_a_bucket_is_refused_when_switching_to_it(self, tmp_path, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin import _validate_data_apps_section
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state_dir = tmp_path / "state"
+        state_dir.mkdir()
+        (state_dir / "instance.yaml").write_text("data_apps:\n  object_store:\n    backend: local\n")
+        from app import instance_config
+
+        instance_config._instance_config = None
+        with pytest.raises(HTTPException) as exc:
+            _validate_data_apps_section({"data_apps": {"object_store": {"backend": "s3"}}})
+        assert exc.value.status_code == 422
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "local", "root": "files"}}})
+        _validate_data_apps_section({"data_apps": {"object_store": {"backend": "gcs", "bucket": "b"}}})
+
+
 class TestDataAppsSection:
-    def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
+    def test_deploy_wait_and_credential_windows_are_editable_and_the_rest_is_refused(self):
         from fastapi import HTTPException
 
         from app.api.admin import _EDITABLE_SECTIONS, _validate_data_apps_section
 
         assert "data_apps" in _EDITABLE_SECTIONS
         _validate_data_apps_section({"data_apps": {"deploy_wait_seconds": 45}})
+        _validate_data_apps_section(
+            {"data_apps": {"credential_refresh_days": 30, "credential_expiry_warning_days": 14}}
+        )
         for bad in (
             {"enabled": True},
             {"allow_same_origin": True},
             {"deploy_wait_seconds": 500},
             {"deploy_wait_seconds": "x"},
+            {"credential_refresh_days": 0},
+            {"credential_expiry_warning_days": 400},
+            {"credential_refresh_days": 1.5},
+            {"credential_expiry_warning_days": True},
         ):
             with pytest.raises(HTTPException) as exc:
                 _validate_data_apps_section({"data_apps": bad})

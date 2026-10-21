@@ -87,15 +87,12 @@ switches:
   mcp_fast_start_windows:
     path: features.mcp_fast_start_windows
     value: false
-  artifacts_list_preview:
-    path: features.artifacts_list_preview
-    value: false
   session_analysis:
     path: session_analysis.enabled
     value: false
   session_analysis_clustering:
     path: session_analysis.clustering.enabled
-    value: false
+    value: true
   wallet:
     path: wallet.enabled
     value: false

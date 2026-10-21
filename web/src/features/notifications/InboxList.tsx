@@ -11,10 +11,11 @@ import { Link } from '@tanstack/react-router'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { NotificationItem } from './api'
 import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } from './state'
-import { activityAt, cappedCount, relativeTime, shortTime } from './format'
+import { formatExact, formatTimestamp } from '../../patterns'
+import { activityAt, cappedCount } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
-import { backlogCount, olderLabel, queueArea } from './kinds'
+import { backlogCount, isRolledUp, olderLabel, queueArea, rolledUpCount } from './kinds'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -150,7 +151,6 @@ function InboxRow({
   const isNew = state.isNew(item)
   const handled = isHandled(item)
   const at = activityAt(item)
-  const absolute = new Date(at).toLocaleString()
   const showMore = !state.phone && (hover || focused || menuOpen)
   const reveal = swipeReveal(item, state)
   const sliding = gestures.offset !== 0
@@ -266,7 +266,7 @@ function InboxRow({
             </span>
             <time
               dateTime={at}
-              title={absolute}
+              title={formatExact(at)}
               style={{
                 flex: '0 0 auto',
                 fontSize: 12,
@@ -276,8 +276,7 @@ function InboxRow({
                 textAlign: 'right',
               }}
             >
-              <span aria-hidden>{shortTime(at, now)}</span>
-              <span className="tw:sr-only">{relativeTime(at, now)}</span>
+              {formatTimestamp(at, { now })}
             </time>
           </span>
         </span>
@@ -304,7 +303,11 @@ function InboxRow({
 }
 
 function groupTotal(group: InboxGroup): number {
-  return group.rows.length + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
+  const rows = group.rows.reduce(
+    (total, row) => total + (isRolledUp(row) && !isHandled(row) ? (rolledUpCount(row) ?? 1) : 1),
+    0,
+  )
+  return rows + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
 }
 
 function BacklogRow({
@@ -393,6 +396,7 @@ function BacklogRow({
             </span>
             <time
               dateTime={at}
+              title={formatExact(at)}
               style={{
                 flex: '0 0 auto',
                 fontSize: 12,
@@ -401,8 +405,7 @@ function BacklogRow({
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              <span aria-hidden>{shortTime(at, now)}</span>
-              <span className="tw:sr-only">{relativeTime(at, now)}</span>
+              {formatTimestamp(at, { now })}
             </time>
           </span>
         </span>

@@ -23,6 +23,7 @@ from services.session_processors.usage_lib import (
     load_marketplace_item_lookup,
     usage_event_rows,
 )
+from src.product_events.sessions import record_session_summary
 from src.repositories import (
     usage_repo,
     usage_turns_repo,
@@ -119,6 +120,7 @@ class UsageProcessor:
             summary=summary,
         )
         repo.upsert_summary(summary, processor_version=USAGE_PROCESSOR_VERSION)
+        record_session_summary(summary, client_name=turn_surface(turns))
 
         logger.info(
             "usage processor: %d events, %d turns written for session %s",

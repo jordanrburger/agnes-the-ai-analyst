@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 
 export function FormatGuideLink() {
   return (
-    <Button asChild variant="outline">
+    <Button asChild variant="secondary">
       <a
         href="/marketplace/format-guide"
         target="_blank"

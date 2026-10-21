@@ -77,8 +77,7 @@ test_boundaries.py::test_fixed:
   finding: F-2
 """
 CANDIDATE = sem.Candidate(
-    night="2026-10-02",
-    tag="stable-2026.10.3",
+    tag="v2026.42.0",
     digest="sha256:" + "c" * 64,
     commit="0123456789abcdef0123456789abcdef01234567",
     run_url="https://github.com/o/r/actions/runs/9",
@@ -90,8 +89,6 @@ FINISHED = {
     "config": "success",
     "version_check": "success",
     "install": "success",
-    "budget_run": "true",
-    "budget_reason": "120 minutes",
     "pytest_exit": "1",
     "scan": "clean",
 }
@@ -185,14 +182,14 @@ PASSING_JUNIT = _junit([_case("test_smoke", "test_version"), _case("test_smoke",
 
 
 def test_a_passing_suite_without_a_baseline_is_amber_and_keeps_last_green(tmp_path):
-    previous = {"night": "2026-10-01", "tag": "stable-2026.10.1"}
+    previous = {"tag": "v2026.41.0"}
     verdict, _ = _verdict(tmp_path, baseline=False, junit=PASSING_JUNIT)
     assert verdict.failures == []
     assert verdict.unfinished == []
     assert verdict.colour == sem.AMBER
     assert sem.next_last_green(verdict.colour, CANDIDATE, previous) is previous
     summary = sem.render_summary(verdict, CANDIDATE, None, previous, max_items=5, max_message_chars=80)
-    assert summary.startswith("## RC nightly 2026-10-02: AMBER\n")
+    assert summary.startswith("## RC nightly v2026.42.0: AMBER\n")
     assert sem.NO_BASELINE_VERDICT in summary
     slack_blob = json.dumps(sem.render_slack(verdict, CANDIDATE, None, max_items=5, colours=COLOURS))
     assert sem.NO_BASELINE_VERDICT in slack_blob
@@ -235,12 +232,6 @@ def test_only_known_failures_is_green(tmp_path):
         ("failure", {**FINISHED, "config": "failure"}, None, "configuration did not pass (failure)"),
         ("failure", {**FINISHED, "version_check": "failure"}, None, "rc-qa runs the candidate did not pass"),
         ("failure", {**FINISHED, "install": "skipped"}, None, "installing the suite did not pass (skipped)"),
-        (
-            "success",
-            {**FINISHED, "budget_run": "false", "budget_reason": "only 3 minutes left"},
-            None,
-            "only 3 minutes left",
-        ),
         ("success", {**FINISHED, "pytest_exit": ""}, None, "did not finish"),
         ("success", {**FINISHED, "pytest_exit": "2"}, None, "exit code 2 (interrupted)"),
         ("failure", {**FINISHED, "scan": "leaked"}, None, "matched the secret scanner"),
@@ -248,16 +239,16 @@ def test_only_known_failures_is_green(tmp_path):
         ("cancelled", FINISHED, RC_JUNIT, "the job ended 'cancelled'"),
     ],
 )
-def test_unfinished_steps_are_named_and_never_green(tmp_path, tests_result, outcome, junit, expected):
+def test_unfinished_steps_are_named_and_red(tmp_path, tests_result, outcome, junit, expected):
     verdict, _ = _verdict(tmp_path, tests_result=tests_result, outcome=outcome, junit=junit)
     assert len(verdict.unfinished) == 1
     assert expected in verdict.unfinished[0]
-    assert verdict.colour in (sem.AMBER, sem.RED)
+    assert verdict.colour == sem.RED
 
 
 def test_an_unreadable_junit_is_unfinished(tmp_path):
     verdict, _ = _verdict(tmp_path, junit="<html>")
-    assert verdict.colour == sem.AMBER
+    assert verdict.colour == sem.RED
     assert "unreadable" in verdict.unfinished[0]
 
 
@@ -269,13 +260,12 @@ def test_a_missing_known_issues_file_is_a_note(tmp_path):
 
 
 def test_last_green_moves_only_on_green():
-    previous = {"night": "2026-10-01", "tag": "stable-2026.10.1"}
+    previous = {"tag": "v2026.41.0"}
     assert sem.next_last_green(sem.AMBER, CANDIDATE, previous) is previous
     assert sem.next_last_green(sem.RED, CANDIDATE, None) is None
     green = sem.next_last_green(sem.GREEN, CANDIDATE, previous)
     assert green == {
-        "night": "2026-10-02",
-        "tag": "stable-2026.10.3",
+        "tag": "v2026.42.0",
         "digest": CANDIDATE.digest,
         "commit": CANDIDATE.commit,
         "run_url": CANDIDATE.run_url,
@@ -285,7 +275,7 @@ def test_last_green_moves_only_on_green():
 def test_summary_redacts_and_caps(tmp_path):
     verdict, base = _verdict(tmp_path)
     text = sem.render_summary(verdict, CANDIDATE, base, None, max_items=1, max_message_chars=200)
-    assert text.startswith("## RC nightly 2026-10-02: RED\n")
+    assert text.startswith("## RC nightly v2026.42.0: RED\n")
     assert FAKE_JWT not in text
     assert "**Product regression (RED): 2**" in text
     assert "- … and 1 more (see the junit artifact)" in text
@@ -297,8 +287,8 @@ def test_slack_payload_is_escaped_redacted_and_names_the_run(tmp_path):
     verdict, base = _verdict(tmp_path, outcome={**FINISHED, "pytest_exit": "2"})
     payload = sem.render_slack(verdict, CANDIDATE, base, max_items=10, colours=COLOURS)
     blob = json.dumps(payload)
-    assert payload["text"] == "🔴 RC nightly 2026-10-02: RED"
-    assert "<https://github.com/o/r/actions/runs/9|night run>" in blob
+    assert payload["text"] == "🔴 RC nightly v2026.42.0: RED"
+    assert "<https://github.com/o/r/actions/runs/9|RC nightly run>" in blob
     assert "exit code 2" in blob
     assert FAKE_JWT not in blob
 
@@ -307,13 +297,13 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     tests = _tests_dir(tmp_path, junit=_junit([_case("test_smoke", "test_version")]))
     directory, changed = _baseline_dir(tmp_path)
     previous = tmp_path / "previous.json"
-    previous.write_text(json.dumps({"night": "2026-10-01", "tag": "stable-2026.10.1", "digest": "sha256:" + "d" * 64}))
+    previous.write_text(json.dumps({"tag": "v2026.41.0", "digest": "sha256:" + "d" * 64}))
     output = tmp_path / "gh_out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     out = {name: tmp_path / f"{name}.out" for name in ("summary", "slack", "result", "last_green")}
     code = sem.main(
         [
-            "--night", CANDIDATE.night, "--candidate-tag", CANDIDATE.tag, "--candidate-digest", CANDIDATE.digest,
+            "--candidate-tag", CANDIDATE.tag, "--candidate-digest", CANDIDATE.digest,
             "--candidate-commit", CANDIDATE.commit, "--run-url", CANDIDATE.run_url, "--tests-result", "success",
             "--commit-url", CANDIDATE.commit_url, *COLOUR_ARGS,
             "--tests-dir", str(tests), "--baseline-dir", str(directory), "--baseline-run-url", "https://x/7",
@@ -330,6 +320,6 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     assert result["counts"]["total"] == 1
     assert json.loads(out["last_green"].read_text())["tag"] == CANDIDATE.tag
     slack_payload = json.loads(out["slack"].read_text())
-    assert slack_payload["text"] == "🟢 RC nightly 2026-10-02: GREEN"
+    assert slack_payload["text"] == "🟢 RC nightly v2026.42.0: GREEN"
     assert slack_payload["attachments"][0]["color"] == COLOURS[sem.GREEN]
-    assert "Last green: night 2026-10-02" in out["summary"].read_text()
+    assert "Last green: `v2026.42.0`" in out["summary"].read_text()

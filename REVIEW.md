@@ -11,6 +11,46 @@ of the added line. Each one blocks the merge. Section 6 is advice: post it as a
 suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
 
+## How to run a review: everything in the first pass
+
+Every review run costs the author a push and a wait for the next run, so one
+run reports everything it can find. A pull request should need one run with
+findings and one clean confirming run, not a finding per run. This section is
+for the automated PR reviewers (Devin Review, Copilot); the local
+`/agnes-review` team keeps its own 15-finding report cap and counts what it
+drops.
+
+- **Read the whole pull request on every run**, against its base branch, not
+  only the commits pushed since the previous run. A defect that was already
+  there in an earlier run is reported now, once.
+- **Report every finding in the run.** No cap on the count, no holding a
+  lower-severity finding back for a later run, no stopping after the first
+  serious one.
+- **One finding per root cause, listing every occurrence.** Before posting a
+  finding, sweep the whole diff for the same defect: the other branch of the
+  condition, the other call sites, the error and cancellation paths, the
+  DuckDB and Postgres sibling of a repository, the REST, CLI and MCP surfaces
+  of one feature, the Jinja and React heads of one page, the docs and config
+  that describe the behaviour. Name each occurrence with its `file:line` in
+  that one finding. Code the diff does not touch may be named as an occurrence
+  only when the change makes it inconsistent.
+- **On a run after fixes, check each fix as new code.** For every finding of
+  an earlier run that the author marked fixed, verify the fix covers every
+  occurrence and that the lines it changed bring no new defect: a new error
+  path, a race, a lost cancellation, a behaviour the other backend or surface
+  does not share. An incomplete fix is one finding naming the sites still
+  left.
+- **Before finishing, walk the classes that otherwise surface late:**
+  concurrency and interleaving (two writers, a lease lost mid-operation, a
+  crash or cancellation between two writes, retries running twice); failure
+  and refusal paths (what the caller sees, what is left half-written);
+  authorization on every new route and surface; both app-state backends;
+  every user-facing surface of the feature; docs, changelog and config that
+  claim something the code no longer does.
+- **Do not re-raise a finding the author answered with a reasoned verdict**
+  unless a later change to the code that answer is about invalidates it, or
+  you bring new evidence the answer missed.
+
 ## 1. No comments in code
 
 **Rule.** Added or changed lines carry no comments. Code must explain itself
@@ -139,7 +179,10 @@ code is not precedent
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
-| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); list filters from the shared filter patterns; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar or a `Select` used as a list filter, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
+| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu`; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
+| A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
+| A button's style (decision D23) | `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel in a dialog or panel, `danger` for a button that deletes or revokes; on Jinja the same through `ds.button`, with `ghost` for Cancel | `variant="outline"`; a Cancel styled as `secondary` or `primary`; a second `primary` beside the main action; page CSS restyling `.btn-*` or a `Button` |
+| A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
 
 ## 5. The C4 model names every process, datastore and outside system
@@ -191,7 +234,9 @@ Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CO
   narrating the test's history;
 - an unprotected test rewritten to pin a new incidental detail (copy, markup,
   a list, the shape of the implementation) — it should have been deleted;
-- a second test added beside an existing one for the same use case.
+- a second test added beside an existing one for the same use case;
+- a raised count in `tests/test_value_ratchet_frozen.json` — the ratchet
+  refuses new cases, and raising a count is how a PR would sneak one past it.
 
 **Do not flag:** a missing test — never a finding, for any change, except the
 contract case an existing frozen DuckDB-PG pair needs for a new method

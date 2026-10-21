@@ -122,10 +122,7 @@
      "0 semantic models" beside a populated registry describes an instance
      whose flat definitions were written by hand — true, and not what this
      line is for. #}
-  <span class="lib-defs__counts">{% if defs.model_count %}{{ defs.model_count }} semantic model{{ '' if defs.model_count == 1 else 's' }}, {% endif %}{{ defs.metric_count }} metric{{ '' if defs.metric_count == 1 else 's' }}, {{ defs.glossary_count_label }} glossary term{{ '' if defs.glossary_count == 1 else 's' }}</span>
-  {# The destination is called Definitions now, so the door is too. It used
-     to say "Browse semantic models" and land on the Models tab — which
-     shows neither of the two things this line counts. #}
+  <span class="lib-defs__counts">{% if defs.model_count %}{{ defs.model_count }} semantic model{{ '' if defs.model_count == 1 else 's' }}, {% endif %}{{ defs.metric_count }} metric{{ '' if defs.metric_count == 1 else 's' }}, {{ defs.glossary_count_label }} glossary term{{ '' if defs.glossary_count == 1 else 's' }}{% if defs.certified_query_count %}, {{ defs.certified_query_count }} certified quer{{ 'y' if defs.certified_query_count == 1 else 'ies' }}{% endif %}</span>
   <a class="lib-defs__cta" href="{{ defs.browse_href }}">Browse definitions &rarr;</a>
 </div>
 {% endif %}
@@ -1104,8 +1101,7 @@
      the tile toward `--ds-surface` would darken it while the ink stayed dark).
      A COLLECTION is set apart by a ring on its tile rather than a weaker fill,
      on top of the folder glyph, the row tint and the heavier name. */
-  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind); }
-  .lib-icon--folder { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 28%, transparent); }
+  .lib-icon { background: var(--lib-kind-soft); color: var(--lib-kind-mark, var(--lib-kind)); }
 
   /* ── Table (shared .data-table primitive + row chrome) ──
      One table PER GROUP (that is what lets each group's header be sticky — see
@@ -1761,7 +1757,7 @@
   .lib-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
   .lib-modal[hidden] { display: none; }
   .lib-modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .45); }
-  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
+  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
   .lib-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
   .lib-modal-head h2 { font-size: 18px; margin: 0; }
   .lib-modal-x { border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ds-text-muted); padding: 0 4px; font-family: inherit; }
@@ -2001,7 +1997,7 @@
      container rather than as a coloured smudge behind the glyph, and a small
      radius so it stays a square. This is the ONLY colour a regular item card
      carries — the folder treatment below is reserved for collections. */
-  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lib-kind) 16%, transparent); }
+  .lib-card .cc-icon { width: 30px; height: 30px; border-radius: 8px; }
   .lib-card .cc-icon svg { width: 17px; height: 17px; }
 
   /* The folder shape — COLLECTIONS ONLY. The card carries no padding of its own,
@@ -2248,6 +2244,9 @@
       {% if destination %}
       <h1 class="page-title">{{ destination.h1 }}</h1>
       <p class="page-lede">{{ destination.lede }}</p>
+      {% if destination.received_items is not none %}
+      <p class="page-lede"><a href="/memory/items">Items you receive ({{ destination.received_items }})</a></p>
+      {% endif %}
       {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two
@@ -2505,7 +2504,7 @@
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
-          <span class="fbar-filter__n" hidden>0</span>
+          <span class="fbar-filter__n" hidden></span>
         </button>
         <div class="fbar-menu fbar-menu--cats" id="lib-filter-menu" role="menu" aria-label="Filter library" hidden>
           {# "Not in stack yet" — the acquisition question ("what could I add?"),
@@ -2673,15 +2672,22 @@
          Data packages page would drop the result somewhere the reader is not.
          Unnarrowed /library (`destination` is none) keeps the whole menu. A
          destination with nothing to add (Memory) has no button at all. #}
+      {% macro _upload_item(sub) %}
+            <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+              <span>Upload a file<small>{{ sub }}</small></span>
+            </button>
+      {% endmacro %}
       {% set _add = destination.add_menu if destination is not none else none %}
       {# What THIS reader can actually see in the menu: `source`/`package`/`apps`
          are admin doors, `agent` needs agent profiles on. A member on Data
          packages has nothing to create, so no button — a button that opens an
          empty menu is worse than none. #}
-      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + ("build",) %}
-      {% set _me_keys = ("upload",) + (("agent",) if can_agent_profiles else ()) %}
+      {% set _upload_shared = user.is_admin and admin_uploads_shared %}
+      {% set _ws_keys = (("source", "package", "tools") if user.is_admin else ()) + (("apps",) if (user.is_admin and data_apps_enabled()) else ()) + (("upload",) if _upload_shared else ()) + ("build",) %}
+      {% set _me_keys = (() if _upload_shared else ("upload",)) + (("agent",) if can_agent_profiles else ()) %}
       {% set _ws_any = _add is none or (_add | select("in", _ws_keys) | list) %}
-      {% set _me_any = _add is none or (_add | select("in", _me_keys) | list) %}
+      {% set _me_any = _me_keys and (_add is none or (_add | select("in", _me_keys) | list)) %}
       {% if _add is none or _ws_any or _me_any %}
       <div class="lib-new">
         <button type="button" class="cc-btn cc-btn--primary lib-new__btn" id="lib-new-btn"
@@ -2705,13 +2711,6 @@
              data-tab="{{ library_active_tab }}" hidden>
   
           {# ── Knowledge: the sources what Agnes KNOWS comes from ── #}
-        {# ONE list, on both tabs. It was split by tab for a release, which meant
-           a reader on Knowledge was never offered "Build a skill" and had to know
-           to switch tabs before they could create one — a create menu is where you
-           go when you do NOT yet know where the thing belongs. The grouping that
-           survives is the original one, by blast radius: publishing a skill, a
-           plugin, an agent template or a data package reaches other people, while
-           an uploaded file is private until it is shared. #}
         <div class="lib-new__group">
             {% if _ws_any %}<div class="lib-new__cap">Create for the workspace</div>{% endif %}
             {% if user.is_admin %}
@@ -2723,7 +2722,7 @@
             {% if _add is none or "source" in _add %}
             <a class="lib-new__item" href="/admin/data-sources?add=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></svg>
-              <span>Connect a source<small>Warehouse, BigQuery, Databricks, files</small></span>
+              <span>Connect a source<small>Keboola, BigQuery, Snowflake, Databricks and more</small></span>
             </a>
             {# Filed under Capabilities on the menu's own reading of it — "tools an
                agent can call". The other reading is real and points the other way:
@@ -2731,6 +2730,9 @@
                registry or exposes them as passthrough lookups, which is data. If
                that reading wins later, this row moves and nothing else does. #}
             {% endif %}{# /source #}
+            {% if _upload_shared and (_add is none or "upload" in _add) %}
+            {{ _upload_item("Shared with Everyone. A CSV or Excel file becomes a table.") }}
+            {% endif %}
             {% if _add is none or "tools" in _add %}
             <a class="lib-new__item" href="/admin/mcp-sources/new" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v6M5.5 7.5l4 3M18.5 7.5l-4 3M12 21v-6" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5"/></svg>
@@ -2768,26 +2770,17 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>
               <span>Build a plugin<small>One install that hands over several things</small></span>
             </a>
-            {# An agent TEMPLATE — a Library resource others build their own agent
-               from. The agent a user configures for themselves lives on /agents;
-               "Build an agent" below deep-links there. Gated the same way
-               /agents itself is (get_agent_profiles_enabled → can_agent_profiles,
-               app/web/router.py) — with the feature off there is nowhere for a
-               template to be consumed (TCRD-347). #}
             {% if can_agent_profiles %}
-            <a class="lib-new__item" href="/skills?type=agent" role="menuitem">
+            <a class="lib-new__item" href="/agents?from_template=1" role="menuitem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 13h.01M15 13h.01" stroke-linecap="round"/></svg>
-              <span>Build an agent template<small>A role others build their own agent from</small></span>
+              <span>Start an agent from a template<small>Templates now live on the Agents page</small></span>
             </a>
             {% endif %}
             {% endif %}{# /build #}
             {% if _ws_any and _me_any %}<div class="lib-new__sep"></div>{% endif %}
-            {% if _me_any %}<div class="lib-new__cap">Just for you</div>{% endif %}
-            {% if _add is none or "upload" in _add %}
-            <button type="button" class="lib-new__item" role="menuitem" data-new-upload>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V5M8 9l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
-              <span>Upload a file<small>Yours alone, and your agents can search it</small></span>
-            </button>
+            {% if _me_any %}<div class="lib-new__cap">Private until you share it</div>{% endif %}
+            {% if not _upload_shared and (_add is none or "upload" in _add) %}
+            {{ _upload_item("Your agents can search it. A CSV or Excel file becomes a table.") }}
             {% endif %}{# /upload #}
             {# The agent a user configures for themselves — same blast-radius tier
                as an uploaded file: personal until shared. `?new=1` lands the
@@ -2938,7 +2931,7 @@
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
   <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
-           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
+           style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft); --lib-kind-mark: var(--ds-kind-{{ sec.kind }}-mark, var(--ds-kind-{{ sec.kind }}));">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
        named while its rows scroll. #}
@@ -3158,7 +3151,11 @@
         <span>Name <em>(optional — defaults to the file name)</em></span>
         <input type="text" id="uploadName" placeholder="e.g. Q3 board deck" autocomplete="off">
       </label>
-      <p class="lib-modal-hint">Upload one file to keep it on its own, or several to group them as a collection. Private to you until you share it; {{ instance_brand_short or 'Agnes' }} indexes them so your agents can search across them.</p>
+      {% if user.is_admin and admin_uploads_shared %}
+      <p class="lib-modal-hint">One file stays on its own, several become a collection. This instance shares admin uploads with Everyone as soon as they land. {{ instance_brand_short or 'Agnes' }} indexes documents so your agents can search them, and a CSV or Excel file also becomes a table you can query or add to a data package.</p>
+      {% else %}
+      <p class="lib-modal-hint">One file stays on its own, several become a collection. It stays private to you until you share it. {{ instance_brand_short or 'Agnes' }} indexes documents so your agents can search them, and a CSV or Excel file also becomes a table you can {{ "query, share or add to a data package" if user.is_admin else "query and share" }}.</p>
+      {% endif %}
       <div class="lib-modal-err" id="uploadErr" hidden></div>
       <div class="lib-modal-foot">
         <button type="button" class="cc-btn" data-close-upload>Cancel</button>
@@ -3195,7 +3192,11 @@
         <div class="lib-pair-list" id="pairFiles"></div>
       </fieldset>
       <p class="lib-modal-hint">These files move into the new collection — nothing is copied and nothing is deleted. Each one leaves the single-file collection it lives in now.</p>
+      {% if user.is_admin and admin_uploads_shared %}
+      <p class="lib-modal-hint">This instance shares admin uploads with Everyone, so the new collection is shared with Everyone as soon as you create it.</p>
+      {% else %}
       <p class="lib-modal-hint lib-pair-note" id="pairShareNote" hidden>One of these is shared. The new collection starts private, so anyone it is shared with now loses access until you share it again.</p>
+      {% endif %}
       <div class="lib-modal-err" id="pairErr" hidden></div>
       <div class="lib-modal-foot">
         <button type="button" class="cc-btn" data-close-pair>Cancel</button>
@@ -3285,10 +3286,8 @@
       svg: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4.6a2 2 0 0 1 4 0c0 .5.4 1 1 1h2.4V8c0 .6.4 1 1 1a2 2 0 0 1 0 4c-.6 0-1 .4-1 1v2.4H15c-.6 0-1 .4-1 1a2 2 0 0 1-4 0c0-.6-.4-1-1-1H6.6V14c0-.6-.5-1-1-1a2 2 0 0 1 0-4c.5 0 1-.4 1-1V5.6H9c.6 0 1-.5 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>' },
     plugin: { label: 'Plugin', kind: 'plugin',
       svg: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 20 7v10l-8 4-8-4V7l8-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 11 20 7M12 11v10M12 11 4 7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>' },
-    agent: { label: 'Agent template', kind: 'agent',
-      svg: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>' },
   };
-  const DRAFT_ORDER = ['skill', 'plugin', 'agent'];
+  const DRAFT_ORDER = ['skill', 'plugin'];
   const DRAFT_TRASH_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M10 4h4M9 7v11m6-11v11M6 7l1 13h10l1-13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const DRAFT_KEY = 'agnes_builder_draft_v1_' + "{{ session.user.id }}";
   const DRAFT_LEGACY_KEY = 'agnes_skill_draft_v1_' + "{{ session.user.id }}";
@@ -3347,7 +3346,7 @@
         : '';
       const shown = escapeHtml(name) || 'Untitled ' + escapeHtml(t.label.toLowerCase());
       return '<div class="lib-draft-row"' +
-             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft);">' +
+             ' style="--lib-kind: var(--ds-kind-' + t.kind + '); --lib-kind-soft: var(--ds-kind-' + t.kind + '-soft); --lib-kind-mark: var(--ds-kind-' + t.kind + '-mark, var(--ds-kind-' + t.kind + '));">' +
         '<a class="lib-draft" href="/skills?type=' + k + '">' +
           '<span class="lib-draft__icon lib-icon">' + t.svg + '</span>' +
         '<span class="lib-draft__body">' +
@@ -3848,7 +3847,7 @@
         status.innerHTML = (locked ? LOCK_SVG : CARD_CHECK_SVG) + '<span></span>';
         status.querySelector('span').textContent = rowLabel;
         foot.appendChild(status);
-      } else if (row.dataset.type !== 'data_app') {
+      } else if (row.dataset.type !== 'data_app' && row.dataset.type !== 'data_app_table') {
         // Data apps have no stack membership AT ALL — "Not addable" would
         // explain an absence nobody expected (the table slot is simply
         // empty, and the card mirrors it). Every other slotless kind keeps
@@ -4088,7 +4087,7 @@
   //    would point at a control that cannot change the answer.
   const EMPTY_TAB_COPY = {
     knowledge: ['Nothing in Knowledge yet', 'Upload a file, connect a source, or add a data package — anything your agents should be able to read or query lands here.'],
-    capabilities: ['Nothing in Capabilities yet', 'Build a skill, a plugin or an agent template, or connect an MCP source — whatever changes what your agent can do lands here.'],
+    capabilities: ['Nothing in Capabilities yet', 'Build a skill or a plugin, or connect an MCP source — whatever changes what your agent can do lands here.'],
   };
   function syncEmptyState() {
     const box = document.getElementById('lib-noresults');
@@ -5276,7 +5275,14 @@
   const pairErr = document.getElementById('pairErr');
   const pairSubmit = document.getElementById('pairSubmit');
 
-  function closePair() { if (pairModal) pairModal.hidden = true; }
+  let pairLeftover = null;
+  function closePair() {
+    if (pairLeftover) {
+      window.location.href = '/library?new=' + encodeURIComponent(pairLeftover);
+      return;
+    }
+    if (pairModal) pairModal.hidden = true;
+  }
   function pairShowErr(msg) { pairErr.textContent = msg; pairErr.hidden = false; }
   function pairChecked() {
     return Array.from(pairFilesEl.querySelectorAll('input[type=checkbox]:checked'));
@@ -5287,8 +5293,8 @@
   // floor, and the button says so by being unavailable until it is met.
   function pairSyncState() {
     const picked = pairChecked();
-    pairSubmit.disabled = picked.length < 2;
-    pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
+    pairSubmit.disabled = pairLeftover !== null || picked.length < 2;
+    if (pairShareNote) pairShareNote.hidden = !picked.some(cb => cb.dataset.shared === '1');
   }
 
   // `seed` = the files the gesture already chose, listed first and ticked. The
@@ -5345,6 +5351,7 @@
     e.preventDefault();
     const picked = pairChecked().map(cb => ({
       fileId: cb.value, sourceId: cb.dataset.sourceId, label: cb.dataset.label,
+      shared: cb.dataset.shared === '1',
     }));
     const name = (pairNameEl.value || '').trim();
     if (!name) { pairShowErr('Give the collection a name.'); return; }
@@ -5365,6 +5372,15 @@
       if (cResp.status === 409) throw new Error('you already have a collection with that name — try another');
       if (!cResp.ok) throw new Error('create failed (' + cResp.status + ')');
       created = await cResp.json();
+      if (!pairShareNote && created.visibility === 'private' && picked.some(f => f.shared)) {
+        pairLeftover = created.id;
+        pairSubmit.textContent = 'Create collection';
+        pairSyncState();
+        const pairClose = pairForm.querySelector('.lib-modal-foot [data-close-pair]');
+        if (pairClose) pairClose.textContent = 'Close';
+        pairShowErr('"' + name + '" was created but could not be shared with Everyone, so nothing was moved: the people one of these files is shared with would lose access. Close this dialog, share the collection, then move the files into it.');
+        return;
+      }
       // Sequential, not parallel: each move may soft-delete the collection it
       // empties, and firing them together makes the order of those deletions
       // (and of any failure) unpredictable.
@@ -5906,6 +5922,13 @@
   function closeUpload() { if (uploadModal) uploadModal.hidden = true; }
   function uploadShowErr(msg) { uploadErr.textContent = msg; uploadErr.hidden = false; }
   document.querySelectorAll('[data-new-upload]').forEach(b => b.addEventListener('click', openUpload));
+  const pageParams = new URLSearchParams(window.location.search);
+  if (pageParams.get('upload') === '1') {
+    pageParams.delete('upload');
+    const rest = pageParams.toString();
+    history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+    openUpload();
+  }
 
   // "New data package" (admin) — a PAGE, like every other "+ New" in this
   // menu. The drawer stays where it belongs: on /admin/tables, opened

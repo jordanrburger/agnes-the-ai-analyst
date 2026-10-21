@@ -1,0 +1,10 @@
+conversation: mrr-corrected-maya
+cases:
+- corrected
+seed_items: []
+expected:
+- kind: user_corrected
+  lesson: mrr-excludes-gift-memberships
+  rubric: 3
+  failure_tags: []
+  action: create

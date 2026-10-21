@@ -141,68 +141,44 @@ def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: 
     assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def _preview_route() -> SpaRoute:
-    route = next(r for r in load_spa_routes() if r.path == "/artifacts-preview")
-    return route
-
-
-def test_artifacts_preview_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _preview_route()
-    assert route.spa is True
-    assert route.chrome == "app"
-    assert route.admin is False
-    assert route.legacy is False
-    assert route.guard == "artifacts_list_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_preview_guard_follows_the_preview_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+@pytest.mark.parametrize("pg", [True, False])
+def test_artifacts_page_opens_only_where_artifacts_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg: bool
 ) -> None:
-    seen: list[str] = []
+    import src.repositories
 
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_preview_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-preview", follow_redirects=False)
-    assert seen == ["artifacts-list"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
+    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
+    monkeypatch.setattr(spa, "_artifact_settings", dict)
+    route = next(r for r in load_spa_routes() if r.path == "/artifacts")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/artifacts", follow_redirects=False)
+    if pg:
+        assert r.status_code == 200 and r.text.startswith("APP|Artifacts|")
     else:
         assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def _filters_route() -> SpaRoute:
-    return next(r for r in load_spa_routes() if r.path == "/artifacts-filters")
-
-
-def test_artifacts_filters_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _filters_route()
-    assert (route.spa, route.chrome, route.admin, route.legacy) == (True, "app", False, False)
-    assert route.guard == "artifacts_filters_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_filters_guard_follows_its_own_preview_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
+@pytest.mark.parametrize("on", [True, False])
+def test_received_memory_page_opens_only_where_memory_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
 ) -> None:
-    seen: list[str] = []
+    import src.corporate_memory.delivery as delivery
 
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_filters_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-filters", follow_redirects=False)
-    assert seen == ["artifacts-filters"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
+    monkeypatch.setattr(delivery, "get_memory_config", lambda: {"enabled": True} if on else None)
+    monkeypatch.setattr(delivery, "use_pg", lambda: True)
+    route = next(r for r in load_spa_routes() if r.path == "/memory/items")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/memory/items", follow_redirects=False)
+    if on:
+        assert r.status_code == 200
     else:
         assert r.status_code == 302 and r.headers["location"] == "/"
+
+
+@pytest.mark.parametrize("old", ["/artifacts-preview", "/artifacts-filters"])
+def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, old: str) -> None:
+    r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)
+    assert r.status_code == 308
+    assert r.headers["location"] == "/artifacts?view=mine&keyword=pricing"
 
 
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
@@ -230,10 +206,10 @@ def test_param_route_requires_entity(tmp_path: Path) -> None:
         parse_spa_routes(json.loads(p.read_text()))
 
 
-def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+def test_param_route_with_several_parameters_needs_a_multi_parameter_entity(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
-    with pytest.raises(ValueError, match="one path parameter"):
+    with pytest.raises(ValueError, match="several path parameters"):
         parse_spa_routes(json.loads(p.read_text()))
 
 
@@ -811,19 +787,38 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_logo_svg", lambda: "<svg>lockup</svg>")
+    assert spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))["instance"]["has_logo"] is True
+
+
+def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> None:
+    import dataclasses
+
+    settings_route = dataclasses.replace(ROUTES[2], path="/settings/profile")
+    flags = spa.build_bootstrap(PLAIN_USER, "tok", settings_route, list(ROUTES))["settings"]
+    assert flags["personal_agent_href"] == "/me/personal-agent"
+    assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+
+
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import app.instance_config as instance_config
+    from app import instance_config
 
     monkeypatch.setattr(
         instance_config,
         "artifacts_config",
         lambda: {"external_access": "deny", "default_visibility": "public", "host": "hub.example.com"},
     )
-    artifacts = spa.SpaRoute(path="/artifacts-filters", spa=True, title="Artifacts", guard="artifacts_filters_preview")
+    artifacts = spa.SpaRoute(path="/artifacts", spa=True, title="Artifacts", guard="artifacts")
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
-    assert data["artifacts"] == {"public_links": False, "default_visibility": "public", "host": "hub.example.com"}
+    assert data["artifacts"] == {
+        "public_links": False,
+        "default_visibility": "public",
+        "host": "hub.example.com",
+        "origin": "https://hub.example.com",
+    }
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
@@ -886,6 +881,15 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
     assert "stylesheets" not in by_path["/inbox"]
     assert "stylesheets" not in by_path["/admin/old"]
 
+
+
+def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
+    screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
+    plain = spa.SpaRoute(path="/inbox", spa=True)
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", plain, [screen, plain])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    assert by_path["/agents"]["app_screen"] is True
+    assert "app_screen" not in by_path["/inbox"]
 
 # ---------------------------------------------------------------- shell rendering
 
@@ -1060,6 +1064,14 @@ def _real_package(name: str = "Shell Probe") -> str:
     )
 
 
+_BOOTSTRAP_SCRIPT = re.compile(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', re.DOTALL)
+
+
+def _bootstrap(response) -> dict | None:
+    match = _BOOTSTRAP_SCRIPT.search(response.text)
+    return json.loads(match.group(1)) if match else None
+
+
 class TestFlippedAdminChatOnTheRealApp:
     def _get(self, seeded_app, accept: str):
         return seeded_app["client"].get(
@@ -1071,7 +1083,7 @@ class TestFlippedAdminChatOnTheRealApp:
     def test_a_browser_gets_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, "text/html")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' in r.text
+        assert _bootstrap(r) is not None
 
     def test_a_json_client_still_gets_the_session_list(self, seeded_app) -> None:
         r = self._get(seeded_app, "application/json")
@@ -1092,34 +1104,31 @@ class TestFlippedPackageDetailOnTheRealApp:
     def test_an_existing_id_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' in r.text
+        assert _bootstrap(r) is not None
 
     def test_a_missing_id_answers_404(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/pkg_does_not_exist")
         assert r.status_code == 404
-        assert '<div id="agnes-spa"></div>' not in r.text
+        assert _bootstrap(r) is None
 
-    def test_new_still_serves_the_builder(self, seeded_app) -> None:
+    def test_new_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, "/admin/data-packages/new")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' not in r.text
+        assert _bootstrap(r) is not None
 
-    def test_edit_still_serves_jinja(self, seeded_app) -> None:
+    def test_edit_serves_the_shell(self, seeded_app) -> None:
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' not in r.text
+        assert _bootstrap(r) is not None
 
     def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
         """The client router matches the template too. Without the server's literal
         siblings in the bootstrap, a client-side transition to `/new` would render
         package "new" instead of handing off to the builder."""
-        import json
-        import re
-
         r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
-        raw = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', r.text, re.DOTALL)
-        assert raw is not None
-        routes = {e["path"]: e for e in json.loads(raw.group(1))["routes"]}
+        bootstrap = _bootstrap(r)
+        assert bootstrap is not None
+        routes = {e["path"]: e for e in bootstrap["routes"]}
         entry = routes["/admin/data-packages/{package_id}"]
         assert entry["spa"] is True
         assert "/admin/data-packages/new" in entry["literal_siblings"]
@@ -1156,18 +1165,13 @@ class TestFlippedAppsIndexOnAFreshApp:
     def test_apps_serves_the_shell(self, client) -> None:
         r = client("/apps")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' in r.text
+        assert _bootstrap(r) is not None
 
     def test_the_mirror_still_serves_the_jinja_list(self, client) -> None:
         r = client("/_legacy/apps")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' not in r.text
+        assert _bootstrap(r) is None
         assert "/apps/detail/flip-app" in r.text
-
-    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
-        r = client("/apps/detail/flip-app")
-        assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' not in r.text
 
 
 @pytest.fixture
@@ -1200,15 +1204,10 @@ class TestFlippedAppDetailOnAFreshApp:
 
         return get
 
-    def test_registered_route_stays_unflipped(self) -> None:
-        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
-        assert route.spa is False
-        assert route.entity == "data_app"
-
     def test_known_app_serves_the_shell(self, client) -> None:
         r = client("/apps/detail/flip-app")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' in r.text
+        assert _bootstrap(r) is not None
 
     def test_unknown_app_is_a_typed_404(self, client) -> None:
         r = client("/apps/detail/no-such-app")
@@ -1218,7 +1217,7 @@ class TestFlippedAppDetailOnAFreshApp:
     def test_the_mirror_still_serves_the_jinja_detail(self, client) -> None:
         r = client("/_legacy/apps/detail/flip-app")
         assert r.status_code == 200
-        assert '<div id="agnes-spa"></div>' not in r.text
+        assert _bootstrap(r) is None
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1429,7 +1428,10 @@ class TestDocumentationPageShell:
         ({"path": "/p", "spa": True, "chrome": "bare", "public": True, "admin": True}, "public route"),
         ({"path": "/p", "spa": True, "chrome": "app", "admin": False, "public": True}, "go together"),
         ({"path": "/p", "spa": True, "chrome": "bare", "admin": False}, "go together"),
-        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"}, "unknown redirect"),
+        (
+            {"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"},
+            "unknown redirect",
+        ),
     ],
 )
 def test_public_route_rules(entry: dict, needle: str) -> None:
@@ -1450,7 +1452,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
 def test_public_route_serves_the_bare_shell_without_a_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: None)
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
     assert r.status_code == 200
@@ -1459,7 +1461,7 @@ def test_public_route_serves_the_bare_shell_without_a_session(
 
 
 def test_public_route_follows_its_redirect_when_configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: "https://example.com/policy")
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: "https://example.com/policy")
     r = _public_client(tmp_path, monkeypatch).get("/public", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "https://example.com/policy"
 
@@ -1483,8 +1485,57 @@ def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "href",
-    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
+    [
+        "https://",
+        "https:///evil",
+        "https://a b.example",
+        "https://a.example\\@evil",
+        "http:evil.example",
+        "ftp://a.example",
+    ],
 )
 def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
     monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
     assert spa.support_parts() == [{"text": "x", "href": None}]
+
+
+@pytest.mark.parametrize(
+    ("path", "target"),
+    [
+        ("/agents/b93e4027", "/agents?open=b93e4027"),
+        ("/agents/close-checker?view=attention", "/agents?open=close-checker&view=attention"),
+        ("/agents/templates", "/agents?view=templates"),
+        ("/agents/templates/tpl_42", "/agents?view=templates&tpl=tpl_42"),
+        ("/agents/templates?category=finance", "/agents?view=templates&category=finance"),
+    ],
+)
+def test_an_agent_address_opens_it_beside_the_list(shared_app, path: str, target: str) -> None:
+    r = TestClient(shared_app).get(path, follow_redirects=False)
+    assert r.status_code == 307
+    assert r.headers["location"] == target
+
+
+@pytest.mark.parametrize(("path", "is_spa"), [("/agents/build", False), ("/agents/schedules", True)])
+def test_the_agents_sub_pages_are_not_agent_addresses(seeded_app_fresh, path: str, is_spa: bool) -> None:
+    token = seeded_app_fresh["analyst_token"]
+    r = seeded_app_fresh["client"].get(path, headers={"Authorization": f"Bearer {token}"}, follow_redirects=False)
+    assert r.status_code == 200
+    assert (_bootstrap(r) is not None) is is_spa
+
+
+def test_the_default_agents_builder_address_opens_chat(seeded_app_fresh) -> None:
+    from src.repositories import agents_repo
+
+    default = agents_repo().get_or_create_default("analyst1")
+    agents_repo().create(id="named-agent", owner_user_id="analyst1", name="Named", slug="named-agent")
+    token = seeded_app_fresh["analyst_token"]
+
+    def get(agent_id: str):
+        return seeded_app_fresh["client"].get(
+            f"/agents/build?open={agent_id}", headers={"Authorization": f"Bearer {token}"}, follow_redirects=False
+        )
+
+    r = get(default["id"])
+    assert r.status_code == 307
+    assert r.headers["location"] == "/chat"
+    assert get("named-agent").status_code == 200

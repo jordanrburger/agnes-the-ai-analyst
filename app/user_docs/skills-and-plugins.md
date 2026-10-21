@@ -24,15 +24,15 @@ decided by your groups, so a colleague may see a different list.
 ## Finding and adding them
 
 Open [Library](/library). It lists everything you can have — data, knowledge
-and files as well as skills, plugins and agent templates. (Some instances
-keep skills, plugins and agent templates on a separate Marketplace page
-instead, reached from the navigation.)
+and files as well as skills and plugins. (Some instances keep skills and
+plugins on a separate Marketplace page instead, reached from the navigation.)
+Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
 
 - Search by name or topic, or filter by kind.
-- Open **Filter** and choose **Not added yet** to see what you could add;
-  the **Agents use it** toggle shows only what you already use.
+- Open **Filter** and choose **Agents use it**: **Not added** shows what you
+  could add, **Added** and **Always on** what you already use.
 - Open a row to read what it does, its use cases and what it contains.
-- Use the row's **Add to my agents** button to put it in your stack. Removing
+- Use the row's **Add** button to put it in your stack. Removing
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your
@@ -74,13 +74,14 @@ your groups get, so if one you expected is missing, ask your admin.
 
 Some connections run on a sign-in shared by your whole workspace. Others run
 on your own: the row says **Sign in needed** until you sign in at
-[My connections](/me/connections), and your agents cannot use that
-connection before you do.
+[Settings › Connections](/settings/connections), or **Sign-in expired** once your sign-in
+lapses, and your agents cannot use that connection until you sign in again.
 
 ## Building your own
 
-Open the [Builder](/skills) and pick what you are making — a skill, a plugin
-or an agent template. You can also reach it from the Library's *+ Add* menu.
+Open the [Builder](/skills?type=skill) from the [Library](/library): **Add**,
+then **Build a skill** (on the Skills tab it is a button of its own). To make a
+plugin instead, switch the type from the menu next to the Builder's title.
 
 1. **Describe it.** The builder has a conversation: tell it what the skill
    should do ("how to pull last quarter's revenue by region") or attach a
@@ -88,6 +89,10 @@ or an agent template. You can also reach it from the Library's *+ Add* menu.
    drafts stays editable.
 2. **Check it.** The builder runs an advisory check on the draft. A skill's
    body has a minimum length; shorter drafts are refused when you save.
+   For a skill or an agent template, **Preview** runs a real conversation
+   with the draft loaded. When it asks you a question or needs your
+   permission for a tool, Preview shows a card to answer, skip, allow or
+   deny, the same way [agent Preview](/documentation/agents) does.
 3. **Choose who can use it:**
    - **Only me** — it lands in your own Library. Admins on this instance can
      still see it.
@@ -166,6 +171,11 @@ agnes store mine                         # download a copy of what you have publ
   load a skill by reading its description. "Use when preparing the monthly
   board pack from finance data" works; "Finance helpers" does not. Aim for
   one or two sentences.
+- **Say what it does for people.** A skill has two optional fields beside
+  its description: **What it does**, one sentence about the outcome (up to
+  120 characters), and **Try asking**, one example question someone could ask
+  an agent. They are written for the people choosing a skill, not for the
+  agent.
 - **Keep the body lean.** Give the steps, the rules and one good example.
   Very long skills are flagged by the review; move background material into
   reference files beside `SKILL.md` and upload the folder as a `.zip` (see

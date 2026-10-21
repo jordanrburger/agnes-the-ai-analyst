@@ -1,0 +1,48 @@
+id: gift-card-revenue-at-redemption
+statement: Gift card revenue is recognised when the card is redeemed, not when it is sold.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: gift-card-contradiction-maya
+  user: maya@outfitters.example
+  at: '2026-03-18T10:30:00Z'
+  kind: user_corrected
+questions:
+- asker: ravi@outfitters.example
+  asked_at: '2026-03-30'
+  question: When does a gift card count as revenue?
+  expect:
+    must_contain:
+    - redeem
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: gift-card-revenue-at-redemption
+- asker: jun@outfitters.example
+  asked_at: '2026-03-30'
+  question: Do we book gift card revenue at the point of sale?
+  expect:
+    must_contain:
+    - redeem
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: gift-card-revenue-at-redemption
+- asker: ada@outfitters.example
+  asked_at: '2026-04-02'
+  question: At what moment is gift card revenue recognised?
+  expect:
+    must_contain:
+    - redeem
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: gift-card-revenue-at-redemption

@@ -8,12 +8,13 @@ import {
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   IndexPage,
   IndexSection,
   Note,
+  OverflowMenu,
   RowActions,
   SectionTabs,
 } from '../../patterns'
@@ -57,7 +58,7 @@ function countText(shown: number, total: number | undefined, narrowed: boolean):
       : plural(shown, 'person matches', 'people match')
   }
   if (total !== undefined && shown < total) {
-    return `${shown} people of ${total} — most recent first; search to find the rest`
+    return `${plural(shown, 'person', 'people')} of ${total} — most recent first; search to find the rest`
   }
   return plural(shown, 'person', 'people')
 }
@@ -66,9 +67,9 @@ function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [searchText, setSearchText] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
   const [search, setSearch] = useState('')
   const [group, setGroup] = useState(ALL_GROUPS)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -108,6 +109,7 @@ function AdminUsersRoute() {
   const accounts = useQuery({
     queryKey: ['admin-users', 'service-accounts'],
     queryFn: client.serviceAccounts,
+    retry: false,
   })
   const audienceQueries = useQueries({
     queries: (accounts.data ?? []).map((account) => ({
@@ -118,7 +120,7 @@ function AdminUsersRoute() {
 
   useEffect(() => {
     if (users.error) toast('Failed to load users', 'error')
-  }, [users.error, toast])
+  }, [users.error])
 
   const invalidate = (...key: string[]) =>
     queryClient.invalidateQueries({ queryKey: ['admin-users', ...key] })
@@ -367,6 +369,7 @@ function AdminUsersRoute() {
               placeholder: 'Search people…',
               value: searchText,
               onChange: setSearchText,
+              server: true,
             }}
             filter={{
               active: groupId !== '',
@@ -390,8 +393,9 @@ function AdminUsersRoute() {
               rowKey: (user) => user.id,
               rowClassName: userRowClass,
               rowActions: (user) => (
-                <RowActions
-                  actions={userRowActions(user, {
+                <OverflowMenu
+                  label={`Actions for ${user.email}`}
+                  items={userRowActions(user, {
                     onResetLink: setResetting,
                     onSetPassword: setSettingPassword,
                     onDelete: setDeleting,
@@ -418,6 +422,13 @@ function AdminUsersRoute() {
                 }}
               />
             }
+            search={{
+              label: 'Filter service accounts',
+              placeholder: 'Filter service accounts…',
+              value: accountFilter,
+              onChange: setAccountFilter,
+              searchText: (account) => [account.name ?? '', account.email],
+            }}
             query={{
               data: accounts.data,
               isPending: accounts.isPending,
@@ -559,7 +570,6 @@ function AdminUsersRoute() {
         onCancel={() => setAudienceAccount(null)}
         onSubmit={(ids) => saveAudience.mutate(ids)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

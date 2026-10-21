@@ -58,7 +58,7 @@ export function PeriodPicker({ period, onChange }: PeriodPickerProps) {
           <Label htmlFor="wallet-recon-to">To (inclusive)</Label>
           <FormGroup.TextInput id="wallet-recon-to" type="date" value={to} onValueChange={setTo} />
         </FormGroup>
-        <Button type="submit" variant="outline" disabled={!rangeValid}>
+        <Button type="submit" variant="secondary" disabled={!rangeValid}>
           Apply range
         </Button>
       </form>

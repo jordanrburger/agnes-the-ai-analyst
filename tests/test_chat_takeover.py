@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 
 from tests.chat_fakes import FakeHandle, FakeProvider, FakeWS, _wait_until
+from tests.test_chat_manager import _CountingLock
 
 import app.chat.manager as manager_mod
 import app.chat.routing as routing_mod
@@ -128,6 +129,7 @@ def _make_manager(tmp_path: Path, repo: ChatRepository, provider: FakeProvider) 
         repo=repo,
         config=ChatConfig(
             enabled=True,
+            provider="docker",
             concurrency_per_user=5,
             on_detach="pause",
             detach_linger_seconds=0,
@@ -419,13 +421,14 @@ def test_concurrent_takeover_attempts_on_same_gateway_serialized_single_spawn(tw
         _as_gateway(monkeypatch, "gw-a")
         chat_id, handle_a = await _spawn_owned_session(mgr_a)
 
-        # Inject latency into spawn (only now, AFTER A's own spawn already
-        # completed) so B's two concurrent takeover attempts actually
-        # interleave instead of one finishing before the other starts.
+        session_lock = _CountingLock()
+        mgr_b._session_locks[chat_id] = session_lock
         orig_spawn = provider.spawn
+        spawn_calls: list[dict] = []
 
         async def _slow_spawn(**kw):
-            await asyncio.sleep(0.05)
+            spawn_calls.append(kw)
+            await _wait_until(lambda: len(spawn_calls) >= 2 or session_lock.attempts >= 2)
             return await orig_spawn(**kw)
 
         provider.spawn = _slow_spawn
@@ -485,15 +488,16 @@ def test_second_attach_during_inflight_takeover_respawn_single_spawn(two_gateway
         _as_gateway(monkeypatch, "gw-a")
         chat_id, handle_a = await _spawn_owned_session(mgr_a)
 
-        # Slow down B's fresh spawn so its takeover has time to register the
-        # state=NEW LiveSession and claim the routing lease, but NOT finish
-        # spawning, before a second attach() call lands.
+        session_lock = _CountingLock()
+        mgr_b._session_locks[chat_id] = session_lock
         orig_spawn = provider.spawn
         spawn_started = asyncio.Event()
+        spawn_calls: list[dict] = []
 
         async def _slow_spawn(**kw):
+            spawn_calls.append(kw)
             spawn_started.set()
-            await asyncio.sleep(0.1)
+            await _wait_until(lambda: len(spawn_calls) >= 2 or session_lock.attempts >= 2)
             return await orig_spawn(**kw)
 
         provider.spawn = _slow_spawn
@@ -710,6 +714,8 @@ def test_kill_during_takeover_spawn_window_no_leaked_sandbox(two_gateways, monke
         chat_id, handle_a = await _spawn_owned_session(mgr_a)
 
         kill_counts: dict[str, int] = {}
+        session_lock = _CountingLock()
+        mgr_b._session_locks[chat_id] = session_lock
         orig_spawn = provider.spawn
         spawn_started = asyncio.Event()
         release_spawn = asyncio.Event()
@@ -736,7 +742,7 @@ def test_kill_during_takeover_spawn_window_no_leaked_sandbox(two_gateways, monke
         # exactly what services.slack_bot.commands._soft_archive_dm does.
         mgr_b._repo.archive_session(chat_id)
         kill_task = asyncio.create_task(mgr_b.kill(chat_id, reason="agnes_new"))
-        await asyncio.sleep(0.05)  # let kill() reach (and block on) the session lock
+        assert await _wait_until(lambda: session_lock.attempts >= 2)
         release_spawn.set()
         results = await asyncio.gather(attach_task, kill_task, return_exceptions=True)
         for r in results:
@@ -897,9 +903,8 @@ def test_takeover_seeds_inbound_cursor_skips_retained_entries(two_gateways, monk
         # a fixed sleep here raced the same "peek swallows a pre-published
         # entry" class of flake `_spawn_owned_session` guards against above.
         await _wait_until(lambda: _peeked_chat_ids[chat_id] >= 2)
-        # A few extra ticks to let the fresh consumer's first read/dispatch
-        # actually run past the peek before asserting on its effects.
-        await asyncio.sleep(0.05)
+        await inbound_mod.publish_inbound(chat_id, "after-takeover")
+        assert await _wait_until(lambda: "after-takeover" in _stdin_texts(handle_b))
 
         # The stale kill was NOT re-executed against the fresh session...
         assert chat_id in mgr_b._live, "a retained stale control:kill must not tear the takeover down"
@@ -913,10 +918,7 @@ def test_takeover_seeds_inbound_cursor_skips_retained_entries(two_gateways, monk
         # a count of 2 here would mean the stale stream entry leaked through.
         assert _stdin_texts(handle_b).count("m1") == 1, f"retained stream entry re-delivered: {_stdin_texts(handle_b)}"
 
-        # A message published AFTER the takeover IS delivered.
-        await inbound_mod.publish_inbound(chat_id, "after-takeover")
-        await _wait_until(lambda: "after-takeover" in _stdin_texts(handle_b))
-        assert "after-takeover" in _stdin_texts(handle_b), "post-takeover publishes must still be delivered"
+        assert _stdin_texts(handle_b).count("after-takeover") == 1
 
         await mgr_b.kill(chat_id, reason="test_done")
 

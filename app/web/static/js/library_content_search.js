@@ -58,9 +58,15 @@
     body.appendChild(el("p", "content-search__loading", "Searching document contents…"));
   }
 
-  function renderError() {
+  function renderError(message) {
     clear();
-    body.appendChild(el("p", "content-search__error", "Could not search inside documents right now. Try again in a moment."));
+    body.appendChild(
+      el(
+        "p",
+        "content-search__error",
+        typeof message === "string" ? message : "Could not search inside documents right now. Try again in a moment."
+      )
+    );
   }
 
   function renderEmpty(hint) {
@@ -120,6 +126,10 @@
     });
   }
 
+  if (Array.from(q).length > 2000) {
+    renderError("Shorten your query to 2,000 characters to search inside documents.");
+    return;
+  }
   renderLoading();
   fetch(
     "/api/collections/search?q=" + encodeURIComponent(q) + "&corpus_id=" + encodeURIComponent(corpusId) + "&k=10",

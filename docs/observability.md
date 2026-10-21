@@ -57,6 +57,20 @@ UNIONs, and that is unaffected by the F4 export above: an exported chat
 transcript is browsable transcript-by-transcript at `/admin/sessions` (the
 same surface CLI sessions use), never folded into this KPI/facet timeline.
 
+An `agent_scope` row (`agent.spawn.scope`) is written when an agent session
+starts, except for an owner's own session with a default agent whose four
+modes are all `'all'`, which records nothing. It is a point-in-time record:
+access is resolved again on every request. Its `effective_scope` holds the
+agent's own declared scope (the four `*_mode` axes as `"all"` or the selected
+ids) and `caller_user_id`, the person who started the session, which the
+timeline shows as the row's `user_id`. When that person is not the agent's
+owner, it also holds `caller_authority`: the ids, per resource type, that the
+run could reach when it started — the agent's authority narrowed to the
+caller's own, the same set the live request seams enforced at that moment. A
+co-session records no caller, since its participants together are the
+authority. A permanent chat delete and an account purge remove the caller, as
+the table below lists.
+
 Retention, per trail:
 
 | Trail | Config key | Default | Scheduler job |
@@ -98,7 +112,8 @@ person or the conversation. All three paths run the same code
 | `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
-| `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities` | — | sessions the account owns deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
+| `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
+| `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities`, `private_client_sessions` | — | sessions the account owns deleted; its private-session marks deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
 session teardown skips the export it performs for an archive or an idle
@@ -149,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -661,6 +676,21 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   `agnes-usage` data package (own rows for a non-admin grantee, everything
   for an admin) reads the same ledger as an ordinary `agnes query` table.
 
+**Personal-memory calls.** The calls made for a person's own memory — the
+personal signal pass and the check a captured note passes before it is saved
+(`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
+with an opaque `personal:<random>` `subject_id` and no `session_id` or
+`turn_id`, so neither the ledger row nor its span names the conversation.
+Their rows are listed only to the person they belong to: `llm-calls` leaves
+out another person's personal-memory calls, and so does `agnes_llm_calls` for
+an admin, so an admin summing that table gets less than `llm-cost`. The
+aggregates still count every call: `llm-cost` per user, per workload, per model
+and in total is exact, and `by=purpose` (with the memory pipeline view) shows
+the two purposes as one `personal_memory` group, so it gives cost and volume
+but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
+applies the same to ledger rows recorded before; spans an OTLP collector has
+already received are out of its reach.
+
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501
 requires_postgres_backend` before any query parameter is even validated.
@@ -1036,6 +1066,8 @@ sample identically — see the table below.
 | `agnes_coordination_backend_info` | Info | `backend` (`memory`\|`redis`) | Per-replica (identical across a healthy fleet) | Informational only — join against other series by label, don't aggregate. |
 | `agnes_readiness` | Gauge | — | **Per-replica.** Same value that replica's own `/readyz` reports. | `min()` for fleet-wide readiness (any not-ready replica should surface), or alert per-`replica`. |
 | `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
+| `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 
 Request-id → job log correlation (not a Prometheus series, but part of the
 same observability wave): `app/job_correlation.py` stamps the originating
@@ -1060,6 +1092,27 @@ interval) that polls all four role containers by Compose DNS name
 caveat on cAdvisor's fidelity. A production deployment that doesn't use
 this profile should scrape the same `/metrics` path on whatever ports each
 role's `/healthz`/`/readyz` already answer on, at a similar interval.
+
+Wherever a Datadog Agent with Docker Autodiscovery runs on the host (the
+`customer-instance` Terraform module's `enable_datadog` installs one), it
+scrapes the `app` container's `/metrics` itself. The check is defined by the
+`com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`,
+so it ships with the image and changes with every auto-upgrade, with no
+Terraform change or VM recreate; without an agent the label is inert. The
+agent reaches the container over the compose `default` network
+(`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
+module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
+only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+`sum / count` is the exact mean, while percentiles are only as accurate as the
+bucket a value falls in, because the agent places each bucket's samples at
+about the bucket's lower bound. The Prometheus `role` label is renamed to
+`process_role` so it does not collide with the module's `role` (prod/dev) host
+tag. Every other series stays local, because per-route HTTP histograms would
+each become billable custom metrics. Per-turn values (to the millisecond, for
+every turn that produced a token) come from the `chat_turn_start_latency` log
+line above, which reaches Datadog with the container logs. See
+[`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
@@ -1411,7 +1464,7 @@ One record per session:
 | `turn_count`, `message_count`, `tool_call_count`, `tool_calls_sequence` | derived from messages and parts |
 | `llm_run_count`, `total_prompt_tokens`, `total_completion_tokens`, `llm_cache_read_tokens`, `llm_cache_creation_tokens`, `total_cost`, `primary_model`, `provider` | summed from the session's `llm_calls` rows; fallback to `chat_messages` token columns when no `llm_calls` row exists |
 | `cost_status` | `ledger` (measured from `llm_calls`), `transcript` (priced from `chat_messages` token columns), or `unavailable` (zeros, never a silent zero) |
-| `messages_json` | `[{role, content, turn_id, created_at, parts}]` — complete, tool_use and tool_result blocks included, in order |
+| `messages_json` | `[{role, content, turn_id, created_at, parts, by_other_person}]` — complete, tool_use and tool_result blocks included, in order. `by_other_person` is true when someone other than the session's owner wrote the message (a guest's turn copied out of a co-session); it carries no email |
 | `tool_calls_json` | `[{turn_id, tool_name, input, output, is_error, started_at}]` |
 | `first_user_message`, `last_message_role`, `final_assistant_message_complete` | derived |
 | `last_run_status`, `has_error`, `error_types` | the session's `llm_calls` statuses and error frames, plus the transcript's own last word (`interrupted` when the turn was lost, `cancelled` when a person stopped it — the second is not an error) — a call is `ok`, `error` (the upstream refused or was unreachable, or a streamed answer carried an in-band `event: error` frame, in which case `error_type` is the provider's own error type such as `overloaded_error`, `unknown` when it was not a short `[a-z_]` token, never the provider's message) or `incomplete` (a stream that returned HTTP 200 but never reached its stop reason, i.e. a half-delivered answer, whose `error_type` says who ended it: `stream_client_disconnect` when the client went away first, `stream_upstream_ended` when the upstream closed without finishing, `stream_incomplete` when that could not be told). Each cut stream also logs one content-free `broker: streamed completion cut` warning with the provider, model, bytes forwarded, that classification and the provider's error type, and `has_error` counts everything that is not `ok` |

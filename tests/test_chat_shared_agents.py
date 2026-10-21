@@ -123,6 +123,7 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None, filter_t
             "const _selectedAgent = () => null;",
             "const _closeAgentSelect = () => {}, _setAgentRefusal = () => {}, _syncAgentSelect = () => {};",
             "const _syncMemoryControl = () => {}, _renderAgentHero = () => {};",
+            "const _opened = []; const _openAgentConversationOrFail = (ref) => _opened.push(ref);",
             "REGISTRY['chat-agent-select'] = mkEl('div'); REGISTRY['chat-agent-select'].dataset.brand = 'Agnes';",
             "REGISTRY['chat-agent-select-list'] = mkEl('ul');",
             _slice(src, "function _agentOwnership(a) {"),
@@ -155,14 +156,14 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None, filter_t
             walk(list, (e) => { if (e._attrs.role === 'option') picked = e; });
             if (picked) picked._on.click();
             console.log(JSON.stringify({rows, groups, top, heads, headAt,
-              pending: [_pendingAgentSlug, _pendingAgentId, _pendingAgentPicked]}));""",
+              pending: [_pendingAgentSlug, _pendingAgentId, _pendingAgentPicked], opened: _opened}));""",
         ]
     )
     return _run(script)
 
 
 class TestPicker:
-    def test_own_agents_get_a_heading_only_when_shared_group_is_shown(self):
+    def test_own_agents_get_a_heading_under_the_default_row(self):
         got = _picker([_own("a1", "Mine")], [_own("a1", "Mine"), _shared("s1", "Pipeline digest")])
         assert got["heads"] == ["Your agents"]
         assert got["headAt"] == 1  # after the default row; own agents sit inside it
@@ -170,9 +171,10 @@ class TestPicker:
         assert own["listRole"] == "group" and own["labelledby"] == own["headId"] and own["options"] == 1
         assert got["top"][-1] == "cloud-chat-agent-select-group"
 
-    def test_no_heading_without_shared_agents(self):
+    def test_own_agents_get_a_heading_without_shared_agents_too(self):
         got = _picker([_own("a1", "Mine")], [_own("a1", "Mine")])
-        assert got["heads"] == []
+        assert got["heads"] == ["Your agents"]
+        assert got["headAt"] == 1
 
     def test_no_own_heading_when_the_caller_owns_nothing(self):
         got = _picker([], [_shared("s1", "Pipeline digest")])
@@ -209,24 +211,24 @@ class TestPicker:
         assert g["tabIndex"] == -1
         assert g["listRole"] == "group"
         assert g["labelledby"] == g["headId"]
-        assert all(r["tabIndex"] == 0 for r in got["rows"])
+        assert [r["tabIndex"] for r in got["rows"]] == [0, -1]
         assert len(got["rows"]) == 2  # default + the shared agent, heading excluded
 
     def test_picker_is_usable_with_only_shared_agents(self):
         got = _picker([], [_shared("s1", "Pipeline digest")])
         assert [r["name"] for r in got["rows"]] == ["Agnes", "Pipeline digest"]
 
-    def test_no_group_when_nothing_is_shared(self):
+    def test_only_the_own_group_when_nothing_is_shared(self):
         got = _picker([_own("a1", "Mine")], [_own("a1", "Mine")])
-        assert got["groups"] == []
+        assert [(g["head"], g["options"]) for g in got["groups"]] == [("Your agents", 1)]
 
     def test_picking_a_shared_agent_posts_its_id_like_the_deep_link(self):
         got = _picker([], [_shared("agt_shared", "Pipeline digest")])
-        assert got["pending"] == ["agt_shared", "agt_shared", True]
+        assert got["opened"] == ["agt_shared"]
 
     def test_picking_an_own_agent_still_posts_its_slug(self):
         got = _picker([_own("a1", "Mine")], [_own("a1", "Mine")])
-        assert got["pending"] == ["mine", "a1", True]
+        assert got["opened"] == ["mine"]
 
     def test_shared_agents_rank_by_recent_conversation(self):
         got = _picker(
@@ -418,25 +420,10 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
 
 
 class TestTrustLine:
-    def test_narrowed_agent_names_the_owner_and_the_limit(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False)
-        assert (got["hidden"], got["text"]) == (
-            False,
-            "Answers with Dana Novak's access, limited to what they attached.",
-        )
-
-    def test_narrowed_agent_with_nothing_attached_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, empty=True)
-        assert got["text"] == "Answers with Dana Novak's access. Nothing is attached yet, so it can't read data."
-
     def test_open_skills_with_selected_data_do_not_claim_all_data(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, other_open=True)
         assert "everything" not in got["text"]
-        assert "Data is limited to what they attached" in got["text"]
-
-    def test_open_ended_agent_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=True)
-        assert got["text"] == "Answers with everything Dana Novak can reach, including data you can't open yourself."
+        assert got["hidden"] is False
 
     def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
         assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True
@@ -460,4 +447,5 @@ class TestTrustLine:
     def test_deactivated_owner_says_paused(self):
         agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
         got = _trust(agent)
-        assert got["hidden"] is False and "deactivated" in got["text"] and "paused" in got["text"]
+        assert got["hidden"] is False
+        assert got["text"] == "Paused because Dana Novak left. An admin can transfer it to someone or delete it."

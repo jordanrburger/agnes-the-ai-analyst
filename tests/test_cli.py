@@ -1,7 +1,9 @@
 """Tests for CLI commands."""
 
+import json
 import re
 
+import httpx
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -46,7 +48,7 @@ class TestCLIHelp:
 
 
 class TestAuth:
-    def test_login_with_mock_server(self, tmp_config):
+    def test_login_with_mock_server(self, tmp_config, monkeypatch, shared_app):
         """Test login against a real FastAPI test server."""
         from src.db import get_system_db
         from src.repositories.users import UserRepository
@@ -59,29 +61,24 @@ class TestAuth:
         conn.close()
 
         from fastapi.testclient import TestClient
-        from app.main import create_app
 
-        test_app = create_app()
+        client = TestClient(shared_app)
+        monkeypatch.setenv("AGNES_SERVER", str(client.base_url))
+        monkeypatch.setattr(httpx, "get", client.get)
 
-        with patch("cli.client.get_client") as mock_get_client:
-            client = TestClient(test_app)
-            mock_get_client.return_value.__enter__ = MagicMock(return_value=client)
-            mock_get_client.return_value.__exit__ = MagicMock(return_value=False)
+        resp = client.post("/auth/token", json={"email": "test@acme.com", "password": "testpass"})
+        assert resp.status_code == 200
+        token = resp.json()["access_token"]
 
-            # Simulate the API call
-            resp = client.post("/auth/token", json={"email": "test@acme.com", "password": "testpass"})
-            assert resp.status_code == 200
-            token = resp.json()["access_token"]
+        from cli.config import save_token
 
-            # Save token manually (since we can't easily mock typer prompts)
-            from cli.config import save_token
+        save_token(token, "test@acme.com", "analyst")
 
-            save_token(token, "test@acme.com", "analyst")
-
-            # Now whoami should work
-            result = runner.invoke(app, ["auth", "whoami"])
-            assert result.exit_code == 0
-            assert "test@acme.com" in result.output
+        result = runner.invoke(app, ["auth", "whoami", "--json"])
+        assert result.exit_code == 0
+        body = json.loads(result.stdout)
+        assert body["source"] == "server"
+        assert body["email"] == "test@acme.com"
 
 
 class TestCatalogMetrics:

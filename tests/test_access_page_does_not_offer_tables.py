@@ -87,6 +87,7 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     that is what keeps the existing ones cleanable.
     """
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     fake_grants = [
         {
@@ -136,15 +137,11 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     # about what any of them can read from an empty database. The spec is a
     # frozen dataclass, so swap in copies rather than assigning to a field.
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    import asyncio
-
-    payload = (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+    payload = access_mod.access_overview(
+        user={"id": "admin1", "email": "admin@x"},
+        scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
     )
 
     type_keys = {r["type_key"] for r in payload["resources"]}
@@ -239,9 +236,9 @@ def test_an_unrecorded_source_is_actionable_not_quarantined():
 
 def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     """Sent, not re-derived client-side — so the rule has one home."""
-    import asyncio
 
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     rows = [
         {
@@ -300,13 +297,11 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    payload = (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+    payload = access_mod.access_overview(
+        user={"id": "admin1", "email": "admin@x"},
+        scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
     )
     by_id = {g["id"]: g for g in payload["grants"]}
     assert by_id["g-own"]["section"] == "change_here"
@@ -323,9 +318,9 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
 
 def _overview(monkeypatch, rows, groups, carrier_id=None):
     """Drive `access_overview` over a fixed set of rows."""
-    import asyncio
 
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     class _Grants:
         def list_all(self, *a, **k):
@@ -358,13 +353,11 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     from app.resource_types import enabled_resource_types
 
     quiet = [dataclasses.replace(s, list_blocks=list) for s in enabled_resource_types()]
-    monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    return (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+    return access_mod.access_overview(
+        user={"id": "admin1", "email": "admin@x"},
+        scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
     )
 
 

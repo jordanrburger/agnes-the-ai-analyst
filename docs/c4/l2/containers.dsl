@@ -22,7 +22,7 @@ scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-
     tags "Infrastructure"
 }
 
-migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start." "Alembic" {
+migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs python -m app.db_migrate (alembic upgrade to every head) before the app and scheduler start." "Alembic" {
     tags "Infrastructure"
 }
 
@@ -38,7 +38,7 @@ oneShotExtract = container "One-shot extract" "Operator-run container behind the
     tags "Infrastructure"
 }
 
-appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
+appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. An optional shared host memory reserve serializes admissions across native sandboxes, local engine sandboxes and data apps, counting paused allocations and refusing unbounded or over-budget work. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
 }
 
@@ -84,4 +84,8 @@ analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in a
 
 stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge and data-app repositories." "Filesystem" {
     tags "Datastore"
+}
+
+nativeRuntimeHost = container "Native runtime host operations" "Operator-invoked portable migration with quiescence, verified backups, complete workspace import and controlled provider reconciliation. An explicitly migrated dedicated host restores its pinned topology through a boot service and root-controlled records; ordinary instances retain their existing startup and upgrade path." "Python, systemd, Docker CLI" {
+    tags "Infrastructure"
 }

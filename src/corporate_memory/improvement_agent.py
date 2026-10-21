@@ -1,35 +1,76 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import logging
 import time
+from dataclasses import replace
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.anonymization import redact_contact_details
+from src.company_decisions.memory_conflicts import file_for_proposal
+from src.corporate_memory.conflict_owner import (
+    RESOLVE_CONFLICT,
+    STATEMENT_AUTHOR_KEY,
+    authored_by,
+    conflict_owner,
+    is_conflict,
+)
 from src.corporate_memory.improvement_decision import (
     ACCOUNT_LEVEL_LLM_ERRORS,
     Decision,
     decide_signal,
     fallback_decision,
 )
-from src.corporate_memory.improvement_prompt import collapse
-from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
+from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
+from src.corporate_memory.personal_capture import route_pending_personal
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
+from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed
+from src.corporate_memory.source_gaps import (
+    GAP_FIX,
+    GAP_KNOWLEDGE,
+    SOURCE_GAP,
+    belongs_to_semantic_layer,
+    gap_kind,
+    load_semantic_coverage,
+)
+from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_domains_repo, memory_signals_repo
-from src.repositories.improvement_proposals_pg import normalise_statement
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_domains_repo,
+    memory_signals_repo,
+    resource_grants_repo,
+    resource_source_tags_repo,
+    user_group_members_repo,
+    user_groups_repo,
+)
+from src.repositories.improvement_proposals_pg import (
+    REOPENS_PROPOSAL_KEY,
+    TARGET_KIND_MEMORY,
+    TARGET_KIND_SOURCE_GAP,
+    normalise_statement,
+)
+from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+from src.semantic.metric_owner_routes import metric_id_for_entities
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
 
-IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 MAX_SIGNALS_PER_RUN = 200
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
+RULE_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
+MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
+MATCHES_REJECTED = "matches_rejected"
+REOPEN_MIN_NEW_USERS = 2
 
 
 class _Stop(Exception):
@@ -56,7 +97,46 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "evidence_quote": signal.get("evidence_quote") or "",
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
+        "approved_upstream": signal.get("approved_upstream"),
+        "agent_id": signal.get("agent_id"),
     }
+
+
+def _domain_readers() -> dict[str, set[str]]:
+    readers: dict[str, set[str]] = {}
+    for grant in resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE):
+        reader = EVERYONE if grant.get("scope") == EVERYONE else grant["group_name"]
+        readers.setdefault(grant["resource_id"], set()).add(reader)
+    return readers
+
+
+def _offered_domains() -> list[dict[str, Any]]:
+    readers = _domain_readers()
+    return [
+        {"id": d["id"], "name": d["name"], "description": d.get("description"), "readers": sorted(readers[d["id"]])}
+        for d in memory_domains_repo().list(limit=200)
+        if d["id"] in readers
+    ]
+
+
+def _target_kind(signal: dict) -> str:
+    return TARGET_KIND_SOURCE_GAP if signal.get("signal_kind") == SOURCE_GAP else TARGET_KIND_MEMORY
+
+
+def _fix_gap(decision: Decision, signal: dict) -> Decision:
+    filed = fallback_decision(signal, decision.reason)
+    return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
+
+
+def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
+    if decision.statement_kind != STATEMENT_FINDING:
+        return {"gap_kind": GAP_KNOWLEDGE}
+    return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
+
+
+def _connection_domain_ids(connection_id: str) -> list[str]:
+    tags = resource_source_tags_repo().list_for_source(connection_id)
+    return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
 
 
 class _Run:
@@ -66,17 +146,27 @@ class _Run:
         self.policy = policy
         self.proposals = improvement_proposals_repo()
         self.index = CandidateIndex(load_candidates(), embed=embed)
-        self.domains = [
-            {"id": d["id"], "name": d["name"], "description": d.get("description")}
-            for d in memory_domains_repo().list(limit=200)
-        ]
+        self.rejected = {
+            kind: CandidateIndex(load_rejected_candidates(target_kind=kind), embed=embed)
+            for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+        }
+        self.reopened: set[str] = set()
+        self.domains = _offered_domains()
+        self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
+        self.author_groups: dict[str, list[str]] = {}
+        self.semantic_coverage = load_semantic_coverage()
         self.stats = {
             "conversations": 0,
             "signals": 0,
             "created": 0,
+            "source_gaps": 0,
             "attached": 0,
             "no_change": 0,
             "skipped": 0,
+            "held_source_gaps": 0,
+            "held_findings": 0,
+            "matched_rejected": 0,
+            "reopened_rejected": 0,
             "auto_applied": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
@@ -87,6 +177,14 @@ class _Run:
         self.touched: list[str] = []
         self._last_touched: str | None = None
 
+    def _groups_of(self, user_id: str | None) -> list[str]:
+        if not user_id:
+            return []
+        if user_id not in self.author_groups:
+            names = user_group_members_repo().list_group_names_for_user(user_id)
+            self.author_groups[user_id] = sorted({n for n in names if n not in self.system_groups})
+        return self.author_groups[user_id]
+
     def _touch(self, proposal_id: str) -> None:
         self._last_touched = proposal_id
         if proposal_id not in self.touched:
@@ -95,6 +193,12 @@ class _Run:
     def _after_write(self, proposal_id: str) -> None:
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
+            return
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation())
+        if proposal is None or not is_conflict(proposal):
+            return
+        if conflict_owner(proposal) is None or checks_disabled_reason() is not None:
+            file_for_proposal(proposal_id)
 
     def _attach(self, proposal_id: str, signal: dict) -> bool:
         try:
@@ -108,18 +212,34 @@ class _Run:
         self._after_write(proposal_id)
         return True
 
-    def _write(self, decision: Decision, signal: dict) -> None:
+    def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
+        domain_ids = list(decision.domain_ids)
+        if signal.get("source") == KAI_MEMORY_SOURCE:
+            domain_ids = _connection_domain_ids(signal["source_ref"])
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "audience": "all",
+            "scope": "all",
             "audience_hint": signal.get("audience_hint"),
-            "domain_ids": list(decision.domain_ids),
+            "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
+            "statement_kind": decision.statement_kind,
+            CONFLICT_AWARE_KEY: True,
         }
+        if _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            payload.update(_gap_route(decision, payload["entities"]))
+        if signal.get("approved_upstream"):
+            payload["approved_upstream"] = True
+        author = authored_by(signal, decision.statement)
+        if author is not None and (decision.action == RESOLVE_CONFLICT or decision.conflict_item_ids):
+            payload[STATEMENT_AUTHOR_KEY] = author
+        if reopen is not None:
+            payload[REOPENS_PROPOSAL_KEY] = reopen["proposal_id"]
+            payload["reason"] = f"{reopen['reason']} {decision.reason}".strip()
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
+        target_kind = _target_kind(signal)
         proposal = self.proposals.create(
             action=decision.action,
             subject=redact_contact_details(signal.get("subject") or decision.title),
@@ -128,43 +248,157 @@ class _Run:
             created_by=IMPROVEMENT_AGENT_ACTOR,
             directive_findings=findings,
             evidence=[_evidence(signal)],
+            target_kind=target_kind,
         )
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, decision.domain_ids))
-        self.stats["created"] += 1
+        if reopen is not None:
+            self.reopened.add(reopen["proposal_id"])
+            self.stats["reopened_rejected"] += 1
         self._touch(proposal["id"])
         if decision.fallback:
             self.stats["fallbacks"] += 1
+        if target_kind == TARGET_KIND_SOURCE_GAP:
+            self.stats["source_gaps"] += 1
+            return
+        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
+        self.stats["created"] += 1
         self._after_write(proposal["id"])
 
-    def handle(self, signal: dict, handled: set[str]) -> str | None:
+    def _states_a_rule(self, proposal_id: str) -> bool:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        return (
+            proposal.get("action") in RULE_ACTIONS
+            and bool(str(payload.get("statement") or "").strip())
+            and payload.get("statement_kind") == STATEMENT_RULE
+        )
+
+    def _write_unless_finding(self, decision: Decision, signal: dict, reopen: dict[str, str] | None) -> None:
+        if decision.statement_kind != STATEMENT_FINDING:
+            self._write(decision, signal, reopen)
+        elif _target_kind(signal) == TARGET_KIND_SOURCE_GAP:
+            self._write(_fix_gap(decision, signal), signal, reopen)
+        else:
+            self.stats["held_findings"] += 1
+
+    def _is_fix_gap(self, proposal_id: str) -> bool:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        payload = proposal.get("payload") or {}
+        return (
+            proposal.get("target_kind") == TARGET_KIND_SOURCE_GAP
+            and gap_kind(payload) == GAP_FIX
+            and bool(str(payload.get("statement") or "").strip())
+        )
+
+    def _rejected_match(
+        self, kind: str, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
+    ) -> tuple[Candidate, float] | None:
+        match = self.rejected[kind].same_lesson(query)
+        if match is None or match[0].id in self.reopened:
+            return None
+        candidate, score, embedded = match
+        if embedded == ranked_embedded and ranked and ranked[0][1] > score:
+            return None
+        return candidate, score
+
+    def _reopening(self, proposal_id: str, new_users: int, deliberate: bool) -> dict[str, str]:
+        proposal = self.proposals.get(proposal_id, reader=MemoryReader.organisation()) or {}
+        decided = proposal.get("decided_at")
+        when = f" on {decided.date().isoformat()}" if decided else ""
+        why = (
+            "suggested again on purpose"
+            if deliberate
+            else f"taught again by {new_users} other people in conversations"
+        )
+        reason = f"Reopens rejected proposal {proposal_id}: {why} after it was rejected{when}."
+        note = redact_contact_details(collapse(proposal.get("decision_note"), 300))
+        if note:
+            reason = f"{reason} Rejection note: {note}"
+        return {"proposal_id": proposal_id, "reason": reason}
+
+    def handle(self, signal: dict, handled: set[tuple[str, str]]) -> str | None:
         self._last_touched = None
         norm = normalise(signal.get("statement") or "")
-        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
+        key = (_target_kind(signal), norm)
+        if signal.get("signal_kind") in SKIPPED_KINDS or not norm or key in handled:
             self.stats["skipped"] += 1
             return None
-        existing = self.proposals.open_proposal_with_statement(norm)
+        if belongs_to_semantic_layer(signal, self.semantic_coverage):
+            return self._semantic_layer_gap(signal, handled, key)
+        existing = self.proposals.open_proposal_with_statement(norm, target_kind=_target_kind(signal), reader=MemoryReader.organisation())
+        if (
+            existing is not None
+            and signal.get("signal_kind") == SOURCE_GAP
+            and not (self._states_a_rule(existing) or self._is_fix_gap(existing))
+        ):
+            existing = None
         if existing is not None and self._attach(existing, signal):
-            handled.add(norm)
+            handled.add(key)
             return self._last_touched
+        query = f"{signal.get('subject')}. {signal.get('statement')}"
+        ranked, ranked_embedded = self.index.rank_scored(query)
+        reopen = None
+        rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded)
+        if rejected is not None:
+            candidate, score = rejected
+            deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
+            new_users = self.proposals.record_reteaching(
+                candidate.id, _evidence(signal), reopen_at=0 if deliberate else REOPEN_MIN_NEW_USERS
+            )
+            if new_users is not None and new_users < REOPEN_MIN_NEW_USERS and not deliberate:
+                logger.info(
+                    "memory-improvement: signal %s/%s#%s not proposed: %s:%s (score %.2f)",
+                    signal.get("source"),
+                    signal.get("thread_id"),
+                    signal.get("signal_ordinal"),
+                    MATCHES_REJECTED,
+                    candidate.id,
+                    score,
+                )
+                self.stats["matched_rejected"] += 1
+                self._last_touched = candidate.id
+                handled.add(key)
+                return candidate.id
+            if new_users is not None:
+                reopen = self._reopening(candidate.id, new_users, deliberate)
+        decision = self._decide(signal, ranked)
+        if decision.statement_kind == STATEMENT_FINDING:
+            self._write_unless_finding(decision, signal, reopen)
+        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+            self.stats["no_change"] += 1
+        elif decision.action == "attach" and decision.target_id:
+            if not self._attach(decision.target_id, signal):
+                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
+        else:
+            self._write(decision, signal, reopen)
+        handled.add(key)
+        return self._last_touched
+
+    def _decide(self, signal: dict, ranked: list[tuple[Candidate, float]]) -> Decision:
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
-        ranked = self.index.rank(f"{signal.get('subject')}. {signal.get('statement')}")
         try:
             decision = decide_signal(
-                signal, ranked, self.domains, self.extractor, policy=self.policy, timeout_s=remaining
+                {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
+                ranked,
+                self.domains,
+                self.extractor,
+                policy=self.policy,
+                timeout_s=remaining,
             )
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
         self.stats["signals"] += 1
-        if decision.action == "no_change":
-            self.stats["no_change"] += 1
-        elif decision.action == "attach" and decision.target_id:
-            if not self._attach(decision.target_id, signal):
-                self._write(fallback_decision(signal, "attach target closed"), signal)
+        return decision
+
+    def _semantic_layer_gap(self, signal: dict, handled: set[tuple[str, str]], key: tuple[str, str]) -> str | None:
+        decision = self._decide(signal, [])
+        if decision.statement_kind == STATEMENT_FINDING:
+            self._write(_fix_gap(decision, signal), signal)
         else:
-            self._write(decision, signal)
-        handled.add(norm)
+            self.stats["held_source_gaps"] += 1
+        handled.add(key)
         return self._last_touched
 
     def snapshot(self) -> dict:
@@ -172,10 +406,18 @@ class _Run:
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
+        proposal_ids: dict[str, str | None] = {}
         try:
-            handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
+            handled = {
+                (kind, norm)
+                for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
+                for norm in self.proposals.handled_statements(
+                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind, reader=MemoryReader.organisation())
+            }
             for signal in signals:
-                self.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
+                proposal_ids[signal["id"]] = self.handle(
+                    {**signal, "conversation_end": conversation["conversation_end"]}, handled
+                )
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
             raise
         except Exception:
@@ -188,6 +430,7 @@ class _Run:
             thread_id=thread_id,
             prompt_version=SIGNALS_PROMPT_VERSION,
             updated_at=conversation["updated_at"],
+            proposal_ids=proposal_ids,
         )
         self.stats["conversations"] += 1
         return consumed
@@ -248,8 +491,7 @@ class _Run:
         left_unconsumed = 0
         while budget > 0:
             page = signals_repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed
-            )
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed, reader=MemoryReader.organisation())
             fresh = [c for c in page if (c["source"], c["thread_id"]) not in attempted]
             if not fresh:
                 return
@@ -260,8 +502,7 @@ class _Run:
                 signals = signals_repo.signals_for_conversation(
                     source=conversation["source"],
                     thread_id=conversation["thread_id"],
-                    prompt_version=SIGNALS_PROMPT_VERSION,
-                )
+                    prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
                 if len(signals) > budget and budget < max_signals:
                     return
                 attempted.add((conversation["source"], conversation["thread_id"]))
@@ -297,5 +538,9 @@ def run_improvement(
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise
     stats = run.snapshot()
+    from src.corporate_memory.agent_capture import route_pending_agents
+
+    stats["personal_notes_routed"] = route_pending_personal()["written"]
+    stats["agent_lessons_routed"] = route_pending_agents()["written"]
     logger.info("memory-improvement: %s", stats)
     return stats

@@ -89,6 +89,25 @@ def _group_case_variants(rows) -> List[Dict[str, Any]]:
     return groups
 
 
+def fold_text(value: Any) -> str:
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFD", str(value or "").lower())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def filter_people(rows: List[Dict[str, Any]], search: str) -> List[Dict[str, Any]]:
+    terms = fold_text(search).split()
+    if not terms:
+        return rows
+    kept = []
+    for row in rows:
+        haystack = f"{fold_text(row.get('name'))} {fold_text(row.get('email'))}"
+        if all(term in haystack for term in terms):
+            kept.append(row)
+    return kept
+
+
 class UserRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -265,10 +284,13 @@ class UserRepository:
         limit: int = 10,
         search: Optional[str] = None,
         group_id: Optional[str] = None,
+        active: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """The N most recently registered users (``created_at`` DESC),
-        optionally narrowed by a free-text ``search`` (email OR name, case
-        -insensitive) and/or membership in ``group_id``.
+        optionally narrowed by a free-text ``search`` (email OR name; case and
+        accent insensitive, every whitespace-separated term must match, any
+        order), membership in ``group_id`` and ``active`` state. Search and
+        state narrow the set before ``limit`` is applied.
 
         Backs the /admin/users page: the table shows only this
         bounded, server-filtered window instead of pulling every account to
@@ -291,19 +313,28 @@ class UserRepository:
         # for want of a `kind` column.
         clauses: List[str] = [f"lower(u.email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})"]
         params: List[Any] = list(SYSTEM_IDENTITY_EMAILS)
-        if search:
-            clauses.append("(u.email ILIKE ? OR u.name ILIKE ?)")
-            like = f"%{search}%"
-            params += [like, like]
+        if active is not None:
+            clauses.append("COALESCE(u.active, TRUE) = ?")
+            params.append(active)
         if group_id:
             clauses.append("EXISTS (SELECT 1 FROM user_group_members m WHERE m.user_id = u.id AND m.group_id = ?)")
             params.append(group_id)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
-        results = self.conn.execute(
-            f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email LIMIT ?",
-            params,
-        ).fetchall()
+        order = "ORDER BY u.created_at DESC NULLS LAST, u.email"
+        if search:
+            narrow = self.conn.execute(f"SELECT u.id, u.name, u.email FROM users u{where} {order}", params).fetchall()
+            ids = [
+                row["id"]
+                for row in filter_people([{"id": r[0], "name": r[1], "email": r[2]} for r in narrow], search)[:limit]
+            ]
+            if not ids:
+                return []
+            marks = ",".join("?" for _ in ids)
+            results = self.conn.execute(f"SELECT u.* FROM users u WHERE u.id IN ({marks})", ids).fetchall()
+            columns = [desc[0] for desc in self.conn.description]
+            by_id = {row["id"]: row for row in (dict(zip(columns, r)) for r in results)}
+            return [by_id[i] for i in ids if i in by_id]
+        results = self.conn.execute(f"SELECT u.* FROM users u{where} {order} LIMIT ?", [*params, limit]).fetchall()
         if not results:
             return []
         columns = [desc[0] for desc in self.conn.description]

@@ -17,9 +17,8 @@ import random
 from pathlib import Path
 
 import pytest
+from src.sharepoint_access.scope import ReadScope, read_scope_for_user as _scope
 import sqlalchemy as sa
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_a"
@@ -32,16 +31,9 @@ CORPUS_B = "col_b"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -49,8 +41,8 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -59,6 +51,9 @@ def repo(pg_env):
     from src.repositories.graph_pg import GraphPgRepository
 
     return GraphPgRepository(db_pg.get_engine())
+
+
+_UNRESTRICTED = ReadScope(principal=None, reader=None, sp_enforced=False, bypass=False)
 
 
 def _dict_user(user_id: str) -> dict:
@@ -95,7 +90,7 @@ def _seed_corpus_file(*, corpus_id: str, file_id: str, sha256: str = "sha1") -> 
         )
 
 
-def _make_group_with_grant(pg_engine, *, group_name: str, collection_id: str, member_user_id: str) -> None:
+def _make_group_with_grant(pg_engine_at_head, *, group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     grp = user_groups_repo().create(name=group_name, description="test", created_by="test-fixture")
@@ -116,8 +111,16 @@ def _make_admin(member_user_id: str) -> None:
     user_group_members_repo().add_member(member_user_id, admin_group["id"], source="admin", added_by="test-fixture")
 
 
-def _membership_rows(pg_engine, corpus_id: str) -> dict:
-    with pg_engine.connect() as conn:
+def _admin_scope():
+    from src.repositories import users_repo
+
+    users_repo().create(id="perf-admin", email="perf-admin@test.com", name="perf-admin")
+    _make_admin("perf-admin")
+    return _scope(_dict_user("perf-admin"))
+
+
+def _membership_rows(pg_engine_at_head, corpus_id: str) -> dict:
+    with pg_engine_at_head.connect() as conn:
         return {
             r["fact_id"]: (r["claims_count"], r["documents_count"])
             for r in conn.execute(
@@ -129,8 +132,8 @@ def _membership_rows(pg_engine, corpus_id: str) -> dict:
         }
 
 
-def _stats_row(pg_engine, corpus_id: str):
-    with pg_engine.connect() as conn:
+def _stats_row(pg_engine_at_head, corpus_id: str):
+    with pg_engine_at_head.connect() as conn:
         row = (
             conn.execute(
                 sa.text(
@@ -145,19 +148,19 @@ def _stats_row(pg_engine, corpus_id: str):
         return dict(row) if row else None
 
 
-def _wipe_summary(pg_engine) -> None:
+def _wipe_summary(pg_engine_at_head) -> None:
     """Simulate the pre-rebuild bootstrap window: the summary tables exist
     (the migration ran) but are empty (the operator hasn't run the rebuild
     yet) — every reader must fall back to the original `claims` scan."""
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM node_collection_membership"))
         conn.execute(sa.text("DELETE FROM edge_collection_membership"))
         conn.execute(sa.text("DELETE FROM graph_collection_stats"))
         conn.execute(sa.text("DELETE FROM node_collection_type_counts"))
 
 
-def _type_counts_rows(pg_engine, corpus_id: str) -> dict:
-    with pg_engine.connect() as conn:
+def _type_counts_rows(pg_engine_at_head, corpus_id: str) -> dict:
+    with pg_engine_at_head.connect() as conn:
         return {
             r["type"]: r["count"]
             for r in conn.execute(
@@ -738,11 +741,11 @@ def test_ingest_batch_replace_never_runs_a_full_collection_regroup(pg_env, repo)
 def test_concurrent_ingest_batch_bumps_on_the_same_fact_do_not_raise(pg_env, repo, monkeypatch):
     """Two concurrent `ingest_batch` calls, each for a DIFFERENT document,
     both evidencing the SAME (PRE-EXISTING) fact — real threads, real
-    Postgres. A `threading.Barrier` forces both calls' own
-    `_bump_collection_stats_impl` to reach the database at (as near as
-    possible) the same moment, exercising the `INSERT ... ON CONFLICT DO
-    UPDATE` this depends on for correctness rather than hoping OS thread
-    scheduling happens to create the overlap on its own. The fact/alias
+    Postgres. A `threading.Barrier` releases both calls' `add_claim` at
+    (as near as possible) the same moment, so the two claim inserts, the
+    `node_collection_acl_membership` triggers and the `INSERT ... ON
+    CONFLICT DO UPDATE` bumps race for the same rows rather than hoping OS
+    thread scheduling happens to create the overlap on its own. The fact/alias
     is seeded BEFORE the concurrent pair runs (a separate, unrelated race
     on `_resolve_alias`'s own fact-creation path — not what this test is
     about — would otherwise make one thread block on a DB lock the OTHER
@@ -793,13 +796,13 @@ def test_concurrent_ingest_batch_bumps_on_the_same_fact_do_not_raise(pg_env, rep
     )
 
     barrier = threading.Barrier(2)
-    original_bump = GraphPgRepository._bump_collection_stats_impl
+    original_add_claim = GraphPgRepository.add_claim
 
-    def _barriered_bump(self, conn, **kwargs):
+    def _barriered_add_claim(self, *args, **kwargs):
         barrier.wait(timeout=5)
-        return original_bump(self, conn, **kwargs)
+        return original_add_claim(self, *args, **kwargs)
 
-    monkeypatch.setattr(GraphPgRepository, "_bump_collection_stats_impl", _barriered_bump)
+    monkeypatch.setattr(GraphPgRepository, "add_claim", _barriered_add_claim)
 
     errors: list = []
 
@@ -1027,7 +1030,7 @@ def test_rebuild_collection_stats_removes_stale_row_for_now_empty_collection(pg_
 # ---------------------------------------------------------------------------
 
 
-def _seed_reader_parity_fixture(pg_engine, repo):
+def _seed_reader_parity_fixture(pg_engine_at_head, repo):
     """Two collections, three facts (one revealed-but-withheld, one plain,
     one edge-anchor-only), one edge, a non-admin caller (alice) granted
     CORPUS_A only — enough shape to exercise corrections, endpoint
@@ -1076,17 +1079,23 @@ def _seed_reader_parity_fixture(pg_engine, repo):
     from src.repositories import users_repo
 
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
-    _make_group_with_grant(pg_engine, group_name="group-alice-parity", collection_id=CORPUS_A, member_user_id="alice")
+    _make_group_with_grant(
+        pg_engine_at_head, group_name="group-alice-parity", collection_id=CORPUS_A, member_user_id="alice"
+    )
     return {"plain_id": plain_id, "withheld_id": withheld_id, "anchor_src": anchor_src, "anchor_dst": anchor_dst}
 
 
 def _snapshot_reader_outputs(repo, caller):
     return {
-        "facet_values": repo.facet_values(caller, types=["engagement", "industry"], limit_per_type=25),
-        "count_visible_nodes_by_type": repo.count_visible_nodes_by_type(caller),
-        "count_visible_edges_by_type": repo.count_visible_edges_by_type(caller),
-        "count_visible_nodes_for_collections": repo.count_visible_nodes_for_collections(caller, [CORPUS_A, CORPUS_B]),
-        "count_visible_edges_for_collections": repo.count_visible_edges_for_collections(caller, [CORPUS_A, CORPUS_B]),
+        "facet_values": repo.facet_values(_scope(caller), types=["engagement", "industry"], limit_per_type=25),
+        "count_visible_nodes_by_type": repo.count_visible_nodes_by_type(_scope(caller)),
+        "count_visible_edges_by_type": repo.count_visible_edges_by_type(_scope(caller)),
+        "count_visible_nodes_for_collections": repo.count_visible_nodes_for_collections(
+            _scope(caller), [CORPUS_A, CORPUS_B]
+        ),
+        "count_visible_edges_for_collections": repo.count_visible_edges_for_collections(
+            _scope(caller), [CORPUS_A, CORPUS_B]
+        ),
     }
 
 
@@ -1114,18 +1123,22 @@ def test_reader_parity_between_fallback_and_summary_paths_admin(pg_env, repo):
     with_summary = {
         "approximate_counts": repo.approximate_counts_for_collections([CORPUS_A, CORPUS_B]),
         "facet_top_values": repo.facet_top_values_for_collections(
-            [CORPUS_A, CORPUS_B], types=["engagement", "industry"]
+            _UNRESTRICTED, [CORPUS_A, CORPUS_B], types=["engagement", "industry"]
         ),
-        "facet_top_values_global": repo.facet_top_values_for_collections(None, types=["engagement", "industry"]),
+        "facet_top_values_global": repo.facet_top_values_for_collections(
+            _UNRESTRICTED, None, types=["engagement", "industry"]
+        ),
     }
 
     _wipe_summary(pg_env)
     fallback = {
         "approximate_counts": repo.approximate_counts_for_collections([CORPUS_A, CORPUS_B]),
         "facet_top_values": repo.facet_top_values_for_collections(
-            [CORPUS_A, CORPUS_B], types=["engagement", "industry"]
+            _UNRESTRICTED, [CORPUS_A, CORPUS_B], types=["engagement", "industry"]
         ),
-        "facet_top_values_global": repo.facet_top_values_for_collections(None, types=["engagement", "industry"]),
+        "facet_top_values_global": repo.facet_top_values_for_collections(
+            _UNRESTRICTED, None, types=["engagement", "industry"]
+        ),
     }
 
     assert with_summary == fallback
@@ -1174,8 +1187,8 @@ def test_collection_facts_summary_type_counts_respects_visibility_boundary(pg_en
     users_repo().create(id="root-admin", email="root-admin@test.com", name="Root")
     _make_admin("root-admin")
 
-    admin_summary = repo.collection_graph_summary(_dict_user("root-admin"), CORPUS_A)
-    bob_summary = repo.collection_graph_summary(_dict_user("bob"), CORPUS_A)
+    admin_summary = repo.collection_graph_summary(_scope(_dict_user("root-admin")), CORPUS_A)
+    bob_summary = repo.collection_graph_summary(_scope(_dict_user("bob")), CORPUS_A)
 
     # The maintained fast path (admin) sees BOTH facts — either has >=1
     # claim in corpus A — the corpus-wide maintained total.
@@ -1216,7 +1229,7 @@ def test_collection_facts_summary_type_counts_maintained_skips_facts_join(pg_env
 
     event.listen(repo._engine, "before_cursor_execute", _capture)
     try:
-        summary = repo.collection_graph_summary(_dict_user("root-admin2"), CORPUS_A)
+        summary = repo.collection_graph_summary(_scope(_dict_user("root-admin2")), CORPUS_A)
     finally:
         event.remove(repo._engine, "before_cursor_execute", _capture)
 
@@ -1285,7 +1298,7 @@ def test_candidate_source_avoids_claims_seq_scan_at_scale(pg_env, repo):
     # `(corpus_id, fact_id)` primary key) rather than the `all_collections
     # =True` form's necessarily-full scan of the (much smaller) membership
     # table.
-    cte = repo._visible_nodes_for_corpus_cte(is_admin=True, all_evidence=False, all_collections=False)
+    cte = repo._visible_nodes_for_corpus_cte(_admin_scope(), all_collections=False)
     sql = sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) WITH {cte} SELECT COUNT(*) FROM visible")
     with pg_env.begin() as conn:
         plan = conn.execute(sql, {"corpus_id": "perf_col_5"}).scalar()
@@ -1392,7 +1405,7 @@ def test_dup_edges_leg_matches_pre_rewrite_query_and_avoids_double_subplan(pg_en
     with pg_env.begin() as conn:
         conn.execute(sa.text("ANALYZE"))
 
-    cte = repo._visible_nodes_for_corpus_cte(is_admin=True, all_evidence=False)
+    cte = repo._visible_nodes_for_corpus_cte(_admin_scope())
     old_sql_text = f"""
         WITH {cte}
         SELECT DISTINCT e.id AS id, e.src AS src, e.dst AS dst

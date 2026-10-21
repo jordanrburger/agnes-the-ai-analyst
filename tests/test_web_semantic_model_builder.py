@@ -42,7 +42,7 @@ class TestTheDoorOnDefinitions:
         model = _seed_model()
         _grant_model(model["id"])
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert 'href="/semantic-layer/new"' not in r.text
 
@@ -53,7 +53,7 @@ class TestTheDoorOnDefinitions:
         model = _seed_model()
         _grant_model(model["id"])
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert 'href="/semantic-layer/new"' in r.text
 
     def test_the_empty_collection_offers_authoring_beside_importing(self, seeded_app, studio_off):
@@ -65,7 +65,7 @@ class TestTheDoorOnDefinitions:
         register a SOURCE, and told a non-admin to go ask one. Authoring is now
         a second real path, so the panel names both."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "No semantic model available" in r.text
         assert "/semantic-layer/new" in r.text
@@ -74,7 +74,7 @@ class TestTheDoorOnDefinitions:
 class TestTheBuilderRoute:
     def test_it_renders_for_an_admin(self, seeded_app, studio_off):
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "New semantic model" in r.text
 
@@ -83,7 +83,7 @@ class TestTheBuilderRoute:
         calls it: an admin's Save publishes, and the page says so before the
         click rather than reporting it afterwards."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert "Publish" in r.text
         assert "Submit for review" not in r.text
 
@@ -91,7 +91,7 @@ class TestTheBuilderRoute:
         """The Studio builder got this right and it is the half worth keeping:
         never let a queued proposal look like a live model."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert "Submit for review" in r.text
 
@@ -100,7 +100,7 @@ class TestTheBuilderRoute:
         URL whose prerequisite is unmet explains itself. A 404 would read as the
         feature not existing, and a redirect home loses the reason."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert "Publish" not in r.text
         assert "an admin" in r.text.lower()
@@ -135,7 +135,7 @@ class TestTheBuilderConversation:
         a false-positive that would have stayed green even with the
         composer never wired up."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "BuilderShell.conversation(" in r.text
         assert "BuilderShell.composer(" in r.text
@@ -143,20 +143,20 @@ class TestTheBuilderConversation:
 
     def test_the_old_paste_import_ui_is_gone(self, seeded_app, studio_off):
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert "smb-paste" not in r.text
         assert "smb-import" not in r.text
 
     def test_the_page_calls_the_semantic_model_builder_turn_endpoint(self, seeded_app, studio_off):
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert "/api/semantic-models/builder/turn" in r.text
 
     def test_the_engine_notice_is_rendered_via_the_shared_shell(self, seeded_app, studio_off):
         """Pins the fifth builder into the invariant
         tests/test_every_builder_names_its_engine.py enforces across all five."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert "BuilderShell.engineNotice(" in r.text
 
     def test_a_manually_added_field_or_metric_gets_a_publishable_dialect(self, seeded_app, studio_off):
@@ -168,7 +168,7 @@ class TestTheBuilderConversation:
         `The document does not validate` for anyone who hand-edited a field
         before saving."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer/new", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "dialect: 'duckdb'" not in r.text
         assert "dialect: 'ANSI_SQL'" in r.text

@@ -96,10 +96,12 @@ from sqlalchemy.exc import IntegrityError
 from app import support_config
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
+    IGNORED_CHANGE_REASONS,
     ISSUE_STATUSES,
     TRACKER_ATTACHMENT_ID_RE,
     WIRE_AUTHOR_KINDS,
 )
+from src.wallet.storable import storable_text
 
 logger = logging.getLogger(__name__)
 
@@ -110,21 +112,9 @@ router = APIRouter(tags=["support"])
 #: applied under its old meaning, silently.
 CONTRACT_VERSION = 1
 
-#: A snapshot carries every public comment on a report, each capped at 8000
-#: chars by the local comment API. This is a hard ceiling against a hostile or
-#: misbehaving caller, not a working-set estimate. Enforced by STREAMING the
-#: body, so an oversized one is never buffered whole first — same discipline
-#: as ``app/api/sharepoint_webhooks.py``.
 _MAX_BODY_BYTES = 5 * 1024 * 1024
 
-#: Per-field caps. `_MAX_COMMENT_BODY` deliberately equals the 8000 that
-#: `CommentCreate` (`app/api/issues.py`) imposes on a locally written
-#: comment: the two land in the same column and are rendered by the same
-#: surfaces, so a synced thread must not be able to hold something a
-#: reporter could never have typed. The other two are generous bounds on
-#: values nothing parses — an identifier and a human-facing label — sized
-#: to refuse abuse rather than to constrain a real tracker.
-_MAX_COMMENT_BODY = 8000
+_MAX_COMMENT_BODY = 65_536
 _MAX_ID = 128
 _MAX_NAME = 300
 
@@ -147,6 +137,13 @@ _MAX_REMOVED_ATTACHMENTS = 500
 #: parameters.
 _MAX_MEDIA_TYPE = 255
 
+_TOO_LONG = {
+    _MAX_COMMENT_BODY: "comment_body_too_long",
+    _MAX_ID: "id_too_long",
+    _MAX_NAME: "name_too_long",
+    _MAX_MEDIA_TYPE: "name_too_long",
+}
+
 #: A sanity bound on a number that is shown to a reporter and reserved
 #: against, NOT a mirror of the sender's own fetch ceiling — that one is the
 #: sender's to enforce and may change without this receiver hearing about it,
@@ -159,16 +156,15 @@ _MAX_ATTACHMENT_SIZE = 1024 * 1024 * 1024
 #: a worker tick.
 _REQUEST_FETCH_BUDGET_SECONDS = 60.0
 
-#: The one constraint whose violation means "a concurrent push won the race",
-#: which is retryable. Matched by name against the driver's error text so any
-#: OTHER integrity failure stays a 500 rather than being mislabelled as a
-#: conflict the sender should retry for ever. Defined in migration
-#: ``0124_issue_reports_external``.
 _DEDUP_INDEX = "uq_issue_comments_external_id"
 
 
 class _Invalid(Exception):
     """A payload this endpoint will not act on. Carries no caller data."""
+
+    def __init__(self, message: str, code: str = "invalid_value") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -228,27 +224,17 @@ def _timestamp(value: Any, field: str) -> datetime:
     most of the time.
     """
     if not isinstance(value, str):
-        raise _Invalid(f"{field} must be an ISO-8601 timestamp")
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp", "invalid_timestamp")
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as exc:
-        raise _Invalid(f"{field} must be an ISO-8601 timestamp") from exc
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp", "invalid_timestamp") from exc
     if parsed.tzinfo is None or parsed.tzinfo.utcoffset(parsed) is None:
-        raise _Invalid(f"{field} must carry a UTC offset (e.g. 2026-09-10T12:00:00+00:00)")
+        raise _Invalid(f"{field} must carry a UTC offset (e.g. 2026-09-10T12:00:00+00:00)", "invalid_timestamp")
     return parsed
 
 
 def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> str | None:
-    """A string field, bounded.
-
-    ``max_length`` is mandatory rather than defaulted: every string on this
-    payload is stored in a column a local caller reaches through a capped
-    API, and a cap that is easy to forget is one that gets forgotten. The
-    5 MiB body limit bounds the request, not the field — without this one
-    comment could arrive hundreds of times longer than
-    ``CommentCreate`` (``app/api/issues.py``) permits anyone to write, and
-    be stored and served back on every issue-detail surface.
-    """
     if value is None and not required:
         return None
     if not isinstance(value, str) or (required and not value.strip()):
@@ -267,7 +253,9 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
     if not required and not value.strip():
         return None
     if len(value) > max_length:
-        raise _Invalid(f"{field} must be at most {max_length} characters")
+        raise _Invalid(f"{field} must be at most {max_length} characters", _TOO_LONG.get(max_length, "invalid_value"))
+    if storable_text(value) != value:
+        raise _Invalid(f"{field} must be valid UTF-8 text with no NUL characters")
     return value
 
 
@@ -322,7 +310,7 @@ def _attachments(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         raise _Invalid("comment attachments must be a list")
     if len(raw) > _MAX_ATTACHMENTS:
-        raise _Invalid(f"a comment may carry at most {_MAX_ATTACHMENTS} attachments")
+        raise _Invalid(f"a comment may carry at most {_MAX_ATTACHMENTS} attachments", "too_many_attachments")
 
     parsed: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -350,7 +338,11 @@ def _attachments(raw: Any) -> list[dict[str, Any]]:
             {
                 "external_attachment_id": external_id,
                 "filename": _text(item.get("filename"), "attachment filename", max_length=_MAX_NAME),
-                "media_type": _text(item.get("media_type"), "attachment media_type", max_length=_MAX_MEDIA_TYPE),
+                "media_type": _text(
+                    item.get("media_type"),
+                    "attachment media_type",
+                    max_length=_MAX_MEDIA_TYPE,
+                ),
                 "size_bytes": _size(item.get("size"), "attachment size"),
             }
         )
@@ -382,7 +374,9 @@ def _removed_attachments(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         raise _Invalid("removed_attachments must be a list")
     if len(raw) > _MAX_REMOVED_ATTACHMENTS:
-        raise _Invalid(f"removed_attachments may carry at most {_MAX_REMOVED_ATTACHMENTS} ids")
+        raise _Invalid(
+            f"removed_attachments may carry at most {_MAX_REMOVED_ATTACHMENTS} ids", "too_many_removed_attachments"
+        )
     for item in raw:
         if not isinstance(item, str) or not TRACKER_ATTACHMENT_ID_RE.match(item):
             raise _Invalid("each removed_attachments id must be a string of 1-128 digits")
@@ -400,13 +394,16 @@ def _comment(raw: Any) -> dict[str, Any]:
     # From the sender, but not unchecked: an unrecognised kind is refused
     # rather than defaulted. See the module docstring.
     if kind is None:
-        raise _Invalid(f"comment author_kind must be one of {', '.join(WIRE_AUTHOR_KINDS)}")
+        raise _Invalid(f"comment author_kind must be one of {', '.join(WIRE_AUTHOR_KINDS)}", "invalid_author_kind")
     return {
         "id": _text(raw.get("id"), "comment id", max_length=_MAX_ID),
         "body": _text(raw.get("body"), "comment body", max_length=_MAX_COMMENT_BODY),
         "author_kind": kind,
         "author_display_name": _text(
-            raw.get("author_display_name"), "comment author_display_name", required=False, max_length=_MAX_NAME
+            raw.get("author_display_name"),
+            "comment author_display_name",
+            required=False,
+            max_length=_MAX_NAME,
         ),
         "created_at": _timestamp(raw.get("created_at"), "comment created_at"),
         "attachments": _attachments(raw.get("attachments")),
@@ -418,7 +415,7 @@ def _change(raw: Any) -> dict[str, Any]:
         raise _Invalid("each change must be an object")
     status = raw.get("status")
     if status not in ISSUE_STATUSES:
-        raise _Invalid(f"status must be one of {', '.join(ISSUE_STATUSES)}")
+        raise _Invalid(f"status must be one of {', '.join(ISSUE_STATUSES)}", "invalid_status")
     comments = raw.get("comments", [])
     if not isinstance(comments, list):
         raise _Invalid("comments must be a list")
@@ -437,12 +434,24 @@ def _change(raw: Any) -> dict[str, Any]:
     }
 
 
-def _parse(body: bytes) -> list[dict[str, Any]]:
-    """Validate the WHOLE batch before anything is written.
+def _echoed(value: Any) -> str | None:
+    if not isinstance(value, str) or len(value) > _MAX_ID or storable_text(value) != value:
+        return None
+    return value
 
-    A bad change in the middle would otherwise leave the ones before it
-    applied behind a 400, and the sender treats a 400 as "nothing happened".
-    """
+
+def _rejection(index: int, raw: Any, exc: _Invalid) -> dict[str, Any]:
+    fields = raw if isinstance(raw, dict) else {}
+    return {
+        "index": index,
+        "issue_id": _echoed(fields.get("issue_id")),
+        "issue_key": _echoed(fields.get("issue_key")),
+        "error": exc.code,
+        "message": str(exc),
+    }
+
+
+def _parse(body: bytes) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], bool]:
     try:
         payload = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
@@ -456,11 +465,23 @@ def _parse(body: bytes) -> list[dict[str, Any]]:
     if not isinstance(version, int) or isinstance(version, bool):
         raise _Invalid("contract_version must be an integer")
     if version != CONTRACT_VERSION:
-        raise _Invalid("unsupported_version")
+        raise _Invalid("unsupported_version", "unsupported_version")
     changes = payload.get("changes")
     if not isinstance(changes, list):
         raise _Invalid("changes must be a list")
-    return [_change(c) for c in changes]
+    per_change = payload.get("per_change_results", False)
+    if not isinstance(per_change, bool):
+        raise _Invalid("per_change_results must be a boolean")
+    valid: list[tuple[int, dict[str, Any]]] = []
+    rejected: list[dict[str, Any]] = []
+    for index, raw in enumerate(changes):
+        try:
+            valid.append((index, _change(raw)))
+        except _Invalid as exc:
+            if not per_change:
+                raise
+            rejected.append(_rejection(index, raw, exc))
+    return valid, rejected, per_change
 
 
 @router.post("/api/support/changes")
@@ -489,17 +510,19 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         return _error(413, "payload_too_large", f"Body must be under {_MAX_BODY_BYTES // (1024 * 1024)} MiB.")
 
     try:
-        changes = _parse(body)
+        changes, rejected, per_change = _parse(body)
     except _Invalid as exc:
-        code = "unsupported_version" if str(exc) == "unsupported_version" else "invalid_payload"
+        code = "unsupported_version" if exc.code == "unsupported_version" else "invalid_payload"
         return _error(400, code, str(exc))
 
+    from app.services.issue_reply_notify import notify_report_updates, record_report_update
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
-    support_replies: dict[str, str] = {}
-    for change in changes:
+    report_updates: dict[str, dict[str, Any]] = {}
+    ignored: list[dict[str, Any]] = []
+    for index, change in changes:
         try:
             result = repo.apply_external_change(**change)
         except IntegrityError as exc:
@@ -511,11 +534,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             # surfaces as a real 500 with a stack trace somebody can read.
             if _DEDUP_INDEX not in str(getattr(exc, "orig", exc)):
                 raise
-            # The partial unique index on (issue_id, external_comment_id)
-            # fired, which means a CONCURRENT push inserted one of these
-            # comments between this call's deduplication read and its
-            # insert. That change's transaction is already rolled back.
-            #
             # Caught per change rather than left to propagate, for three
             # reasons: an unhandled error would answer a bare 500 that is
             # indistinguishable from a crash, it would abandon every later
@@ -526,19 +544,33 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
             conflicts += 1
             continue
-        # Counted whatever the snapshot's fate: a removal applies even to a
-        # stale one (see `apply_external_change`).
         attachments_removed += result["attachments_removed"]
         if result["applied"]:
             applied += 1
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
-            if result["last_new_support_comment_id"]:
-                support_replies[change["issue_id"]] = result["last_new_support_comment_id"]
+            record_report_update(report_updates, change["issue_id"], result)
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
             stale += 1
+            if result["reason"] in IGNORED_CHANGE_REASONS:
+                ignored.append(
+                    {
+                        "index": index,
+                        "issue_id": change["issue_id"],
+                        "issue_key": change["external_key"],
+                        "reason": result["reason"],
+                        "linked_key": result["linked_key"],
+                    }
+                )
+
+    if rejected:
+        logger.warning(
+            "support change push: %d change(s) rejected: %s",
+            len(rejected),
+            ", ".join(f"#{r['index']}={r['error']}" for r in rejected),
+        )
 
     if unknown:
         # Worth a line: it means the tracker holds an item for a report this
@@ -559,13 +591,13 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "comments_added": comments_added,
             "attachments_added": attachments_added,
             "attachments_removed": attachments_removed,
+            "rejected": len(rejected),
+            "ignored": len(ignored),
         },
     )
 
-    if support_replies:
-        from app.services.issue_reply_notify import notify_support_replies
-
-        background.add_task(notify_support_replies, support_replies)
+    if report_updates:
+        background.add_task(notify_report_updates, report_updates)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the
@@ -595,9 +627,10 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             fetch_pending_attachments,
             limit=min(attachments_added, 3),
             deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
+            first_row_always=False,
         )
-    body: dict[str, Any] = {
-        "ok": not conflicts,
+    summary: dict[str, Any] = {
+        "ok": not conflicts and not rejected,
         "applied": applied,
         "stale": stale,
         "unknown": unknown,
@@ -606,12 +639,16 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         "attachments_added": attachments_added,
         "attachments_removed": attachments_removed,
     }
+    if per_change:
+        summary["rejected"] = len(rejected)
+        summary["rejected_changes"] = rejected
+        summary["ignored_changes"] = ignored
     if conflicts:
         # Non-2xx on purpose, and the counts still ride along so an operator
         # reading the sender's log can see what DID land. A 200 here would
         # tell the sender everything arrived and it would never re-push the
         # changes this batch lost — the one failure mode this endpoint is
         # built to avoid.
-        body["error"] = "apply_conflict"
-        return JSONResponse(body, status_code=409)
-    return JSONResponse(body)
+        summary["error"] = "apply_conflict"
+        return JSONResponse(summary, status_code=409)
+    return JSONResponse(summary)

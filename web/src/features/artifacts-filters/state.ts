@@ -1,25 +1,27 @@
 import type { FacetSelection } from '../../patterns/facets'
-import type { ArtifactRowData, ListQuery } from '../artifacts-preview/types'
+import type { ArtifactRowData, ListQuery } from './types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
 export type Sort = 'updated' | 'created' | 'title' | 'opens' | 'relevance'
-export type Place =
-  | 'all'
-  | 'mine'
-  | 'shared'
-  | 'watching'
-  | 'trash'
-  | 'instance'
-  | 'design-systems'
-  | 'content-systems'
+export type Place = 'all' | 'mine' | 'shared' | 'watching' | 'trash' | 'instance' | 'systems'
 
-export const DESIGN_SYSTEMS_VIEW = 'design-systems'
-export const CONTENT_SYSTEMS_VIEW = 'content-systems'
-const LIBRARY_VIEWS = [DESIGN_SYSTEMS_VIEW, CONTENT_SYSTEMS_VIEW] as const
-type LibraryView = (typeof LIBRARY_VIEWS)[number]
+export const SYSTEMS_VIEW = 'systems'
+const LEGACY_SYSTEMS_VIEWS = ['design-systems', 'content-systems'] as const
+type LibraryView = typeof SYSTEMS_VIEW
 
 export function isLibraryView(view: unknown): view is LibraryView {
-  return LIBRARY_VIEWS.some((v) => v === view)
+  return view === SYSTEMS_VIEW
+}
+
+function isSystemsView(view: unknown): boolean {
+  return view === SYSTEMS_VIEW || LEGACY_SYSTEMS_VIEWS.some((v) => v === view)
+}
+
+function legacySel(view: unknown, sel: string | undefined): string | undefined {
+  if (!sel || /^(design|content):/.test(sel)) return sel
+  if (view === 'design-systems') return `design:${sel}`
+  if (view === 'content-systems') return `content:${sel}`
+  return sel
 }
 
 export const FACET_KEYS = [
@@ -54,8 +56,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   watching: 'Watching',
   trash: 'Trash',
   instance: 'All on instance',
-  'design-systems': 'Design systems',
-  'content-systems': 'Content systems',
+  systems: 'Systems',
 }
 
 export const PLACE_DESCRIPTIONS: Record<Place, string> = {
@@ -65,10 +66,8 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   watching: 'Artifacts you hear about when they get a new version or a comment.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
-  'design-systems':
-    'A design system gives artifacts a consistent look: colours, type and components, with a style guide.',
-  'content-systems':
-    'How a document is composed and written: document types give the outline, writing styles shape the sentences.',
+  systems:
+    'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
 
 export const SORT_LABELS: Record<Sort, string> = {
@@ -135,10 +134,27 @@ function joinValues(values: readonly string[]): string | undefined {
     : undefined
 }
 
+export function ownerIdsToNames(
+  owner: string | undefined,
+  rows: readonly ArtifactRowData[],
+  nameOf: (row: ArtifactRowData) => string,
+): string | undefined {
+  const values = splitValues(owner)
+  let changed = false
+  const named = values.map((value) => {
+    const row = rows.find((r) => r.owner_user_id === value)
+    if (!row) return value
+    changed = true
+    return nameOf(row)
+  })
+  return changed ? joinValues([...new Set(named)]) : undefined
+}
+
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
-  if (isLibraryView(raw.view)) {
+  if (isSystemsView(raw.view)) {
     const q = text(raw.q)
-    return q ? { view: raw.view, q } : { view: raw.view }
+    const sel = legacySel(raw.view, text(raw.sel))
+    return { view: SYSTEMS_VIEW, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
   const out: FiltersSearch = {}
   const view = SCOPES.find((s) => s === raw.view)
@@ -217,8 +233,7 @@ export function placeSearch(place: Place): FiltersSearch {
     case 'mine':
     case 'shared':
     case 'instance':
-    case 'design-systems':
-    case 'content-systems':
+    case 'systems':
       return { view: place }
     case 'watching':
       return { watching: true }
@@ -295,33 +310,10 @@ export function isSentToMe(
   return row.shared_directly === true || (row.via_group_ids ?? []).some((id) => id !== 'everyone')
 }
 
-export function currentPageLink(search: FiltersSearch): string {
-  const params = new URLSearchParams()
-  if (search.view) params.set('view', search.view)
-  if (search.status) params.set('status', search.status)
-  const state = splitValues(search.state)
-  if (state.length === 1) params.set('status', state[0]!.toLowerCase())
-  if (search.q) params.set('q', search.q)
-  const tags = tagsOf(search)
-  if (tags.length === 1) params.set('tag', tags[0]!)
-  const topic = splitValues(search.topic)
-  if (topic.length === 1) params.set('keyword', topic[0]!)
-  if (search.watching) params.set('watching', '1')
-  const data = splitValues(search.data)
-  if (data.length === 1 && data[0] === LIVE_DATA) params.set('live', '1')
-  const qs = params.toString()
-  return qs ? `/artifacts?${qs}` : '/artifacts'
-}
-
 export function searchHref(search: FiltersSearch): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(search))
     if (value !== undefined && value !== false) params.set(key, String(value))
   const qs = params.toString()
-  return qs ? `/artifacts-filters?${qs}` : '/artifacts-filters'
-}
-
-export function onlySelectionChanged(before: FiltersSearch, after: FiltersSearch): boolean {
-  const rest = (s: FiltersSearch) => JSON.stringify(nextSearch({ ...s, sel: undefined }))
-  return rest(before) === rest(after)
+  return qs ? `/artifacts?${qs}` : '/artifacts'
 }

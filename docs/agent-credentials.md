@@ -58,6 +58,10 @@ credential** — regardless of the source's `scope`. For a `per_user` source
 the agent's credential also counts as "connected", so the call is not refused
 for a missing personal token. Every other gate is unchanged: tool grants,
 `allow_mutating`, the agent's connection scope, rate limits, PII redaction.
+The agent's credential decides what the upstream sees, never who may call: when
+someone other than the owner drives the agent, the call also needs that
+person's own tool grant, and their own `allow_mutating` grant for a tool that
+changes data.
 
 This applies wherever the agent's calls are forwarded: the REST passthrough
 (`POST /api/mcp/passthrough/tools/{tool_id}/call`, which the native chat

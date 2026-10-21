@@ -69,12 +69,16 @@ def _openai_response(content: str | None, finish_reason: str = "stop"):
 class TestCreateExtractor:
     """Tests for connectors.llm.factory.create_extractor."""
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"provider": "anthropic", "api_key": "sk-ant-test123"}, id="provider-anthropic"),
+            pytest.param({"anthropic_api_key": "sk-ant-legacy"}, id="legacy-anthropic-api-key"),
+        ],
+    )
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_anthropic_config(self, mock_client_cls):
-        """Anthropic provider config returns AnthropicExtractor."""
-        config = {"provider": "anthropic", "api_key": "sk-ant-test123"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
+    def test_anthropic_config(self, mock_client_cls, config):
+        assert isinstance(create_extractor(config), AnthropicExtractor)
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_openai_compat_config(self, mock_client_cls, monkeypatch):
@@ -90,13 +94,6 @@ class TestCreateExtractor:
         }
         ext = create_extractor(config)
         assert isinstance(ext, OpenAICompatExtractor)
-
-    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_legacy_config(self, mock_client_cls):
-        """Legacy config with anthropic_api_key returns AnthropicExtractor."""
-        config = {"anthropic_api_key": "sk-ant-legacy"}
-        ext = create_extractor(config)
-        assert isinstance(ext, AnthropicExtractor)
 
     def test_empty_config_raises(self):
         """Empty config dict raises ValueError."""
@@ -228,6 +225,28 @@ class TestStrictJsonSchema:
         _strict_json_schema(schema)
         assert "additionalProperties" not in schema
 
+    def test_drops_the_constraints_anthropic_rejects_and_keeps_property_names(self):
+        from connectors.llm.anthropic_provider import _strict_json_schema
+        from src.corporate_memory.check_drafting import DRAFT_SCHEMA
+
+        out = _strict_json_schema(DRAFT_SCHEMA)
+        assert "maxItems" not in out["properties"]["checks"]
+        assert (
+            out["properties"]["checks"]["items"]["required"]
+            == DRAFT_SCHEMA["properties"]["checks"]["items"]["required"]
+        )
+        named = _strict_json_schema(
+            {
+                "type": "object",
+                "properties": {"maximum": {"type": "integer", "minimum": 1}, "tags": {"type": "array", "minItems": 1}},
+            }
+        )
+        assert named["properties"]["maximum"] == {"type": "integer"}
+        assert named["properties"]["tags"]["minItems"] == 1
+        literal = {"maximum": 5, "type": "object", "properties": {}}
+        kept = _strict_json_schema({"type": "object", "properties": {}, "const": literal, "enum": [literal]})
+        assert kept["const"] == literal and kept["enum"] == [literal]
+
     def test_non_object_schemas_untouched(self):
         from connectors.llm.anthropic_provider import _strict_json_schema
 
@@ -340,7 +359,7 @@ class TestAnthropicExtractor:
         mock_sleep.assert_called_once_with(2)  # INITIAL_BACKOFF_SECONDS
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
-    def test_truncation_retries_with_doubled_budget(self, mock_client_cls):
+    def test_truncation_retries_with_doubled_budget(self, mock_client_cls, caplog):
         """stop_reason='max_tokens' on first attempt retries with 2x budget."""
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
@@ -350,7 +369,14 @@ class TestAnthropicExtractor:
         mock_client.messages.create.side_effect = [truncated, success]
 
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
-        result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+        with caplog.at_level(logging.INFO):
+            result = ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        attempts = [r for r in caplog.records if getattr(r, "event", None) == "llm_generation"]
+        assert [(r.is_error, getattr(r, "error_type", None)) for r in attempts] == [
+            (True, "LLMTruncatedError"),
+            (False, None),
+        ]
 
         assert result == {"items": ["ok"]}
         assert mock_client.messages.create.call_count == 2

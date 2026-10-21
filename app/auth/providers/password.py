@@ -10,7 +10,7 @@ import duckdb
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import is_user_admin
@@ -21,6 +21,7 @@ from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import hash_token
+from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -40,6 +41,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/auth/password",
     tags=["auth"],
+    dependencies=[Depends(require_provider("password"))],
+)
+legacy_router = APIRouter(
+    prefix=f"{LEGACY_MIRROR_PREFIX}/auth/password",
+    tags=["auth"],
+    include_in_schema=False,
     dependencies=[Depends(require_provider("password"))],
 )
 
@@ -244,7 +251,23 @@ def _token_is_fresh(created, ttl: timedelta) -> bool:
     return (datetime.now(UTC) - created) <= ttl
 
 
+def _wants_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
+
+
+def _redirect(request: Request, url: str, status_code: int) -> Response:
+    if _wants_json(request):
+        return JSONResponse({"redirect": url})
+    return RedirectResponse(url=url, status_code=status_code)
+
+
+def _form_error(error: str, reason: str = "") -> JSONResponse:
+    return JSONResponse({"detail": error, "reason": reason}, status_code=400)
+
+
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
+    if _wants_json(request):
+        return JSONResponse({"title": title, "message": message}, status_code=status_code)
     from app.web.router import _build_context, templates
 
     ctx = _build_context(request, page_title=title, page_message=message)
@@ -252,6 +275,8 @@ def _render_message(request: Request, title: str, message: str, status_code: int
 
 
 def _render_reset_request_form(request: Request, email: str = "", error: str = ""):
+    if error and _wants_json(request):
+        return _form_error(error)
     from app.web.router import _build_context, templates
 
     ctx = _build_context(request, email=email, error=error)
@@ -259,6 +284,8 @@ def _render_reset_request_form(request: Request, email: str = "", error: str = "
 
 
 def _render_reset_form(request: Request, email: str, token: str, error: str = "", reason: str = ""):
+    if error and _wants_json(request):
+        return _form_error(error, reason)
     from app.web.router import _build_context, templates
 
     ctx = _build_context(
@@ -272,6 +299,8 @@ def _render_reset_form(request: Request, email: str, token: str, error: str = ""
 
 
 def _render_setup_form(request: Request, email: str, token: str, name: str = "", error: str = ""):
+    if error and _wants_json(request):
+        return _form_error(error)
     from app.web.router import _build_context, templates
 
     ctx = _build_context(request, email=email, token=token, name=name, error=error)
@@ -524,6 +553,7 @@ async def password_setup(
 # ---- Web flow: password RESET ----
 
 
+@legacy_router.get("/reset", response_class=HTMLResponse)
 @router.get("/reset", response_class=HTMLResponse)
 async def reset_page(
     request: Request,
@@ -584,7 +614,7 @@ async def reset_request(
         # Forced to the sso door: no reset token may be minted for this
         # address (it would re-open the password door for an account whose
         # access control the operator delegated to the external tenant).
-        return RedirectResponse(url="/auth/sso/login", status_code=303)
+        return _redirect(request, "/auth/sso/login", status_code=303)
     repo = users_repo()
     user = repo.get_by_email_ci(email)
     # Issue #1534: a service account is treated exactly like "no such
@@ -667,7 +697,7 @@ async def reset_confirm(
     if sso_forced_for_email(email):
         # The redemption leg too, not just the request leg: a link minted
         # BEFORE the domain joined the allowlist must not still redeem.
-        return RedirectResponse(url="/auth/sso/login", status_code=303)
+        return _redirect(request, "/auth/sso/login", status_code=303)
     repo = users_repo()
 
     # Anti-enumeration: validate the token BEFORE deriving any
@@ -792,7 +822,7 @@ async def reset_confirm(
     # after the floor so it is never caught by its own revocation.
     repo.revoke_sessions(user["id"])
 
-    response = RedirectResponse(url="/login/password?msg=password_reset", status_code=302)
+    response = _redirect(request, "/login/password?msg=password_reset", status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # A completed reset signs the person straight in, so it owes the trail the
     # same row the login routes write. No `account_activated` beside it: this
@@ -805,6 +835,7 @@ async def reset_confirm(
 # ---- Web flow: initial SETUP ----
 
 
+@legacy_router.get("/setup", response_class=HTMLResponse)
 @router.get("/setup", response_class=HTMLResponse)
 async def setup_page(
     request: Request,
@@ -843,7 +874,7 @@ async def setup_request(
     if email and sso_forced_for_email(email):
         # Forced to the sso door — never mint a setup token that would give
         # this address a password.
-        return RedirectResponse(url="/auth/sso/login", status_code=303)
+        return _redirect(request, "/auth/sso/login", status_code=303)
     if email:
         repo = users_repo()
         user = repo.get_by_email_ci(email)
@@ -908,7 +939,7 @@ async def setup_confirm(
     if sso_forced_for_email(email):
         # The redemption leg: an invite minted before the domain joined the
         # allowlist must not still redeem.
-        return RedirectResponse(url="/auth/sso/login", status_code=303)
+        return _redirect(request, "/auth/sso/login", status_code=303)
     if password != confirm_password:
         return _render_setup_form(request, email=email, token=token, name=name, error="Passwords do not match.")
     if len(password) < MIN_PASSWORD_LEN:
@@ -955,7 +986,7 @@ async def setup_confirm(
 
     home = resolve_post_login_redirect(user["id"])
     target = await sign_in_landing(request, user["id"], home, provider="password")
-    response = RedirectResponse(url=target, status_code=302)
+    response = _redirect(request, target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # Two events, not one: the invite was consumed, and the person is now
     # signed in. Collapsing them would lose the fact that this particular
@@ -999,16 +1030,17 @@ def _render_password_change_form(
     return response
 
 
+@legacy_router.get("/change", response_class=HTMLResponse)
 @router.get("/change", response_class=HTMLResponse)
-async def password_change_page(request: Request, user: dict = Depends(require_session_token)):
+def password_change_page(request: Request, user: dict = Depends(require_session_token)):
     """Self-serve change-password page, linked from the account menu.
 
     A forced-to-SSO account renders the same single-sign-on state a
     hash-less account gets, even when it still holds a hash — the password
     door is shut for it, so offering the change form would be a lie."""
-    row = users_repo().get_by_id(user["id"]) or {}
-    has_password = bool(row.get("password_hash")) and not sso_forced_for_email(str(row.get("email") or ""))
-    return _render_password_change_form(request, user, has_password=has_password)
+    from app.auth.password_state import has_password
+
+    return _render_password_change_form(request, user, has_password=has_password(str(user["id"])))
 
 
 @router.post("/change")

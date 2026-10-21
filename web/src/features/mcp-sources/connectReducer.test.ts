@@ -37,6 +37,7 @@ const detail: OAuthDiscoveryDetail = {
   tokenEndpoint: 'https://auth.example.com/token',
   issuer: 'https://auth.example.com',
   redirectUri: 'https://agnes.example.com/cb',
+  scopes: '',
 }
 
 const state = (patch: Partial<ConnectState> = {}): ConnectState => ({
@@ -116,7 +117,7 @@ describe('connectReducer', () => {
   })
 
   it('a failed form keeps the failure on the phase and shows it with its link', () => {
-    const link = { label: 'Open Server config', href: '/admin/server-config' }
+    const link = { label: 'Open Instance settings', href: '/admin/server-config' }
     const next = connectReducer(state(), { type: 'form-failed', entry, failure: 'Broke', link })
     expect(next.phase).toEqual({ kind: 'form', entry, failure: 'Broke' })
     expect(next.error).toBe('Broke')
@@ -176,7 +177,11 @@ describe('connectReducer', () => {
     expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-manual', entry, detail } }))).toBe(
       true,
     )
-    expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-done', entry } }))).toBe(false)
+    expect(
+      isAbandonable(
+        state({ ...held, phase: { kind: 'oauth-done', entry, signInRedirectUri: null } }),
+      ),
+    ).toBe(false)
     expect(isAbandonable(state({ ...held, phase: { kind: 'curation', entry, tools: [] } }))).toBe(
       false,
     )

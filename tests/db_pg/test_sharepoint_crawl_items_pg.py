@@ -203,3 +203,51 @@ def test_counts_are_scoped_to_the_requested_kind(pg_engine, monkeypatch):
         empty=_EMPTY_DELTA,
     )
     assert repo.counts("conn-a", "crawl") == {"failed_items_count": 1, "empty_items_count": 0}
+
+
+def test_has_ctag_matches_only_the_named_kinds_and_the_exact_ctag(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.apply_delta(
+        "conn-a",
+        "crawl:b!drive1",
+        ctags=_delta(set_entries={"graph:1": "c1"}),
+        failed=_EMPTY_DELTA,
+        empty=_EMPTY_DELTA,
+    )
+
+    assert repo.has_ctag("conn-a", ["crawl", "crawl:b!drive1"], "graph:1", "c1") is True
+    assert repo.has_ctag("conn-a", ["crawl", "crawl:b!drive1"], "graph:1", "c0") is False
+    assert repo.has_ctag("conn-a", ["crawl"], "graph:1", "c1") is False
+    assert repo.has_ctag("conn-b", ["crawl:b!drive1"], "graph:1", "c1") is False
+    assert repo.has_ctag("conn-a", [], "graph:1", "c1") is False
+
+
+def test_distinct_ctag_count_counts_each_file_once_across_the_requested_kinds(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.apply_delta(
+        "conn1",
+        "crawl:drv:a",
+        ctags=_delta(set_entries={"s1": "c1", "s2": "c2"}),
+        failed=_delta(set_entries={"s3": {"n": 1}}),
+        empty=_EMPTY_DELTA,
+    )
+    repo.apply_delta(
+        "conn1",
+        "crawl:drv:b",
+        ctags=_delta(set_entries={"s2": "c2", "s4": "c4"}),
+        failed=_EMPTY_DELTA,
+        empty=_EMPTY_DELTA,
+    )
+    repo.apply_delta(
+        "conn1", "crawl:drv:z", ctags=_delta(set_entries={"s9": "c9"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
+    )
+    repo.apply_delta(
+        "conn2", "crawl:drv:a", ctags=_delta(set_entries={"x": "c"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
+    )
+
+    assert repo.distinct_ctag_count("conn1", ["crawl:drv:a", "crawl:drv:b", "crawl:drv:none"]) == 3
+
+
+def test_distinct_ctag_count_with_no_kinds_is_zero(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert repo.distinct_ctag_count("conn1", []) == 0

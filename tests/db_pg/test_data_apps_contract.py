@@ -15,8 +15,6 @@ import duckdb
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -34,16 +32,8 @@ def _make_duckdb_repo(tmp_path):
     return DataAppsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -55,7 +45,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     """Yields a data_apps repo bound to either DuckDB or PG."""
     backend = request.param
     if backend == "duckdb":
@@ -64,7 +54,8 @@ def repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo
 
 
@@ -407,6 +398,63 @@ def test_data_identity_default_and_set(repo, backend):
         with pytest.raises(RequiresPostgresBackend) as exc:
             repo.set_data_identity("ident", "viewer")
         assert exc.value.feature == "data_app.data_identity"
+
+
+def test_size_default_and_set(repo, backend):
+    from src.data_apps import sizes
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(slug="sized", name="Sized", owner_user_id="u1")
+    assert sizes.resolve(repo.get_by_slug("sized"))[0] == "small"
+
+    if backend == "pg":
+        assert repo.get_by_slug("sized")["size"] is None
+        assert repo.set_size("sized", "large") is True
+        assert repo.get_by_slug("sized")["size"] == "large"
+        assert sizes.resolve(repo.get_by_slug("sized")) == ("large", sizes.SIZES["large"])
+        assert repo.set_size("sized", None) is True
+        assert repo.get_by_slug("sized")["size"] is None
+        assert repo.set_size("nope", "large") is False
+        with pytest.raises(ValueError):
+            repo.set_size("sized", "huge")
+    else:
+        assert "size" not in repo.get_by_slug("sized")
+        with pytest.raises(RequiresPostgresBackend) as exc:
+            repo.set_size("sized", "large")
+        assert exc.value.feature == "data_app.size"
+
+
+def test_size_check_constraint_rejects_unknown_value(repo, backend):
+    if backend != "pg":
+        pytest.skip("size is a Postgres-only column")
+    import sqlalchemy as sa
+    from sqlalchemy import exc as sa_exc
+
+    repo.create(slug="ck", name="Ck", owner_user_id="u1")
+    with pytest.raises(sa_exc.IntegrityError):
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE data_apps SET size = 'huge' WHERE slug = 'ck'"))
+
+
+def test_files_cache_ttl_s_default_and_set(repo, backend):
+    """`files_cache_ttl_s` is a Postgres-only column (A3: revision 0336, no
+    DuckDB ladder step). Both backends read it absent/`0` by default (treated
+    as no-cache by `src.data_apps.files.serving_headers`); only Postgres can
+    WRITE it, DuckDB refuses typed."""
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(slug="cached", name="Cached", owner_user_id="u1")
+
+    if backend == "pg":
+        assert repo.get_by_slug("cached")["files_cache_ttl_s"] == 0
+        assert repo.set_files_cache_ttl_s("cached", 300) is True
+        assert repo.get_by_slug("cached")["files_cache_ttl_s"] == 300
+        assert repo.set_files_cache_ttl_s("nope", 300) is False
+    else:
+        assert "files_cache_ttl_s" not in repo.get_by_slug("cached")
+        with pytest.raises(RequiresPostgresBackend) as exc:
+            repo.set_files_cache_ttl_s("cached", 300)
+        assert exc.value.feature == "data_app.files_cache_ttl_s"
 
 
 def test_data_package_ids_default_and_set(repo, backend):

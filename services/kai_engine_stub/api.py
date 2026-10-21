@@ -223,7 +223,7 @@ def _remember_events(key: str, message: str) -> list[dict]:
     result = {
         "ok": True,
         "id": note_id,
-        "status": "pending",
+        "status": _remember_token(message, "status", "pending"),
         "replaces": replaces or None,
         "agent_id": agent_id,
     }
@@ -296,7 +296,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_error("call_w2", "Error executing tool graph_search: 404: facts_disabled"),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
-        _tool_call("call_w4", "knowledge_search", {"query": "AI Value Backlog manufacturing", "k": 10}),
+        _tool_call("call_w4", "knowledge_search", {"query": "Ops Value Review manufacturing", "k": 10}),
         _tool_output("call_w4", _mcp_envelope({"hits": 5})),
         _tool_call("call_w5", "Bash", {"command": 'agnes query "SELECT COUNT(*) FROM engagements"'}),
         _tool_error(
@@ -354,12 +354,12 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_call("call_nc", "linear_search_issues", {"query": "hackathon"}),
         _tool_error(
             "call_nc",
-            "You are not connected to 'Linear'. Open http://localhost:9031/me/connections?source=linear "
+            "You are not connected to 'Linear'. Open http://localhost:9031/settings/connections?source=linear "
             "and add your token, then try again.",
         ),
         _text(
             "\n\nI can't search Linear for you yet: this agent uses **your own Linear account**, and it isn't "
-            "connected. [Connect Linear](http://localhost:9031/me/connections?source=linear), then ask me again."
+            "connected. [Connect Linear](http://localhost:9031/settings/connections?source=linear), then ask me again."
         ),
         {"type": "finish"},
     ],
@@ -801,6 +801,25 @@ SCENARIOS: dict[str, list[dict]] = {
     "remember-replace": _remember_events("remember-replace", ""),
     "remember-observed": _remember_events("remember-observed", ""),
     "remember": _remember_events("remember", ""),
+    "artifactcard": [
+        _text("Publishing it.\n\n"),
+        _tool_call("call_ac", "mcp__agnes__artifact_create", {"title": "Stub artifact"}),
+        _tool_output(
+            "call_ac",
+            _mcp_envelope(
+                {
+                    "id": "stubartifact1",
+                    "head_version": 1,
+                    "title": "Stub artifact",
+                    "url": "http://artifacts.localhost:9100/p/stubshare1",
+                    "visibility": "instance",
+                    "instance_audience": "owner",
+                }
+            ),
+        ),
+        _text("\n\nPublished."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),

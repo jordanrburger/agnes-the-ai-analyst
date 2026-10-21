@@ -20,6 +20,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+pytestmark = pytest.mark.pg_only
+
 _EXPORT = "/api/admin/conversations/corpus"
 _BASE = datetime(2026, 1, 1, 10, 0, 0, tzinfo=UTC)
 

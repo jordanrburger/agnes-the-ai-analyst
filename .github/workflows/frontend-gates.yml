@@ -1,9 +1,5 @@
 name: Frontend gates
 
-# Pixel parity + accessibility gates for the web UI (web/gates/). They run
-# against a plain dev-mode uvicorn (LOCAL_DEV_MODE=1 seeds an admin), so no
-# Docker, no secrets. Not yet in the required-checks set: a repository admin
-# adds "frontend-gates" to the ruleset once it has been green for a few days.
 on:
   pull_request:
     branches: [main, integration]
@@ -29,9 +25,63 @@ permissions:
   contents: read
 
 jobs:
+  decide:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Does the diff touch the gates' inputs
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          MQ_BASE: ${{ github.event.merge_group.base_sha }}
+          MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+             [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend-gates.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
+            echo "the merge queue's run already passed on $GITHUB_SHA"
+            echo run=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$EVENT" in
+            pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
+            merge_group) base="$MQ_BASE"; head="$MQ_HEAD" ;;
+            *) echo "event '$EVENT' always runs the gates"; echo run=true >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          if ! changed=$(git diff --no-renames --name-only "$base...$head" --); then
+            echo "could not diff $base...$head; running the gates"
+            echo run=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(web/|app/|src/|connectors/|config/|static/|pyproject\.toml$|uv\.lock$|tests/snapshots/openapi\.json$|scripts/list_web_routes\.py$|\.github/workflows/frontend-gates\.yml$)'; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo "no gate input changed"
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+
   frontend-gates:
+    needs: decide
+    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        shard: [1, 2]
+    name: frontend-gates (${{ matrix.shard }}/2)
     defaults:
       run:
         shell: bash
@@ -104,7 +154,7 @@ jobs:
         working-directory: web
         env:
           CI: "1"
-        run: pnpm gates
+        run: pnpm gates --shard=${{ matrix.shard }}/2
 
       - name: Stop Agnes
         if: always()
@@ -116,7 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-pixel-report
+          name: frontend-gates-pixel-report-${{ matrix.shard }}
           path: |
             web/gates/output/pixel-report.md
             web/gates/output/diffs
@@ -127,7 +177,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: frontend-gates-output
+          name: frontend-gates-output-${{ matrix.shard }}
           path: |
             web/gates/output/diffs
             web/gates/output/structure

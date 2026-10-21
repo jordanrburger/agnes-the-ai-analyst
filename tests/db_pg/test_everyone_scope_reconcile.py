@@ -27,9 +27,11 @@ import sqlalchemy as sa
 
 from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
 
+pytestmark = pytest.mark.pg_only
+
 MIGRATION = Path("migrations/versions/0098_everyone_becomes_a_scope.py")
 EVERYONE = "Everyone"
-WITHHELD_SINCE_0098 = {"memory_domain_curation"}
+WITHHELD_SINCE_0098 = {"memory_domain_curation", "decision_domain"}
 
 
 # ── fixtures: the smallest schema the reconciler reads ───────────────────────

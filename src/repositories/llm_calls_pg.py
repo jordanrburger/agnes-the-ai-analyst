@@ -27,6 +27,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.observability.llm_context import PERSONAL_MEMORY_PURPOSE, PERSONAL_PURPOSES
+
 #: Columns :meth:`insert_batch` writes, in statement order — exactly
 #: ``LlmCallRecord.to_row()``'s keys (``src/observability/llm_record.py``),
 #: one to one.
@@ -75,12 +77,14 @@ _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_c
 #: ``by`` -> the SQL group-by expression. A fixed lookup table, never a
 #: user-supplied string spliced into SQL: an unknown ``by`` raises
 #: ``ValueError`` before any query is built.
+_PERSONAL_PURPOSES_SQL = ", ".join(f"'{purpose}'" for purpose in sorted(PERSONAL_PURPOSES))
+
 _GROUP_EXPR: dict[str, str] = {
     "workload": "workload",
     "agent": "agent_id",
     "user": "user_id",
     "model": "COALESCE(model_response, model_requested)",
-    "purpose": "purpose",
+    "purpose": f"CASE WHEN purpose IN ({_PERSONAL_PURPOSES_SQL}) THEN '{PERSONAL_MEMORY_PURPOSE}' ELSE purpose END",
 }
 
 
@@ -169,8 +173,13 @@ class LlmCallsPgRepository:
         limit: int = 100,
         before: datetime | None = None,
         before_id: str | None = None,
+        viewer_user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Detail rows for one turn/session/job/user, newest first.
+
+        A call made for a person's own memory (``PERSONAL_PURPOSES``) is
+        listed only to that person (``viewer_user_id``); every aggregate
+        still counts it.
 
         ``before`` is the pagination cursor: pass the previous page's last
         ``created_at`` (a ``datetime``, not the ISO string this method
@@ -182,8 +191,12 @@ class LlmCallsPgRepository:
         under load. ``before`` without ``before_id`` keeps the old,
         single-column clause for backward compatibility.
         """
-        clauses: list[str] = []
-        params: dict[str, Any] = {"limit": limit}
+        clauses: list[str] = ["(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)"]
+        params: dict[str, Any] = {
+            "limit": limit,
+            "personal_purposes": sorted(PERSONAL_PURPOSES),
+            "viewer": viewer_user_id,
+        }
         if session_id is not None:
             clauses.append("session_id = :session_id")
             params["session_id"] = session_id
@@ -203,7 +216,7 @@ class LlmCallsPgRepository:
         elif before is not None:
             clauses.append("created_at < :before")
             params["before"] = before
-        where = " AND ".join(clauses) if clauses else "TRUE"
+        where = " AND ".join(clauses)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -215,7 +228,7 @@ class LlmCallsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
-    def cost_summary(self, *, since: datetime | None, by: str) -> list[dict[str, Any]]:
+    def cost_summary(self, *, since: datetime | None, by: str, workload: str | None = None) -> list[dict[str, Any]]:
         """Grouped totals for the ``llm-cost`` read surface.
 
         ``by`` must be one of :data:`_GROUP_EXPR`'s keys; anything else
@@ -230,11 +243,15 @@ class LlmCallsPgRepository:
             raise ValueError(f"unknown cost_summary group: {by!r} (expected one of {sorted(_GROUP_EXPR)})")
         expr = _GROUP_EXPR[by]
 
-        where = "TRUE"
+        clauses = ["TRUE"]
         params: dict[str, Any] = {}
         if since is not None:
-            where = "created_at >= :since"
+            clauses.append("created_at >= :since")
             params["since"] = since
+        if workload is not None:
+            clauses.append("workload = :workload")
+            params["workload"] = workload
+        where = " AND ".join(clauses)
 
         sql = (
             f"SELECT {expr} AS key, "
@@ -307,6 +324,53 @@ class LlmCallsPgRepository:
                 {"s": session_id},
             ).scalar()
         return float(value or 0)
+
+    def cost_usd_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+    ) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
+        )
+        params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, params).scalar()
+        return float(value or 0)
+
+    def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+            "WHERE created_at >= :since AND ("
+            "(workload = 'corporate_memory' AND purpose = ANY(:purposes)) "
+            "OR session_id IN (SELECT session_id FROM memory_check_attempts WHERE created_at >= :since))"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"purposes": list(purposes), "since": since}).scalar()
+        return float(value or 0)
+
+    def memory_check_cost_ceilings(self, *, since: datetime, grade_purpose: str) -> dict[str, float]:
+        stmt = sa.text(
+            "SELECT "
+            "(SELECT COALESCE(MAX(per_session.cost), 0) FROM ("
+            "SELECT SUM(cost_usd) AS cost FROM llm_calls WHERE created_at >= :since AND session_id IN "
+            "(SELECT session_id FROM memory_check_attempts WHERE created_at >= :since AND status <> 'running') "
+            "GROUP BY session_id) AS per_session) AS attempt, "
+            "(SELECT COALESCE(MAX(cost_usd), 0) FROM llm_calls "
+            "WHERE created_at >= :since AND workload = 'corporate_memory' AND purpose = :grade) AS grade"
+        )
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"since": since, "grade": grade_purpose}).one()
+        return {"attempt": float(row.attempt or 0), "grade": float(row.grade or 0)}
+
+    def memory_check_costs_finished_since(self, *, since: datetime) -> list[float]:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(c.cost_usd), 0) AS cost FROM memory_check_attempts a "
+            "LEFT JOIN llm_calls c ON c.session_id = a.session_id "
+            "WHERE a.finished_at >= :since GROUP BY a.session_id"
+        )
+        with self._engine.connect() as conn:
+            return [float(row.cost or 0) for row in conn.execute(stmt, {"since": since})]
 
     # ------------------------------------------------ conversation export
 
@@ -421,3 +485,35 @@ class LlmCallsPgRepository:
             }
             for r in rows
         }
+
+    def latest_turn_model(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
+        clauses = ["workload = :workload", "status = 'ok'", "turn_id IS NOT NULL"]
+        if without_agent:
+            clauses.append("agent_id IS NULL")
+        where = " AND ".join(clauses)
+        sql = f"""
+            WITH latest AS (
+                SELECT turn_id FROM llm_calls WHERE {where}
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            )
+            SELECT COALESCE(model_response, model_requested) AS model,
+                   COUNT(*) AS calls,
+                   MAX(created_at) AS created_at
+            FROM llm_calls
+            WHERE {where} AND turn_id = (SELECT turn_id FROM latest)
+            GROUP BY 1
+            ORDER BY SUM(
+                COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0)
+                + COALESCE(cache_creation_tokens, 0) + COALESCE(output_tokens, 0)
+            ) DESC, calls DESC, model
+            LIMIT 1
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(sql), {"workload": workload}).mappings().first()
+        if not row:
+            return None
+        out = dict(row)
+        out["calls"] = int(out["calls"])
+        if out.get("created_at") is not None:
+            out["created_at"] = out["created_at"].astimezone(UTC).isoformat()
+        return out

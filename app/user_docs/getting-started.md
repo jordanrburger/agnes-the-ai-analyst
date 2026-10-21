@@ -145,7 +145,7 @@ opens the API guide and reference in a new tab. **Exit admin** at the top
 returns you to the page you came from. On a computer the admin navigation
 always stays at full width so every section and page keeps its name; if you
 collapsed the navigation, it is collapsed again when you exit admin. A number
-beside an admin page, such as Submissions or Corporate memory, counts the items
+beside an admin page, such as Submissions or Issue reports, counts the items
 waiting for an admin's decision there, and a closed section shows the total of
 its pages.
 
@@ -162,7 +162,10 @@ are typing):
   — the product tour and this user guide.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
   you already use, in [How {{ brand }} works](/how-it-works#connect).
-- **What's new**, and **News** if your instance has news turned on.
+- **What's new** — what changed in the version your instance runs — and
+  **News** if your instance has news turned on. When your instance has
+  [Agnes features](/features) turned on, Help also
+  explains what {{ brand }} can do and what is new in plain language.
 - **Keyboard shortcuts** — the shortcuts for Search, a new chat, collapsing
   the navigation and opening Help.
 - **Start over onboarding** — or, for an admin whose instance is not set up
@@ -172,23 +175,25 @@ are typing):
 
 Your account menu (your name or picture) holds your personal pages:
 
-- [Profile](/me/profile) — your details, the groups you belong to, and your
-  access tokens for connecting other tools. Your display name — the name
-  other people see next to your work — is edited there, or from the
-  terminal with `agnes auth set-name "Your Name"`. Your email address stays
-  the same, and signing in again does not undo the change.
-- [My connections](/me/connections) — your own connections to data sources
-  and tools.
-- [Activity center](/me/activity) — your recent sessions, usage and data
+- [Settings](/settings/profile) — one place for everything personal: your
+  profile (details and your display name, the name other people see next to
+  your work, also editable from the terminal with `agnes auth set-name "Your
+  Name"`; your email address stays the same, and signing in again does not
+  undo the change), notifications, connections (see
+  [Connecting your accounts](/documentation/connect-your-accounts)), what
+  {{ brand }} remembers,
+  the groups you belong to and your effective access, and the access tokens
+  for connecting other tools.
+- [Your activity](/me/activity) — your recent sessions, usage and data
   access. A model {{ brand }} has no price for (for example a Codex model) shows
   its cost as "unknown (no price table)", and a total that includes one reads
   "$X + unknown" — never as $0.
-- [Change password](/auth/password/change) — only if your instance uses
-  password sign-in.
-- **My watches**, if your instance has artifacts turned on.
-- **My reports**, if your instance has issue reporting turned on — the
-  problems you reported. It is also in the Help menu.
-- **Logout**.
+- **Sign out**.
+
+Your password is changed from **Change password** on Settings › Profile,
+shown only for an account that signs in with a password. Your artifact
+watches are on Settings › Notifications (**Manage watches**). **My
+reports**, the problems you reported, is in the Help menu.
 
 The menu also has a **Theme** switch: light, dark, or the system setting.
 Until you pick one, {{ brand }} follows your operating system, so a computer

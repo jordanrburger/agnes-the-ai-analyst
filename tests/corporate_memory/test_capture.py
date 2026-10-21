@@ -21,7 +21,6 @@ FACETS_REPLY = {
     "user_acknowledgment": True,
     "follow_up_question": False,
     "task_completed": True,
-    "estimated_satisfaction": 5,
     "user_sentiment": "positive",
     "task_success_confidence": 0.9,
     "explicit_feedback": "",
@@ -63,6 +62,7 @@ class FakeRepo:
     def __init__(self, error=None, incomplete_status="pending"):
         self.calls = []
         self.incomplete = []
+        self.personal = []
         self.error = error
         self.incomplete_status = incomplete_status
 
@@ -75,6 +75,10 @@ class FakeRepo:
     def record_incomplete(self, **kwargs):
         self.incomplete.append(kwargs)
         return self.incomplete_status
+
+    def record_personal_signals(self, **kwargs):
+        self.personal.extend(kwargs["rows"])
+        return len(kwargs["rows"])
 
 
 def _record():
@@ -137,7 +141,9 @@ def test_each_excerptable_lesson_gets_one_call_and_missing_knowledge_gets_none(m
 
 
 def test_a_failed_signal_call_keeps_the_stored_set_and_records_a_pending_capture(memory_on):
-    extractor = Sequenced(FACETS_REPLY, LLMError("boom"))
+    personal = {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]}
+    reply = dict(FACETS_REPLY, knowledge_signals=[*FACETS_REPLY["knowledge_signals"], personal])
+    extractor = Sequenced(reply, LLMError("boom"))
     facets = _facets(extractor)
     repo = FakeRepo()
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
@@ -174,7 +180,9 @@ def test_a_retry_rebuilds_the_lessons_from_the_stored_references(memory_on):
         {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
         {"kind": "knowledge_missing", "subject": "where utilisation lives", "turn_ids": [3]},
     ]
-    status = capture_mod.retry_capture(_record(), stored_refs, extractor, model="m", repo_factory=lambda: repo)
+    status = capture_mod.retry_capture(
+        _record(), stored_refs, extractor, model="m", arrived_at=None, repo_factory=lambda: repo
+    )
     assert status is capture_mod.CaptureStatus.STORED
     assert extractor.calls == 1
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected", "knowledge_missing"]
@@ -213,23 +221,98 @@ def test_a_spent_deadline_keeps_the_previously_stored_set(memory_on):
     assert repo.calls == []
 
 
-def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on):
+def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, monkeypatch):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
     facets_reply = dict(
         FACETS_REPLY,
         knowledge_signals=[
             {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
             {"kind": "user_taught", "subject": "personal preference", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
         ],
     )
     personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
-    extractor = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
-    facets = _facets(extractor)
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: None)
+    off = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
     repo = FakeRepo()
-    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
-    assert status is capture_mod.CaptureStatus.STORED
-    assert len(repo.calls) == 1
-    kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
-    assert kinds == ["user_corrected"]
+    capture_mod.capture_memory_signals(_facets(off), off, model="m", repo_factory=lambda: repo)
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+    assert off.calls == 3
+    off_ledger = repo.calls[0]["knowledge_signals"]
+    assert repo.personal == []
+
+    passes, routed = [], []
+
+    def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
+        passes.append((ref.kind, ordinal))
+        return MemorySignalDraft(
+            ordinal,
+            ref.kind,
+            ref.subject,
+            f"note {ordinal}",
+            "q q q",
+            ref.turn_ids,
+            "personal",
+            (),
+            (),
+            owner_user_id=owner_user_id,
+        )
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "run_personal_signal_pass", personal_pass)
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: routed.append(owner) or {})
+    on = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(on), on, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.calls[0]["rows"]] == [("user_corrected", None)]
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [
+        ("user_stated_self", "u1"),
+        ("user_stated_self", "u1"),
+    ]
+    assert passes == [("user_stated_self", 2), ("user_stated_self", 1)]
+    assert routed == ["u1"]
+    ledger = repo.calls[0]["knowledge_signals"]
+    assert ledger == off_ledger == [
+        {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2], "outcome": "stored"},
+        {"kind": "user_taught", "outcome": "dropped:personal_audience"},
+    ]
+
+
+def test_a_conversation_offers_at_most_three_personal_notes_its_own_statements_first(memory_on, monkeypatch):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_taught", "subject": f"preference {n}", "turn_ids": [2]} for n in range(3)
+        ]
+        + [{"kind": "user_stated_self", "subject": f"user's role {n}", "turn_ids": [0]} for n in range(2)],
+    )
+    passes = []
+
+    def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
+        passes.append(ordinal)
+        return MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, f"note {ordinal}", "q q q", ref.turn_ids, "personal", (), (),
+            owner_user_id=owner_user_id,
+        )
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "run_personal_signal_pass", personal_pass)
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
+    extractor = Sequenced(facets_reply, personal_reply, personal_reply, personal_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert passes == [3, 4, 0]
+    assert [row["signal_ordinal"] for row in repo.personal] == [3, 4, 0]
+    assert repo.calls[0]["rows"] == []
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
@@ -241,3 +324,162 @@ def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
 
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=_raise)
     assert status is capture_mod.CaptureStatus.OFF
+
+
+def test_a_failing_personal_lookup_or_store_never_costs_the_organisation_signals(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
+        ],
+    )
+
+    def broken_owner(record, *, arrived_at):
+        raise RuntimeError("chat session lookup failed")
+
+    monkeypatch.setattr(capture_mod, "personal_owner", broken_owner)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+
+    class BrokenPersonalStore(FakeRepo):
+        def record_personal_signals(self, **kwargs):
+            raise RuntimeError("personal insert failed")
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    monkeypatch.setattr(
+        capture_mod,
+        "run_personal_signal_pass",
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: capture_mod.MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, "note", "q q q", ref.turn_ids, "personal", (), (), owner_user_id="u1"
+        ),
+    )
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY)
+    repo = BrokenPersonalStore()
+    status = capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+
+
+def test_a_degraded_capture_never_stores_a_personal_subject_in_the_shared_ledger(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]},
+        ],
+    )
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    extractor = Sequenced(facets_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
+    assert [ref["kind"] for ref in repo.incomplete[0]["knowledge_signals"]] == ["user_corrected"]
+
+
+def test_a_conversation_read_with_the_personal_prompt_is_cached_at_its_version_and_still_captured(memory_on):
+    from src.session_analysis.record import PERSONAL_SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION
+
+    extractor = Sequenced(FACETS_REPLY, SIGNAL_REPLY)
+    facets = extract_facets(_record(), extractor, model="m", knowledge_signals=True, personal_signals=True)
+    assert facets.prompt_version == PERSONAL_SIGNALS_PROMPT_VERSION
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert repo.calls[0]["prompt_version"] == SIGNALS_PROMPT_VERSION
+
+
+def test_a_named_agents_lesson_goes_to_the_agent_and_its_open_question_to_the_organisation(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_taught", "subject": "team bench report", "turn_ids": [2]},
+            {"kind": "knowledge_missing", "subject": "who owns pricing?", "turn_ids": [2]},
+        ],
+    )
+    team_reply = dict(SIGNAL_REPLY, statement="The team's bench report uses the is_bench flag.", audience_hint="team")
+    routed = []
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: None)
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: {"id": "agent_7"})
+    monkeypatch.setattr(capture_mod, "route_agent", lambda agent_id: routed.append(agent_id) or {})
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert status is capture_mod.CaptureStatus.STORED
+    assert sorted((row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["rows"]) == [
+        ("knowledge_missing", "agent_7"),
+        ("user_corrected", "agent_7"),
+        ("user_taught", "agent_7"),
+    ]
+    assert [(row["signal_kind"], row["agent_id"]) for row in repo.calls[0]["agent_rows"]] == [
+        ("user_corrected", "agent_7")
+    ]
+    assert routed == ["agent_7"]
+
+    def fail(agent_id):
+        raise RuntimeError("router down")
+
+    monkeypatch.setattr(capture_mod, "route_agent", fail)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["agent_rows"]] == ["user_corrected"]
+
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: None)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY, team_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert sorted(row["signal_kind"] for row in repo.calls[0]["rows"]) == ["knowledge_missing", "user_corrected", "user_taught"]
+    assert {row["agent_id"] for row in repo.calls[0]["rows"]} == {None}
+    assert list(repo.calls[0]["agent_rows"]) == []
+
+    monkeypatch.setattr(capture_mod, "capturing_agent", lambda record, *, arrived_at: {"id": "agent_7"})
+    contact_reply = dict(
+        SIGNAL_REPLY, statement="Bench means the is_bench flag; questions go to bench-owner@example.com.", entities=[]
+    )
+    extractor = Sequenced(facets_reply, contact_reply, team_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(extractor), extractor, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    corrected = [row for row in repo.calls[0]["rows"] if row["signal_kind"] == "user_corrected"]
+    assert corrected and corrected[0]["pii_findings"]
+    assert list(repo.calls[0]["agent_rows"]) == []
+
+
+def _draft(kind="user_taught", audience="org-wide", pii=(), owner=None):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
+    return MemorySignalDraft(0, kind, "s", "a statement", "q q q", (0,), audience, (), pii, owner_user_id=owner)
+
+
+@pytest.mark.parametrize(
+    ("draft", "owner", "agent", "source", "expected"),
+    [
+        (_draft(owner="u1", audience="personal", kind="user_stated_self"), "u1", None, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), "u1", {"id": "a"}, "conversation", ("personal_note",)),
+        (_draft(audience="personal"), None, {"id": "a"}, "conversation", ("dropped",)),
+        (_draft(kind="knowledge_missing", audience=None), "u1", {"id": "a"}, "conversation", ("open_question",)),
+        (_draft(), None, {"id": "a"}, "conversation", ("organisation", "agent_lesson")),
+        (_draft(pii=("email",)), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(audience="team"), None, {"id": "a"}, "conversation", ("organisation",)),
+        (_draft(), "u1", None, "conversation", ("organisation",)),
+        (_draft(), "u1", {"id": "a"}, "personal_repo", ("personal_note",)),
+        (_draft(kind="knowledge_missing", audience=None), None, {"id": "a"}, "personal_repo", ("dropped",)),
+    ],
+)
+def test_route_signal_sends_each_draft_to_one_place_and_never_a_personal_one_to_the_organisation(
+    draft, owner, agent, source, expected
+):
+    from src.corporate_memory.signal_routing import route_signal
+
+    assert route_signal(draft, owner=owner, agent=agent, source=source) == expected

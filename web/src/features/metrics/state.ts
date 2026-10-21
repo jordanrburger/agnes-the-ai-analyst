@@ -25,6 +25,22 @@ export const APPROVAL_FACET: ExclusiveFacet = {
   defaultValue: 'all',
 }
 
+export const ATTENTION_REASON_LABELS: Record<string, string> = {
+  no_owner: 'No owner',
+  approval_lapsed: 'Approval lapsed',
+  your_approval_needed: 'Your approval needed',
+}
+
+export function attentionLabel(code: string): string {
+  return ATTENTION_REASON_LABELS[code] ?? code
+}
+
+export function attentionExplanation(admin: boolean): string {
+  return admin
+    ? 'Showing metrics that need action: metrics with no owner, metrics whose approval lapsed because the definition changed, and your own metrics that are not approved.'
+    : 'Showing your metrics that need action: not approved yet, or approval lapsed because the definition changed.'
+}
+
 export const GRAINS = ['day', 'week', 'month'] as const
 
 export const AGE_PRESETS = [
@@ -35,6 +51,20 @@ export const AGE_PRESETS = [
 ] as const
 
 export const DEFAULT_MAX_AGE_S = 86400
+
+const DECLARED_TIME_GRAINS: Record<string, (typeof GRAINS)[number]> = {
+  day: 'day',
+  daily: 'day',
+  week: 'week',
+  weekly: 'week',
+  month: 'month',
+  monthly: 'month',
+}
+
+export function declaredTimeGrains(grain: string | null | undefined): string[] {
+  const match = DECLARED_TIME_GRAINS[(grain ?? '').trim().toLowerCase()]
+  return match ? [match] : []
+}
 
 export function ageItems(current: number): { value: string; label: string }[] {
   const items = AGE_PRESETS.map((p) => ({ value: String(p.value), label: p.label }))
@@ -56,12 +86,6 @@ export function stateBadge(state: string): { label: string; color: StateTone } {
   return { label: 'Not approved', color: 'gray-inverse' }
 }
 
-export function fmtTime(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
-}
-
 export function approverLabel(block: ApprovalBlock): string {
   if (!block.approved_by) return ''
   const who =
@@ -79,6 +103,10 @@ export function asContractFields(
     Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
   return {
     time_column: typeof raw.time_column === 'string' ? raw.time_column : '',
+    time_column_cast:
+      raw.time_column_cast === 'DATE' || raw.time_column_cast === 'TIMESTAMP'
+        ? raw.time_column_cast
+        : '',
     required_predicates: strings(raw.required_predicates),
     dimensions: strings(raw.dimensions),
     grains: strings(raw.grains),
@@ -107,6 +135,7 @@ export function differingFields(a: ContractFields, b: ContractFields): (keyof Co
 
 export const FIELD_LABELS: Record<keyof ContractFields, string> = {
   time_column: 'Time column',
+  time_column_cast: 'Convert text to date',
   required_predicates: 'Required predicates',
   dimensions: 'Dimensions',
   grains: 'Grains',

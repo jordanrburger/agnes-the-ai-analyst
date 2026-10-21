@@ -67,7 +67,7 @@ def test_news_page_empty_state(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/news")
+    r = c.get("/_legacy/news")
     assert r.status_code == 200
     assert "No news yet" in r.text
 
@@ -92,7 +92,7 @@ def test_home_renders_news_section_when_intro_present(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/home")
+    r = c.get("/_legacy/home")
     assert r.status_code == 200
     assert "What&#39;s new" in r.text or "What's new" in r.text
     assert "Bottom-of-home perex" in r.text
@@ -108,7 +108,7 @@ def test_home_omits_news_section_when_no_intro(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/home")
+    r = c.get("/_legacy/home")
     assert r.status_code == 200
     # The CSS selectors are in the <style> block regardless; the rendered
     # `<section class="home-news">` block is the actual visible artifact
@@ -156,7 +156,7 @@ def test_news_page_body_class_is_server_rendered(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/news")
+    r = c.get("/_legacy/news")
     assert r.status_code == 200
     assert 'class="news-page"' in r.text, "/news must carry its body class in the markup"
     assert "classList.add('news-page')" not in r.text, (
@@ -173,7 +173,7 @@ def test_admin_news_body_class_is_server_rendered(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/admin/news")
+    r = c.get("/_legacy/admin/news")
     assert r.status_code == 200
     assert 'class="news-admin"' in r.text, "/admin/news must carry its body class in the markup"
     assert "classList.add('news-admin')" not in r.text, (

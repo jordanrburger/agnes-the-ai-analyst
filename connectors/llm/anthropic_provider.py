@@ -20,6 +20,7 @@ from .exceptions import (
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
+    LLMTruncatedError,
     LLMUnsupportedError,
     LLMUpstreamError,
 )
@@ -53,6 +54,23 @@ MAX_TRUNCATION_RETRIES = 2  # 2x then 4x
 TRUNCATION_BUDGET_MULTIPLIER = 2
 
 
+_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "maxItems",
+        "uniqueItems",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    }
+)
+_SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+_LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})
+
+
 def _strict_json_schema(schema):
     """Return a copy of the schema with additionalProperties=False on every object type.
 
@@ -60,14 +78,23 @@ def _strict_json_schema(schema):
     omits `additionalProperties` (HTTP 400 invalid_request_error). We walk the schema
     recursively and force the field where missing.
     """
-    if isinstance(schema, dict):
-        out = {k: _strict_json_schema(v) for k, v in schema.items()}
-        if out.get("type") == "object" and "additionalProperties" not in out:
-            out["additionalProperties"] = False
-        return out
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
-    return schema
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for key, value in schema.items():
+        if key in _LITERAL_KEYS:
+            out[key] = value
+        elif key in _SCHEMA_MAPS and isinstance(value, dict):
+            out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
+        elif key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and isinstance(value, int) and value > 1):
+            continue
+        else:
+            out[key] = _strict_json_schema(value)
+    if out.get("type") == "object" and "additionalProperties" not in out:
+        out["additionalProperties"] = False
+    return out
 
 
 #: Phrases Anthropic uses for an exhausted account/workspace budget, matched
@@ -207,13 +234,13 @@ class AnthropicExtractor:
                 raise
             except LLMRefusalError:
                 raise
-            except LLMFormatError as e:
+            except LLMTruncatedError:
                 # Truncation is a special case: same prompt + schema,
                 # but the model didn't have room to finish. Retry with
                 # a doubled budget — capped — instead of giving up.
                 # Other format errors (bad JSON, schema mismatch) won't
                 # benefit from more tokens, so re-raise immediately.
-                if str(e).startswith("Response truncated") and truncation_retries < MAX_TRUNCATION_RETRIES:
+                if truncation_retries < MAX_TRUNCATION_RETRIES:
                     truncation_retries += 1
                     current_max_tokens *= TRUNCATION_BUDGET_MULTIPLIER
                     logger.warning(
@@ -322,6 +349,8 @@ class AnthropicExtractor:
                 else:
                     response = client.messages.create(**create_kwargs)
                 _trace.set_output_from_anthropic(response)
+                if response.stop_reason == "max_tokens":
+                    raise LLMTruncatedError(f"Response truncated (max_tokens) for schema {schema_name}")
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
         except anthropic.PermissionDeniedError as e:
@@ -360,9 +389,8 @@ class AnthropicExtractor:
             # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
-        # Check for truncation - raise and let outer retry loop handle it
-        if response.stop_reason == "max_tokens":
-            raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name}")
+        if response.stop_reason == "refusal":
+            raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
 
         # Check for refusal
         if response.stop_reason == "end_turn" and not response.content:

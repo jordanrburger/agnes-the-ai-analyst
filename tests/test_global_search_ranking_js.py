@@ -290,9 +290,9 @@ def test_library_shortcuts_are_the_sections_this_person_has():
 
 
 def test_the_typed_question_sits_above_the_results():
-    groups = _groups("ser", pages=PAGES + [{"label": "Server config", "href": "/admin/server-config", "where": "Admin", "keywords": "", "sub": ""}])
-    assert groups[0]["typed"] and groups[0]["rows"][0]["title"] == "ser"
-    assert _first_row(groups)["title"] == "Server config", "Enter still opens the best match"
+    groups = _groups("inst", pages=PAGES + [{"label": "Instance settings", "href": "/admin/server-config", "where": "Admin", "keywords": "", "sub": ""}])
+    assert groups[0]["typed"] and groups[0]["rows"][0]["title"] == "inst"
+    assert _first_row(groups)["title"] == "Instance settings", "Enter still opens the best match"
     src = SEARCH_JS.read_text(encoding="utf-8")
     assert "groups[0].typed && !groups[0].lead && rows.length > 1 ? 1 : 0" in src
     assert "agnes-search-pinned" not in src

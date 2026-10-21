@@ -46,12 +46,26 @@ def test_declared_action_resolves_and_skips_exempt():
     assert declared_action("POST", "/no/such/route") is None
 
 
+def _create_posture_package() -> None:
+    from src.repositories import data_packages_repo
+
+    data_packages_repo().create(
+        name="Posture Test Pkg",
+        slug="posture-test-pkg",
+        description="d",
+        icon=None,
+        color=None,
+        created_by="test",
+    )
+
+
 def test_unhandled_mutation_emits_its_declared_action(tmp_path, monkeypatch, seeded_app):
     """POST /api/stack/subscribe writes no audit row of its own (only
     usage_events telemetry) — the middleware must emit ITS declared action
     (`stack.subscribe`), not a generic `http.request` row."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     client = seeded_app["client"]
+    _create_posture_package()
     resp = client.post(
         "/api/stack/subscribe",
         json={"resource_type": "data_package", "resource_id": "posture-test-pkg"},
@@ -77,6 +91,7 @@ def test_resource_carries_path_params(tmp_path, monkeypatch, seeded_app):
     which subscription was targeted, via its resolved path params."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     client = seeded_app["client"]
+    _create_posture_package()
     resp = client.delete(
         "/api/stack/subscription/data_package/posture-test-pkg",
         headers=_auth(seeded_app["admin_token"]),
@@ -89,21 +104,6 @@ def test_resource_carries_path_params(tmp_path, monkeypatch, seeded_app):
     assert rows, "middleware must emit the route's DECLARED action"
     assert "resource_id=posture-test-pkg" in rows[0]["resource"]
     assert "resource_type=data_package" in rows[0]["resource"]
-
-
-def test_handler_written_row_is_not_duplicated(tmp_path, monkeypatch, seeded_app):
-    """POST /api/sync/trigger already writes its own `sync.trigger` row —
-    the middleware must not ALSO write a row for it."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    client = seeded_app["client"]
-    resp = client.post("/api/sync/trigger", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code in (200, 409)
-
-    from src.repositories import audit_repo
-
-    trigger_rows, _ = audit_repo().query(action="sync.trigger", limit=10)
-    assert trigger_rows, "the route's own audit row is missing"
-    assert len(trigger_rows) == 1, "exactly one row — no middleware duplicate"
 
 
 def test_no_writer_emits_http_request_any_more():

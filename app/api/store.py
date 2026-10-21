@@ -76,6 +76,7 @@ from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
+from src import skill_pitch
 from src.db import get_system_db
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
@@ -1759,16 +1760,33 @@ class GuardrailThresholds(BaseModel):
     min_command_description_chars: int
     min_distinct_words: int
     min_body_chars: int
+    guardrails_enabled: bool = False
+    llm_review_ready: bool = False
+    title_acronyms: dict[str, str] = {}
+    owner_username: str = ""
 
 
 @router.get("/guardrails", response_model=GuardrailThresholds)
 async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
-    """The content guardrail's length and word-count floors a submission must clear."""
+    """The content guardrail's floors a submission must clear, whether the automated AI review
+    can run on this instance, and what the upload form needs to preview the published name."""
+    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
+    from src.store_naming import TITLE_ACRONYMS, sanitize_username
+
+    try:
+        owner_username = sanitize_username(user.get("email") or "")
+    except ValueError:
+        owner_username = ""
+    enabled = get_guardrails_enabled()
     return GuardrailThresholds(
         min_description_chars=get_guardrails_min_description_chars(),
         min_command_description_chars=get_guardrails_min_command_description_chars(),
         min_distinct_words=get_guardrails_min_distinct_words(),
         min_body_chars=get_guardrails_min_body_chars(),
+        guardrails_enabled=enabled,
+        llm_review_ready=enabled and get_guardrails_llm_provider_ready(),
+        title_acronyms=dict(TITLE_ACRONYMS),
+        owner_username=owner_username,
     )
 
 
@@ -1874,7 +1892,11 @@ async def list_entities(
         visibility_filter = ["approved"]
         # ...and so does a group the entity was granted to: an admin who
         # shares a private skill with Finance expects Finance to find it.
-        include_granted = sorted(granted_store_entity_ids(user["id"], conn))
+        include_granted = sorted(
+            eid
+            for eid in granted_store_entity_ids(user["id"], conn)
+            if granted_entity_readable(store_entities_repo().get(eid))
+        )
         # Owner sees their own non-approved entries in the listing too
         # so they spot what they uploaded that's still under review or
         # quarantined. The card template renders a status badge for
@@ -1969,7 +1991,7 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
         return
     if is_user_admin(user["id"], conn):
         return
-    if _is_granted(str(entity.get("id") or ""), user, conn):
+    if _is_granted(str(entity.get("id") or ""), user, conn) and granted_entity_readable(entity):
         return
     raise HTTPException(status_code=404, detail="entity_not_found")
 
@@ -2027,6 +2049,8 @@ class EntityMarkdownResponse(BaseModel):
     description: str = ""
     category: str = ""
     skill_md: str
+    what_it_does: str = ""
+    try_asking: str = ""
     editable: bool = True
     #: Set when a prior version is still under review — the update endpoint
     #: refuses in that window (409 ``prior_version_pending``), so the builder
@@ -2085,13 +2109,15 @@ async def get_entity_markdown(
     if latest and latest.get("status") in ("pending_inline", "pending_llm"):
         blocked_reason = "A previous version is still under review. Saving is refused until it resolves."
 
+    skill_md_text = doc.read_text(encoding="utf-8", errors="replace")
     return EntityMarkdownResponse(
         id=str(entity["id"]),
         type=type_,
         name=str(entity.get("name") or ""),
         description=str(entity.get("description") or ""),
         category=str(entity.get("category") or ""),
-        skill_md=doc.read_text(encoding="utf-8", errors="replace"),
+        skill_md=skill_md_text,
+        **skill_pitch.pitch_from_text(skill_md_text),
         editable=blocked_reason is None,
         blocked_reason=blocked_reason,
     )
@@ -2672,6 +2698,16 @@ async def dryrun_entity(
 # ---------------------------------------------------------------------------
 
 
+def _with_pitch(text: str, body: Any, type_: str) -> str:
+    if type_ != "skill":
+        return text
+    pitch = {"what_it_does": body.what_it_does, "try_asking": body.try_asking}
+    overflow = skill_pitch.pitch_overflow(pitch)
+    if overflow:
+        raise HTTPException(status_code=422, detail=f"{overflow}_too_long")
+    return skill_pitch.set_pitch_in_frontmatter(text, pitch)
+
+
 class CreateFromMarkdownBody(BaseModel):
     """JSON contract for markdown-first publishing (studio Skill Builder /
     Agent Builder)."""
@@ -2681,6 +2717,8 @@ class CreateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
     # Library "Save to Library" access choice. ``everyone`` is the historical
     # behaviour (submit to the store, review, then visible to the whole
     # instance). ``private`` keeps it to its owner: the row is set to
@@ -2689,6 +2727,7 @@ class CreateFromMarkdownBody(BaseModel):
     # in-flight review can no longer publish it. It still appears in the
     # owner's Library (which lists their own entities regardless of status).
     access: Literal["private", "everyone"] = "everyone"
+    title: str | None = None
     # Same contract and the same admin gate as the multipart sibling's
     # publisher_kind Form field — validated inside create_entity, which this
     # endpoint delegates to.
@@ -2746,6 +2785,7 @@ async def create_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, body.type)
 
     if body.dry_run:
         # Same throwaway-tree pipeline as `dryrun_entity`, minus the ZIP
@@ -2813,7 +2853,7 @@ async def create_entity_from_markdown(
             verdict_token = (
                 _mint_verdict_token(
                     llm_verdict,
-                    _markdown_content_hash(name, body.type, body.description, body.skill_md),
+                    _markdown_content_hash(name, body.type, body.description, text),
                 )
                 if (llm_verdict and not llm_verdict.get("error") and llm_safe)
                 else None
@@ -2852,7 +2892,7 @@ async def create_entity_from_markdown(
     precheck_verdict = (
         _consume_verdict_token(
             body.precheck_verdict_token,
-            _markdown_content_hash(name, body.type, body.description, body.skill_md),
+            _markdown_content_hash(name, body.type, body.description, text),
         )
         if body.precheck_verdict_token
         else None
@@ -2868,7 +2908,7 @@ async def create_entity_from_markdown(
             description=body.description,
             category=body.category,
             video_url=None,
-            title=None,
+            title=body.title,
             tagline=None,
             photo=None,
             docs=[],
@@ -2894,6 +2934,8 @@ class UpdateFromMarkdownBody(BaseModel):
     description: str | None = None
     category: str | None = None
     skill_md: str
+    what_it_does: str | None = None
+    try_asking: str | None = None
 
 
 @router.put("/entities/{entity_id}/from-markdown", response_model=StoreEntityResponse)
@@ -2954,6 +2996,7 @@ async def update_entity_from_markdown(
             sort_keys=False,
         )
         text = f"---\n{fm}---\n\n{text}"
+    text = _with_pitch(text, body, type_)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -3475,6 +3518,16 @@ async def create_entity(
     # answer without having to know the rule.
     if access == "private" and publisher_kind == "organization":
         publisher_kind = "user"
+    from app.services.library_sharing import share_approval_required
+
+    template_for_everyone = (
+        type == "agent"
+        and access == "everyone"
+        and share_approval_required("store_entity")
+        and not is_user_admin(user["id"], conn)
+    )
+    if template_for_everyone:
+        access = "private"
 
     try:
         username = sanitize_username(user["email"])
@@ -3752,6 +3805,8 @@ async def create_entity(
             store_entities_repo().set_visibility(entity_id, "hidden")
         except Exception:
             logger.exception("store: could not mark entity %s private", entity_id)
+    if template_for_everyone:
+        _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -3839,6 +3894,29 @@ async def update_entity(
             user=user,
             conn=conn,
         )
+
+
+def _share_template_by_access(entity_id: str, access: str, user: dict, conn, background_tasks) -> None:
+    from app.services.library_sharing import (
+        current_share_group_ids,
+        pending_share_group_ids,
+        set_shares,
+        shareable_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    admin = is_user_admin(user["id"], conn)
+    reach = current_share_group_ids("store_entity", entity_id) | pending_share_group_ids("store_entity", entity_id)
+    groups = (reach & shareable_group_ids(user["id"], is_admin=admin)) - {EVERYONE_TARGET_ID}
+    wanted = groups | {EVERYONE_TARGET_ID} if access == "everyone" else groups
+    set_shares(
+        resource_type="store_entity",
+        resource_id=entity_id,
+        group_ids=sorted(wanted),
+        actor_id=user["id"],
+        is_admin=admin,
+        background_tasks=background_tasks,
+    )
 
 
 async def _update_entity_locked(
@@ -3934,6 +4012,10 @@ async def _update_entity_locked(
             status_code=409,
             detail="private_entity_cannot_be_org_published",
         )
+
+    if access is not None and entity.get("type") == "agent":
+        _share_template_by_access(entity_id, access, user, conn, background_tasks)
+        return _entity_to_response(conn, repo.get(entity_id))  # type: ignore[arg-type]
 
     # Type is immutable — reject change attempts up front.
     if type is not None and type != entity["type"]:
@@ -4832,10 +4914,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, acto
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
-    name = " ".join(str(sub.get("name") or "Your submission").split())
     entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
+        from app.services.admin_queue_notify import display_name
+
+        entity = store_entities_repo().get(entity_id) if entity_id else None
+        name = (entity or {}).get("title") or display_name(sub.get("name")) or "Your submission"
 
         publish_notification(
             submitter_id,
@@ -5038,6 +5123,26 @@ def _entity_review_blocked(entity_id: str) -> bool:
         logger.exception("store: could not read submissions for entity %s", entity_id)
         return True  # unreadable history → refuse, never fail open
     return any((s.get("status") or "") in BLOCKING_SUBMISSION_STATUSES for s in subs)
+
+
+def template_review_clear(entity_id: str) -> bool:
+    try:
+        subs = store_submissions_repo().list_for_entity(entity_id)
+    except Exception:
+        logger.exception("store: could not read submissions for entity %s", entity_id)
+        return False
+    latest = (subs[0].get("status") or "") if subs else ""
+    if latest in BLOCKING_SUBMISSION_STATUSES or latest in ("pending_inline", "pending_llm"):
+        return False
+    return not (latest == UNPUBLISHED_SUBMISSION_STATUS and get_guardrails_enabled())
+
+
+def granted_entity_readable(entity: dict | None) -> bool:
+    if not entity:
+        return False
+    if entity.get("type") != "agent" or entity.get("visibility_status") == "approved":
+        return True
+    return template_review_clear(str(entity.get("id") or ""))
 
 
 def entity_has_adverse_verdict(entity_id: str) -> bool:
@@ -5350,7 +5455,12 @@ def install_store_entity(entity_id: str, user: dict, conn: duckdb.DuckDBPyConnec
         _status != "approved"
         and not is_own_unflagged_private(entity, user["id"])
         and not is_user_admin(user["id"], conn)
-        and not (_status == "hidden" and _is_granted(entity_id, user, conn) and not _entity_review_blocked(entity_id))
+        and not (
+            _status == "hidden"
+            and _is_granted(entity_id, user, conn)
+            and not _entity_review_blocked(entity_id)
+            and granted_entity_readable(entity)
+        )
     ):
         raise HTTPException(status_code=409, detail="entity_not_approved")
     installs = user_store_installs_repo()

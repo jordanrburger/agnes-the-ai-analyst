@@ -47,24 +47,40 @@ memberships come from the [Okta group source](auth-group-sources.md), not from
 the token.
 
 No custom claim mapping is needed. The default scopes `openid email profile`
-put `sub`, `iss`, `aud`, `email`, `email_verified` and `name` into the ID
-token, and those are all the sign-in reads. **`email_verified` must be present
-and `true`** — a token without it, or with `false`, is refused
-(`sso_email_unverified`), because the first sign-in attaches to an existing
-account by email and an unverified address must never do that. Okta sends the
-claim whenever the `email` scope is granted; a generic provider that omits it
-has to be configured to emit it.
+put `sub`, `iss`, `aud`, `email` and `name` into the ID token, and those plus
+`email_verified` are all the sign-in reads. **`email_verified` must be `true`**
+— a sign-in where it is `false` or absent is refused (`sso_email_unverified`),
+because the first sign-in attaches to an existing account by email and an
+unverified address must never do that.
+
+Okta's org authorization server leaves `email_verified` out of the ID token
+and returns it only from the userinfo endpoint. When the ID token has no
+`email_verified` claim, Agnes asks the discovery document's
+`userinfo_endpoint` with the access token from the same exchange, and takes
+`email_verified` from that answer only when its `sub` equals the ID token's
+`sub` and its `email` equals the ID token's `email`. The endpoint must be an
+`https://` URL on the issuer's host, and the request goes through the same
+guarded HTTP client as the rest of the sign-in. An endpoint off the issuer's
+host, an error response or an unreachable endpoint ends the sign-in with
+`sso_oauth_failed` (the server log names the cause), not with a claim about
+the user's email. An explicit `email_verified: false` in the ID token is final
+and the userinfo endpoint is not asked. A generic provider that publishes the
+claim in neither place, or publishes no userinfo endpoint, has to be
+configured to emit it.
 
 Where the issuer may point is restricted, because the server fetches it:
 the host must be a public name (not an IP literal, `localhost`, or a name
 that resolves to a private, loopback, link-local or reserved address), and
 the discovery document's `authorization_endpoint`, `token_endpoint` and
 `jwks_uri` must all be `https://` URLs on the issuer's own host (an Okta
-custom domain and a custom authorization server both keep them there). The
-checks run when the config is saved, in *Test config*, and again on every
-sign-in before the client secret is sent anywhere; every request the
-sign-in makes to the issuer goes through the same guarded HTTP client the
-Okta group source uses (DNS pinned at connect time, `https://` only,
+custom domain and a custom authorization server both keep them there). A
+discovery document that carries HTTP client options at its top level
+(`proxy`, `verify`, `timeout`, `headers`, `token_placement` and the like) is
+refused as well, because the OAuth library would apply them to its own
+requests. The checks run when the config is saved, in *Test config*, and
+again on every sign-in before the client secret is sent anywhere; every
+request the sign-in makes to the issuer goes through the same guarded HTTP
+client the Okta group source uses (DNS pinned at connect time, `https://` only,
 redirects re-validated). An identity provider on a private network is
 reachable only when the operator lists its host in
 `security.ssrf_allowed_hosts`; the allowlist admits private-network
@@ -120,7 +136,9 @@ evaluation, compares `iss` with the configured issuer and `aud` with the
 client ID again. The stable user identity is the token's **`sub`**, which for
 Okta is the Okta user ID (`00u…`), the same value the Okta management API
 reports as the user's `id`. Email comes from the `email` claim and is accepted
-only with `email_verified: true`; the display name comes from `name`.
+only with `email_verified: true`, read from the ID token or, when the ID token
+does not carry it, from the userinfo endpoint as described above; the display
+name comes from `name`.
 
 The binding is stored in `user_external_identities` as
 `(provider_type='okta_oidc', tenant_id=<issuer>, subject=<sub>)` — the issuer
@@ -204,7 +222,7 @@ sources-and-oidc-design.md`). An account signed in through Okta counts as a
 ## Captured identities, lifecycle, lockout protection
 
 Identical to the Entra preset: `GET /api/me/external-identity`, the *Linked
-identity* line on `/me/profile` and in `agnes whoami` (which names the
+identity* line on `/settings/profile` and in `agnes whoami` (which names the
 issuer instead of a tenant), `agnes admin sso identities`, `agnes admin sso
 unlink`, the last-login-door guard on disable / clear-secret / delete, and
 identity rows surviving a config delete. See
@@ -218,7 +236,7 @@ identity rows surviving a config delete. See
 | `sso_not_configured` | Provider not configured/complete (or the secret no longer decrypts). |
 | `sso_oauth_failed` | The OAuth exchange failed (expired secret, misregistered redirect URI, a token whose signature, `iss`, `aud` or expiry failed validation, Okta-side error). Details are in the server log, `repr()`-escaped. |
 | `sso_no_email` | The token carried no `email` claim. |
-| `sso_email_unverified` | The token carries no `email_verified: true`. |
+| `sso_email_unverified` | Neither the ID token nor a matching userinfo answer carries `email_verified: true`. |
 | `sso_no_subject` | The token carried no `sub` claim. |
 | `sso_wrong_issuer` | The token's `iss` does not equal the configured issuer (belt-and-braces on top of the discovery-pinned validation). |
 | `sso_wrong_audience` | The token's `aud` does not name this instance's client ID. |

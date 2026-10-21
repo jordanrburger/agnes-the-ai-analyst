@@ -46,7 +46,7 @@
 .dsec {
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card);
   margin-bottom: 14px;
   overflow: hidden;
 }
@@ -73,7 +73,7 @@
 .dsec > summary { list-style: none; cursor: pointer; }
 .dsec > summary::-webkit-details-marker { display: none; }
 .dsec > summary::marker { content: ""; }
-.dsec > summary:hover { background: var(--ds-surface-dim); }
+.dsec > summary:hover { background: var(--ds-state-hover); }
 
 /* ── Focus ring: around the CARD, not around the head ──────────────────────
    The ring used to sit on the `<summary>` at `outline-offset: -2px`, which

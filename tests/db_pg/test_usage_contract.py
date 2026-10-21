@@ -16,8 +16,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
@@ -34,16 +32,6 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
 
@@ -56,7 +44,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def usage_repo(request, tmp_path, pg_engine, monkeypatch):
+def usage_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -65,7 +53,7 @@ def usage_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        repo, _ = _make_pg_repo(request.getfixturevalue("pg_engine_at_head"), monkeypatch)
         yield repo, None, backend
 
 
@@ -529,6 +517,28 @@ def test_sessions_listing_carries_the_token_counters_on_both_backends(usage_repo
     assert row["output_tokens"] == 11
     assert row["cache_read_tokens"] == 13
     assert row["cache_creation_tokens"] == 17
+
+
+def test_sessions_listing_puts_sessions_without_a_start_last_and_pages_stably(usage_repo):
+    repo, _, _ = usage_repo
+    now = datetime.now(UTC)
+    for name in ("e/b.jsonl", "e/a.jsonl"):
+        _seed_summary(repo, session_file=name, username="empty", started_at=None)
+    _seed_summary(repo, session_file="e/real.jsonl", username="empty", started_at=now)
+
+    def page(offset):
+        return [
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": now - timedelta(days=1), "anchor": "uploaded", "username": "empty"},
+                sort_col="started_at",
+                direction="desc",
+                limit=2,
+                offset=offset,
+            )
+        ]
+
+    assert page(0) + page(2) == ["e/real.jsonl", "e/a.jsonl", "e/b.jsonl"]
 
 
 def test_tokens_totals_and_by_model(usage_repo):
@@ -1528,10 +1538,10 @@ def test_execute_readonly_select_identical_across_backends(usage_repo):
 
 
 @pytest.fixture
-def pg_repo_skewed_tz(pg_engine, monkeypatch):
+def pg_repo_skewed_tz(pg_engine_at_head, monkeypatch):
     """PG repo whose pooled connections run in a session TimeZone whose local
     date is guaranteed to differ from the UTC date right now."""
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     # UTC hour >= 12 -> UTC+14 is already tomorrow; else UTC-12 is yesterday.
     # (POSIX Etc/GMT signs are inverted: Etc/GMT-14 == UTC+14.)
     tz = "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+12"
@@ -3020,6 +3030,10 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=5,
         distinct_tools=2,
+        input_tokens=100,
+        output_tokens=20,
+        cache_read_tokens=5,
+        cache_creation_tokens=1,
     )
     _seed_summary(
         repo,
@@ -3046,6 +3060,15 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
+    assert row["tokens"] == 126
+    _seed_summary(
+        repo, session_file="ad/q1.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
+    )
+    _seed_summary(
+        repo, session_file="ad/q2.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
+    )
+    ids = [r["user_id"] for r in repo.summary_active_days_by_user(since)]
+    assert ids.index("u-dev") < ids.index("u-quiet")
 
 
 def test_active_days_excludes_sessions_with_no_user_id(usage_repo):

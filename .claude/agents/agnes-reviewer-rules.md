@@ -187,13 +187,13 @@ say so if the diff touches none of these surfaces.
 ### 7. Release-cut implication
 
 Invoke `Skill(agnes-release-process)`. The version bump + CHANGELOG rename
-are no longer a feature PR's job — they are cut once a day by
+are no longer a feature PR's job — they are cut on demand by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
 PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
 fragment is enough; drop the version-bump/rename hunks and let the
-daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
+cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 
 ### 8. No comments in code
@@ -344,6 +344,22 @@ Not a finding: a missing test, a deleted test, a test updated because its use
 case's expected outcome changed on purpose, a new case in an existing
 contract or parametrized test that fits an exception, a `tests/remote` test for
 a confirmed RC finding, a detector test for `scripts/verify_syncmap.py`.
+
+### 14. UX principles
+
+Applies only when the diff touches `web/**` or `app/web/**`. Read
+`.claude/rules/ux-principles.md`, then the entry in `docs/ux-principles/` for
+each principle the diff's UI touches.
+
+- **Missing (blocking):** an added or changed list, picker or other surface
+  violates an accepted principle and its entry's Enforcement names a test or
+  guard for that surface.
+- **Warning (advisory):** it violates an accepted principle on a surface the
+  entry marks `review only`.
+- **Suggestion (advisory, never required):** the diff fixes a UX problem on one
+  page that would plausibly recur on others, the way a quick filter was added
+  to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
+- **Done:** the diff honours every accepted principle it touches, or touches no UI.
 
 ## Output format
 

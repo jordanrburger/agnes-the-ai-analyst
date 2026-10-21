@@ -1,0 +1,25 @@
+id: promo-weeks-retail-calendar
+statement: Promotional weeks follow the retail 4-5-4 calendar and start on Sundays.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: multi-club-sofia
+  user: sofia@outfitters.example
+  at: '2026-03-24T10:45:00Z'
+  kind: user_taught
+questions:
+- asker: omar@outfitters.example
+  asked_at: '2026-04-04'
+  question: Which dates does promo week 10 cover?
+  expect:
+    must_contain:
+    - Sunday
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: promo-weeks-retail-calendar

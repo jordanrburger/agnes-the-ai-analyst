@@ -12,7 +12,6 @@ covered on Postgres in ``tests/db_pg/test_chat_uploads_pg.py``.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,7 +87,6 @@ class _FakeChatRepo:
 
 
 def _make_app(*, data_dir: Path, repo: _FakeChatUploadsRepo, sessions: dict[str, str], user=None):
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
 
@@ -107,9 +105,10 @@ def _make_app(*, data_dir: Path, repo: _FakeChatUploadsRepo, sessions: dict[str,
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+def data_dir(tmp_path: Path, monkeypatch) -> Path:
     d = tmp_path / "data"
     d.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(d))
     return d
 
 
@@ -122,7 +121,6 @@ def _write_upload(data_dir: Path, owner_email: str, filename: str, content: byte
     """Attach (and list) now require the physical file to still exist
     (#2869, round 5) — write it under the same tree ``user_uploads_dir``
     resolves, using ``DATA_DIR`` (set by ``_make_app``)."""
-    os.environ["DATA_DIR"] = str(data_dir)
     from app.chat.workdir import user_uploads_dir
 
     d = user_uploads_dir(owner_email)

@@ -287,7 +287,31 @@ def fetch_ci_runs(repo: Path, start_epoch: int, end_epoch: int) -> tuple[dict[in
         if fetched < total:
             notes.append(f"GitHub returned {fetched} of {total} runs created {iso(cursor)}..{iso(chunk_end)}")
         cursor = chunk_end
+    for run_id, conclusion in runs.items():
+        if conclusion == "cancelled" and required_job_failed(repo, run_id):
+            runs[run_id] = "failure"
     return runs, notes
+
+
+def required_job_failed(repo: Path, run_id: int) -> bool:
+    jq = '.jobs[] | select(.name == "test") | .conclusion'
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--jq",
+            jq,
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ReportError(f"gh api failed: {result.stderr.strip()}")
+    return "failure" in result.stdout.split()
 
 
 def summarize_runs(conclusions: list[str]) -> dict[str, Any]:

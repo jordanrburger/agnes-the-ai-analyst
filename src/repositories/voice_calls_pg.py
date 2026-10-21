@@ -191,7 +191,11 @@ class VoiceCallsPgRepository:
     def get_by_chat_session_id(self, session_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM voice_calls WHERE chat_session_id = :sid"), {"sid": session_id}
+                sa.text(
+                    "SELECT * FROM voice_calls WHERE chat_session_id = :sid "
+                    "ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1"
+                ),
+                {"sid": session_id},
             ).first()
         return _row(row)
 
@@ -373,6 +377,13 @@ class VoiceCallsPgRepository:
             conn.execute(
                 sa.text("UPDATE voice_calls SET post_end_done_at = COALESCE(post_end_done_at, :now) WHERE id = :id"),
                 {"id": call_id, "now": datetime.now(UTC)},
+            )
+
+    def replace_chat_session_id(self, call_id: str, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE voice_calls SET chat_session_id = :s WHERE id = :id"),
+                {"s": session_id, "id": call_id},
             )
 
     def set_chat_session_id(self, call_id: str, session_id: str) -> None:

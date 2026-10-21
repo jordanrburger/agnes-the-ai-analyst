@@ -1,0 +1,58 @@
+{
+  "data": [
+    {
+      "type": "kai-memory",
+      "id": "11111111-1111-4111-8111-111111111111",
+      "attributes": {
+        "content": "Our fiscal year starts in July.",
+        "status": "approved",
+        "chatId": "chat-aaa",
+        "createdBy": "analyst@example.com"
+      },
+      "meta": {
+        "projectId": 1234,
+        "createdAt": "2026-09-01T08:00:00Z",
+        "lastUpdated": "2026-09-30T12:15:00Z"
+      }
+    },
+    {
+      "type": "kai-memory",
+      "id": "22222222-2222-4222-8222-222222222222",
+      "attributes": {
+        "content": "An active customer has an order in the last 90 days.",
+        "status": "approved",
+        "chatId": "chat-bbb"
+      },
+      "meta": null
+    },
+    {
+      "type": "kai-memory",
+      "id": "33333333-3333-4333-8333-333333333333",
+      "attributes": {
+        "content": "Revenue is reported net of refunds.",
+        "status": "pending",
+        "chatId": "chat-ccc",
+        "createdBy": "analyst@example.com"
+      },
+      "meta": {"projectId": 1234}
+    },
+    {
+      "type": "kai-memory",
+      "id": "44444444-4444-4444-8444-444444444444",
+      "attributes": {
+        "content": "Old note from a retired workflow.",
+        "status": "archived",
+        "chatId": "chat-ddd"
+      }
+    },
+    {
+      "type": "kai-memory",
+      "id": "55555555-5555-4555-8555-555555555555",
+      "attributes": {
+        "status": "approved",
+        "chatId": "chat-eee"
+      },
+      "meta": {"projectId": 1234}
+    }
+  ]
+}

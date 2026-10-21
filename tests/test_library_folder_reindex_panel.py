@@ -4,6 +4,7 @@ import pytest
 
 from app.api import collection_folder_reindex as route_module
 from connectors.sharepoint.folder_reindex import FeedingScope
+from tests.helpers.read_scope import collection_scope
 from tests.test_api_collections import _auth, _seed_files_direct
 
 
@@ -38,6 +39,22 @@ def test_the_size_counts_only_files_under_the_folder_not_every_search_match(seed
     html = _page(seeded_app, collection["slug"], "?q=Reports/Q1")
     assert "Reindex folder “Reports/Q1”" in html
     assert 'id="folder-reindex-confirm"' not in html
+
+
+def test_a_reload_during_a_reindex_hands_the_page_the_running_job(seeded_app, collection, feed):
+    from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND
+    from src.repositories import jobs_repo
+
+    assert (
+        route_module.folder_reindex_panel(collection["id"], "Reports/Q1", None, collection_scope(None)).active_job_id
+        is None
+    )
+    job = jobs_repo().enqueue(FOLDER_REINDEX_JOB_KIND, {"collection_id": collection["id"], "rel_path": "Reports/Q1"})
+
+    assert (
+        route_module.folder_reindex_panel(collection["id"], "Reports/Q1", None, collection_scope(None)).active_job_id
+        == job["id"]
+    )
 
 
 def test_no_button_on_the_duckdb_app_state_backend(seeded_app, collection, feed, monkeypatch):

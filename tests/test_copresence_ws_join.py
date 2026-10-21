@@ -10,7 +10,6 @@ Tests:
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -23,6 +22,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from tests._system_db import migrated_system_db
+from tests._wait import wait_until
 
 
 class FakeSink:
@@ -66,7 +66,7 @@ def _make_manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=5),
+        config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
     )
     return mgr, repo
 
@@ -552,10 +552,7 @@ def test_a_co_drivers_turn_marks_the_session_driven_by_someone_else(co_ws_app, f
     fake_manager_on_state(_ok)
     with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
         ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-9"})
-        for _ in range(50):
-            if marked:
-                break
-            time.sleep(0.05)
+        wait_until(lambda: marked)
     assert marked == [co_id]
 
 

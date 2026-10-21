@@ -7,6 +7,7 @@ export const DOMAIN: CSSProperties = {
   color: 'var(--ds-text-secondary)',
   padding: '2px 8px',
   borderRadius: 'var(--radius-full)',
+  whiteSpace: 'nowrap',
 }
 
 export const META: CSSProperties = {
@@ -18,6 +19,7 @@ export const META_END: CSSProperties = { ...META, marginLeft: 'auto' }
 
 export const HEAD: CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-2)',
 }

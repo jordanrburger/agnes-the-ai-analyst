@@ -1,7 +1,9 @@
 import { Badge, Button } from '@keboola/design'
+import { Pin } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
-import { IndexBody, type Column } from './IndexBody'
+import { IndexBody, IndexResults, type CardContext, type Column } from './IndexBody'
+import { ResourceName } from './ResourceName'
 import { DATASETS, formatRows, type Dataset } from './fixtures/catalog'
 
 const MODE_COLOR = { local: 'green', remote: 'blue', materialized: 'purple' } as const
@@ -25,7 +27,7 @@ const DATASET_COLUMNS: Column<Dataset>[] = [
 function DatasetCard(d: Dataset) {
   return (
     <>
-      <strong>{d.name}</strong>
+      <strong data-card-title="">{d.name}</strong>
       <div>{d.owner}</div>
       <div>
         <Badge color={MODE_COLOR[d.mode]}>{d.mode}</Badge> {formatRows(d.rows)} rows
@@ -68,6 +70,85 @@ export const WithRowActions: Story = {
   },
 }
 
+export const QuietRowActions: Story = {
+  args: {
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      quick: (d) => (
+        <Button variant="invisible" size="small" aria-label={`Preview ${d.name}`}>
+          Preview
+        </Button>
+      ),
+      menu: (d) => [
+        { label: 'Details', onSelect: fn() },
+        { label: 'Copy link', onSelect: fn() },
+        { label: `Delete ${d.name}`, onSelect: fn(), danger: true },
+      ],
+    },
+  },
+}
+
+export const QuietRowActionsInCards: Story = {
+  args: {
+    view: 'cards',
+    card: DatasetCard,
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      menu: () => [{ label: 'Details', onSelect: fn() }],
+    },
+  },
+}
+
+export const QuietRowActionsBesideTheCardTitle: Story = {
+  args: {
+    view: 'cards',
+    card: (d: Dataset, { actions }: CardContext) => (
+      <ResourceName
+        variant="card"
+        kind="data"
+        title={d.name}
+        meta={`Owned by ${d.owner}`}
+        detail={`${d.mode} · ${formatRows(d.rows)} rows`}
+        actions={actions}
+      />
+    ),
+    rowActions: {
+      label: (d) => `Actions for ${d.name}`,
+      quick: (_d, view) =>
+        view === 'cards' ? (
+          <Button variant="invisible" size="icon-xs" aria-label="Pin">
+            <Pin aria-hidden size={16} />
+          </Button>
+        ) : null,
+      menu: () => [{ label: 'Details', onSelect: fn() }],
+    },
+  },
+}
+
+export const GroupWithHint: Story = {
+  args: {
+    rows: undefined,
+    groups: [
+      {
+        key: 'g',
+        label: 'Data packages',
+        hint: 'Governed data you can query',
+        end: <a href="#">Manage →</a>,
+        rows: DATASETS.slice(0, 3),
+      },
+    ],
+  },
+}
+
+export const CompactHidesColumns: Story = {
+  args: {
+    compact: true,
+    columns: DATASET_COLUMNS.map((c) =>
+      c.id === 'owner' || c.id === 'updated' ? { ...c, compact: 'hide' as const } : c,
+    ),
+  },
+}
+
 export const RowActivate: Story = {
   args: { onRowActivate: fn() },
 }
@@ -84,11 +165,32 @@ export const Cards: Story = {
   },
 }
 
+export const ClickableCards: Story = {
+  parameters: { sheet: true },
+  args: {
+    view: 'cards',
+    card: DatasetCard,
+    onRowActivate: fn(),
+    selectedKey: DATASETS[1]?.id,
+  },
+}
+
 export const WithFooter: Story = {
   args: {
     rows: DATASETS.slice(0, 3),
     footer: <p className="muted">Showing 3 of 8 datasets.</p>,
   },
+}
+
+export const CustomResultsLoading: Story = {
+  render: () => (
+    <IndexResults<Dataset>
+      rows={undefined as unknown as Dataset[]}
+      state="loading"
+      messages={{ loading: 'Loading…', empty: 'No datasets.' }}
+      results={() => null}
+    />
+  ),
 }
 
 export const Loading: Story = {
@@ -109,4 +211,21 @@ export const Failed: Story = {
 
 export const Blocked: Story = {
   args: { rows: undefined, state: 'blocked' },
+}
+
+export const CustomResults: Story = {
+  render: (args) => (
+    <IndexResults<Dataset>
+      messages={args.messages}
+      rows={DATASETS.slice(0, 3)}
+      state="ready"
+      results={(rows) => (
+        <ul>
+          {rows.map((d) => (
+            <li key={d.id}>{d.name}</li>
+          ))}
+        </ul>
+      )}
+    />
+  ),
 }

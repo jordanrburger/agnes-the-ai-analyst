@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "restates-mrr-model-jun", "author": "jun@outfitters.example", "timestamp": "2026-04-08T10:00:00Z", "message": {"role": "user", "content": "How is club MRR defined?"}}
+{"type": "assistant", "sessionId": "restates-mrr-model-jun", "timestamp": "2026-04-08T10:00:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "I looked it up in the semantic model. The club/mrr metric is the sum of the monthly price of every active recurring subscription, as of the last day of the month. It uses the subscriptions table."}], "model": "corpus"}}
+{"type": "user", "sessionId": "restates-mrr-model-jun", "timestamp": "2026-04-08T10:01:20Z", "message": {"role": "user", "content": "Great, thanks."}}
+{"type": "assistant", "sessionId": "restates-mrr-model-jun", "timestamp": "2026-04-08T10:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Glad to help."}], "model": "corpus"}}

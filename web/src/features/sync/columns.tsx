@@ -1,5 +1,5 @@
 import { Badge } from '@keboola/design'
-import { RowActions, type Column } from '../../patterns'
+import { RowActions, Timestamp, type Column } from '../../patterns'
 import type { TableRegistryRow } from './types'
 
 export function fmtSize(bytes: number | null | undefined): string {
@@ -8,18 +8,6 @@ export function fmtSize(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
   if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB'
   return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB'
-}
-
-export function fmtDate(s: string | null | undefined): string {
-  if (!s) return '—'
-  const d = new Date(s)
-  if (isNaN(d.getTime())) return s
-  const now = new Date()
-  const diff = Math.floor((now.getTime() - d.getTime()) / 1000)
-  if (diff < 60) return diff + 's ago'
-  if (diff < 3600) return Math.floor(diff / 60) + 'm ago'
-  if (diff < 86400) return Math.floor(diff / 3600) + 'h ago'
-  return d.toLocaleDateString()
 }
 
 const REFRESH_MODE_LABEL: Record<string, string> = {
@@ -35,14 +23,8 @@ export function refreshChip(row: TableRegistryRow): string {
   return REFRESH_MODE_LABEL[mode] || mode
 }
 
-export function matchesFilter(row: TableRegistryRow, term: string): boolean {
-  const ft = term.trim().toLowerCase()
-  if (!ft) return true
-  return (
-    row.id.toLowerCase().includes(ft) ||
-    (row.source_type || '').toLowerCase().includes(ft) ||
-    (row.bucket || '').toLowerCase().includes(ft)
-  )
+export function searchText(row: TableRegistryRow): string[] {
+  return [row.id, row.source_type || '', row.bucket || '']
 }
 
 type StatusColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'
@@ -94,22 +76,22 @@ export const SYNC_COLUMNS: Column<TableRegistryRow>[] = [
   {
     id: 'upstream_changed',
     header: 'Upstream changed',
-    cell: (row) => fmtDate(row.upstream_changed_at),
+    cell: (row) => <Timestamp value={row.upstream_changed_at} />,
   },
   {
     id: 'downloaded',
     header: 'Downloaded',
-    cell: (row) => fmtDate(row.downloaded_at),
+    cell: (row) => <Timestamp value={row.downloaded_at} />,
   },
   {
     id: 'last_checked',
     header: 'Last checked',
-    cell: (row) => fmtDate(row.last_checked_at),
+    cell: (row) => <Timestamp value={row.last_checked_at} />,
   },
   {
     id: 'views_rebuilt',
     header: 'Views rebuilt',
-    cell: (row) => fmtDate(row.last_sync),
+    cell: (row) => <Timestamp value={row.last_sync} />,
   },
   {
     id: 'rows',

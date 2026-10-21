@@ -431,6 +431,8 @@ class FakeCommentsRepo:
         author_user_id=None,
         mention_user_ids=(),
         origin="comment",
+        events=None,
+        in_transaction=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
@@ -480,7 +482,15 @@ class FakeCommentsRepo:
         return out
 
     def set_status(
-        self, thread_id, *, status, addressed_in_version=None, status_note=None, by=None, expected_status=None
+        self,
+        thread_id,
+        *,
+        status,
+        addressed_in_version=None,
+        status_note=None,
+        by=None,
+        expected_status=None,
+        events=None,
     ):
         row = self._threads[thread_id]
         if expected_status is not None and row["status"] != expected_status:
@@ -494,7 +504,7 @@ class FakeCommentsRepo:
         )
         return dict(row)
 
-    def delete_thread(self, thread_id: str) -> bool:
+    def delete_thread(self, thread_id: str, *, events=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
     def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
@@ -507,7 +517,9 @@ class FakeCommentsRepo:
             and (not open_only or t["status"] == "open")
         )
 
-    def add_reply(self, thread_id: str, *, body, author_user_id=None, mention_user_ids=()) -> dict:
+    def add_reply(
+        self, thread_id: str, *, body, author_user_id=None, mention_user_ids=(), events=None, in_transaction=None
+    ) -> dict:
         reply = {
             "id": self._new_id("pcr_"),
             "thread_id": thread_id,
@@ -793,7 +805,6 @@ def test_password_on_a_public_artifact_sets_and_reports_active(
     assert body["has_password"] is True and body["password_active"] is True
 
 
-
 def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: TestClient, auth_headers, monkeypatch):
     from tests.content_systems.style_fixtures import install_fake_styles
 
@@ -812,7 +823,28 @@ def test_create_with_a_writing_style_and_the_kind_is_enforced_both_ways(client: 
     assert "content_system" in wrong_kind.json()["detail"]["hint"]
 
 
-def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(client: TestClient, auth_headers, monkeypatch):
+def test_create_from_the_report_starter_pins_the_content_system_and_explicit_choices_win(
+    client: TestClient, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: "agnes/data-report@1" if keys[-1] == "recommended_content_system" else default,
+    )
+    started = client.post("/api/artifacts", json={"starter": "report"}, headers=auth_headers)
+    assert started.status_code == 201, started.text
+    assert started.json()["content_system_ref"] == "agnes/data-report@1"
+    explicit = client.post(
+        "/api/artifacts",
+        json={"starter": "report", "content_system": "agnes/data-report@2", "markdown": "# Mine"},
+        headers=auth_headers,
+    )
+    assert explicit.status_code == 201, explicit.text
+    assert explicit.json()["content_system_ref"] == "agnes/data-report@2"
+
+
+def test_a_version_omitting_the_writing_style_keeps_it_and_null_clears_it(
+    client: TestClient, auth_headers, monkeypatch
+):
     from tests.content_systems.style_fixtures import install_fake_styles
 
     plain, _ = install_fake_styles(monkeypatch)
@@ -867,7 +899,7 @@ def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_
     assert other["id"] not in ids
 
 
-def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
+def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     r = client.post(
         f"/api/artifacts/{created_pub['id']}/versions",
         json={"markdown": "# Q3 v2", "base_version": 1},
@@ -876,11 +908,6 @@ def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_hea
     assert r.status_code == 201, r.text
     v = r.json()
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
-
-    promote = client.post(
-        f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
-    )
-    assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
 
 
 def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):

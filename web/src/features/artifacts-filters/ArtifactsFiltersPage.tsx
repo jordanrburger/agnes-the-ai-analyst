@@ -1,4 +1,5 @@
-import { Button, ButtonInline, Toaster, TooltipProvider, toast } from '@keboola/design'
+import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
+import { toast } from '../../patterns/toast'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -6,7 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ArrowUpRight, Bell } from '@keboola/design/icons'
+import { ArrowUpRight, Bell, ChevronDown } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -14,33 +15,41 @@ import {
   FacetChips,
   FacetFilter,
   IndexBody,
+  PageHeader,
+  PrimaryActionButton,
   SidePanel,
   StateView,
   useFacetMenu,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
-import { isNoDefaultChannel } from '../artifacts-preview/api'
-import { plural } from '../artifacts-preview/format'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactPatch, ArtifactRowData, FacetQuery } from '../artifacts-preview/types'
-import { KEYS, WATCHES_PATH, artifactsFiltersApi, type FiltersApi } from './api'
-import { ArtifactDrawer } from './ArtifactDrawer'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactRowData, FacetQuery } from './types'
+import {
+  KEYS,
+  NEW_REPORT_PATH,
+  WATCHES_PATH,
+  artifactsFiltersApi,
+  isNoDefaultChannel,
+  type FiltersApi,
+} from './api'
 import {
   ArtifactCard,
+  readerUrl,
+  toggleCheck,
   columns,
-  type DetailsFocus,
-  type FocusRequest,
+  ownerName,
   type RowContext,
 } from './columns'
 import {
-  DesignSystemsList,
+  DesignSystemDetails,
   NewDesignSystemPanel,
   matchesDesignSystem,
   type DesignSystemRow,
 } from './DesignSystems'
 import {
   DEFAULT_DISPLAY,
-  DisplayMenu,
+  ArtifactDisplayMenu,
   GROUP_LABELS,
   groupRows,
   isDefaultDisplay,
@@ -51,9 +60,17 @@ import {
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
 import { ArtifactPreview } from './ArtifactPreview'
-import { ContentSystemsList, matchesContentSystem, type ContentSystemRow } from './ContentSystems'
+import {
+  AddContentSystemPanel,
+  ContentSystemDetails,
+  contentSystemSel,
+  matchesContentSystem,
+  SystemsExplainerButton,
+  type ContentSystemRow,
+} from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
-import { NewArtifactButton, NewArtifactContext } from './Menus'
+import { findSystem, SystemsList, systemSel } from './Systems'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -61,7 +78,7 @@ import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
   ViewBar,
-  ViewTabs,
+  ArtifactViewTabs,
   hasViewChanges,
   sameDisplay,
   sameSearch,
@@ -76,12 +93,11 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
-  currentPageLink,
   tagsOf,
   isFiltered,
   isSentToMe,
   listQuery,
-  isLibraryView,
+  ownerIdsToNames,
   placeOf,
   placeSearch,
   searchHref,
@@ -97,7 +113,6 @@ const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
 const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
-const SHARING_QUERIES = new Set(['shares', 'share-groups', 'people'])
 const AUTO_PAGES = 4
 const RENDER_STEP = 50
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
@@ -173,6 +188,7 @@ export interface ArtifactsFiltersPageProps {
   search: FiltersSearch
   currentUserId: string | null
   isAdmin: boolean
+  instanceName: string
   instanceSettings?: ArtifactSettings
   newArtifactRequest?: number
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
@@ -182,6 +198,7 @@ export interface ArtifactSettings {
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
+  origin?: string | null
 }
 
 export function ArtifactsFiltersPage({
@@ -189,6 +206,7 @@ export function ArtifactsFiltersPage({
   search,
   currentUserId: me,
   isAdmin,
+  instanceName,
   instanceSettings,
   newArtifactRequest = 0,
   onSearch,
@@ -200,8 +218,6 @@ export function ArtifactsFiltersPage({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
-  const docked =
-    (width === null || width >= DOCK_MIN) && Boolean(search.sel) && !isLibraryView(search.view)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -292,17 +308,18 @@ export function ArtifactsFiltersPage({
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => {
-    api.recordVisit().catch(() => undefined)
-  }, [api])
-
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
   const tags: TagCount[] = allPlace.data?.my_labels ?? []
 
   const query = listQuery(search)
-  const isDesignSystems = place === 'design-systems'
-  const isContentSystems = place === 'content-systems'
-  const isLibrary = isDesignSystems || isContentSystems
+  const isLibrary = place === 'systems'
+  const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
+  const legacySel = !isLibrary ? search.sel : undefined
+  const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
+  useEffect(() => {
+    if (legacySel)
+      window.location.replace(`/artifacts/${encodeURIComponent(legacySel)}?return=${legacyBack}`)
+  }, [legacySel, legacyBack])
   const list = useInfiniteQuery({
     queryKey: KEYS.list(query),
     queryFn: ({ pageParam }) => api.list({ ...query, offset: pageParam }),
@@ -323,7 +340,7 @@ export function ArtifactsFiltersPage({
   const contentSystems = useQuery({
     queryKey: KEYS.contentSystems,
     queryFn: api.contentSystems,
-    enabled: isContentSystems,
+    enabled: isLibrary,
     staleTime: 5 * 60_000,
   })
   const allContentSystems: ContentSystemRow[] =
@@ -332,15 +349,46 @@ export function ArtifactsFiltersPage({
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
+  const selectedSystem = isLibrary
+    ? findSystem(search.sel, allDesignSystems, allContentSystems)
+    : undefined
+  const selectedContentSystem = selectedSystem?.kind === 'content' ? selectedSystem.row : undefined
+  const selectedDesignSystem = selectedSystem?.kind === 'design' ? selectedSystem.row : undefined
+  const selectedLibraryRow = selectedSystem
+  const linkedSelection = useRef(search.sel)
+  const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
+  const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
+  useEffect(() => {
+    if (!isLibrary || !libraryLoaded) return
+    if (!selectedSel || !search.sel) {
+      linkedSelection.current = undefined
+      return
+    }
+    const key = search.sel
+    const timer = window.setTimeout(() => {
+      const card = document
+        .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(selectedSel)}"]`)
+        ?.closest<HTMLElement>('.index-card')
+      if (!card) return
+      const arrived = linkedSelection.current === key
+      linkedSelection.current = undefined
+      const box = card.getBoundingClientRect()
+      if (arrived) card.scrollIntoView({ block: 'center' })
+      else if (box.top < 0 || box.bottom > window.innerHeight)
+        card.scrollIntoView({ block: 'nearest' })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [isLibrary, libraryLoaded, selectedSel, search.sel])
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
     queryFn: api.designSystemExamples,
-    enabled: isAdmin && isDesignSystems,
+    enabled: isAdmin && isLibrary,
     staleTime: Infinity,
     retry: false,
   })
   const installed = new Set(allDesignSystems.map((row) => row.slug))
   const missingExamples = (examples.data?.data ?? []).filter((e) => !installed.has(e.slug)).length
+  const offerStarters = isAdmin && (examples.isError || missingExamples > 0)
   const [newDesignSystemOpen, setNewDesignSystemOpen] = useState(false)
   const [newDesignSystemError, setNewDesignSystemError] = useState<string | null>(null)
   const loaded = useMemo(() => {
@@ -350,6 +398,12 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
+  const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me))
+  const renameOwner = useRef(patch)
+  renameOwner.current = patch
+  useEffect(() => {
+    if (ownerNamed) renameOwner.current({ owner: ownerNamed }, { replace: true })
+  }, [ownerNamed])
   const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const truncated = list.hasNextPage
   const facets = rowFacets(me, place, {
@@ -425,9 +479,8 @@ export function ArtifactsFiltersPage({
     onSuccess: (created) => {
       setNewDesignSystemOpen(false)
       setNewDesignSystemError(null)
-      toast.success(`Created ${created.name ?? created.slug}`, {
-        description: 'Publish its first version with agnes design-system version.',
-      })
+      toast.success(`Created ${created.name ?? created.slug}`)
+      onSearch({ view: 'systems', sel: created.slug ? `design:${created.slug}` : undefined })
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
     onError: (error) =>
@@ -452,7 +505,44 @@ export function ArtifactsFiltersPage({
     setNewDesignSystemError(null)
     setNewDesignSystemOpen(true)
   }
+  const [addContentSystemOpen, setAddContentSystemOpen] = useState(false)
+  const importWorkedExamples = useMutation({
+    mutationFn: api.importContentSystemExamples,
+    onSuccess: (result) => {
+      const parts = [
+        result.imported.length > 0 && `added ${plural(result.imported.length, 'example')}`,
+        (result.updated?.length ?? 0) > 0 && `updated ${result.updated?.length}`,
+        (result.conflicts?.length ?? 0) > 0 &&
+          `left ${result.conflicts?.length} alone because they were changed`,
+      ].filter(Boolean)
+      toast.success(
+        parts.length > 0
+          ? `Worked examples: ${parts.join(', ')}`
+          : 'Every worked example is already current',
+      )
+      return queryClient.invalidateQueries({ queryKey: KEYS.all })
+    },
+    onError: (error) => toast.error(readableError(error)),
+  })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  const [newArtifactPreset, setNewArtifactPreset] = useState<
+    { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
+  >(undefined)
+  const openNewArtifactWith = (preset: {
+    contentSystem?: string
+    writingStyle?: string
+    designSystem?: string
+  }) => {
+    setNewArtifactPreset(preset)
+    newArtifactOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setNewArtifactOpen(true)
+  }
+  const useContentSystem = (row: ContentSystemRow) =>
+    openNewArtifactWith(
+      row.content_kind === 'style' ? { writingStyle: row.ref } : { contentSystem: row.ref },
+    )
+
   useEffect(() => {
     if (newArtifactRequest > 0) setNewArtifactOpen(true)
   }, [newArtifactRequest])
@@ -467,11 +557,6 @@ export function ArtifactsFiltersPage({
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
-  const refreshAfterSharing = () =>
-    queryClient.invalidateQueries({
-      queryKey: KEYS.all,
-      predicate: (query) => !SHARING_QUERIES.has(String(query.queryKey[1])),
-    })
   const fail = (error: unknown) => {
     if (isNoDefaultChannel(error)) setNeedsChannel(true)
     else toast.error(readableError(error))
@@ -519,12 +604,6 @@ export function ArtifactsFiltersPage({
       return refresh()
     },
   })
-  const settings = useMutation({
-    mutationFn: ({ row, body }: { row: ArtifactRowData; body: ArtifactPatch }) =>
-      api.patch(row.id, body),
-    onSuccess: () => refresh(),
-    onError: fail,
-  })
   const setStatus = useMutation({
     mutationFn: ({ row, status }: { row: ArtifactRowData; status: 'final' | 'draft' }) =>
       api.patch(row.id, { status }),
@@ -547,9 +626,8 @@ export function ArtifactsFiltersPage({
   })
   const restore = useMutation({
     mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: (_d, row) => {
+    onSuccess: () => {
       toast.success('Restored as a draft')
-      if (place === 'trash' && search.sel === row.id) patch({ sel: undefined })
       return refresh()
     },
     onError: fail,
@@ -575,34 +653,9 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
   const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
-  const [focusRequest, setFocusRequest] = useState<FocusRequest | undefined>()
-  const focusSeq = useRef(0)
-  const selectedFromList = search.sel ? loaded.find((r) => r.id === search.sel) : undefined
-  const one = useQuery({
-    queryKey: KEYS.one(search.sel ?? ''),
-    queryFn: () => api.one(search.sel ?? ''),
-    enabled: Boolean(search.sel) && !selectedFromList && !list.isPending,
-  })
-  const selectedRow = selectedFromList ?? one.data ?? null
-  const versions = useQuery({
-    queryKey: KEYS.versions(search.sel ?? ''),
-    queryFn: () => api.versions(search.sel ?? ''),
-    enabled: Boolean(selectedRow),
-    staleTime: 30_000,
-  })
-  const showDetails = (row: ArtifactRowData, focus?: DetailsFocus) => {
-    if (focus) {
-      focusSeq.current += 1
-      setFocusRequest({ focus, seq: focusSeq.current, id: row.id })
-    }
-    patch({ sel: row.id })
-  }
-  const focusDrawerOnOpen = useRef(false)
-  focusDrawerOnOpen.current = docked && focusRequest?.focus !== 'tags'
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
-      if (focusDrawerOnOpen.current) drawerRef.current?.focus({ preventScroll: true })
       return
     }
     const id = lastOpened.current
@@ -610,49 +663,15 @@ export function ArtifactsFiltersPage({
     if (!id) return
     const active = document.activeElement
     if (active && active !== document.body && !drawerRef.current?.contains(active)) return
-    document
-      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`)
-      ?.focus({ preventScroll: true })
+    const target =
+      document.querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`) ??
+      searchRef.current
+    target?.focus({ preventScroll: true })
   }, [search.sel])
-  const detailsHref = (row: ArtifactRowData) => searchHref({ ...search, sel: row.id })
-  const settingsHref = (row: ArtifactRowData) =>
+  const detailsHref = (row: ArtifactRowData, hash?: string) =>
     `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
-      searchHref({ ...search, sel: row.id }),
-    )}`
-  const rename = useMutation({
-    mutationFn: ({ row, title }: { row: ArtifactRowData; title: string }) =>
-      api.rename(row.id, title),
-    onSuccess: () => {
-      toast.success('Renamed')
-      return refresh()
-    },
-    onError: fail,
-  })
-  const editTags = useMutation({
-    scope: { id: 'artifact-tags' },
-    mutationFn: ({
-      row,
-      add,
-      remove,
-    }: {
-      row: ArtifactRowData
-      add?: string[]
-      remove?: string[]
-    }) => api.setTags(row.id, { add, remove }),
-    onSuccess: (_d, { row, remove }) => {
-      const removed = remove?.[0]
-      if (removed)
-        toast.success(`Removed tag “${removed}”`, {
-          id: `tags-${row.id}`,
-          action: {
-            label: 'Undo',
-            onClick: () => editTags.mutate({ row, add: [removed] }),
-          },
-        })
-      return refresh()
-    },
-    onError: fail,
-  })
+      searchHref({ ...search, sel: undefined }),
+    )}${hash ? `#${hash}` : ''}`
   const bulk = useMutation({
     mutationFn: async ({
       action,
@@ -737,8 +756,6 @@ export function ArtifactsFiltersPage({
             : undefined,
       })
       const doneIds = new Set(done.map((row) => row.id))
-      const leaves = action === 'restore' || (action === 'trash' && place !== 'trash')
-      if (leaves && search.sel && doneIds.has(search.sel)) patch({ sel: undefined })
       if (done.length > 0)
         setChecked((prev) => new Set([...prev].filter((id) => !doneIds.has(id) && failed > 0)))
       return refresh()
@@ -765,7 +782,6 @@ export function ArtifactsFiltersPage({
     me,
     activeTags: selectedTags,
     show: (property) => shows(display, property),
-    selectedId: search.sel,
     checked,
     onCheck: (row, on) =>
       setChecked((prev) => {
@@ -774,9 +790,7 @@ export function ArtifactsFiltersPage({
         else next.delete(row.id)
         return next
       }),
-    onShowDetails: showDetails,
     detailsHref,
-    settingsHref,
     watchPendingId: watch.isPending ? (watch.variables?.id ?? null) : null,
     onWatch: (row) => {
       if (!watch.isPending) watch.mutate(row)
@@ -823,7 +837,7 @@ export function ArtifactsFiltersPage({
             {search.q && (
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 onClick={() => onSearch({ ...search, q: undefined, sort: undefined })}
               >
@@ -833,7 +847,7 @@ export function ArtifactsFiltersPage({
             {!searchOnly && (
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 onClick={() => onSearch(clearFilters(search))}
               >
@@ -859,7 +873,7 @@ export function ArtifactsFiltersPage({
           ? `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`
           : 'Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.',
         action: (
-          <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+          <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
             See all I can see
           </Button>
         ),
@@ -867,13 +881,23 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         message: 'You have not made any artifacts yet.',
-        action: <NewArtifactButton />,
+        action: (
+          <>
+            <NewReportButton />
+            <NewArtifactButton />
+          </>
+        ),
       }
     if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
     return {
       message:
         'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
-      action: <NewArtifactButton />,
+      action: (
+        <>
+          <NewReportButton />
+          <NewArtifactButton />
+        </>
+      ),
     }
   }
 
@@ -941,7 +965,7 @@ export function ArtifactsFiltersPage({
           narrow={narrow}
           guide={guide}
           note={place === 'all' ? undefined : EXAMPLES_NOTES[place]}
-          host={instanceSettings?.host}
+          origin={instanceSettings?.origin}
         />
       )
     if (ready === 'ready' && total === 0) {
@@ -983,8 +1007,12 @@ export function ArtifactsFiltersPage({
             preview={layout === 'grid' ? <ArtifactPreview row={row} api={api} /> : undefined}
           />
         )}
-        onRowActivate={(row) => showDetails(row)}
-        selectedKey={search.sel}
+        onRowActivate={(row) => {
+          if (checked.size > 0) return toggleCheck(row, ctx)
+          const url = readerUrl(row)
+          if (url) window.open(url, '_blank', 'noopener,noreferrer')
+          else window.location.assign(detailsHref(row))
+        }}
         footer={footer}
         groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}
       />
@@ -1053,9 +1081,9 @@ export function ArtifactsFiltersPage({
     onSearch({ ...activeView.search, v: activeView.id, q: search.q, sel: search.sel })
   }
   const viewTabs = (
-    <ViewTabs
+    <ArtifactViewTabs
       places={placeTabs}
-      utilities={['design-systems', 'content-systems', 'trash']}
+      utilities={['systems', 'trash']}
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -1078,7 +1106,7 @@ export function ArtifactsFiltersPage({
       onEdit={(view) => setEditor({ mode: 'edit', view })}
     />
   )
-  const filterButton = (trigger: 'filter' | 'add' = 'filter') => (
+  const filterButton = (trigger: 'filter' | 'add' | 'icon' = narrow ? 'icon' : 'filter') => (
     <FacetFilter
       label="Filter artifacts"
       facets={facets}
@@ -1091,7 +1119,7 @@ export function ArtifactsFiltersPage({
     />
   )
   const displayMenu = (compact: boolean) => (
-    <DisplayMenu
+    <ArtifactDisplayMenu
       prefs={display}
       layout={layout}
       onLayout={setLayout}
@@ -1117,14 +1145,14 @@ export function ArtifactsFiltersPage({
             >
               Save as new view
             </Button>
-            <Button type="button" variant="outline" size="small" onClick={saveActiveView}>
+            <Button type="button" variant="secondary" size="small" onClick={saveActiveView}>
               Save view
             </Button>
           </>
         ) : (
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             size="small"
             onClick={() => setEditor({ mode: 'create' })}
           >
@@ -1134,56 +1162,56 @@ export function ArtifactsFiltersPage({
       </span>
     ) : null
 
-  const drawerOpen = Boolean(search.sel) && !isLibrary
+  const systemOpen = isLibrary && Boolean(search.sel)
+  const contentSystemOpen = systemOpen && selectedSystem?.kind === 'content'
+  const designSystemOpen = systemOpen && selectedSystem?.kind === 'design'
+  const drawerOpen = systemOpen
+  const drawerLabel = designSystemOpen
+    ? 'Design system'
+    : contentSystemOpen
+      ? selectedContentSystem?.content_kind === 'style'
+        ? 'Writing style'
+        : 'Document type'
+      : 'System'
   const renderDrawer = (inSheet: boolean) =>
-    drawerOpen && selectedRow ? (
-      <ArtifactDrawer
+    selectedDesignSystem ? (
+      <DesignSystemDetails
+        key={selectedDesignSystem.id}
+        row={selectedDesignSystem}
         inSheet={inSheet}
-        row={selectedRow}
-        me={me}
-        focusRequest={focusRequest}
-        onFocusHandled={() => setFocusRequest(undefined)}
-        api={api}
-        versions={versions.data?.data}
-        tagCounts={tags}
-        settingsHref={settingsHref(selectedRow)}
-        busy={watch.isPending}
-        patching={settings.isPending}
-        onPatch={(body) => settings.mutate({ row: selectedRow, body })}
         onClose={() => patch({ sel: undefined })}
-        onWatch={() => watch.mutate(selectedRow)}
-        onCopyLink={() => copyLink(selectedRow)}
-        onRename={(title) => rename.mutate({ row: selectedRow, title })}
-        statusPending={
-          setStatus.isPending && setStatus.variables?.row.id === selectedRow.id
-            ? setStatus.variables.status
-            : undefined
-        }
-        onSetStatus={(status) => {
-          if (!setStatus.isPending) setStatus.mutate({ row: selectedRow, status })
-        }}
-        onSetTags={({ add, remove }) => editTags.mutateAsync({ row: selectedRow, add, remove })}
-        onSharingChanged={refreshAfterSharing}
-        onTrash={() => trash.mutate(selectedRow)}
-        onRestore={() => restore.mutate(selectedRow)}
+        onUse={(row) => openNewArtifactWith({ designSystem: `${row.id}@${row.head_version}` })}
       />
-    ) : drawerOpen && (one.isPending || list.isPending) ? (
-      <StateView state="loading" message="Loading details…" />
-    ) : drawerOpen ? (
-      <StateView
-        state="not_found"
-        message="This artifact is not in the list you can see."
-        action={
-          <Button
-            type="button"
-            variant="outline"
-            size="small"
-            onClick={() => patch({ sel: undefined })}
-          >
-            Close
-          </Button>
-        }
+    ) : selectedContentSystem ? (
+      <ContentSystemDetails
+        key={selectedContentSystem.ref}
+        row={selectedContentSystem}
+        known={allContentSystems}
+        api={api}
+        inSheet={inSheet}
+        onClose={() => patch({ sel: undefined })}
+        onSelect={(row) => patch({ sel: contentSystemSel(row) })}
+        onUse={useContentSystem}
       />
+    ) : systemOpen ? (
+      designSystems.isPending || contentSystems.isPending ? (
+        <StateView state="loading" message="Loading details…" />
+      ) : (
+        <StateView
+          state="not_found"
+          message="This system is not in the list you can see."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => patch({ sel: undefined })}
+            >
+              Close
+            </Button>
+          }
+        />
+      )
     ) : null
 
   const bulkBar =
@@ -1203,7 +1231,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('final')}
                   onClick={() => runBulk('final')}
@@ -1214,7 +1242,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('draft')}
                   onClick={() => runBulk('draft')}
@@ -1228,14 +1256,14 @@ export function ArtifactsFiltersPage({
                 closeOnPick
                 onToggle={(tag) => runBulk('tag', tag)}
                 trigger={
-                  <Button type="button" variant="outline" size="small" disabled={bulk.isPending}>
+                  <Button type="button" variant="secondary" size="small" disabled={bulk.isPending}>
                     Add tag…
                   </Button>
                 }
               />
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 disabled={bulk.isPending || !canBulk('watch')}
                 onClick={() => runBulk('watch')}
@@ -1245,7 +1273,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('trash')}
                   onClick={() => runBulk('trash')}
@@ -1258,7 +1286,7 @@ export function ArtifactsFiltersPage({
           {place === 'trash' && anyEditable && (
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="small"
               disabled={bulk.isPending || !canBulk('restore')}
               onClick={() => runBulk('restore')}
@@ -1278,6 +1306,79 @@ export function ArtifactsFiltersPage({
       </div>
     ) : null
 
+  const headerSecondary = isLibrary ? (
+    isAdmin && (
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={importExamples.isPending || importWorkedExamples.isPending}
+          >
+            {importExamples.isPending || importWorkedExamples.isPending
+              ? 'Adding…'
+              : narrow
+                ? 'Examples'
+                : 'Add examples'}
+            <ChevronDown aria-hidden size={16} />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end">
+          <DropdownMenu.Item
+            disabled={!offerStarters}
+            title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+            onSelect={() => importExamples.mutate()}
+          >
+            {offerStarters && missingExamples > 0
+              ? `Add ${plural(missingExamples, 'starter design system')}`
+              : offerStarters
+                ? 'Add the starter design systems'
+                : 'Starter design systems are added'}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
+            onSelect={() => importWorkedExamples.mutate()}
+          >
+            Add worked examples
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    )
+  ) : (
+    <Button asChild variant="secondary">
+      <a href={WATCHES_PATH} title="Opens your watches and notification channels">
+        <Bell aria-hidden size={16} />
+        {narrow ? 'Watches' : 'My watches'}
+        <ArrowUpRight aria-hidden size={14} />
+      </a>
+    </Button>
+  )
+
+  const headerPrimary = isLibrary ? (
+    <PrimaryActionButton
+      action={{
+        label: 'New',
+        menu: [
+          { label: 'New design system', onClick: openNewDesignSystem },
+          { label: 'Add content system', onClick: () => setAddContentSystemOpen(true) },
+        ],
+      }}
+    />
+  ) : (
+    !nothingAtAll &&
+    !editor && (
+      <PrimaryActionButton
+        action={{
+          label: 'New',
+          menu: [
+            { label: 'New artifact', onClick: openNewArtifactDialog },
+            { label: 'New report', href: NEW_REPORT_PATH },
+          ],
+        }}
+      />
+    )
+  )
+
   const page = (
     <TooltipProvider>
       <div
@@ -1289,166 +1390,85 @@ export function ArtifactsFiltersPage({
           className="tw:grid tw:items-start"
           style={{
             gridTemplateColumns: `minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`,
+            maxWidth: docked
+              ? `calc(var(--width-page) + ${DRAWER_WIDTH + 32}px)`
+              : 'var(--width-page)',
+            marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
             marginBottom: 'calc(-1 * var(--space-10))',
           }}
         >
-          <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
-            <div className="tw:mb-4 tw:text-xs" style={{ color: T.textMuted }}>
-              <span>
-                {narrow ? 'Design B' : 'New Artifacts page, design B'} ·{' '}
-                <a href={currentPageLink(search)} style={{ color: T.link }}>
-                  {narrow ? 'Current page' : 'Back to the current page'}
-                </a>
-              </span>
-            </div>
-            <div
-              className={
-                narrow
-                  ? 'tw:mb-6 tw:flex tw:flex-col tw:gap-3'
-                  : 'tw:mb-6 tw:flex tw:items-start tw:justify-between tw:gap-3'
+          <div className="tw:min-w-0">
+            <PageHeader
+              title={placeTitle}
+              count={
+                isLibrary
+                  ? designSystems.isSuccess || contentSystems.isSuccess
+                    ? search.q
+                      ? `${designSystemRows.length + contentSystemRows.length} of ${allDesignSystems.length + allContentSystems.length}`
+                      : allDesignSystems.length + allContentSystems.length
+                    : undefined
+                  : settled && !failed
+                    ? headingCount
+                    : undefined
               }
-            >
-              <div className="tw:min-w-0">
-                <div className="tw:flex tw:items-center tw:gap-1">
-                  <h1 className="page-title tw:flex tw:items-baseline tw:gap-2">
-                    {placeTitle}
-                    {(isDesignSystems
-                      ? designSystems.isSuccess
-                      : isContentSystems
-                        ? contentSystems.isSuccess
-                        : settled && !failed) && (
-                      <span
-                        className="tw:whitespace-nowrap tw:text-base tw:font-medium tw:tabular-nums"
-                        style={{ color: T.textMuted }}
-                      >
-                        {isDesignSystems
-                          ? search.q
-                            ? `${designSystemRows.length} of ${allDesignSystems.length}`
-                            : allDesignSystems.length
-                          : isContentSystems
-                            ? search.q
-                              ? `${contentSystemRows.length} of ${allContentSystems.length}`
-                              : allContentSystems.length
-                            : headingCount}
-                      </span>
-                    )}
-                  </h1>
-                  {!isLibrary && (
-                    <ArtifactExamplesButton
-                      narrow={narrow}
-                      guide={guide}
-                      host={instanceSettings?.host}
-                    />
-                  )}
-                </div>
-                <p
-                  className="page-lede tw:line-clamp-2"
+              help={
+                isLibrary ? (
+                  <SystemsExplainerButton />
+                ) : (
+                  <ArtifactExamplesButton
+                    narrow={narrow}
+                    guide={guide}
+                    origin={instanceSettings?.origin}
+                  />
+                )
+              }
+              subtitle={
+                <span
+                  className="tw:line-clamp-2"
                   title={activeView?.description}
                   style={{ overflowWrap: 'anywhere' }}
                 >
                   {placeLede}
-                </p>
-              </div>
-              {isDesignSystems
-                ? narrow && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="small"
-                      onClick={openNewDesignSystem}
-                    >
-                      New design system
-                    </Button>
-                  )
-                : !isContentSystems && (
-                    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                      <Button asChild variant="outline" size="small">
-                        <a href={WATCHES_PATH} title="Opens your watches and notification channels">
-                          <Bell aria-hidden size={16} />
-                          {narrow ? 'Watches' : 'My watches'}
-                          <ArrowUpRight aria-hidden size={14} />
-                        </a>
-                      </Button>
-                      {narrow && !nothingAtAll && <NewArtifactButton />}
-                    </span>
-                  )}
-            </div>
+                </span>
+              }
+              secondaryAction={headerSecondary}
+              primaryAction={headerPrimary}
+            />
             {viewTabs}
-            {isDesignSystems && (
+            {isLibrary && (
               <>
-                <div className="fbar fbar--ranked" role="group" aria-label="Find design systems">
+                <div className="fbar fbar--ranked" role="group" aria-label="Find systems">
                   <div className="fbar__search" role="search">
                     <SearchBox
                       q={search.q}
-                      label="Search design systems"
-                      placeholder="Search design systems"
+                      label="Search systems"
+                      placeholder="Search systems"
                       inputRef={searchRef}
                       onCommit={commitSearch}
                     />
                   </div>
-                  <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                    {isAdmin && missingExamples > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="small"
-                        disabled={importExamples.isPending}
-                        onClick={() => importExamples.mutate()}
-                      >
-                        Add {plural(missingExamples, 'starter design system')}
-                      </Button>
-                    )}
-                    {!narrow && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="small"
-                        onClick={openNewDesignSystem}
-                      >
-                        New design system
-                      </Button>
-                    )}
-                  </span>
                 </div>
-                <DesignSystemsList
-                  rows={designSystemRows}
-                  state={
+                <SystemsList
+                  design={designSystemRows}
+                  content={contentSystemRows}
+                  designState={
                     designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
                   }
-                  narrow={narrow}
-                  searching={Boolean(search.q)}
-                  onNew={openNewDesignSystem}
-                  onClearSearch={() => onSearch(placeSearch('design-systems'))}
-                />
-              </>
-            )}
-            {isContentSystems && (
-              <>
-                <div className="fbar fbar--ranked" role="group" aria-label="Find content systems">
-                  <div className="fbar__search" role="search">
-                    <SearchBox
-                      q={search.q}
-                      label="Search content systems"
-                      placeholder="Search content systems"
-                      inputRef={searchRef}
-                      onCommit={commitSearch}
-                    />
-                  </div>
-                </div>
-                <ContentSystemsList
-                  rows={contentSystemRows}
-                  state={
+                  contentState={
                     contentSystems.isError
                       ? 'failed'
                       : contentSystems.isPending
                         ? 'loading'
                         : 'ready'
                   }
-                  narrow={narrow}
                   searching={Boolean(search.q)}
-                  onClearSearch={() => onSearch(placeSearch('content-systems'))}
+                  canAddStarters={offerStarters}
+                  selected={selectedSystem}
+                  onSelect={(item) => patch({ sel: systemSel(item) })}
+                  onNewDesignSystem={openNewDesignSystem}
+                  onClearSearch={() => onSearch(placeSearch('systems'))}
                 />
               </>
             )}
@@ -1471,10 +1491,7 @@ export function ArtifactsFiltersPage({
                       />
                     </div>
                     {filterButton()}
-                    <span className="fbar__end tw:flex tw:items-center tw:gap-2">
-                      {displayMenu(docked || narrow)}
-                      {!narrow && <NewArtifactButton />}
-                    </span>
+                    {displayMenu(docked || narrow)}
                   </div>
                 )}
                 {unknownView && (
@@ -1560,16 +1577,22 @@ export function ArtifactsFiltersPage({
               key={newDesignSystemOpen ? 'open' : 'closed'}
               open={newDesignSystemOpen}
               onOpenChange={setNewDesignSystemOpen}
+              instanceName={instanceName}
               submitting={createDesignSystem.isPending}
               error={newDesignSystemError}
               onCreate={(body) => createDesignSystem.mutate(body)}
+            />
+            <AddContentSystemPanel
+              open={addContentSystemOpen}
+              onOpenChange={setAddContentSystemOpen}
+              instanceName={instanceName}
             />
           </div>
           {docked && drawerOpen && (
             <aside
               ref={drawerRef}
               tabIndex={-1}
-              aria-label="Artifact details"
+              aria-label={drawerLabel}
               className="tw:sticky tw:top-0 tw:overflow-y-auto"
               style={{
                 height: '100vh',
@@ -1590,7 +1613,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={(open) => {
               if (!open) patch({ sel: undefined })
             }}
-            title="Artifact details"
+            title={drawerLabel}
           >
             {renderDrawer(true)}
           </SidePanel>
@@ -1640,13 +1663,14 @@ export function ArtifactsFiltersPage({
           open={newArtifactOpen}
           onOpenChange={(next) => {
             setNewArtifactOpen(next)
+            if (!next) setNewArtifactPreset(undefined)
             if (!next) window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
           }}
           client={client}
           publicLinks={instanceSettings?.public_links ?? true}
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
+          preset={newArtifactPreset}
         />
-        <Toaster />
       </div>
     </TooltipProvider>
   )

@@ -82,8 +82,8 @@ just possibly short.
 agnes library show <kind> <item_id> [--json]
 ```
 
-`kind` is one of `data_package | memory_domain | files | data_app | recipe |
-skill | plugin | agent_template | mcp_source` — the row's own `kind` field from
+`kind` is one of `data_package | data_app_table | memory_domain | files | data_app | recipe |
+skill | plugin | mcp_source` — the row's own `kind` field from
 `agnes library list`. `item_id` is the row's `id`; a plugin's id is
 `<marketplace_id>/<plugin_name>` (a literal `/`), every other kind's id has
 none.
@@ -91,6 +91,7 @@ none.
 Prints the row's name, description, owner, sharing and access state, plus
 its kind-specific detail fields (a plugin's version and inner skills/agents,
 a data package's tables and sync state, a hosted app's URL, and so on).
+For an app table (`data_app_table`, a table a hosted app declares and fills; the id is its catalog view name `app_<slug>_<table>`) it lists the columns with their types and the detail carries an example `agnes query`; the row is visible only to the app's owner, collaborators and admins, and `add`/`remove` answer `unsupported_kind`.
 For a connection (`mcp_source`) it lists every tool by name, marked
 `read-only` or `changes data` (with `not allowed for your groups` when an
 admin has not allowed writes for you), and says where to sign in when the
@@ -119,7 +120,7 @@ agnes library remove <kind> <item_id> [--json]
 Add or remove a row from what your agents can use. Both dispatch to the SAME
 underlying service the specialist page already uses for that kind (data
 packages/memory domains via `agnes stack`'s subscribe/unsubscribe, skills/
-agent templates/plugins via the store or curated marketplace install) —
+plugins via the store or curated marketplace install) —
 never a second, independent decision. Both are idempotent: adding an
 already-member row, or removing an already-non-member row, succeeds and
 returns the row unchanged. Both print the row's freshly re-read,
@@ -135,7 +136,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `not_member` | (not a refusal — `remove` on a row not in your stack returns it unchanged) |
 | `admin_only` | Only an admin can add or remove this row. |
 | `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. |
-| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` — a hosted app has no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`required_by_admin`, never this one). |
+| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` or a `data_app_table` — a hosted app and its tables have no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`required_by_admin`, never this one). |
 | `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run, a co-drive session) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
 
 ## `agnes library upload <path>`
@@ -144,11 +145,12 @@ refusal instead of doing nothing silently. The `reason` (also in the
 agnes library upload <path> [--as NAME] [--json]
 ```
 
-The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
+The CLI leg of the web's Library "Add → Upload files" dialog — distinct
 from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
 file into one conversation's workspace instead of your own searchable
-Library. Uploads `path` as your own artifact (visible in Library →
-Artifacts to your agents). No new endpoint: composes `POST /api/collections`
+Library. Uploads `path` as a file in your Library, where your agents can
+search it and a CSV or Excel file also becomes a table. No new endpoint:
+composes `POST /api/collections`
 + `POST /api/collections/{id}/files` (the same calls `agnes collections
 create`/`upload` already exercise) and reads the resulting row back through
 `agnes library show`, so `--json` prints the exact `{row, detail, access}`

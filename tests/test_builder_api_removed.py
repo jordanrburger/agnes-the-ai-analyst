@@ -21,39 +21,10 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_get_api_agents_is_gone(seeded_app):
-    """No route claims `/api/agents` at all — the web router's own catch-all
-    (``app/web/router.py::_catch_all_404``, unrelated to this change) is what
-    answers every unmatched GET with a formatted 404, so a genuine 404 here
-    is the correct "route is gone" signal for GET specifically."""
-    resp = seeded_app["client"].get("/api/agents", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
-
-
-def test_post_api_agents_is_gone(seeded_app):
-    """The catch-all above is GET-only, so a write verb against a path no
-    real router claims surfaces as 405 (Starlette matched the catch-all's
-    PATTERN, just not this METHOD) rather than 404 — still an unambiguous
-    "no such endpoint" signal, and the one this app actually produces."""
-    resp = seeded_app["client"].post(
-        "/api/agents", json={"name": "Should Not Exist"}, headers=_auth(seeded_app["admin_token"])
-    )
-    assert resp.status_code == 405
-
-
-def test_agent_scoped_paths_are_gone(seeded_app):
-    """The `{agent_id}` sub-route is gone too, not just the collection root."""
-    tok = seeded_app["admin_token"]
-    c = seeded_app["client"]
-    assert c.get("/api/agents/some-id", headers=_auth(tok)).status_code == 404
-    assert c.patch("/api/agents/some-id", json={"name": "x"}, headers=_auth(tok)).status_code == 405
-    assert c.delete("/api/agents/some-id", headers=_auth(tok)).status_code == 405
-
-
 def test_the_builder_page_still_renders(seeded_app):
     """`/agents` (the page, not the API) is untouched — it now calls v1
     exclusively client-side."""
-    resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["admin_token"]))
+    resp = seeded_app["client"].get("/agents/build", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert "ag-list-view" in resp.text or "ag-builder-view" in resp.text
 

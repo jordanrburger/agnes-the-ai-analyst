@@ -1,7 +1,20 @@
 {
   "path": "/artifacts",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifacts",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "legacy": false,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ],
+    "sheet": true,
+    "full_width": true
   },
   "gate": {
     "maxDiffRatio": 0.001,

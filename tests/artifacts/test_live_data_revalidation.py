@@ -149,7 +149,7 @@ def uc_attach(monkeypatch, registry):
     remote row, so execution runs a mixed join locally (round-3 review #2)."""
 
     def install(views: list[str]) -> None:
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_FakeAnalytics(views), views=views))
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_FakeAnalytics(views), views=views))
         monkeypatch.setattr("src.repositories.table_registry_repo", lambda: registry)
 
     return install
@@ -322,7 +322,7 @@ def _age(cache: FakeCache, seconds: int) -> None:
             return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else stamp
 
         payload["refreshed_at"] = back(payload.get("refreshed_at"))
-        for result in payload["results"].values():
+        for result in (payload.get("results") or {}).values():
             for name in ("refreshed_at", "last_attempt_at", "expires_at"):
                 if name in result:
                     result[name] = back(result[name])

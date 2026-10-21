@@ -8,6 +8,8 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OUTCOMES = ("accepted", "accepted", "accepted", "rejected", "deferred")
 
 
@@ -275,6 +277,7 @@ class DecisionLifecycle(RuleBasedStateMachine):
                 cursor = rows[cursor]["supersedes_id"]
 
 
+@pytest.mark.timeout(180)
 def test_decision_lifecycle_holds_its_invariants(state_backend, seeded_app_both, pg_engine):
     _skip_unless_pg(state_backend)
     machine = type(

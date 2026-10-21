@@ -6,7 +6,7 @@
 .pd-context__zoom { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface); overflow: hidden; }
 .pd-context__zoom button { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--ds-text-secondary); font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
 .pd-context__zoom button + button { border-top: 1px solid var(--ds-border-light); }
-.pd-context__zoom button:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.pd-context__zoom button:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .pd-context__side { display: flex; flex-direction: column; gap: 16px; padding: 16px; border-left: 1px solid var(--ds-border-light); min-width: 0; overflow-y: auto; max-height: 540px; }
 .pd-context__seg { display: inline-flex; align-self: flex-start; padding: 2px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); background: var(--ds-surface-dim); }
 .pd-context__seg button { padding: 3px 14px; border: 0; border-radius: var(--ds-radius-pill); background: transparent; color: var(--ds-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
@@ -16,7 +16,7 @@
 .pd-context__title { font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--ds-text-primary); overflow-wrap: anywhere; }
 .pd-context__neighbours { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none;  }
 .pd-context__neighbour { display: flex; align-items: center; gap: 4px; width: 100%; padding: 2px 4px; border-radius: var(--ds-radius-md); font-size: 12px; }
-.pd-context__neighbour:hover, .pd-context__neighbour:focus-within { background: var(--ds-surface-dim); }
+.pd-context__neighbour:hover, .pd-context__neighbour:focus-within { background: var(--ds-state-hover); }
 .pd-context__dot { flex: none; display: inline-flex; align-items: center; padding: 4px; border: 0; border-radius: var(--ds-radius-md); background: transparent; cursor: pointer; }
 .pd-context__neighbour-link { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; border: 0; background: transparent; color: var(--ds-text-primary); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .pd-context__neighbour-link:hover { color: var(--ds-text-link); text-decoration: underline; }
@@ -48,7 +48,7 @@
 .pd-links-group__empty { margin: 0; font-size: 13px; color: var(--ds-text-muted); }
 .pd-links-items, .pd-links-results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .pd-links-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 5px 6px; border-radius: var(--ds-radius-md); }
-.pd-links-item:hover, .pd-links-item:focus-within { background: var(--ds-surface-dim); }
+.pd-links-item:hover, .pd-links-item:focus-within { background: var(--ds-state-hover); }
 .pd-links-item__dot { flex: none; width: 9px; height: 9px; box-sizing: border-box; border: 1.5px solid var(--ds-primary); border-radius: 50%; background: var(--ds-primary); }
 .pd-links-item__dot.is-draft { background: transparent; opacity: 0.6; }
 .pd-links-item__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 400; color: var(--ds-text-primary); text-decoration: none; }
@@ -68,7 +68,7 @@
 .pd-links-results[hidden] { display: none; }
 .pd-links-result--none { padding: 6px 8px; font-size: 13px; color: var(--ds-text-muted); }
 .pd-links-result__pick { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--ds-radius-md); background: transparent; color: var(--ds-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.pd-links-result__pick:hover, .pd-links-result__pick:focus-visible { background: var(--ds-surface-dim); outline: none; }
+.pd-links-result__pick:hover, .pd-links-result__pick:focus-visible { background: var(--ds-state-hover); outline: none; }
 .pd-links-result__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pd-links-result__add { flex: none; font-size: 12px; font-weight: 600; color: var(--ds-text-link); opacity: 0; }
 .pd-links-result__pick:hover .pd-links-result__add, .pd-links-result__pick:focus-visible .pd-links-result__add { opacity: 1; }
@@ -78,7 +78,7 @@
 .pd-share__url { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface-sunken); color: var(--ds-text-primary); font-family: var(--ds-font-mono); font-size: 12.5px; }
 .pd-iconbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
 .pd-iconbtn svg { width: 14px; height: 14px; }
-.pd-iconbtn:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.pd-iconbtn:hover { background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface); color: var(--ds-text-primary); }
 @media (max-width: 520px) { .pd-share__label { width: 72px; } }
 .pd-split { position: relative; display: inline-flex; }
 .pd-split__main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -87,6 +87,6 @@
 .pd-split__menu { position: fixed; z-index: 40; min-width: 200px; margin: 0; padding: 4px; list-style: none; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md); box-shadow: var(--ds-shadow-md); }
 .pd-split__menu[hidden] { display: none; }
 .pd-split__menu button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--ds-radius-md); background: transparent; color: var(--ds-text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.pd-split__menu button:hover, .pd-split__menu button:focus-visible { background: var(--ds-surface-dim); outline: none; }
+.pd-split__menu button:hover, .pd-split__menu button:focus-visible { background: var(--ds-state-hover); outline: none; }
 .pd-links-item__version { display: inline-block; min-width: 2.5ch; text-align: left; }
 .pd-links-item__slot { flex: none; width: 22px; height: 22px; }

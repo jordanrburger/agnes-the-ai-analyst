@@ -149,9 +149,7 @@ describe('FormPage — sections', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled())
     expect(name).toHaveValue('Acme Ltd')
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
-    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
-      'is-open',
-    )
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toBeVisible()
   })
 
   it('maps a 422 field error onto the field it names', async () => {
@@ -229,9 +227,8 @@ describe('FormPage — leave guard', () => {
     await user.click(await screen.findByRole('switch', { name: /Enabled/ }))
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
     const dialog = await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })
-    expect(dialog).toHaveClass('is-open')
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(dialog).not.toHaveClass('is-open'))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
     expect(screen.queryByText('Somewhere else')).toBeNull()
   })
 
@@ -243,6 +240,30 @@ describe('FormPage — leave guard', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })
     await user.click(within(dialog).getByRole('button', { name: 'Leave' }))
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+
+  it('asks before leaving while a pattern section body has unsaved changes', async () => {
+    const user = userEvent.setup()
+    renderPage(
+      props({
+        sections: () => [
+          {
+            id: 'rows',
+            title: 'Rows',
+            intro: 'Edited together.',
+            body: (onDirtyChange) => (
+              <button type="button" onClick={() => onDirtyChange(true)}>
+                Edit a row
+              </button>
+            ),
+          },
+        ],
+      }),
+    )
+    expect(await screen.findByText('Edited together.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit a row' }))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toBeVisible()
   })
 
   it('does not block navigation when nothing changed', async () => {
@@ -280,11 +301,10 @@ describe('FormPage — danger zone', () => {
     expect(await screen.findByText('Danger zone')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset…' }))
     const dialog = screen.getByRole('dialog', { name: 'Reset all settings?' })
-    expect(dialog).toHaveClass('is-open')
     expect(onConfirm).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(dialog).not.toHaveClass('is-open'))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
   })
 
   it('ignores cancel while the action is running', async () => {
@@ -301,9 +321,9 @@ describe('FormPage — danger zone', () => {
     const dialog = screen.getByRole('dialog', { name: 'Reset all settings?' })
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    expect(dialog).toHaveClass('is-open')
+    expect(dialog).toBeInTheDocument()
     finish()
-    await waitFor(() => expect(dialog).not.toHaveClass('is-open'))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
   })
 
   it('keeps the dialog open and shows the error when the action fails', async () => {
@@ -314,7 +334,7 @@ describe('FormPage — danger zone', () => {
     const dialog = screen.getByRole('dialog', { name: 'Reset all settings?' })
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Reset refused')
-    expect(dialog).toHaveClass('is-open')
+    expect(dialog).toBeInTheDocument()
   })
 })
 
@@ -438,9 +458,7 @@ describe('FormPage — secrets, selects, read-only rows and tests', () => {
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled())
     expect(secret).toHaveValue('replacement-token')
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
-    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
-      'is-open',
-    )
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toBeVisible()
   })
 
   it('hides a test result once the tested values change or the section saves', async () => {
@@ -777,8 +795,25 @@ describe('useFormSections — a form inside another archetype', () => {
     renderRoute(() => <DetailWithForm onSubmit={vi.fn().mockResolvedValue(undefined)} />)
     await user.click(await screen.findByRole('switch', { name: /Enabled/ }))
     await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
-    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
-      'is-open',
-    )
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toBeVisible()
+  })
+})
+
+describe('FormPage — save button', () => {
+  it('is enabled by default and stays disabled until edited when the section opts in', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [{ ...section(onSubmit), disableSubmitUntilDirty: true }] }))
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled()
+    await user.type(screen.getByLabelText(/Name/), '!')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  it('submits from a pristine section by default', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [section(onSubmit)] }))
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
   })
 })

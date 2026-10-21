@@ -302,6 +302,25 @@ class BindGitRequest(BaseModel):
     git_path: str = Field(..., min_length=1, max_length=1024)
 
 
+class StatusResponse(BaseModel):
+    status: str
+
+
+class SourceResponse(BaseModel):
+    status: str
+    source_mode: str
+
+
+class BindGitResponse(BaseModel):
+    status: str
+    source_mode: str
+    git_path: str
+
+
+class PreviewResponse(BaseModel):
+    content: str
+
+
 class PreviewRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=200_000)
     # "setup": the prompt as /setup renders it for THIS admin (today's preview).
@@ -431,7 +450,7 @@ async def get_prompt(
     )
 
 
-@router.put("/api/admin/prompts/{kind}")
+@router.put("/api/admin/prompts/{kind}", response_model=StatusResponse)
 async def put_prompt(
     kind: str,
     payload: PromptPutRequest,
@@ -476,7 +495,7 @@ async def reset_prompt(
     return Response(status_code=204)
 
 
-@router.post("/api/admin/prompts/{kind}/source")
+@router.post("/api/admin/prompts/{kind}/source", response_model=SourceResponse)
 async def set_source(
     kind: str,
     payload: SourceRequest,
@@ -502,7 +521,7 @@ async def set_source(
     return {"status": "ok", "source_mode": payload.mode}
 
 
-@router.post("/api/admin/prompts/{kind}/bind-git")
+@router.post("/api/admin/prompts/{kind}/bind-git", response_model=BindGitResponse)
 async def bind_git(
     kind: str,
     payload: BindGitRequest,
@@ -563,7 +582,7 @@ async def bind_git(
     return {"status": "ok", "source_mode": "git", "git_path": payload.git_path}
 
 
-@router.post("/api/admin/prompts/{kind}/preview")
+@router.post("/api/admin/prompts/{kind}/preview", response_model=PreviewResponse)
 async def preview_prompt(
     kind: str,
     payload: PreviewRequest,

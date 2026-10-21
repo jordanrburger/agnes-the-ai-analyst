@@ -5,19 +5,10 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type RefObject,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   FacetChips,
@@ -47,9 +38,8 @@ import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
-import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
-
-const SPLIT_QUERY = '(max-width: 1023px)'
+import { SplitView } from '../../patterns/SplitView'
+import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 
 const NEEDS_YOU = ['notifications', 'needs_you'] as const
 const UPDATES = ['notifications', 'updates'] as const
@@ -67,42 +57,14 @@ const TYPE_FACET: Facet<NotificationItem> = {
 const UNAVAILABLE =
   'The Inbox is not available on this instance: it needs the Postgres app-state backend.'
 
-const MIN_SPLIT_HEIGHT = 384
 const LIST_STYLE: CSSProperties = {
-  flex: '0 0 400px',
-  minWidth: 0,
-  height: '100%',
-  display: 'flex',
-  flexDirection: 'column',
-  borderRight: '1px solid var(--ds-border)',
-}
-const LIST_ALONE_STYLE: CSSProperties = {
   flex: '1 1 auto',
-  minWidth: 0,
-  height: '100%',
+  minHeight: 0,
   display: 'flex',
   flexDirection: 'column',
 }
 const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto' }
-const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
 const PHONE_SCROLL_PADDING = 'calc(env(safe-area-inset-bottom) + 64px)'
-
-function useViewportRest(ref: RefObject<HTMLElement | null>, active: boolean): number {
-  const [height, setHeight] = useState(0)
-  useLayoutEffect(() => {
-    if (!active) return
-    const measure = () => {
-      const el = ref.current
-      if (!el) return
-      const top = el.getBoundingClientRect().top + window.scrollY
-      setHeight(Math.max(MIN_SPLIT_HEIGHT, window.innerHeight - top))
-    }
-    measure()
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
-  }, [ref, active])
-  return height
-}
 
 function failedText(error: Error): string {
   return error instanceof ApiError && error.status === 501
@@ -242,7 +204,9 @@ export function emptyPaneText({
   forYou: number
 }): string {
   if (tab === 'updates')
-    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'Nothing new in Updates'
+    return updatesUnread > 0
+      ? `${cappedCount(updatesUnread)} unread · pick one to read it`
+      : 'Pick an update to see it here'
   if (needsYou <= 0) return 'Nothing needs you right now'
   const lead = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
   if (!isAdmin) return lead
@@ -269,13 +233,10 @@ export function InboxPage({
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const narrow = useNarrow(SPLIT_QUERY)
   const phone = useNarrow(PHONE_QUERY)
   const refocus = useRef<string | null>(null)
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
-  const split = useRef<HTMLDivElement>(null)
-  const splitHeight = useViewportRest(split, true)
   const tab: InboxTab = search.tab ?? 'needs_you'
   const openId = search.item
 
@@ -503,7 +464,7 @@ export function InboxPage({
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
     toast('Handled · moved to Updates', 'success')
-  }, [needsRows, updateRows, openId, tab, pinned, toast])
+  }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
     const next = [...needsRows]
@@ -612,7 +573,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, dropFromCache, unhide, queryClient, toast],
+    [client, dropFromCache, unhide, queryClient],
   )
   const flushRemovals = useCallback(
     (init: { keepalive?: boolean } = {}) => {
@@ -652,7 +613,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, patchRead, refetchCounts, queryClient, toast],
+    [client, patchRead, refetchCounts, queryClient],
   )
   const toggleRead = useCallback(
     (item: NotificationItem) => setRead(item, !item.read_at),
@@ -682,7 +643,7 @@ export function InboxPage({
       })
       pendingRemovals.current.set(item.id, { timer, item, dismiss })
     },
-    [openId, close, commitRemoval, toast, unhide],
+    [openId, close, commitRemoval, unhide],
   )
   const swipe = useCallback(
     (item: NotificationItem) => {
@@ -697,21 +658,18 @@ export function InboxPage({
         action: { label: 'Undo', onClick: () => setRead(item, !read) },
       })
     },
-    [tab, remove, setRead, toast],
+    [tab, remove, setRead],
   )
-  const copyLink = useCallback(
-    (item: NotificationItem) => {
-      const write = navigator.clipboard?.writeText(itemLink(item))
-      if (!write) {
-        toast('Could not copy the link', 'error')
-        return
-      }
-      write
-        .then(() => toast('Link copied', 'success'))
-        .catch(() => toast('Could not copy the link', 'error'))
-    },
-    [toast],
-  )
+  const copyLink = useCallback((item: NotificationItem) => {
+    const write = navigator.clipboard?.writeText(itemLink(item))
+    if (!write) {
+      toast('Could not copy the link', 'error')
+      return
+    }
+    write
+      .then(() => toast('Link copied', 'success'))
+      .catch(() => toast('Could not copy the link', 'error'))
+  }, [])
   const openMutate = openPage.mutate
   const openFull = useCallback(
     (item: NotificationItem) => {
@@ -757,7 +715,7 @@ export function InboxPage({
       state="failed"
       message={failedText(listError)}
       action={
-        <Button variant="outline" size="small" onClick={() => void query.refetch()}>
+        <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
           Try again
         </Button>
       }
@@ -810,7 +768,7 @@ export function InboxPage({
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
   const needsYouCount = counts.data?.needs_you ?? 0
   const list = (
-    <div data-pane="list" style={narrow ? LIST_ALONE_STYLE : LIST_STYLE}>
+    <div data-pane="list" style={LIST_STYLE}>
       <InboxToolbar
         tab={tab}
         needsYouCount={needsYouCount}
@@ -837,7 +795,7 @@ export function InboxPage({
         phone={phone}
       />
       {types.length > 0 && (
-        <div style={{ padding: '8px 16px' }}>
+        <div style={{ padding: '8px 18px' }}>
           <FacetChips
             facets={[TYPE_FACET]}
             selection={selection}
@@ -876,38 +834,29 @@ export function InboxPage({
   ) : null
 
   const forYou = needsRows.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
-  const body = narrow ? (
-    <div style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}>{pane ?? list}</div>
-  ) : (
-    <>
-      {list}
-      <div style={PANE_STYLE}>
-        {pane ??
-          (counts.data && tabRows.length > 0 ? (
-            <EmptyPane
-              link={
-                tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
-                  ? {
-                      label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
-                      onClick: () => setTab('needs_you'),
-                    }
-                  : undefined
+  const empty =
+    counts.data && tabRows.length > 0 ? (
+      <EmptyPane
+        link={
+          tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
+            ? {
+                label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+                onClick: () => setTab('needs_you'),
               }
-              text={emptyPaneText({
-                tab,
-                isAdmin,
-                needsYou: needsYouCount,
-                updatesUnread,
-                forYou,
-              })}
-            />
-          ) : null)}
-      </div>
-    </>
-  )
+            : undefined
+        }
+        text={emptyPaneText({
+          tab,
+          isAdmin,
+          needsYou: needsYouCount,
+          updatesUnread,
+          forYou,
+        })}
+      />
+    ) : null
   return (
-    <div ref={split} style={{ display: 'flex', height: splitHeight || '100dvh' }}>
-      {body}
+    <>
+      <SplitView list={list} pane={pane} empty={empty} />
       <RowMenu target={rowMenu} actions={actions} onClose={() => setRowMenu(null)} />
       <RowSheet item={sheetItem} actions={actions} onClose={() => setSheetItem(null)} />
       {confirmDelete && (
@@ -922,6 +871,6 @@ export function InboxPage({
           onConfirm={() => deleteRead.mutate()}
         />
       )}
-    </div>
+    </>
   )
 }

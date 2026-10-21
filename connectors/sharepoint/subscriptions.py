@@ -74,17 +74,26 @@ why the notification URL must be a public HTTPS origin
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
 
 from connectors.sharepoint import graph_client
 from connectors.sharepoint.graph_client import SharePointGraphError
+from connectors.sharepoint.graph_subscriptions import (
+    SubscriptionError,
+    client_state_fingerprint,
+    receiver_url,
+    resolve_notification_base_url,
+)
+from connectors.sharepoint.graph_subscriptions import graph_expiry as _graph_expiry
+from connectors.sharepoint.graph_subscriptions import is_expired as _is_expired
+from connectors.sharepoint.graph_subscriptions import needs_renewal as _needs_renewal
+from connectors.sharepoint.graph_subscriptions import require_receiver_enabled as _require_receiver_enabled
+from connectors.sharepoint.graph_subscriptions import returned_expiry as _returned_expiry
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
+from connectors.sharepoint.webhook_secret import webhook_secret
 from src.repositories import source_connections_repo
 
 logger = logging.getLogger(__name__)
@@ -109,24 +118,6 @@ SUBSCRIPTION_SERVER_WRITTEN_CONFIG_KEYS = ("webhook_subscriptions",)
 #: The config key itself, named once.
 SUBSCRIPTION_STATE_KEY = "webhook_subscriptions"
 
-#: Requested subscription lifetime. Graph's ceiling for a drive subscription
-#: is 30 days; 25 leaves the renewal sweep five days of headroom to be down
-#: without anything lapsing. Override per deployment with
-#: ``AGNES_SP_SUBSCRIPTION_DAYS`` — deliberately an ENV knob rather than an
-#: ``sharepoint:`` yaml key, because that section is declared in
-#: ``app/api/admin.py::_SECTION_BASELINE_EFFECT`` as having exactly one key
-#: (its switch) and the settings panel renders it from that declaration.
-DEFAULT_SUBSCRIPTION_DAYS = 25
-
-#: Renew anything expiring within this window. The sweep runs daily, so this
-#: is "three consecutive misses are survivable", not a tuning knob.
-DEFAULT_RENEW_WITHIN_HOURS = 72
-
-#: Graph's own documented maximum for a drive subscription (43 200 minutes).
-#: A configured lifetime above this is clamped rather than sent — Graph would
-#: reject the create outright, and a refused create reads to an admin as
-#: "subscriptions are broken" rather than "your knob is out of range".
-_GRAPH_MAX_SUBSCRIPTION_DAYS = 30
 
 #: A stored ``drive_id`` is admin-supplied (it arrives on a confirmed scope
 #: row) and goes straight into a Graph resource path, so it is untrusted in
@@ -135,108 +126,10 @@ _GRAPH_MAX_SUBSCRIPTION_DAYS = 30
 #: one character that would let a value escape its own path segment.
 _GRAPH_ID_RE = re.compile(r"^[A-Za-z0-9!_.,:=-]+$")
 
-#: Hosts that can never be what Graph calls back. A ``notificationUrl`` on
-#: one of these produces a create that fails opaquely inside Graph's
-#: validation call, minutes after the admin clicked the button, so it is
-#: refused up front with a message naming the fix.
-_NON_PUBLIC_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"})
-
-
-class SubscriptionError(RuntimeError):
-    """A subscription operation was REFUSED — a configuration fact the
-    caller must fix, never a transport fault (those are per-drive rows in
-    the result, or :class:`SharePointGraphError`).
-
-    ``error`` is the stable machine code an API layer returns as
-    ``detail["error"]``; ``message`` names the exact fix; ``status_code`` is
-    the HTTP status that code deserves (409 for "configure something first",
-    502 for "the upstream rejected us").
-    """
-
-    def __init__(self, error: str, message: str, *, status_code: int = 409) -> None:
-        super().__init__(message)
-        self.error = error
-        self.message = message
-        self.status_code = status_code
-
-    def as_detail(self) -> Dict[str, str]:
-        return {"error": self.error, "message": self.message}
-
 
 # ---------------------------------------------------------------------------
 # Configuration / URL resolution
 # ---------------------------------------------------------------------------
-
-
-def _int_env(name: str, default: int, *, minimum: int, maximum: int) -> int:
-    """A positive-int env override, clamped, never raising on garbage — a bad
-    value falls back to the default rather than taking the renewal sweep
-    down with it."""
-    raw = (os.environ.get(name) or "").strip()
-    if not raw:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        logger.warning("sharepoint subscriptions: ignoring non-integer %s=%r", name, raw)
-        return default
-    return max(minimum, min(maximum, value))
-
-
-def subscription_days() -> int:
-    """Requested lifetime in days — :data:`DEFAULT_SUBSCRIPTION_DAYS`, or
-    ``AGNES_SP_SUBSCRIPTION_DAYS``, clamped to Graph's own 30-day ceiling."""
-    return _int_env(
-        "AGNES_SP_SUBSCRIPTION_DAYS", DEFAULT_SUBSCRIPTION_DAYS, minimum=1, maximum=_GRAPH_MAX_SUBSCRIPTION_DAYS
-    )
-
-
-def renew_within_hours() -> int:
-    """How close to expiry a subscription must be before a sweep renews it —
-    :data:`DEFAULT_RENEW_WITHIN_HOURS`, or
-    ``AGNES_SP_SUBSCRIPTION_RENEW_WITHIN_HOURS``."""
-    return _int_env("AGNES_SP_SUBSCRIPTION_RENEW_WITHIN_HOURS", DEFAULT_RENEW_WITHIN_HOURS, minimum=1, maximum=24 * 29)
-
-
-def resolve_notification_base_url(request: Any = None) -> str:
-    """The public origin Graph will call back, with no trailing slash.
-
-    Reuses the ONE public-origin resolution this codebase already has —
-    ``app.auth.public_url.public_base_url`` (``AGNES_BASE_URL`` →
-    ``SERVER_URL`` → the incoming request's own base URL → a localhost dev
-    fallback), the same function that builds OAuth redirect URIs, invite-mail
-    links and the ``webhook_url`` ``rotate_webhook_secret`` already hands an
-    operator — and then REFUSES what Graph cannot reach.
-
-    The refusal is the point. ``public_base_url`` is designed to always
-    answer something so a dev box still renders links; a
-    ``notificationUrl`` of ``http://localhost:8000/...`` is not a degraded
-    link, it is a subscription that Graph fails to validate several seconds
-    into the create call with an error that names none of this. So: HTTPS
-    only, a real host, never a loopback, never a single-label internal name.
-    """
-    from app.auth.public_url import public_base_url
-
-    base = public_base_url(request=request).rstrip("/")
-    parsed = urlsplit(base)
-    host = (parsed.hostname or "").lower()
-    fix = (
-        "Set AGNES_BASE_URL (or SERVER_URL) to this instance's public HTTPS origin — "
-        "Microsoft Graph calls the notification URL back during subscription creation, "
-        "so it must be publicly reachable from the internet."
-    )
-    if parsed.scheme != "https":
-        raise SubscriptionError("public_url_not_configured", f"public URL {base!r} is not https. {fix}")
-    if not host or host in _NON_PUBLIC_HOSTS or host.endswith(".localhost") or "." not in host:
-        raise SubscriptionError("public_url_not_configured", f"public URL {base!r} is not publicly resolvable. {fix}")
-    return base
-
-
-def receiver_url(connection_id: str, *, base_url: str) -> str:
-    """The ``app/api/sharepoint_webhooks.py`` route for THIS connection —
-    assembled in one place so the URL Graph is told about and the URL the
-    receiver actually serves can never drift apart."""
-    return f"{base_url}/api/webhooks/sharepoint/{connection_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -262,34 +155,16 @@ def subscription_state(connection: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         expires_at = item.get("expires_at")
         fingerprint = item.get("client_state_hash")
-        rows.append(
-            {
-                "drive_id": drive_id,
-                "subscription_id": subscription_id,
-                "expires_at": expires_at if isinstance(expires_at, str) else None,
-                "client_state_hash": fingerprint if isinstance(fingerprint, str) else None,
-            }
-        )
+        row = {
+            "drive_id": drive_id,
+            "subscription_id": subscription_id,
+            "expires_at": expires_at if isinstance(expires_at, str) else None,
+            "client_state_hash": fingerprint if isinstance(fingerprint, str) else None,
+        }
+        if item.get("security") is True:
+            row["security"] = True
+        rows.append(row)
     return rows
-
-
-def client_state_fingerprint(secret: str) -> str:
-    """A non-reversible fingerprint of the ``clientState`` a subscription was
-    created with, recorded alongside it.
-
-    Why it has to exist: ``POST .../connections/{id}/webhook`` always mints a
-    FRESH secret, and Graph treats a subscription's ``clientState`` as
-    immutable — a rotation therefore leaves every live subscription signing
-    with a value the receiver will now silently drop, and Agnes would have no
-    way to notice: the subscription is still there, still unexpired, still
-    "healthy" by every other measure. Comparing this fingerprint is what
-    turns a rotation into a re-create instead of a slow, silent outage that
-    only shows up as "the webhook stopped working".
-
-    A hash, never the value — an audit/config surface records identifiers and
-    hashes, never secrets (``src.audit_helpers.hash_args``' own rule).
-    """
-    return hashlib.sha256(secret.encode("utf-8")).hexdigest()[:32]
 
 
 def _client_state_stale(record: Dict[str, Any], secret: str) -> bool:
@@ -301,50 +176,27 @@ def _client_state_stale(record: Dict[str, Any], secret: str) -> bool:
     return isinstance(stored, str) and stored != client_state_fingerprint(secret)
 
 
+SECURITY_PREFER = "includesecuritywebhooks"
+
+
+def subscription_spec(drive_managed: bool) -> Dict[str, Any]:
+    return {"prefer": SECURITY_PREFER if drive_managed else None, "security": drive_managed}
+
+
+def _managed_drive_ids(connection_id: str) -> set:
+    from connectors.sharepoint.access.gates import content_managed_drives
+
+    return content_managed_drives(connection_id)
+
+
+def _record_stale(record: Dict[str, Any], secret: str, spec: Dict[str, Any]) -> bool:
+    return _client_state_stale(record, secret) or bool(record.get("security")) != spec["security"]
+
+
 def _persist_state(connection_id: str, records: List[Dict[str, Any]]) -> None:
     """Write the whole record list back through ``config_patch`` (never a
     wholesale ``config=`` replace — see the module docstring)."""
     source_connections_repo().config_patch(connection_id, {SUBSCRIPTION_STATE_KEY: records})
-
-
-def _parse_iso(value: Optional[str]) -> Optional[datetime]:
-    """Parse a stored/Graph-returned timestamp to an aware UTC datetime.
-    Graph writes ``...Z``; this module writes ``...+00:00``; a naive value
-    (hand-edited row) is read as UTC. Unparseable → ``None``, which every
-    caller treats as "expiry unknown, renew it"."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-
-
-def _graph_expiry(now: datetime) -> str:
-    """The ``expirationDateTime`` to request, in the ``...Z`` form Graph's
-    own examples use."""
-    return (now + timedelta(days=subscription_days())).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-
-def _needs_renewal(expires_at: Optional[str], now: datetime) -> bool:
-    """True when a record is inside the renewal window — or when its expiry
-    cannot be read at all, which is the fail-safe direction: a needless
-    ``PATCH`` costs one call, a skipped one costs the subscription."""
-    parsed = _parse_iso(expires_at)
-    if parsed is None:
-        return True
-    return parsed <= now + timedelta(hours=renew_within_hours())
-
-
-def _is_expired(expires_at: Optional[str], now: datetime) -> bool:
-    """True when the record is already past its expiry — Graph has reaped
-    the subscription, so it must be re-CREATED, not patched."""
-    parsed = _parse_iso(expires_at)
-    return parsed is not None and parsed <= now
 
 
 # ---------------------------------------------------------------------------
@@ -393,21 +245,9 @@ def _scope_drive_ids(connection: Dict[str, Any]) -> Tuple[List[str], List[Dict[s
 # ---------------------------------------------------------------------------
 
 
-def _require_receiver_enabled() -> None:
-    from app.instance_config import feature_enabled
-
-    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
-        raise SubscriptionError(
-            "sharepoint_disabled",
-            "sharepoint.enabled is false — the receiver route answers 404, so any subscription "
-            "created now would be torn down by Graph after its delivery failures. Enable it in "
-            "instance.yaml (or AGNES_SHAREPOINT_ENABLED) first.",
-        )
-
-
 def _require_secret(connection: Dict[str, Any]) -> str:
-    secret = (connection.get("config") or {}).get("webhook_secret")
-    if not isinstance(secret, str) or not secret:
+    secret = webhook_secret(str(connection.get("id")))
+    if not secret:
         raise SubscriptionError(
             "webhook_secret_missing",
             "no webhook secret minted for this connection — POST /api/admin/sharepoint/connections/"
@@ -490,12 +330,13 @@ async def ensure_subscriptions(
     now = now or datetime.now(timezone.utc)
     wanted, skipped = _scope_drive_ids(connection)
     existing = {rec["drive_id"]: rec for rec in subscription_state(connection)}
+    managed = _managed_drive_ids(connection["id"])
 
     resolve_url = _notification_url_resolver(connection["id"], request)
     if any(
         drive_id not in existing
         or _is_expired(existing[drive_id].get("expires_at"), now)
-        or _client_state_stale(existing[drive_id], secret)
+        or _record_stale(existing[drive_id], secret, subscription_spec(drive_id in managed))
         for drive_id in wanted
     ):
         resolve_url()  # eager refusal: this call is definitely creating
@@ -513,6 +354,7 @@ async def ensure_subscriptions(
             resolve_url=resolve_url,
             client_state=secret,
             now=now,
+            spec=subscription_spec(drive_id in managed),
         )
         results.append(outcome["result"])
         counts[outcome["result"]["action"]] += 1
@@ -588,13 +430,15 @@ async def _ensure_one_drive(
     resolve_url: _NotificationUrlResolver,
     client_state: str,
     now: datetime,
+    spec: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """One drive's create-or-renew decision, isolated so a raise here can
     only ever cost this drive. Returns ``{"result": <per-drive row>,
     "record": <state row or None>}``."""
     expiration = _graph_expiry(now)
+    spec = spec or subscription_spec(False)
 
-    if record is not None and _client_state_stale(record, client_state):
+    if record is not None and _record_stale(record, client_state, spec):
         # The webhook secret was rotated since this subscription was created.
         # Graph will not let us change a subscription's `clientState`, and
         # the receiver drops every notification signed with the old one — so
@@ -602,7 +446,7 @@ async def _ensure_one_drive(
         # left pushing an unverifiable clientState is dropped silently by the
         # receiver, which is wasteful but never wrong, and must not stop the
         # replacement from being created.
-        logger.info("sharepoint subscriptions: clientState rotated for drive %s; re-creating", drive_id)
+        logger.info("sharepoint subscriptions: record for drive %s is stale; re-creating", drive_id)
         await _delete_one(token, record["subscription_id"])
         record = None
 
@@ -637,6 +481,8 @@ async def _ensure_one_drive(
                 "expires_at": expires_at,
                 "client_state_hash": record.get("client_state_hash") or client_state_fingerprint(client_state),
             }
+            if record.get("security"):
+                new_record["security"] = True
             return {
                 "result": {
                     "drive_id": drive_id,
@@ -666,6 +512,7 @@ async def _ensure_one_drive(
                 "expirationDateTime": expiration,
                 "clientState": client_state,
             },
+            prefer=spec["prefer"],
         )
     except SharePointGraphError as exc:
         logger.warning("sharepoint subscriptions: create failed for drive %s: %s", drive_id, exc)
@@ -693,15 +540,9 @@ async def _ensure_one_drive(
             "subscription_id": subscription_id,
             "expires_at": expires_at,
             "client_state_hash": client_state_fingerprint(client_state),
+            **({"security": True} if spec["security"] else {}),
         },
     }
-
-
-def _returned_expiry(body: Dict[str, Any], requested: str) -> str:
-    """Graph's own ``expirationDateTime`` when it echoed one (authoritative —
-    it may have clamped what was asked for), else what was requested."""
-    value = body.get("expirationDateTime")
-    return value if isinstance(value, str) and value.strip() else requested
 
 
 async def _delete_one(token: str, subscription_id: str) -> Tuple[bool, Optional[str]]:
@@ -792,9 +633,11 @@ def connection_needs_renewal(connection: Dict[str, Any], now: datetime) -> bool:
         return True
     if any(drive_id not in set(wanted) for drive_id in records):
         return True
-    secret = (connection.get("config") or {}).get("webhook_secret")
-    if isinstance(secret, str) and secret and any(_client_state_stale(rec, secret) for rec in records.values()):
-        return True
+    secret = webhook_secret(str(connection.get("id")))
+    if secret:
+        managed = _managed_drive_ids(connection["id"])
+        if any(_record_stale(rec, secret, subscription_spec(rec["drive_id"] in managed)) for rec in records.values()):
+            return True
     return any(_needs_renewal(records[drive_id].get("expires_at"), now) for drive_id in wanted)
 
 

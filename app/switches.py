@@ -257,11 +257,51 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Web chat on the kai-agent provider remembers its user between conversations: "
-            "the agent can propose a note (a standing preference, what the person works on), "
-            "nothing is saved until the user approves it, and approved notes are loaded into "
-            "every later conversation. Each user can turn it off for themselves or start a "
-            "single conversation without it. Requires a Postgres-backed instance and agent "
+            "the agent saves a note (a standing preference, what the person works on) "
+            "automatically and the user can undo or edit it, and saved notes are loaded into "
+            "every later conversation. Each user can choose to be asked before a note is saved, "
+            "turn memory off for themselves or start a single conversation without it. "
+            "Requires a Postgres-backed instance and agent "
             "profiles; on DuckDB the switch does nothing. Off: saved notes are kept and unused."
+        ),
+    ),
+    Switch(
+        name="personal_memory_capture",
+        config_keys=("features", "personal_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis proposes notes to each person from what they said about themselves, their work "
+            "and the people they work with, in conversations they typed themselves (web chat and Slack direct "
+            "messages). Under the person's Save automatically setting a note is saved when a model check of "
+            "the note alone finds a fact about them, not an instruction and not a sensitive topic; any other "
+            "note, and every note under Ask before saving, waits on their notes page. "
+            "Requires corporate memory, session "
+            "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
+            "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
+        name="agent_memory_capture",
+        config_keys=("features", "agent_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "What session analysis finds people teaching a named agent in its conversations also becomes a "
+            "note in that agent's notebook: under the agent's auto memory mode it is saved when a model check "
+            "of the note alone finds a fact about the work, not an instruction, not about a person and not "
+            "sensitive; otherwise it waits for the owner to approve. A note meant for everyone still goes to "
+            "the organisation's review, marked with the agent it came from. Requires corporate memory and agent "
+            "profiles, and a Postgres-backed instance. Off: what people teach named agents goes only to the "
+            "organisation's review, as before."
         ),
     ),
     Switch(
@@ -530,15 +570,32 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("session_analysis", "clustering", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
-            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
-            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
-            "calls of its own. Needs `session_analysis` on as well."
+            "/admin/session-analysis). On by default whenever `session_analysis` is on. "
+            "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
+            "embedding model and scikit-learn; without it every job skips and the page says so. "
+            "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_failure_issues",
+        config_keys=("session_analysis", "failure_issues", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Files recurring tool failures and capability gaps found by session analysis as "
+            "issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One issue per tool or gap, with later failing conversations added as "
+            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
@@ -554,7 +611,38 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
+            "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="company_decisions",
+        config_keys=("company_decisions", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The company decision log: binding decisions recorded by people with decision rights on a "
+            "memory domain and delivered to agents as authority. Postgres-only. While off, the decision "
+            "API answers 404 and its MCP tools are hidden."
+        ),
+    ),
+    Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
         ),
     ),
     Switch(
@@ -635,23 +723,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
-        ),
-    ),
-    Switch(
-        name="artifacts_list_preview",
-        config_keys=("features", "artifacts_list_preview"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
-            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
-            "invites them and each page collects visits and a thumbs vote with an optional, "
-            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
-            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -902,6 +973,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sso_group_sync",
+        config_keys=("auth", "sso", "group_sync_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Mirror the signed-in user's Entra ID group memberships (Microsoft Graph "
+            "GET /me/transitiveMemberOf/microsoft.graph.group) into user_group_members "
+            "(source='microsoft_sync', groups keyed entra:<object-id>) on every sign-in "
+            "through the external SSO provider's Microsoft Entra ID preset. Separate from "
+            "microsoft_group_sync because the SSO tenant is usually a different "
+            "organization than the microsoft provider's tenant, with its own admin consent. "
+            "Off by default: turning it on adds the delegated Graph permission "
+            "GroupMember.Read.All to the scope requested at /auth/sso/login on the next "
+            "sign-in, no restart. The customer's Entra admin must add that permission to "
+            "the app registration and grant admin consent first, or Entra refuses the "
+            "sign-in (see docs/auth-sso-entra.md). A Graph error or an empty result leaves "
+            "existing memberships untouched. AGNES_MICROSOFT_GROUP_PREFIX does not apply "
+            "to this path. No effect on the Okta and generic OIDC presets."
+        ),
+    ),
+    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -971,6 +1067,27 @@ SWITCHES: tuple[Switch, ...] = (
             "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
+        ),
+    ),
+    Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "and certified queries (plus the requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, /api/certified-queries* and "
+            "/api/admin/certified-quer* answer 404 feature_disabled, publishing a "
+            "metric or certified query entry in an Artifact's queries.json is "
+            "refused and existing ones are served as unverified, and the All metrics tab of /semantic-layer works as before."
         ),
     ),
     Switch(
@@ -1108,6 +1225,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="push_notifications",
+        config_keys=("push", "apns", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
+            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
@@ -1162,6 +1294,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="image_transcription",
+        config_keys=("extraction", "image_transcription", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Transcribe images uploaded to collections using the scan OCR model-provider "
+            "selection. Enabled by default to preserve existing image search. Turning it "
+            "off prevents image uploads from reaching the model provider and leaves them "
+            "pending until transcription is enabled and they are reprocessed."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         config_keys=("extraction", "facts", "enabled"),
         env_var="AGNES_EXTRACTION_FACTS_ENABLED",
@@ -1204,6 +1352,29 @@ SWITCHES: tuple[Switch, ...] = (
             "audience-tiered scope are admin-only. should_not = best effort: advisory "
             "overrides allowed, stale grants persist with warnings, untagged claims "
             "stay unrestricted within their collection."
+        ),
+    ),
+    Switch(
+        name="sharepoint_read_model",
+        config_keys=("sharepoint", "read_model"),
+        env_var="",
+        kind="select",
+        options=("collection", "document"),
+        default="collection",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which access model decides who sees SharePoint content. collection "
+            "(default) = the existing model: a document is visible through the "
+            "collection it was ingested into. document = each document is visible "
+            "according to its own SharePoint permissions. Switching to document is "
+            "refused until every ingested SharePoint item has been classified by "
+            "origin, and needs the Postgres app-state backend. Restricted site "
+            "access and restricted content discovery are not enforced: confirm with "
+            "the tenant's IT that neither is used before you switch to document. "
+            "A custom permission level without Open Items may be reported as read, "
+            "and its holders may then read the content in Agnes."
         ),
     ),
     Switch(
@@ -1344,6 +1515,229 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="report_actions",
+        config_keys=("features", "report_actions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Report actions: a published report version can declare actions, each pinning an agent "
+            "profile and a task built from the reader's own frozen results. A reader prepares an action "
+            "(sees the exact task and numbers), confirms it on a trusted page, and one durable action run "
+            "records what became of it. Off: declaring actions and every action route answer "
+            "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
+            "before it is useful; turn on only once every gateway, API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_artifact_agent",
+        config_keys=("features", "personal_artifact_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
+            "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
+            "`409 personal_artifact_agent_disabled`. On, the `personal_agent` settings `include_groups`, "
+            "`exclude_groups` and `group_precedence` narrow it to members of some groups. Postgres only. Turn on "
+            "only once every API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_agent_digest",
+        config_keys=("features", "personal_agent_digest_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
+            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "Only has an effect while `personal_artifact_agent` is on."
+        ),
+    ),
+    Switch(
+        name="agent_conversations",
+        config_keys=("features", "agent_conversations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent conversations: each person has one main conversation per agent, reached from "
+            "`agnes chat <agent>` and `/api/v1/agents/{agent_id}/conversation`, that keeps its full "
+            "history and renews its sandbox between turns when a runtime limit is reached. Off: every "
+            "agent chat is a new, separate session as before and the conversation routes answer "
+            "`409 agent_conversations_disabled`. Postgres only. Turn on only once every gateway, API "
+            "process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_topics",
+        config_keys=("features", "agent_topics_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent topics: besides the main conversation, a person can keep several topics with an agent, "
+            "each with its own history and unread mark, and the agent can post into a topic or open a new one "
+            "with its `post_to_conversation` tool, also from schedules, triggers and delegation. A resolved "
+            "topic is closed and hidden, and the agent never posts into a closed one. Needs `agent_conversations`. "
+            "Off: topic routes answer `409 agent_topics_disabled`, existing topics are hidden and cannot be "
+            "written to and the tool is not offered to new sessions. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="autonomous_agent",
+        config_keys=("features", "autonomous_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Autonomous agent: an agent that works without anyone typing to it. An agent's owner "
+            "can pause an agent (`POST /api/v1/agents/{agent_id}/pause`, `agnes agent pause <agent>`) and "
+            "resume it; a paused agent starts no schedule, run or chat turn, its queued runs never start and "
+            "its running runs are stopped. A message an unattended run (schedule or trigger) posts with "
+            "`post_to_conversation` also sends its owner one Slack direct message per run and conversation "
+            "that carries only the conversation title and a link, when Slack is set up and the person linked "
+            "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
+            "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. Needs "
+            "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
+            "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
+            "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="standing_instructions",
+        config_keys=("features", "standing_instructions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'Standing instructions: lasting preferences a person gives an agent ("from now on answer in '
+            'Czech"), kept per person and agent, applied in every run of that agent for that person and '
+            "shown and edited in Agnes. An agent records one the moment the person says it, in a chat the "
+            "person types themselves; `/remember <text>` "
+            "does the same without a model. The agent's owner may share their own with everyone who uses the "
+            "agent. A person's personal artifact agent rules become standing instructions on the first read "
+            "after turning this on; while on, the old rule routes and tools refuse changes. Off: nothing is "
+            "recorded or applied and personal artifact agent rules work as before. Postgres only. Turn on "
+            "only once every gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="chat_channels",
+        config_keys=("features", "chat_channels_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Team conversations with a shared agent (Chat Channels): a team keeps one conversation space with "
+            "one agent, several lasting threads, and the agent answers only when a member who may run it "
+            "@mentions it. The agent uses only data every member may read, fixed when the channel is created; "
+            "answers appear once finished and checked against the current members, and whoever @mentions the "
+            "agent pays for the answer. Memory, standing instructions and agent writes are not available in "
+            "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
+            "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
+            "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_panel",
+        config_keys=("features", "agent_panel_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agent panel: the side panel that shows one agent (its role, what it can reach, who owns it, "
+            "its schedules and your standing instructions), opened from the agent's name in a conversation "
+            "and from the menu of an agent's card on the agents page, plus `GET /api/v1/agents/{agent_id}/panel`. "
+            "Needs `agent_profiles`. Off by default. Off: no panel opener is shown anywhere, the panel is "
+            "not loaded and the route answers `404 agent_panel_disabled`. Read on every request."
+        ),
+    ),
+    Switch(
+        name="personal_agent_group_precedence",
+        config_keys=("personal_agent", "group_precedence"),
+        env_var="",
+        kind="select",
+        options=("exclude", "include"),
+        default="exclude",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which list wins for a person in both `personal_agent.include_groups` and "
+            "`personal_agent.exclude_groups`: `exclude` (default) keeps them out of the personal artifact agent; "
+            "`include` lets membership of an include group override the exclusion. An empty include list never "
+            "overrides an exclusion. Read on every call."
+        ),
+    ),
+    Switch(
+        name="agnes_features",
+        config_keys=("features", "agnes_features"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agnes features: the product pages that explain what Agnes can do and the "
+            "timeline of what is new, reached from the Help menu, plus their API "
+            "(/api/agnes-features*). Off by default. Off: the pages and the API answer 404 "
+            "and the Help menu keeps pointing at the documentation and the changelog. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="desktop_app_download",
+        config_keys=("features", "desktop_app_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "macOS app download: signed-in people can download the prebuilt Agnes app for macOS "
+            "baked into this image, from How it works, `agnes desktop download` and "
+            "/api/desktop/macos/latest. Off by default. Off: the section is hidden and the API and "
+            "the download answer 404. An image built without the app reports it unavailable. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
@@ -1356,6 +1750,43 @@ SWITCHES: tuple[Switch, ...] = (
             "Let `agnes mcp` on Windows start the stdio MCP server before the rest of the CLI "
             "loads (the fast path macOS and Linux always use). Off until verified on Windows: "
             "the fast path skips the console UTF-8 setup the full CLI performs."
+        ),
+    ),
+    Switch(
+        name="product_events",
+        config_keys=("product_events", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Product events: Agnes records what people and agents do (which action, when, from which "
+            "client, how long it took, whether it worked; never a prompt, message, title, comment, query "
+            "or file name) in a table on the instance and sends it in batches to the receiver set under "
+            "`product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` "
+            "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
+            "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
+            "app-state backend the switch has no effect."
+        ),
+    ),
+    Switch(
+        name="knowledge_repository",
+        config_keys=("knowledge_repository", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault "
+            "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
+            "Admins see counts and sizes and can erase one, never its content. Members of "
+            "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
+            "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
+            "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
 )

@@ -1,0 +1,10 @@
+conversation: fiscal-year-taught-lena
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: fiscal-year-starts-february
+  rubric: 3
+  failure_tags: []
+  action: create

@@ -27,7 +27,7 @@ function MarketplaceFormatGuideRoute() {
       })}
       source={(doc) => doc.markdown}
       toc
-      loading={<StateView state="loading" message="Loading the format guide…" />}
+      loading="Loading the format guide…"
       failed={<StateView state="failed" message="Failed to load the format guide." />}
       notFound={<StateView state="not_found" message="Format guide not found." />}
     />

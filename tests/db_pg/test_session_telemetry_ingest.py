@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.client_sessions_pg import PrivateMark
 from src.session_telemetry import ingest as ingest_module
 from src.session_telemetry.ingest import ingest
 from src.session_telemetry.otlp import UndecodableBatch
@@ -114,6 +116,10 @@ def test_one_request_with_a_conflicting_and_a_valid_session_stores_only_the_vali
     after = repo.find("codex", "01a102ce-f1b0-7c61-ac9f-134cd38b388c")
     assert after["owner_user_id"] == "u-jane" and after["events"] == codex_session["events"]
 
+    assert repo.mark_private("01a102ce-f1b0-7c61-ac9f-134cd38b388c", "u-jane") is not None
+    private = ingest("logs", codex_body + claude_body, token_user=PERSON, token_id=None, received_at=T0)
+    assert private.conflicts == 1 and private.private == 1 and raw_count() == before + 1
+
 
 SHARED = {"id": "u-fleet", "email": "fleet@service.local", "kind": "service"}
 JANE = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
@@ -183,3 +189,142 @@ def test_an_identity_assigned_to_a_since_deactivated_account_leaves_new_sessions
         received_at=T0,
     )
     assert _owner(repo, "new-1")[:2] == (None, None)
+
+
+def _raw_batches(engine) -> int:
+    with engine.connect() as conn:
+        return conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
+
+
+def _conversation(repo, session_id) -> list:
+    return [e["content"] for e in repo.events(session_id) if e["kind"] in ("prompt", "response") and e["content"]]
+
+
+def _tools(repo, session_id) -> list:
+    return sorted((e["event_key"], e["tool_name"]) for e in repo.events(session_id) if e["kind"].startswith("tool"))
+
+
+def _tool_payloads(repo, session_id) -> list:
+    return [
+        (e["tool_name"], e["content"], e["attrs"].get("command"))
+        for e in repo.events(session_id)
+        if e["kind"].startswith("tool") and (e["content"] or e["attrs"].get("command"))
+    ]
+
+
+def _tokens(repo, session_id) -> int:
+    return sum((e["input_tokens"] or 0) + (e["output_tokens"] or 0) for e in repo.events(session_id))
+
+
+def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    results = _all("claude_rich")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    tokens, tools = _tokens(repo, session["id"]), _tools(repo, session["id"])
+    assert tokens > 0 and _conversation(repo, session["id"]) and len(_tool_payloads(repo, session["id"])) > 2
+
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+
+    assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches_since is not None
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) == 5
+    again_mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", again_mark.batches_since) == 0
+    assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
+    assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
+    left = _tool_payloads(repo, session["id"])
+    assert left and all(name in ("Task", "Agent", "Skill") and command is None for name, _, command in left)
+    assert all(set(json.loads(content)) <= {"skill", "name", "subagent_type"} for _, content, _ in left)
+    assert _raw_batches(pg_engine_with_schema) == 0
+    again = _all("claude_rich")
+    assert sum(r.private for r in again) > 0 and _conversation(repo, session["id"]) == []
+    assert _tool_payloads(repo, session["id"]) == left
+    assert _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_marking_a_short_session_id_private_deletes_only_that_session_s_batches(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    _all("claude_rich", user=JANE)
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql(
+            "update telemetry_batches set session_refs = null where id = (select min(id) from telemetry_batches)"
+        )
+    jane_batches = _raw_batches(pg_engine_with_schema)
+    ingest("logs", claude_prompt_batch("e", "hi"), token_user=PERSON, token_id=None, received_at=T0)
+
+    mark = repo.mark_private("e", "u-anna")
+
+    assert mark is not None and mark.sessions == 1
+    assert repo.purge_private_batches("e", "u-anna", mark.batches_since) == 1
+    assert _raw_batches(pg_engine_with_schema) == jane_batches
+
+
+def test_a_session_marked_before_it_arrives_is_stored_without_its_conversation(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    probe = _all("codex_basic")
+    session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0)
+
+    _all("codex_basic")
+
+    stored = repo.find(session["client"], session["client_session_id"])
+    assert stored is not None and stored["events"] == session["events"]
+    assert _conversation(repo, stored["id"]) == [] and _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_a_private_session_sent_under_another_account_keeps_no_raw_batch(
+    repo, pg_engine_with_schema, sessions_repo_bound
+):
+    results = _all("codex_basic")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+    assert repo.purge_private_batches(session["client_session_id"], "u-anna", mark.batches_since) > 0
+
+    jane = {"id": "u-jane", "email": "jane@example.com", "kind": "human"}
+    again = [ingest(s, b, token_user=jane, token_id=None, received_at=T0) for s, b in batches("codex_basic")]
+
+    assert sum(r.conflicts for r in again) >= 1 and _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_another_account_cannot_mark_a_session_private(repo, pg_engine_with_schema, sessions_repo_bound):
+    results = _all("codex_multi")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+    before = _conversation(repo, session["id"])
+
+    assert repo.mark_private(session["client_session_id"], "u-jane") is None
+    assert before and _conversation(repo, session["id"]) == before
+
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+    assert repo.mark_private(session["client_session_id"], "u-jane") == PrivateMark(0, 0)
+    _all("codex_multi")
+    stored = repo.find(session["client"], session["client_session_id"])
+    assert _conversation(repo, stored["id"]) == before
+    assert repo.mark_private(session["client_session_id"], "u-anna") is not None
+    assert _conversation(repo, stored["id"]) == []
+
+
+def test_the_client_s_operating_system_is_kept_from_the_first_batch_that_names_it(repo, sessions_repo_bound):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    unnamed = claude_prompt_batch("os-1", "hello", attrs={"user.id": "install-9"})
+    ingest("logs", unnamed, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] is None
+
+    named = claude_prompt_batch(
+        "os-1", "again", attrs={"user.id": "install-9", "prompt.id": "os-1-p2"}, resource={"os.type": "Windows"}
+    )
+    ingest("logs", named, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] == "windows"
+
+    renamed = claude_prompt_batch(
+        "os-1", "more", attrs={"user.id": "install-9", "prompt.id": "os-1-p3"}, resource={"os.type": "linux"}
+    )
+    ingest("logs", renamed, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] == "windows"

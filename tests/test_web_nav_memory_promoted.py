@@ -7,14 +7,39 @@ Library — ``/corporate-memory`` 302s to the Library's Memory band rather than
 carrying a rail row of its own.
 
 What the suite still pins is the part that was the point: a non-admin has a
-route to curated memory from ordinary chrome, and the admin moderation queue
-at ``/admin/corporate-memory`` stays a DISTINCT surface in the admin
-inventory — one is not a substitute for the other.
+route to curated memory from ordinary chrome.
 """
 
 from __future__ import annotations
 
-from tests.test_web_memory_unified import _grant, _make_domain
+import uuid
+
+
+def _make_domain(slug: str, name: str) -> str:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().create(
+        slug=slug, name=name, description=f"{name} desc", icon=None, color=None, created_by="test"
+    )
+
+
+def _grant(group_name: str, resource_id: str, requirement: str, users: list[str]) -> None:
+    from src.db import get_system_db
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = get_system_db()
+    try:
+        group_id = conn.execute("SELECT id FROM user_groups WHERE name = ?", [group_name]).fetchone()[0]
+        for user in users:
+            UserGroupMembersRepository(conn).add_member(user, group_id, source="test")
+        conn.execute(
+            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
+            "requirement, assigned_at, assigned_by) "
+            "VALUES (?, ?, 'memory_domain', ?, ?, CURRENT_TIMESTAMP, 'test')",
+            [str(uuid.uuid4()), group_id, resource_id, requirement],
+        )
+    finally:
+        conn.close()
 
 
 def _auth(token: str) -> dict:
@@ -43,6 +68,6 @@ def test_non_admin_reaches_granted_curated_memory(seeded_app):
     assert hop.status_code == 302, f"non-admin got {hop.status_code}, not a redirect into the Library"
     assert hop.headers["location"] == "/library?section=memory_domain"
 
-    landing = c.get(hop.headers["location"], headers=_auth(token))
+    landing = c.get("/_legacy" + hop.headers["location"], headers=_auth(token))
     assert landing.status_code == 200
     assert "Nav Memory" in landing.text, "the granted domain is not on the page the redirect lands on"

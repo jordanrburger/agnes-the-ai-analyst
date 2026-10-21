@@ -36,6 +36,8 @@ def _seed(
     scope: str = "shared",
     mutating: bool = False,
     colleague_granted: bool = False,
+    colleague_reads: bool = False,
+    owner_may_write: bool = False,
     source_enabled: bool = True,
     connections_mode: str = "all",
 ) -> dict:
@@ -66,7 +68,11 @@ def _seed(
         mode=PASSTHROUGH,
         mutating=mutating,
     )
-    tools.add_grant(tool_id, group["id"])
+    tools.add_grant(tool_id, group["id"], allow_mutating=owner_may_write)
+    if colleague_reads:
+        readers = user_groups_repo().create(name=f"drift-readers-{tag}", description="g")
+        user_group_members_repo().add_member("analyst1", readers["id"], source="admin")
+        tools.add_grant(tool_id, readers["id"], allow_mutating=False)
     if scope == "per_user":
         per_user_secrets_repo().upsert(source_id, owner_id, "owner-token")
     agent_id = str(uuid.uuid4())
@@ -137,6 +143,14 @@ def _case_no_grant():
     return _seed(scope="per_user"), "analyst1", None
 
 
+def _case_no_grant_on_a_shared_connection():
+    return _seed(), "analyst1", None
+
+
+def _case_colleague_may_not_write():
+    return _seed(mutating=True, owner_may_write=True, colleague_reads=True), "analyst1", None
+
+
 def _case_source_disabled():
     return _seed(source_enabled=False), "owner", None
 
@@ -171,6 +185,8 @@ def _case_not_attached():
 CASES = [
     pytest.param(_case_available, "available", None, False, id="available"),
     pytest.param(_case_no_grant, "unavailable", "no_grant_for_you", True, id="no_grant"),
+    pytest.param(_case_no_grant_on_a_shared_connection, "unavailable", "no_grant_for_you", True, id="no_grant_shared"),
+    pytest.param(_case_colleague_may_not_write, "limited", "mutating_not_allowed_for_you", True, id="colleague_write"),
     pytest.param(_case_source_disabled, "unavailable", "source_disabled", True, id="source_disabled"),
     pytest.param(_case_source_missing, "unavailable", "source_missing", True, id="source_missing"),
     pytest.param(_case_url_refused, "limited", "source_url_refused", True, id="source_url_refused"),
