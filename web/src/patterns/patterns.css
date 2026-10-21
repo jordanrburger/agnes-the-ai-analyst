@@ -4363,14 +4363,15 @@ button.resource-chip:active {
 }
 
 @media (max-width: 767px) {
-  .detail-page[data-variant='showcase'] .pattern-section__header {
+  .pattern-section__header {
     flex-wrap: wrap;
   }
 
-  .detail-page[data-variant='showcase'] .pattern-section__actions {
+  .pattern-section__actions {
     flex-basis: 100%;
   }
 
+  .pattern-section__actions .list-search,
   .detail-page[data-variant='showcase'] .list-search {
     width: 100%;
   }

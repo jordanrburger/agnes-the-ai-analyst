@@ -28,7 +28,6 @@
     "routes/admin/tables.tsx",
     "routes/admin/tokens.tsx",
     "routes/admin/users.tsx",
-    "routes/chats/index.tsx",
     "routes/memory/items.tsx",
     "routes/metric-catalog/requests.tsx",
     "routes/settings/memory.tsx"

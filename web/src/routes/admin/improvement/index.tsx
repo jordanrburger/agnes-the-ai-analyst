@@ -9,6 +9,7 @@ import { DecisionDialog } from '../../../features/improvement/DecisionDialog'
 import { DecisionResultDialog } from '../../../features/improvement/DecisionResultDialog'
 import { failed, PROPOSAL_NOT_OPEN } from '../../../features/improvement/decide'
 import { RejectDialog } from '../../../features/improvement/RejectDialog'
+import { UnsharedDomainsNote } from '../../../features/improvement/UnsharedDomainsNote'
 import { useProposalDecisions } from '../../../features/improvement/useProposalDecisions'
 import {
   fetchProposalsPage,
@@ -127,6 +128,11 @@ function ReviewRoute() {
     <IndexPage
       header={{ title: 'Improvement', subtitle: SUBTITLE }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      notice={
+        waiting && rows ? (
+          <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />
+        ) : undefined
+      }
       views={
         <ViewTabs
           views={PROPOSAL_VIEWS.map((v) => ({
@@ -173,6 +179,7 @@ function ReviewRoute() {
         onRowActivate: open,
         ...(waiting
           ? {
+              pinnedActions: true,
               rowActions: {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
@@ -181,8 +188,6 @@ function ReviewRoute() {
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                   />
                 ),
-                menu: (row: ProposalSummary) => [{ label: 'Open', onSelect: () => open(row) }],
-                label: (row: ProposalSummary) => `Actions for ${proposalTitle(row)}`,
               },
             }
           : {}),

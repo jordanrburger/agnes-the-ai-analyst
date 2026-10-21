@@ -144,7 +144,7 @@ def timeline(
         'prints, e.g. --cursor \'{"ts": "...", "id": "..."}\'',
     ),
     action: str | None = typer.Option(None, "--action", help="Filter by action prefix (e.g. sync.)"),
-    user: str | None = typer.Option(None, "--user", help="Filter by user_id (full or prefix)"),
+    user: str | None = typer.Option(None, "--user", help="Filter by exact user_id"),
     resource: str | None = typer.Option(None, "--resource", help="Filter by resource (e.g. table:orders)"),
     result: str | None = typer.Option(None, "--result", help="Filter by result prefix (e.g. error)"),
     result_class: str | None = typer.Option(
