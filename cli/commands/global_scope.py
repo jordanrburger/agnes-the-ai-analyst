@@ -950,10 +950,12 @@ def _print_report(report: list[dict], *, as_json: bool, trailer: str | None = No
 
 
 def _reanchor_command() -> str:
+    from cli.config import resolve_server_url
     from cli.profile import profile_server
 
     prefix = "agnes" if _profile() == "default" else f"agnes --profile {_profile()}"
-    return f"{prefix} init --force --server-url {profile_server(_profile()) or '<server>'}"
+    server = profile_server(_profile()) or resolve_server_url() or "<server>"
+    return f"{prefix} init --force --server-url {server}"
 
 
 def _workspace_anchor_state() -> tuple[str, Path | None]:
