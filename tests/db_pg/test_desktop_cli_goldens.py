@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.test_cli_app_edition import _last_error_log, _route_cli_through, _run_main
+from tests.test_cli_app_edition import _route_cli_through, _run_desktop_form
 
 pytestmark = pytest.mark.pg_only
 
@@ -122,9 +122,7 @@ def _seed(client, admin: dict, tmp_path: Path) -> dict[str, str]:
 
 def _run_entry(monkeypatch, capsys, entry: dict, known: dict[str, str]):
     argv = [re.sub(r"\{(\w+)\}", lambda m: known[m.group(1)], arg) for arg in entry["argv"]]
-    code, out, err = _run_main(monkeypatch, capsys, *argv)
-    assert code == 0, f"agnes {' '.join(argv)} exited {code}: {out}{err}\n{_last_error_log()}"
-    document = json.loads(out)
+    document = json.loads(_run_desktop_form(monkeypatch, capsys, *argv))
     for name, path in entry.get("capture", {}).items():
         known[name] = str(_pick(document, path))
     return document
