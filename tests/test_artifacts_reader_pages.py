@@ -610,6 +610,7 @@ def test_present_js_leaves_a_deck_with_its_own_slide_engine_alone():
 
     _, left = _present(deck, hash="#present=2", ownEngine=True, steps=[("click", "Exit")])
     assert left["forced"] == []
+    assert left["fitted"]["s2"]["style"] is None
 
 
 def test_present_js_ignores_slide_marks_in_the_head():

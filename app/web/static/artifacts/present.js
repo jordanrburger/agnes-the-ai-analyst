@@ -447,6 +447,7 @@ html.agnes-presenting.agnes-present-scroll body {
       var s = f.el.style;
       if (s.getPropertyValue("display") === "block" && s.getPropertyPriority("display") === "important") {
         if (f.value) { s.setProperty("display", f.value, f.priority); } else { s.removeProperty("display"); }
+        if (!f.hadStyle && !f.el.getAttribute("style")) { f.el.removeAttribute("style"); }
       }
     });
     forcedDisplay = [];
@@ -731,6 +732,7 @@ html.agnes-presenting.agnes-present-scroll body {
       hiddenOnPath(markNow).forEach(function (el) {
         forcedDisplay.push({
           el: el,
+          hadStyle: el.hasAttribute("style"),
           value: el.style.getPropertyValue("display"),
           priority: el.style.getPropertyPriority("display")
         });
