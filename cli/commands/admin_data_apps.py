@@ -80,7 +80,7 @@ def transfer(
         typer.echo(f"Drafts moved: {body['drafts_moved']}")
     typer.echo("The app's credentials were revoked: redeploy it to continue.")
     if not body["new_owner_can_deploy"]:
-        typer.echo(f"{body['new_owner_email']} cannot deploy apps yet: grant 'Author data apps' in Access.")
+        typer.echo(f"{body['new_owner_email']} cannot deploy apps yet: grant 'Build apps' in Access.")
 
 
 @admin_data_apps_app.command("gc")

@@ -39,7 +39,7 @@ Anyone can **use** an app that has been shared with them. **Building**
 your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
 authoring access. Admins give it to a group in [Access](/admin/access) under
-**Grant access**, item **Author data apps**.
+**Grant access**, item **Build apps**.
 
 ## Building an app with {{ brand }}
 

@@ -329,7 +329,7 @@ group holds it, the [admin overview](/admin) lists a last step, **Let a team
 build apps**; **Choose a group** opens [Access](/admin/access) with one chip per
 group, and a click turns it on or off. You can also open a group in Access and
 use its **Can build apps** switch. Under **Grant access** the same permission is
-the item **Author data apps**, listed first under **Capabilities**. Viewing a
+the item **Build apps**, listed first under **Capabilities**. Viewing a
 single app is a different grant, set by the app's owner in the share dialog or
 by you on the same page.
 

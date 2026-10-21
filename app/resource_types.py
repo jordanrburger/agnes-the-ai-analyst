@@ -665,11 +665,11 @@ def _data_app_authoring_blocks() -> list[Block]:
     return [
         {
             "id": "data_app_authoring",
-            "name": "Data app authoring",
+            "name": "Build apps",
             "items": [
                 {
                     "resource_id": "data_app_authoring",
-                    "name": "Author data apps",
+                    "name": "Build apps",
                     "description": (
                         "Create data apps, push code to their repositories and deploy them. "
                         "Viewing an app someone else authored is granted per app instead."
@@ -1385,7 +1385,7 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
     ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
         key=ResourceType.DATA_APP_AUTHORING,
         family=ResourceFamily.CAPABILITY,
-        display_name="Data app authoring",
+        display_name="Build apps",
         description=(
             "Who may create, push to and deploy data apps. With no grant it "
             "is denied to everyone (except admins); grant it to a group to "
