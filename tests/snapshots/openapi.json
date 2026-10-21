@@ -71058,6 +71058,45 @@
         "title": "ScopeItem",
         "type": "object"
       },
+      "ScopeMinModified": {
+        "properties": {
+          "own_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "ScopeMinModified",
+        "type": "object"
+      },
       "ScopeRemovalOut": {
         "description": "What untick did to the scope's collection (see :func:`remove_scope`):\n``collection_kept=True`` carries the kept collection's ref so the wizard\ncan point the admin at the Library for the deliberate delete; ``False``\nmeans it was empty and tidied away (or already gone).",
         "properties": {
@@ -78284,6 +78323,416 @@
           "jobs"
         ],
         "title": "SharePointAccessRefreshStarted",
+        "type": "object"
+      },
+      "SharePointFolderMatch": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "SharePointFolderMatch",
+        "type": "object"
+      },
+      "SharePointScope": {
+        "additionalProperties": true,
+        "properties": {
+          "access_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Mode"
+          },
+          "anonymization_declared": {
+            "default": false,
+            "title": "Anonymization Declared",
+            "type": "boolean"
+          },
+          "anonymize": {
+            "default": false,
+            "title": "Anonymize",
+            "type": "boolean"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeCollectionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "group_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "include_excluded_subtrees": {
+            "default": false,
+            "title": "Include Excluded Subtrees",
+            "type": "boolean"
+          },
+          "min_modified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeMinModified"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_group_warning": {
+            "default": false,
+            "title": "No Group Warning",
+            "type": "boolean"
+          },
+          "source_scope_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Scope Id"
+          },
+          "tiered": {
+            "default": false,
+            "title": "Tiered",
+            "type": "boolean"
+          }
+        },
+        "title": "SharePointScope",
+        "type": "object"
+      },
+      "SharePointScopes": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointScope"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "zones": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SharePointScopes",
+        "type": "object"
+      },
+      "SharePointSearchSkip": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "SharePointSearchSkip",
+        "type": "object"
+      },
+      "SharePointTreeItem": {
+        "additionalProperties": true,
+        "properties": {
+          "child_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Count"
+          },
+          "drive_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Type"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Folder"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "unique_permissions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unique Permissions"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SharePointTreeItem",
+        "type": "object"
+      },
+      "SharePointTreeLevel": {
+        "additionalProperties": true,
+        "properties": {
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointTreeItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "sites",
+              "drives",
+              "items"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          }
+        },
+        "required": [
+          "level",
+          "items"
+        ],
+        "title": "SharePointTreeLevel",
+        "type": "object"
+      },
+      "SharePointTreeSearch": {
+        "additionalProperties": true,
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointFolderMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SharePointSearchSkip"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "visited": {
+            "title": "Visited",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "matches",
+          "visited",
+          "truncated"
+        ],
+        "title": "SharePointTreeSearch",
         "type": "object"
       },
       "SharePreview": {
@@ -126081,7 +126530,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScopes"
+                }
               }
             },
             "description": "Successful Response"
@@ -126152,7 +126603,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScope"
+                }
               }
             },
             "description": "Successful Response"
@@ -126997,7 +127450,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeLevel"
+                }
               }
             },
             "description": "Successful Response"
@@ -127137,7 +127592,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeSearch"
+                }
               }
             },
             "description": "Successful Response"

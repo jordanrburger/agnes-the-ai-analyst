@@ -72,6 +72,23 @@ export function SourceDetail({
           <AppLink href={next.href}>{next.cta}</AppLink>
         </SidePanelSection>
       )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SidePanelSection
+          title="Folders and sharing"
+          description="Choose which sites, libraries and folders are indexed, and who sees each collection."
+        >
+          <AppLink
+            href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=scope`}
+          >
+            Add folders
+          </AppLink>
+          <AppLink
+            href={`/admin/data-sources?source=${encodeURIComponent(source.id)}&sharepoint=${encodeURIComponent(source.id)}&sp=share`}
+          >
+            Edit sharing
+          </AppLink>
+        </SidePanelSection>
+      )}
       <SidePanelSection title="Pipeline">
         <FactList facts={pipeline} layout="properties" label="Pipeline" />
       </SidePanelSection>

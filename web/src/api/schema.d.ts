@@ -57959,6 +57959,15 @@ export interface components {
             /** Item Type */
             item_type: string;
         };
+        /** ScopeMinModified */
+        ScopeMinModified: {
+            /** Own Value */
+            own_value?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Value */
+            value?: string | null;
+        };
         /**
          * ScopeRemovalOut
          * @description What untick did to the scope's collection (see :func:`remove_scope`):
@@ -60329,6 +60338,146 @@ export interface components {
         SharePointAccessRefreshStarted: {
             /** Jobs */
             jobs: components["schemas"]["SharePointAccessRefreshJob"][];
+        };
+        /** SharePointFolderMatch */
+        SharePointFolderMatch: {
+            /** Display Path */
+            display_path?: string | null;
+            /** Drive Id */
+            drive_id?: string | null;
+            /** Item Id */
+            item_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointScope */
+        SharePointScope: {
+            /** Access Mode */
+            access_mode?: string | null;
+            /**
+             * Anonymization Declared
+             * @default false
+             */
+            anonymization_declared: boolean;
+            /**
+             * Anonymize
+             * @default false
+             */
+            anonymize: boolean;
+            collection?: components["schemas"]["ScopeCollectionRef"] | null;
+            /** Collection Id */
+            collection_id?: string | null;
+            /** Display Path */
+            display_path?: string | null;
+            /** Drive Id */
+            drive_id?: string | null;
+            /**
+             * Group Ids
+             * @default []
+             */
+            group_ids: string[];
+            /**
+             * Include Excluded Subtrees
+             * @default false
+             */
+            include_excluded_subtrees: boolean;
+            min_modified?: components["schemas"]["ScopeMinModified"] | null;
+            /**
+             * No Group Warning
+             * @default false
+             */
+            no_group_warning: boolean;
+            /** Source Scope Id */
+            source_scope_id?: string | null;
+            /**
+             * Tiered
+             * @default false
+             */
+            tiered: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointScopes */
+        SharePointScopes: {
+            /** Items */
+            items: components["schemas"]["SharePointScope"][];
+            /**
+             * Zones
+             * @default []
+             */
+            zones: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointSearchSkip */
+        SharePointSearchSkip: {
+            /** Display Path */
+            display_path?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Scope */
+            scope: string;
+            /** Site Name */
+            site_name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeItem */
+        SharePointTreeItem: {
+            /** Child Count */
+            child_count?: number | null;
+            /** Drive Type */
+            drive_type?: string | null;
+            /** Id */
+            id: string;
+            /** Is Folder */
+            is_folder?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Unique Permissions */
+            unique_permissions?: boolean | null;
+            /** Web Url */
+            web_url?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeLevel */
+        SharePointTreeLevel: {
+            /** Drive Id */
+            drive_id?: string | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Items */
+            items: components["schemas"]["SharePointTreeItem"][];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "sites" | "drives" | "items";
+            /** Site Id */
+            site_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeSearch */
+        SharePointTreeSearch: {
+            /** Hint */
+            hint?: string | null;
+            /** Matches */
+            matches: components["schemas"]["SharePointFolderMatch"][];
+            /**
+             * Skipped
+             * @default []
+             */
+            skipped: components["schemas"]["SharePointSearchSkip"][];
+            /** Truncated */
+            truncated: boolean;
+            /** Visited */
+            visited: number;
+        } & {
+            [key: string]: unknown;
         };
         /** SharePreview */
         SharePreview: {
@@ -86482,7 +86631,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointScopes"];
                 };
             };
             /** @description Not authenticated */
@@ -86533,7 +86682,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointScope"];
                 };
             };
             /** @description Not authenticated */
@@ -87083,7 +87232,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointTreeLevel"];
                 };
             };
             /** @description Not authenticated */
@@ -87137,7 +87286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointTreeSearch"];
                 };
             };
             /** @description Not authenticated */

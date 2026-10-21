@@ -237,7 +237,7 @@ describe('Library page', () => {
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
   })
 
-  it('shows a tab per kind the viewer holds, and the title follows the tab', async () => {
+  it('shows a tab per kind the viewer holds, and the title stays Library', async () => {
     mount('/library?view=plugins')
     await screen.findByText('Weekly digest')
     const tabs = within(screen.getByRole('navigation', { name: 'Views' }))
@@ -245,13 +245,23 @@ describe('Library page', () => {
     expect(tabs.queryByRole('link', { name: /^Plugins/ })).not.toBeInTheDocument()
     expect(tabs.getByRole('link', { name: /^Files/ })).toBeInTheDocument()
     expect(tabs.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
+    expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Skills/)
+    const title = screen.getByRole('heading', { level: 1 }).textContent
+    await userEvent.setup().click(tabs.getByRole('link', { name: /^Files/ }))
+    await waitFor(() =>
+      expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Files/),
+    )
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('opens an old section link on its kind tab', async () => {
     mount('/library?section=plugin')
-    expect(await screen.findByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
     expect(await screen.findByText('Weekly digest')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
+        current: 'page',
+      }),
+    ).toHaveTextContent(/^Skills/)
     expect(screen.queryByText('Org chart')).not.toBeInTheDocument()
   })
 

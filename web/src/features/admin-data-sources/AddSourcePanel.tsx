@@ -112,7 +112,7 @@ import {
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
 
-type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'csv' | 'jira'
+type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'sharepoint' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
 
 const FAMILIES: readonly Family[] = [
@@ -120,6 +120,7 @@ const FAMILIES: readonly Family[] = [
   'bigquery',
   'snowflake',
   'databricks',
+  'sharepoint',
   'csv',
   'jira',
 ]
@@ -168,6 +169,7 @@ export interface AddSourcePanelProps {
   brand: string
   uploadsShared: boolean
   fromPackageBuilder: boolean
+  onSharePoint: () => void
 }
 
 interface RegisterItem {
@@ -361,6 +363,7 @@ export function AddSourcePanel({
   brand,
   uploadsShared,
   fromPackageBuilder,
+  onSharePoint,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -1097,6 +1100,18 @@ export function AddSourcePanel({
       leading: <LogoOrMonogram name="Databricks" seed="databricks" size={24} />,
     },
     {
+      value: 'sharepoint' as Choice,
+      title: 'SharePoint',
+      description: 'Files → collections, per-folder scope',
+      leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
+      detail: (
+        <p>
+          SharePoint files are indexed into collections, one per site, library or folder you pick.
+          Continue to connect a tenant, choose what's in scope and share it.
+        </p>
+      ),
+    },
+    {
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
@@ -1145,6 +1160,7 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
+    ...(choice === 'sharepoint' ? { submitLabel: 'Continue' } : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1479,7 +1495,9 @@ export function AddSourcePanel({
         : 'Finish'
     : choice === 'csv'
       ? 'Upload a file'
-      : 'Close'
+      : choice === 'sharepoint'
+        ? 'Continue'
+        : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
     if (tableFlow && fromPackageBuilder)
@@ -1489,6 +1507,7 @@ export function AddSourcePanel({
       })
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
+    if (choice === 'sharepoint') onSharePoint()
     return null
   }
 

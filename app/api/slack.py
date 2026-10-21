@@ -103,9 +103,12 @@ class BindResult(BaseModel):
 @router.post("/bind", response_model=BindResult)
 async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_current_user)):
     from services.slack_bot.binding import redeem_verification_code, BindingThrottled
+    from src.repositories.users import SlackIdentityConflictError
     repo = request.app.state.chat_repo
     try:
         ok = redeem_verification_code(repo._conn, user_email=user["email"], code=body.code)
+    except SlackIdentityConflictError:
+        raise HTTPException(409, "slack_identity_conflict: this Slack account was just linked to another account")
     except BindingThrottled:
         # Per-caller redeem rate-limit hit — too many failed attempts in the
         # window. 429 (not 500) with a clear, non-leaky message.
