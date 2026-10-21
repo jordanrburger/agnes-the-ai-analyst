@@ -868,25 +868,51 @@ def _step_content_export_policy(workspace: Path, *, report: list[dict]) -> None:
 
 def _step_private_removal(workspace: Path, *, report: list[dict]) -> None:
     from cli.commands.push import retract_pending_private
+    from cli.lib.removal_outcome import TIMED_OUT
 
     outcome = retract_pending_private(workspace)
-    if not outcome:
+    if outcome is None:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "skipped",
+                "detail": "another push is running; removal is retried on the next update",
+            }
+        )
         return
-    if outcome["retracted"]:
+    unresolved: dict[str, list[str]] = outcome["private_unresolved"]
+    removed = [sid for sid in outcome["private_removed"] if sid not in unresolved]
+    if removed:
         report.append(
             {
                 "stage": "private-removal",
                 "status": "ok",
-                "detail": f"{outcome['retracted']} private session(s) removed from the server",
+                "detail": f"{len(removed)} private session(s) removed from the server",
             }
         )
-    still_uploaded = outcome["retract_failed"] + outcome["retract_unsupported"]
-    if still_uploaded:
+    stuck = {
+        sid: [cause for cause in causes if cause != TIMED_OUT]
+        for sid, causes in sorted(unresolved.items())
+        if any(cause != TIMED_OUT for cause in causes)
+    }
+    if stuck:
+        named = ", ".join(f"{sid} ({'; '.join(causes)})" for sid, causes in stuck.items())
         report.append(
             {
                 "stage": "private-removal",
                 "status": "error",
-                "detail": f"{still_uploaded} private session(s) still on the server; removal is retried on the next update",
+                "detail": f"{len(stuck)} private session(s) still on the server: {named}; "
+                "removal is retried on the next update",
+            }
+        )
+    unconfirmed = [sid for sid in sorted(unresolved) if sid not in stuck]
+    if unconfirmed:
+        report.append(
+            {
+                "stage": "private-removal",
+                "status": "warning",
+                "detail": f"{len(unconfirmed)} private session(s) not confirmed removed, the server did not answer "
+                f"in time: {', '.join(unconfirmed)}; checked again on the next update",
             }
         )
 

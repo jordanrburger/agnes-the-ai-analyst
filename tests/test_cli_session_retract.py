@@ -247,7 +247,7 @@ def test_an_upload_landing_during_the_removal_request_keeps_the_session_pending(
         return _Resp()
 
     monkeypatch.setattr("cli.client.api_delete", delete_while_a_push_uploads)
-    assert session_retract.retract_uploaded(tmp_path, "sid-8") == session_retract.RETRACTED
+    assert session_retract.retract_uploaded(tmp_path, "sid-8").kind == session_retract.RETRACTED
     assert session_retract.pending_keys_for(tmp_path, "sid-8") == ["sid-8"]
 
 
@@ -297,3 +297,45 @@ def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monk
     assert data["retracted"] == 1 and again["retracted"] == 0
     assert puts == ["/api/upload/private-sessions/sid-1"] * 2
     assert read_private_sent(tmp_path) == {"sid-1"}
+
+
+def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_502(tmp_path, monkeypatch, deletes):
+    import httpx
+
+    import cli.commands.update as upd
+    from cli.client import AgnesTransportError
+
+    def fake_put(path, **kwargs):
+        sid = path.rsplit("/", 1)[1]
+        if sid == "sid-slow":
+            raise AgnesTransportError("timed out") from httpx.ReadTimeout("read timed out")
+        if sid == "sid-refused":
+            return _Resp(503, {})
+        return _Resp(200, {"status": "ok", "removed": {"sessions": 1}})
+
+    monkeypatch.setattr("cli.client.api_put", fake_put)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: True)
+    for sid in ("sid-gone", "sid-refused", "sid-slow"):
+        add_private(tmp_path, sid)
+    mark_uploaded(tmp_path, "sid-refused", 3)
+    deletes.outcome["resp"] = _Resp(503, {})
+
+    report: list[dict] = []
+    upd._step_private_removal(tmp_path, report=report)
+
+    assert report == [
+        {"stage": "private-removal", "status": "ok", "detail": "1 private session(s) removed from the server"},
+        {
+            "stage": "private-removal",
+            "status": "error",
+            "detail": "1 private session(s) still on the server: sid-refused (HTTP 503); "
+            "removal is retried on the next update",
+        },
+        {
+            "stage": "private-removal",
+            "status": "warning",
+            "detail": "1 private session(s) not confirmed removed, the server did not answer in time: sid-slow; "
+            "checked again on the next update",
+        },
+    ]
+    assert read_private_sent(tmp_path) == {"sid-gone"}

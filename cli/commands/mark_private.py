@@ -62,7 +62,8 @@ def mark_private(
 
 
 def _hide_telemetry(workspace: Path, session_id: str) -> None:
-    from cli.lib.telemetry_private import FAILED, FOREIGN, REMOVED, send_private, server_supports_private
+    from cli.lib.removal_outcome import FAILED, TIMEOUT, request_failure
+    from cli.lib.telemetry_private import FOREIGN, REMOVED, send_private, server_supports_private
 
     try:
         if not server_supports_private():
@@ -72,24 +73,31 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
             )
             return
         outcome = send_private(workspace, session_id)
-    except Exception:  # noqa: BLE001
-        outcome = FAILED
-    if outcome == REMOVED:
+    except Exception as exc:  # noqa: BLE001
+        outcome = request_failure(exc)
+    if outcome.kind == REMOVED:
         typer.echo(
             "Erased the content from the live session telemetry the server had stored; "
             "which tools it used and its token counts stay, and later content is not kept."
         )
-    elif outcome == FOREIGN:
+    elif outcome.kind == FOREIGN:
         typer.echo("The server holds this session under another account, so it was not changed.")
-    elif outcome == FAILED:
-        typer.echo("Could not erase the content from live session telemetry; `agnes push` will retry.")
+    elif outcome.kind == TIMEOUT:
+        typer.echo(
+            "The server did not answer in time while erasing the content from live session telemetry; "
+            "it may still finish. `agnes push` checks again."
+        )
+    elif outcome.kind == FAILED:
+        typer.echo(
+            f"Could not erase the content from live session telemetry ({outcome.cause}); `agnes push` will retry."
+        )
     else:
         typer.echo("The server will keep live session telemetry of it without its content.")
 
 
 def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
+    from cli.lib.removal_outcome import TIMEOUT, request_failure
     from cli.lib.session_retract import (
-        FAILED,
         RETRACTED,
         pending_keys_for,
         retract_uploaded,
@@ -107,12 +115,19 @@ def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:
             )
             return
         outcomes = [retract_uploaded(workspace, key) for key in pending]
-    except Exception:
-        outcomes = [FAILED]
-    if all(outcome == RETRACTED for outcome in outcomes):
+    except Exception as exc:
+        outcomes = [request_failure(exc)]
+    failures = [outcome for outcome in outcomes if outcome.kind != RETRACTED]
+    if not failures:
         typer.echo("Removed the copy already uploaded to the server.")
+    elif all(outcome.kind == TIMEOUT for outcome in failures):
+        typer.echo(
+            "The server did not answer in time while removing the uploaded copy; it may still finish. "
+            "`agnes push` checks again."
+        )
     else:
-        typer.echo("Could not remove the uploaded copy; `agnes push` will retry.")
+        causes = ", ".join(dict.fromkeys(outcome.cause for outcome in failures if outcome.kind != TIMEOUT))
+        typer.echo(f"Could not remove the uploaded copy ({causes}); `agnes push` will retry.")
 
 
 def _forget_unuploaded_session(session_id: str) -> None:
