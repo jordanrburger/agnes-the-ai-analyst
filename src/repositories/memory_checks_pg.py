@@ -259,6 +259,20 @@ class MemoryChecksPgRepository:
         with self._conn(conn) as c:
             return c.execute(stmt).rowcount
 
+    def move_authored_checks(self, from_id: str, to_id: str, *, runner: str, conn: Connection) -> int:
+        checks = self._checks
+        return int(
+            conn.execute(
+                sa.update(checks)
+                .where(
+                    checks.c.proposal_id == from_id,
+                    checks.c.status == CHECK_ACTIVE,
+                    checks.c.created_by.is_distinct_from(runner),
+                )
+                .values(proposal_id=to_id, updated_at=sa.func.now())
+            ).rowcount
+        )
+
     def open_evaluation(
         self,
         *,

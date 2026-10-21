@@ -104,6 +104,13 @@ class CandidateIndex:
             self._vectors = None
             self._embed = None
 
+    def replace(self, candidate: Candidate) -> None:
+        kept = [i for i, c in enumerate(self._candidates) if (c.kind, c.id) != (candidate.kind, candidate.id)]
+        self._candidates = [self._candidates[i] for i in kept]
+        if self._vectors is not None:
+            self._vectors = [self._vectors[i] for i in kept]
+        self.add(candidate)
+
     def _scores(self, query: str) -> tuple[list[tuple[Candidate, float]], bool]:
         if self._candidates and self._vectors is not None and self._embed is not None:
             query_vector = self._embed([query])

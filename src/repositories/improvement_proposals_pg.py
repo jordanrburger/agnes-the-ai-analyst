@@ -35,6 +35,9 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 STATUS_OPEN = "open"
+STATUS_MERGED = "merged"
+MERGED_INTO_KEY = "merged_into"
+MERGED_FROM_KEY = "merged_from"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
 REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 STATEMENT_EDITED_AT_KEY = "statement_edited_at"
@@ -880,6 +883,34 @@ class ImprovementProposalsPgRepository:
                     sa.func.jsonb_build_object(STATEMENT_EDITED_AT_KEY, sa.func.now())
                 ),
                 directive_findings=directive_findings,
+                updated_at=sa.func.now(),
+            )
+        )
+
+    def move_evidence(self, from_id: str, to_id: str, *, conn: Connection) -> int:
+        evidence = self._evidence
+        kept = sa.select(evidence.c.evidence_key).where(evidence.c.proposal_id == to_id)
+        moved = conn.execute(
+            sa.update(evidence)
+            .where(evidence.c.proposal_id == from_id, evidence.c.evidence_key.notin_(kept))
+            .values(proposal_id=to_id)
+        ).rowcount
+        self._refresh_support(conn, to_id)
+        self._refresh_support(conn, from_id)
+        return int(moved)
+
+    def mark_merged(self, proposal_id: str, *, into: str, decided_by: str | None, conn: Connection) -> None:
+        proposals = self._proposals
+        conn.execute(
+            sa.update(proposals)
+            .where(proposals.c.id == proposal_id)
+            .values(
+                status=STATUS_MERGED,
+                decided_by=decided_by,
+                decision_note=f"Merged into {into}.",
+                policy_decision="review",
+                payload=proposals.c.payload.op("||")(sa.func.jsonb_build_object(MERGED_INTO_KEY, into)),
+                decided_at=sa.func.now(),
                 updated_at=sa.func.now(),
             )
         )
