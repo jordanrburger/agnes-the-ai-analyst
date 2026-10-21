@@ -6625,10 +6625,6 @@ button.resource-chip:active {
   gap: var(--space-3);
 }
 
-.side-panel-section + .side-panel-section {
-  margin-top: var(--space-6);
-}
-
 .side-panel-section__head {
   display: flex;
   align-items: flex-start;
