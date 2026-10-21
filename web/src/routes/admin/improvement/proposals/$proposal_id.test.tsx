@@ -294,20 +294,24 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
   })
 
   const FINANCE_FILTER = '?f=%7B%22domain%22%3A%5B%22Finance%22%5D%7D'
-  const rejectInFilter = async (waiting: Record<string, unknown>[]) => {
+  type WaitingPages = Partial<Record<string, Record<string, unknown>[][]>>
+  const rejectInFilter = async (waiting: Record<string, unknown>[] | WaitingPages) => {
+    const pages: WaitingPages = Array.isArray(waiting) ? { memory: [waiting] } : waiting
     const router = renderAt(`/admin/improvement/proposals/prop_1${FINANCE_FILTER}`, {
       [`GET ${PATH}`]: () => json(detail({ evaluation: passedChecks })),
       'GET /api/memory/checks': () => json({ checks: [] }),
       [`PATCH ${PATH}`]: () => json({ proposal: detail({ status: 'rejected' }), item: null }),
-      'GET /api/memory/proposals': (req) =>
-        json({
-          proposals:
-            new URL(req.url).searchParams.get('target_kind') === 'memory'
-              ? waiting.map((row) => proposal(row))
-              : [],
-          next_cursor: null,
+      'GET /api/memory/proposals': (req) => {
+        const params = new URL(req.url).searchParams
+        const kind = params.get('target_kind') ?? ''
+        const index = Number(params.get('cursor') ?? 0)
+        const ofKind = pages[kind] ?? []
+        return json({
+          proposals: (ofKind[index] ?? []).map((row) => proposal({ target_kind: kind, ...row })),
+          next_cursor: index + 1 < ofKind.length ? String(index + 1) : null,
           status_counts: {},
-        }),
+        })
+      },
     })
     const user = userEvent.setup()
     await user.click((await inHeader()).getByRole('button', { name: 'Reject' }))
@@ -334,5 +338,20 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     ])
     await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement'))
     expect(router.state.location.search).toEqual({ f: { domain: ['Finance'] } })
+  })
+
+  it('finds a newer semantic proposal on a later page before an older memory one', async () => {
+    const router = await rejectInFilter({
+      memory: [[{ id: 'prop_memory', created_at: '2026-10-01T09:00:00Z' }]],
+      semantic_model: [
+        [{ id: 'prop_semantic_newer', created_at: '2026-10-12T09:00:00Z' }],
+        [{ id: 'prop_semantic_next', created_at: '2026-10-09T09:00:00Z' }],
+      ],
+    })
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        '/admin/improvement/proposals/prop_semantic_next',
+      ),
+    )
   })
 })

@@ -4,7 +4,7 @@ import type { ImprovementApi } from './api'
 import type { ListSearch } from './listState'
 import { IMPROVEMENT_PATH, proposalPath, type ReviewRoles } from './paths'
 import { PROPOSAL_VIEWS, type ProposalView } from './proposal-columns'
-import { fetchProposalsPage, firstCursors, type KindCursors } from './proposalList'
+import { fetchKind, type Kind, queueOrder, type QueuePosition, reviewKinds } from './proposalList'
 import type { ProposalSummary } from './types'
 
 export type ReviewSearch = { view?: ProposalView } & ListSearch
@@ -20,37 +20,35 @@ export const reviewListHref = (search: ReviewSearch): string =>
 export const queuedProposalHref = (id: string, search: ReviewSearch): string =>
   proposalPath(id) + defaultStringifySearch(search)
 
-type QueuePosition = Pick<ProposalSummary, 'id' | 'created_at'>
-
-export const nextInQueue = (
-  rows: readonly ProposalSummary[],
-  current: QueuePosition,
-): ProposalSummary | null =>
-  rows.find(
-    (row) => row.id !== current.id && (row.created_at ?? '') <= (current.created_at ?? ''),
-  ) ?? null
-
 export interface QueueFilter {
   search: ReviewSearch
   facets: Facet<ProposalSummary>[]
 }
 
-const searchPages = async (
+const nextOfKind = async (
   client: ImprovementApi,
-  cursors: KindCursors,
+  kind: Kind,
+  cursor: string | null,
   filter: QueueFilter,
   current: QueuePosition,
 ): Promise<ProposalSummary | null> => {
-  const page = await fetchProposalsPage(client, 'open', cursors, filter.search.q)
-  const hit = nextInQueue(applyFacets(page.rows, filter.facets, filter.search.f ?? {}), current)
+  const page = await fetchKind(client, kind, 'open', cursor, filter.search.q)
+  const matching = applyFacets(page.rows, filter.facets, filter.search.f ?? {})
+  const hit = matching.find((row) => queueOrder(row, current) > 0) ?? null
   if (hit || !page.next) return hit
-  return searchPages(client, page.next, filter, current)
+  return nextOfKind(client, kind, page.next, filter, current)
 }
 
-export const nextWaitingProposal = (
+export const nextWaitingProposal = async (
   client: ImprovementApi,
   roles: ReviewRoles,
   filter: QueueFilter,
   current: QueuePosition,
-): Promise<ProposalSummary | null> =>
-  searchPages(client, firstCursors(roles), filter, current).catch(() => null)
+): Promise<ProposalSummary | null> => {
+  const candidates = await Promise.all(
+    reviewKinds(roles).map((kind) => nextOfKind(client, kind, null, filter, current)),
+  )
+  return (
+    candidates.filter((row): row is ProposalSummary => row !== null).sort(queueOrder)[0] ?? null
+  )
+}

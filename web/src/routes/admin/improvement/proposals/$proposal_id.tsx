@@ -39,6 +39,7 @@ import { listSearch } from '../../../../features/improvement/listState'
 import type {
   Decision,
   DecisionBody,
+  Proposal,
   PromoteBody,
   RetargetBody,
   StatementEditBody,
@@ -82,15 +83,19 @@ function ProposalRoute() {
   const isAdmin = bootstrap.user.is_admin
   const reviewHref = reviewListHref(search)
 
-  const nextInFilter = () =>
-    gap || !proposal.data
-      ? Promise.resolve(null)
-      : nextWaitingProposal(
-          client,
-          reviewRoles(bootstrap),
-          { search, facets: proposalFacets(domains.data ?? [], isAdmin) },
-          proposal.data,
-        )
+  const nextInFilter = async (current: Proposal) => {
+    if (gap) return null
+    const known = await queryClient.ensureQueryData({
+      queryKey: ['improvement', 'domains'],
+      queryFn: client.domains,
+    })
+    return nextWaitingProposal(
+      client,
+      reviewRoles(bootstrap),
+      { search, facets: proposalFacets(known, isAdmin) },
+      current,
+    )
+  }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
   const failed = (what: string) => (error: Error) => {
@@ -126,7 +131,8 @@ function ProposalRoute() {
   const decide = useMutation({
     mutationFn: async (body: DecisionBody) => {
       const decision = await client.decide(proposal_id, body)
-      return { decision, next: await nextInFilter() }
+      const next = await nextInFilter(decision.proposal).catch(() => null)
+      return { decision, next }
     },
     onSuccess: ({ decision, next }) => {
       setDialog(null)
