@@ -194,7 +194,13 @@ function AdminOntologyRoute() {
         <StateView
           state={failure.blocked ? 'blocked' : 'failed'}
           message={failure.message}
-          action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
+          action={
+            !graphEnabled ? (
+              <a href="/admin/ontology">Reload</a>
+            ) : failure.database ? (
+              <a href="/admin/database">Open Database</a>
+            ) : undefined
+          }
         />
       }
     />
