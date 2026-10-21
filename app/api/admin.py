@@ -4478,6 +4478,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones, sync. Each person can add paths afterwards. Read when a repository is created."
             ),
         },
+        "lease_ttl_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "How long a Repository Writer Lease lasts without a renewal, in minutes; at most 1440. A lease "
+                "past it can be taken by another place. Read on every acquire and renew."
+            ),
+        },
     },
     "personal_agent": {
         "model": {
