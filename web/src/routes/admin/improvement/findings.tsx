@@ -17,8 +17,9 @@ import {
   FINDING_KIND_LABELS,
   findingSearchText,
   isLive,
+  withSkillColumn,
 } from '../../../features/improvement/finding-columns'
-import { FINDINGS_PATH, improvementTabs } from '../../../features/improvement/paths'
+import { FINDINGS_PATH, improvementTabs, reviewRoles } from '../../../features/improvement/paths'
 import type { TopicFinding } from '../../../features/improvement/types'
 
 const SUBTITLE =
@@ -35,6 +36,7 @@ function FindingsRoute() {
   const [dismissing, setDismissing] = useState<TopicFinding | null>(null)
   const [openFilter, setOpenFilter] = useState('')
   const [closedFilter, setClosedFilter] = useState('')
+  const skillProposals = reviewRoles(bootstrap).skillProposals === true
 
   const queryKey = ['improvement', 'findings']
   const findings = useQuery({
@@ -94,7 +96,7 @@ function FindingsRoute() {
               />
             }
             body={{
-              columns: FINDING_COLUMNS,
+              columns: withSkillColumn(FINDING_COLUMNS, skillProposals),
               rowKey: (row) => row.id,
               rowActions: {
                 menu: (row: TopicFinding) => [
@@ -125,7 +127,7 @@ function FindingsRoute() {
               <StateView state="empty" message="No finding has been dismissed or resolved yet." />
             }
             body={{
-              columns: CLOSED_FINDING_COLUMNS,
+              columns: withSkillColumn(CLOSED_FINDING_COLUMNS, skillProposals),
               rowKey: (row) => row.id,
               messages: {
                 loading: 'Loading closed Topic Findings',

@@ -1322,6 +1322,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
     },
+    "session_analysis.skill_proposals.enabled": {
+        "label": "Draft skills for failing Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each Topic check, decide for every Topic where work keeps failing whether a missing procedure is the cause and, if so, draft a skill for an admin to review on the Improvement page. Nothing is applied. One LLM call per flagged Topic. Off by default.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",

@@ -53,6 +53,9 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
                 ).items():
                     holding[(row["node_id"], kind)] = (level, metrics)
         outcome = _apply(findings, holding, cfg=cfg, since=since, now=now, last_run=_last_run(now))
+    from app.worker.kinds_skill_draft import enqueue_after_findings
+
+    enqueue_after_findings(now)
     return {"status": "ok", "baseline_conversations": baseline.conversations, **outcome}
 
 

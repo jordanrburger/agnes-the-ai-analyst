@@ -23474,7 +23474,8 @@ export interface paths {
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
          *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
          *     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-         *     they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+         *     they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only. `action`
+         *     narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
          *     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
          *     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
          *     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
@@ -23521,6 +23522,9 @@ export interface paths {
          *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
          *     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
          *     and `new_text` is the one field an approval may edit.
+         *
+         *     A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
+         *     answers `409 skill_apply_unavailable` until skill checks and apply land.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -52435,6 +52439,8 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
+            skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -52531,6 +52537,8 @@ export interface components {
             signal_kinds?: {
                 [key: string]: number;
             };
+            /** @description For a skill proposal (target_kind=skill): the drafted skill and the finding it answers. */
+            skill?: components["schemas"]["SkillProposalOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -60998,6 +61006,68 @@ export interface components {
             /** Skill Name */
             skill_name: string;
         };
+        /** SkillProposalOut */
+        SkillProposalOut: {
+            /**
+             * Body
+             * @description The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.
+             */
+            body: string;
+            /** Description */
+            description: string;
+            /**
+             * Finding Id
+             * @description The Topic Finding the draft answers.
+             */
+            finding_id: string;
+            /** Name */
+            name: string;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Overlap Checked
+             * @description False when the marketplace or the Store could not be listed, so an overlapping skill may exist.
+             */
+            overlap_checked: boolean;
+            /**
+             * Routing Reason
+             * @description Why the drafter judged the finding's failures procedural.
+             */
+            routing_reason: string;
+            target: components["schemas"]["SkillProposalTargetOut"];
+            /** Topic Name */
+            topic_name: string;
+        };
+        /** SkillProposalTargetOut */
+        SkillProposalTargetOut: {
+            /**
+             * Entity Id
+             * @description For a Store skill: the Store item id.
+             */
+            entity_id?: string | null;
+            /**
+             * Kind
+             * @description new when no existing skill covers the procedure, update when the draft improves an existing one.
+             * @enum {string}
+             */
+            kind: "new" | "update";
+            /** Marketplace Id */
+            marketplace_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Path
+             * @description For a marketplace skill: its SKILL.md path inside the repository.
+             */
+            path?: string | null;
+            /** Plugin */
+            plugin?: string | null;
+            /**
+             * Source
+             * @description For an update: whether the existing skill is in a curated marketplace or the Store.
+             */
+            source?: ("marketplace" | "store") | null;
+        };
         /** SkillsResponse */
         SkillsResponse: {
             /** Skills */
@@ -63714,8 +63784,13 @@ export interface components {
             node_status: string;
             /** Parent Id */
             parent_id: string | null;
-            /** Proposal Id */
+            /**
+             * Proposal Id
+             * @description The skill proposal drafted from a low-success Topic Finding, once there is one.
+             */
             proposal_id: string | null;
+            /** @description For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, and why. Absent until the drafter has read it, and always for a Category. */
+            routing?: components["schemas"]["TopicFindingRouting"] | null;
             /**
              * Status
              * @enum {string}
@@ -63745,6 +63820,32 @@ export interface components {
             available: boolean;
             /** Reason */
             reason: string | null;
+        };
+        /** TopicFindingRouting */
+        TopicFindingRouting: {
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /**
+             * Decided By
+             * @description rule: the sampled failure types alone ruled a procedure out, with no LLM call.
+             * @enum {string}
+             */
+            decided_by: "rule" | "model";
+            /** Model */
+            model?: string | null;
+            /** Problem */
+            problem?: ("incomplete_draft" | "copies_conversation") | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Route
+             * @description skill: the failures are procedural and a skill proposal was drafted (see proposal_id). memory: they are about what is true, so the finding stays with memory. held: judged procedural, but the draft was refused (see problem).
+             * @enum {string}
+             */
+            route: "skill" | "memory" | "held";
         };
         /** TopicFindings */
         TopicFindings: {
@@ -113225,7 +113326,7 @@ export interface operations {
                 limit?: number;
                 cursor?: string | null;
                 q?: string | null;
-                target_kind?: "memory" | "semantic_model" | "source_gap";
+                target_kind?: "memory" | "semantic_model" | "source_gap" | "skill";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };
             header?: {

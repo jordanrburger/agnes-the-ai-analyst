@@ -823,6 +823,10 @@ _Avoid_: Test (alone), noise, junk, spam
 A recorded observation that a Conversation Topic or Category stands out: it fails more often than the instance as a whole (low success), keeps running into missing knowledge, or keeps having people teach the agent the same things (repeated teaching). A daily check finds it and closes it (resolved) once the condition has stayed clear for a whole window; an admin can dismiss it. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
 _Avoid_: Alert, insight, problem topic, finding (alone, which on the Improvement page also means a semantic-layer finding)
 
+**Skill Proposal**:
+An Improvement Proposal whose target is a skill (`target_kind='skill'`): a candidate skill, or an update to an existing marketplace or Store skill, drafted from a low-success Topic Finding whose failures are procedural, meaning how to do the work rather than what is true. An admin reviews it on the Improvement page. It is never applied automatically, and until skill checks exist it can only be rejected or left open.
+_Avoid_: Skill suggestion, suggested skill, skill draft (the draft is its content, not the proposal)
+
 ## Notifications
 
 What Agnes tells a person about events that concern them.

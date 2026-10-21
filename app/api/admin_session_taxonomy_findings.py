@@ -20,6 +20,21 @@ FindingStatus = Literal["open", "acted", "dismissed", "resolved"]
 FindingLevel = Literal["topic", "category"]
 
 
+class TopicFindingRouting(BaseModel):
+    route: Literal["skill", "memory", "held"] = Field(
+        description="skill: the failures are procedural and a skill proposal was drafted (see proposal_id). "
+        "memory: they are about what is true, so the finding stays with memory. held: judged procedural, but the "
+        "draft was refused (see problem)."
+    )
+    reason: str
+    decided_by: Literal["rule", "model"] = Field(
+        description="rule: the sampled failure types alone ruled a procedure out, with no LLM call."
+    )
+    decided_at: datetime
+    model: str | None = None
+    problem: Literal["incomplete_draft", "copies_conversation"] | None = None
+
+
 class TopicFinding(BaseModel):
     id: str
     node_id: str
@@ -39,7 +54,14 @@ class TopicFinding(BaseModel):
         description="A sample of the conversations behind the finding when it was detected, as `source/thread_id` "
         "keys, newest first."
     )
-    proposal_id: str | None
+    proposal_id: str | None = Field(
+        description="The skill proposal drafted from a low-success Topic Finding, once there is one."
+    )
+    routing: TopicFindingRouting | None = Field(
+        None,
+        description="For a low-success Topic Finding: whether the drafter sent it to a skill or left it with memory, "
+        "and why. Absent until the drafter has read it, and always for a Category.",
+    )
     detected_at: datetime
     updated_at: datetime
     dismissed_by: str | None

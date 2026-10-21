@@ -1,0 +1,17 @@
+### Added
+- **Skill proposals from Topic Findings.** After each Topic Findings run,
+  a `skill-draft` job reads every open low-success Topic Finding on a
+  Conversation Topic and decides whether its failures are procedural (how
+  to do the work, not what is true). The decision and its reason are
+  recorded on the finding. When the failures are procedural, it drafts a
+  skill, or an update to an existing marketplace or Store skill, as an
+  improvement proposal with `target_kind=skill` that admins review on the
+  Improvement page. Drafts carry no conversation text, conversation keys,
+  personal data or counts of people. They are never applied automatically,
+  and until skill checks land they can only be rejected (approving answers
+  `409 skill_apply_unavailable`). API: `GET
+  /api/memory/proposals?target_kind=skill` and `routing` on Topic Findings.
+  CLI: `agnes admin memory proposals list --target skill`. One LLM call per
+  finding, none when the failure types alone rule a skill out. Off by
+  default behind `session_analysis.skill_proposals.enabled`. Postgres
+  app-state only.

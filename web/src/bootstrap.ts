@@ -64,6 +64,7 @@ export const BootstrapSchema = z.object({
       curator: z.boolean(),
       metric_owner: z.boolean(),
       topic_findings: z.boolean().optional(),
+      skill_proposals: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),

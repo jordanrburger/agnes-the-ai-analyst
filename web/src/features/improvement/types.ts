@@ -38,13 +38,14 @@ export type LevelImpact = NodeImpact & { level: NodeLevel }
 export type TopicFinding = Schemas['TopicFinding']
 export type TopicFindings = Schemas['TopicFindings']
 export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
+export type SkillProposal = Schemas['SkillProposalOut']
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
   status?: 'open' | 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
-  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
+  target_kind?: 'memory' | 'semantic_model' | 'source_gap' | 'skill'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
   cursor?: string

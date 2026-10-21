@@ -69,7 +69,7 @@ const TOPIC_COLUMN: Column<ProposalSummary> = {
   header: 'Conversation Topic',
   headTitle: 'The Conversation Topic most of the evidence conversations sit in',
   compact: 'hide',
-  cell: (row) => row.topic?.topic_name ?? '–',
+  cell: (row) => row.topic?.topic_name ?? row.skill?.topic_name ?? '–',
 }
 
 export function proposalColumns(
@@ -98,7 +98,8 @@ export function proposalColumns(
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} />,
+      cell: (row) =>
+        row.skill ? 'Not applied yet' : <ReachCell shared={row.shared_with} domains={domains} />,
     },
     {
       id: 'domain',
@@ -112,7 +113,11 @@ export function proposalColumns(
         />
       ),
     },
-    { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },
+    {
+      id: 'check',
+      header: 'Check',
+      cell: (row) => (row.skill ? '–' : <CheckBadge proposal={row} />),
+    },
     {
       id: 'next',
       header: 'Next step',

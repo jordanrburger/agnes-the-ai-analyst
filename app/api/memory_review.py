@@ -65,6 +65,7 @@ from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
 from src.semantic.metric_owner_routes import live_owners, owner_may_see
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
 LATEST_COMPARED_RUNS = 4
 COMPARED_ROLES = (ROLE_PROPOSAL, ROLE_RECHECK)
-TargetKind = Literal["memory", "semantic_model", "source_gap"]
+TargetKind = Literal["memory", "semantic_model", "source_gap", "skill"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
 ITEM_EVIDENCE_SHOWN = 50
 
@@ -163,6 +164,34 @@ class MemoryProposalTopicFindingOut(BaseModel):
     conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
 
 
+class SkillProposalTargetOut(BaseModel):
+    kind: Literal["new", "update"] = Field(
+        description="new when no existing skill covers the procedure, update when the draft improves an existing one."
+    )
+    source: Literal["marketplace", "store"] | None = Field(
+        None, description="For an update: whether the existing skill is in a curated marketplace or the Store."
+    )
+    name: str | None = None
+    marketplace_id: str | None = None
+    plugin: str | None = None
+    path: str | None = Field(None, description="For a marketplace skill: its SKILL.md path inside the repository.")
+    entity_id: str | None = Field(None, description="For a Store skill: the Store item id.")
+
+
+class SkillProposalOut(BaseModel):
+    name: str
+    description: str
+    body: str = Field(description="The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.")
+    target: SkillProposalTargetOut
+    finding_id: str = Field(description="The Topic Finding the draft answers.")
+    node_id: str
+    topic_name: str
+    routing_reason: str = Field(description="Why the drafter judged the finding's failures procedural.")
+    overlap_checked: bool = Field(
+        description="False when the marketplace or the Store could not be listed, so an overlapping skill may exist."
+    )
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -216,6 +245,9 @@ class MemoryProposalSummaryOut(BaseModel):
         None,
         description="The Conversation Topic most of the proposal's evidence conversations sit in, when Topic "
         "Findings are on.",
+    )
+    skill: SkillProposalOut | None = Field(
+        None, description="For a skill proposal (target_kind=skill): the drafted skill and the finding it answers."
     )
 
 
@@ -599,6 +631,26 @@ def _summary(
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
         "topic": dict(topic) if topic else None,
+        "skill": _skill(row) if row["target_kind"] == TARGET_KIND_SKILL else None,
+    }
+
+
+def _skill(row: dict[str, Any]) -> dict[str, Any]:
+    payload = row.get("payload") or {}
+    skill = payload.get("skill") or {}
+    target = payload.get("target") or {}
+    return {
+        "name": str(skill.get("name") or row["subject"]),
+        "description": str(skill.get("description") or ""),
+        "body": str(skill.get("body") or ""),
+        "target": {key: target.get(key) for key in SkillProposalTargetOut.model_fields} | {
+            "kind": "update" if target.get("kind") == "update" else "new"
+        },
+        "finding_id": str(payload.get("finding_id") or ""),
+        "node_id": str(payload.get("node_id") or ""),
+        "topic_name": str(payload.get("topic_name") or ""),
+        "routing_reason": str(payload.get("routing_reason") or ""),
+        "overlap_checked": payload.get("overlap_checked") is not False,
     }
 
 
@@ -1000,7 +1052,8 @@ def list_memory_proposals(
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
     both are admin-only, except that a metric owner sees the organisation-wide semantic-layer findings on the metrics
-    they own. `action` narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
+    they own. `target_kind=skill` lists the skills drafted from low-success Topic Findings, admin-only. `action`
+    narrows the list to one proposal action, e.g. `resolve_conflict`. `status=open` lists every
     proposal still waiting for review (queued, checking, or checked), however many were decided since. `cursor` (the
     `next_cursor` of the previous page) pages through the list newest first, `q` narrows it to proposals whose
     title, statement or subject contains the text, and `status_counts` gives the true total per status for the
@@ -1080,6 +1133,9 @@ def decide_memory_proposal(
     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
     and `new_text` is the one field an approval may edit.
+
+    A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
+    answers `409 skill_apply_unavailable` until skill checks and apply land.
     """
     edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True) if body.decision == "approve" else {}
     try:

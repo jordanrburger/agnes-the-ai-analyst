@@ -367,6 +367,10 @@ def findings_list(
             f"{finding['id'][:8]}  {finding['kind']:<27} {finding['status']:<9} "
             f"{finding['level']} {finding['node_id'][:8]} {name}  {_plain(_finding_summary(finding))}"
         )
+        routing = finding.get("routing")
+        if routing:
+            proposal = f" proposal {_plain(finding['proposal_id'])}" if finding.get("proposal_id") else ""
+            typer.echo(f"    routed to {_plain(routing.get('route'))}{proposal}: {_plain(routing.get('reason'))}")
         for key in finding.get("evidence") or []:
             typer.echo(f"    {_plain(key)}")
 

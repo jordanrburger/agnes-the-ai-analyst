@@ -1324,8 +1324,15 @@ def build_bootstrap(
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
-    roles = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
-    return {**roles, "topic_findings": True} if _topic_findings_available() else roles
+    roles: dict[str, bool] = {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+    if not _topic_findings_available():
+        return roles
+    roles["topic_findings"] = True
+    from app.switches import switch_value
+
+    if switch_value("session_analysis_skill_proposals"):
+        roles["skill_proposals"] = True
+    return roles
 
 
 def _standing_instructions_enabled() -> bool:

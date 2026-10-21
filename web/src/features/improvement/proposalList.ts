@@ -6,8 +6,8 @@ import type { ProposalListParams, ProposalSummary } from './types'
 export const PROPOSAL_PAGE_SIZE = 100
 const MAX_QUERY_LENGTH = 200
 
-type Kind = 'memory' | 'semantic_model'
-const KINDS: readonly Kind[] = ['memory', 'semantic_model']
+type Kind = 'memory' | 'semantic_model' | 'skill'
+const KINDS: readonly Kind[] = ['memory', 'semantic_model', 'skill']
 type Status = NonNullable<ProposalListParams['status']>
 export type KindCursors = Partial<Record<Kind, string | null>>
 export type StatusCounts = Record<string, number>
@@ -22,6 +22,7 @@ export function firstCursors(roles: ReviewRoles): KindCursors {
   return {
     ...(roles.curator ? { memory: null } : {}),
     ...(roles.isAdmin || roles.metricOwner ? { semantic_model: null } : {}),
+    ...(roles.isAdmin && roles.skillProposals ? { skill: null } : {}),
   }
 }
 

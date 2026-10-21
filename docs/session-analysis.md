@@ -1492,8 +1492,7 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   when the job's previous successful run had already seen the condition
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
-  proposal is made from a finding (the skill-proposal slice); this slice
-  never sets it.
+  skill proposal is drafted from a finding (see *Skill proposals* below).
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -1527,6 +1526,76 @@ names other people's conversations. The MCP tool returns node, kind, status
 and window only: no `metrics` and no `evidence`, so nothing that names a
 conversation, and no fresh per-window count of people, reaches an agent's
 transcript.
+
+### Skill proposals
+
+A low-success Topic Finding whose failures are procedural (how to do the
+work, not what is true) becomes a skill proposal: an `improvement_proposals`
+row with `target_kind='skill'`. Design: spec §3.6. It is off by default
+behind the `session_analysis_skill_proposals` rollout switch
+(`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
+is Postgres-only.
+
+- **When it runs.** Each Topic Findings run that succeeds queues one
+  `skill-draft` job (LIGHT lane). The job reads up to ten open
+  low-success findings on active Conversation Topics that have no routing
+  decision yet, oldest first. A Category finding is never drafted from: it
+  has no single Topic, so it stays on the Topic Findings tab as context.
+- **The procedural-or-not decision.** It is recorded on the finding
+  (`routing`: `route`, `reason`, `decided_by`, `decided_at`, `model`,
+  `problem`) and made once per finding.
+  - *By rule, with no LLM call:* when fewer than 3 of the finding's sampled
+    failures, or less than half of them, are misunderstandings, incomplete
+    responses or quality issues, the finding stays with memory
+    (`route=memory`, `decided_by=rule`). Capability gaps and tool errors
+    never count: they become issue reports for the Agnes team (*Recurring
+    failures become issues*), never a skill.
+  - *By the model, otherwise:* one structured call to the instance's
+    configured provider (`session_analysis.model` when set) decides and,
+    when the answer is procedural, drafts one skill (name, description,
+    body). A `not procedural` answer leaves the finding with memory
+    (`route=memory`, `decided_by=model`).
+- **What the drafter reads.** The Topic's name and description; the facets
+  (label, summary, `improvement_suggestion`, failure type) of the finding's
+  sampled failed conversations and of up to five succeeded ones in the
+  Topic; up to ten `knowledge_missing` statements from the Topic, of which
+  only those about how to do something count toward a skill; up to five
+  organisation-wide active memory items that match the Topic; and up to
+  fifteen existing marketplace and Store skills that match it. Never a
+  transcript, a conversation key, a person or a group-scoped memory item.
+  Every sample is fenced as data and the rules sit in the `system` channel.
+- **Overlap.** Existing skills are shown to the model under short refs
+  (`s1`…`s15`). A ref it returns that was not shown is ignored, and a draft
+  whose name matches an existing skill's becomes an update of that skill.
+  An update names its target: a marketplace's id and the repository path
+  of its `SKILL.md`, or a Store item id. When the marketplace or the Store
+  could not be listed, the proposal says so (`overlap_checked=false`).
+- **What the draft may contain.** No conversation content, personal data or
+  customer names. The model is told so. Contact details are redacted, and a
+  draft that repeats any eight-word run from the conversation summaries,
+  suggestions or questions it read is refused (`route=held`,
+  `problem=copies_conversation`), as is an incomplete one
+  (`problem=incomplete_draft`). A reason that repeats conversation text is
+  replaced by a generic one.
+- **The proposal.** `action` is `create` or `update`, `target_id` names the
+  existing skill for an update, and the status starts `unverified`, because
+  skills are not in `CHECKED_TARGET_KINDS`. The payload carries the skill,
+  its target, `finding_id`, `node_id`, `topic_name`, the routing reason and
+  `admin_only: true`. It has no evidence rows and `support_distinct_users`
+  is 0: the conversations behind it stay on the finding, which only the
+  admin REST route and the admin CLI return. The finding moves to `acted`
+  with `proposal_id` set, in the same transaction.
+- **Review.** Admins review it on the Improvement page beside memory and
+  semantic-layer proposals; curators and metric owners never see it. It is
+  never applied automatically. Until skill checks and apply land (SA2-14),
+  approving answers `409 skill_apply_unavailable` and the page offers only
+  Reject. Rejecting closes it; the finding stays `acted`.
+
+Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
+/api/memory/proposals/{id}` (the `skill` field), `routing` on `GET
+/api/admin/session-analysis/taxonomy/findings`, `agnes admin memory
+proposals list --target skill` and `show`, and `agnes admin session-analysis
+findings list`. No MCP tool reads skill proposals or a finding's routing.
 
 ### Impact per node
 

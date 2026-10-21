@@ -1063,6 +1063,18 @@ and `/api/admin/telemetry/identities`.
   memory proposal shows its Topic and, when people there keep teaching the
   assistant, says so for the reviewer. `agnes admin session-analysis
   findings list` lists them with sample conversations.
+- Skill proposals: if you also turn on **skill proposals** under session
+  analysis in [Instance settings](/admin/server-config), {{ brand }} reads
+  each Topic where work keeps failing and decides whether a missing
+  procedure is the cause. When it is, it drafts a skill, or an update to a
+  skill your marketplace or the Store already has, and lists it on
+  [Improvement](/admin/improvement) with the other proposals, marked
+  **Skill**. The draft never contains conversation text, names or contact
+  details, and it is never applied automatically: for now you can read it
+  and **Reject** it, and applying skills comes in a later release. The
+  **Skill** column on the Topic Findings tab says what was decided for
+  each Topic and why. `agnes admin memory proposals list --target skill`
+  lists the drafts.
 
 ### Memory search without embeddings
 
