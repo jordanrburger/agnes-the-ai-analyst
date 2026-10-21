@@ -52893,8 +52893,28 @@ export interface components {
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
+            /**
+             * Baseline Attempts
+             * @description Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            baseline_attempts: number | null;
+            /**
+             * Baseline Passes
+             * @description Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            baseline_passes: number | null;
             /** Baseline Rate */
             baseline_rate: number | null;
+            /**
+             * Candidate Attempts
+             * @description Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            candidate_attempts: number | null;
+            /**
+             * Candidate Passes
+             * @description Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            candidate_passes: number | null;
             /** Candidate Rate */
             candidate_rate: number | null;
             /** Cost Usd */
@@ -52913,6 +52933,41 @@ export interface components {
             started_at: string | null;
             /** Status */
             status: string;
+            /**
+             * Worse Checks
+             * @description Checks that got more answers wrong with the proposal than without it.
+             */
+            worse_checks: components["schemas"]["MemoryWorseCheckOut"][];
+        };
+        /** MemoryWorseCheckOut */
+        MemoryWorseCheckOut: {
+            /** Baseline Attempts */
+            baseline_attempts: number;
+            /** Baseline Passes */
+            baseline_passes: number;
+            /** Candidate Attempts */
+            candidate_attempts: number;
+            /** Candidate Passes */
+            candidate_passes: number;
+            /** Check Id */
+            check_id: string;
+            /**
+             * Item Id
+             * @description The neighbouring item the check belongs to, when the reviewer can see it.
+             */
+            item_id?: string | null;
+            /** Item Title */
+            item_title?: string | null;
+            /**
+             * Role
+             * @description `proposal` for one of the proposal's own checks, `regression` for a neighbouring item's.
+             */
+            role: string;
+            /**
+             * Title
+             * @description The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see.
+             */
+            title: string | null;
         };
         /** MerchantControlResult */
         MerchantControlResult: {

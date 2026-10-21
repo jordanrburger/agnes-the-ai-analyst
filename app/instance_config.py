@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import functools
 import logging
 import math
 import os
@@ -122,6 +123,11 @@ def get_static_config_error() -> str | None:
     return _static_config_error
 
 
+@functools.lru_cache(maxsize=16)
+def _overlay_file(state_dir):
+    return state_dir / "instance.yaml"
+
+
 def _overlay_fingerprint(path) -> tuple[int, int] | None:
     """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
     can't be stat'd. A plain ``stat()`` — no read — so it works even while
@@ -170,6 +176,9 @@ def reset_cache() -> None:
     about (currently ``get_bq_access``) — see its docstring."""
     global _instance_config
     _instance_config = None
+    from src.request_memo import clear as clear_request_memo
+
+    clear_request_memo()
     # `_loaded_once` is deliberately NOT reset: it records that this process
     # got a good config at least once, which is what separates "refuse to
     # start" from "do not 500 every live request". This function runs on a
@@ -245,6 +254,12 @@ def load_instance_config(*, strict: bool = False) -> dict:
     consumer of static-only sections (corporate memory page, dataset
     list) saw empty defaults. See PR #107.
     """
+    from src.request_memo import memoized
+
+    return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
+
+
+def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
 
@@ -257,7 +272,7 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # staleness check needs it before it knows whether it can return early.
     from app.secrets import _state_dir
 
-    overlay_path = _state_dir() / "instance.yaml"
+    overlay_path = _overlay_file(_state_dir())
     current_fingerprint = _overlay_fingerprint(overlay_path)
 
     if _instance_config is not None:
