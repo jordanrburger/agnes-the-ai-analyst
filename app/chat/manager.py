@@ -10601,10 +10601,11 @@ class ChatManager:
         ordered ``parts`` of whatever tool calls the turn had already made
         (#1973), so the row still reflects real work alongside the note.
 
-        The ONE call site both ``_partial_save`` (a forced teardown — any of
-        ``kill()``'s several independent triggers) and the ``error``-frame
-        handler below (a graceful in-turn stop — QuestionGate/ApprovalGate's
-        own timeout) go through, so a turn cut short by EITHER path renders
+        The ONE call site ``_partial_save`` (a forced teardown — any of
+        ``kill()``'s several independent triggers), ``_save_crashed_lifetime``
+        (a runner that exited mid-turn) and the ``error``-frame handler below
+        (a graceful in-turn stop — QuestionGate/ApprovalGate's own timeout)
+        go through, so a turn cut short by ANY of them renders
         through the identical marker shape on reload — ``_isInterruptedRow``
         in chat.js is the one client-side reader of it (#2834 / TEAG-215).
 
