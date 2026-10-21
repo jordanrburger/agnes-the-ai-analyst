@@ -421,7 +421,9 @@ def refresh_marketplace(
 
         undelivered = _undelivered_subscriptions()
         _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target, undelivered=undelivered)
-        if undelivered:
+        if undelivered is None:
+            typer.echo("warn: could not check for subscribed plugins that are not delivered.", err=True)
+        elif undelivered:
             typer.echo(f"{len(undelivered)} subscribed plugin(s) not delivered:")
             for line in undelivered_lines(undelivered):
                 typer.echo(line)
@@ -1004,11 +1006,11 @@ def _claude_marketplace_update() -> None:
         typer.echo(result.stdout.rstrip())
 
 
-def _undelivered_subscriptions() -> list[dict]:
+def _undelivered_subscriptions() -> Optional[list[dict]]:
     try:
         return api_get_json("/api/my-stack", timeout=5).get("undelivered") or []
     except Exception:
-        return []
+        return None
 
 
 def _reconcile_with_manifest(

@@ -64,6 +64,7 @@ from src.marketplace_filter import (
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
+    served_plugin_keys,
     served_store_installs,
     store_prefixed_name,
 )
@@ -580,39 +581,27 @@ def _flea_detail_url(entity_id: str) -> str:
 
 
 def _curated_stack_sets(
-    conn: Optional[duckdb.DuckDBPyConnection], user_id: str, granted: Optional[set] = None
+    conn: Optional[duckdb.DuckDBPyConnection], user_id: str, served: Optional[set] = None
 ) -> Tuple[set, set]:
-    """``(in_stack, required)`` curated plugin key sets for a user.
-
-    ``in_stack`` is the union ``resolve_user_marketplace`` actually serves.
-    ``required`` is surfaced separately
-    so cards / detail pages can render the locked "Required" state.
-
-    ``conn`` is optional — it is only a DuckDB-backend fast path for the
-    group-membership read (see ``app.auth.access._user_group_ids``), so a
-    caller without a request-scoped connection passes ``None`` and gets the
-    same answer through the repo factory. That is what lets the Library
-    (``app.web.router.library_page``, which takes no ``conn``) derive its
-    plugin rows' Stack state from THIS helper rather than reimplementing the
-    union — the two surfaces disagreeing about the same plugin is exactly
-    the drift this is the single source of truth for.
-    """
     required = required_plugin_keys(conn, user_id)
-    if granted is None:
-        granted = granted_plugin_keys(conn, user_id)
-    subs = user_curated_subscriptions_repo().subscribed_set(user_id) & granted
+    if served is None:
+        served = served_plugin_keys(conn, user_id)
+    subs = user_curated_subscriptions_repo().subscribed_set(user_id) & served
     return subs | required, required
 
 
-def require_plugin_grant(user_id: str, marketplace_id: str, plugin_name: str) -> None:
-    if (marketplace_id, plugin_name) not in granted_plugin_keys(None, user_id):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "No grant for any of your groups reaches this plugin, so it would never be delivered: "
-                "grant it to one of your groups first."
-            ),
+def require_deliverable_plugin(user_id: str, marketplace_id: str, plugin_name: str) -> None:
+    key = (marketplace_id, plugin_name)
+    if key in served_plugin_keys(None, user_id):
+        return
+    if key in granted_plugin_keys(None, user_id):
+        detail = "This plugin is not available on this server (disabled or not synced), so it would never be delivered."
+    else:
+        detail = (
+            "No grant for any of your groups reaches this plugin, so it would never be delivered: "
+            "grant it to one of your groups first."
         )
+    raise HTTPException(status_code=409, detail=detail)
 
 
 def _resolve_marketplace_meta(conn: duckdb.DuckDBPyConnection, marketplace_id: str) -> Dict[str, Optional[str]]:
@@ -1909,8 +1898,8 @@ def curated_detail_payload(
     hooks = _list_hooks(plugin_root) if plugin_root else []
     mcps = _list_mcps(plugin_root) if plugin_root else []
 
-    granted = granted_plugin_keys(conn, user["id"])
-    subs, required = _curated_stack_sets(conn, user["id"], granted)
+    served = served_plugin_keys(conn, user["id"])
+    subs, required = _curated_stack_sets(conn, user["id"], served)
     raw = plugin_row.get("raw") or {}
     if isinstance(raw, str):
         try:
@@ -1964,7 +1953,7 @@ def curated_detail_payload(
         released_at=_to_iso(plugin_row.get("created_at")),
         updated_at=_to_iso(plugin_row.get("updated_at")),
         installed=(marketplace_id, plugin_name) in subs,
-        installable=(marketplace_id, plugin_name) in granted,
+        installable=(marketplace_id, plugin_name) in served,
         skills=skills,
         agents=agents,
         commands=commands,
@@ -2217,7 +2206,7 @@ def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) ->
     # Admin-disabled plugins are uninstallable for everyone — the RBAC guard
     # can pass (grants survive a disable) but the plugin must act nonexistent.
     _require_visible_plugin(marketplace_id, plugin_name)
-    require_plugin_grant(user["id"], marketplace_id, plugin_name)
+    require_deliverable_plugin(user["id"], marketplace_id, plugin_name)
     inserted = user_curated_subscriptions_repo().subscribe(
         user["id"],
         marketplace_id,

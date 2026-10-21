@@ -4,8 +4,9 @@
   served marketplace only delivers granted ones, so the plugin showed as "In
   your stack" and never reached Claude Code. Install (web, API, `agnes
   marketplace add`, `agnes library add`) now answers 409 "grant it to one of
-  your groups first", and the plugin detail's installed and installable state
-  follows the grant. Subscriptions left without a grant are listed as
+  your groups first" (or says the plugin is not available on this server when
+  it is granted but disabled or not synced), and the plugin detail's installed
+  and installable state follows what is actually delivered. Subscriptions left without a grant are listed as
   "Subscribed, not delivered" with the reason by `agnes my-stack show` and
   `agnes refresh-marketplace` (`GET /api/my-stack` field `undelivered`), and the
   `marketplace.git_fetch` audit row records the included and dropped plugins.

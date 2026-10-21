@@ -486,6 +486,20 @@ class TestCuratedDetail:
         stack = web_client.get("/api/my-stack", cookies=cookies).json()
         assert stack["undelivered"] == [{"marketplace_id": "mkt-x", "plugin_name": "alpha", "reason": "no_grant"}]
 
+    def test_granted_plugin_with_nothing_to_serve_is_refused(self, web_client):
+        user_id, cookies = _create_user(web_client, "alice@x.com")
+        _seed_curated_grant(
+            user_id=user_id,
+            marketplace="mkt-x",
+            plugin="alpha",
+            plugin_meta={"source": {"source": "github", "repo": "acme/alpha"}},
+        )
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "not available on this server" in r.json()["detail"]
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installable"] is False
+
     def test_install_uninstall_round_trip(self, web_client):
         user_id, cookies = _create_user(web_client, "alice@x.com")
         _seed_curated_grant(user_id=user_id, marketplace="mkt-x", plugin="alpha")
