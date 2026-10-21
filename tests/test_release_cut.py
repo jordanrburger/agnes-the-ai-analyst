@@ -979,3 +979,20 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
     assert "changelog.d/bad.md" in capsys.readouterr().err
     assert changelog.read_text(encoding="utf-8") == _CL_EMPTY_UNRELEASED
     assert (fragments / "pr.md").exists()
+
+
+def test_a_patch_cut_takes_the_next_patch_of_an_earlier_week():
+    check_version("2026.43.2", previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)
+
+
+@pytest.mark.parametrize(
+    "version, fragment",
+    [
+        ("2026.44.0", "is not a patch of"),
+        ("2026.43.3", "is not the next patch"),
+        ("2026.43.1", "is not the next patch"),
+    ],
+)
+def test_a_patch_cut_refuses_another_week_or_a_skipped_patch(version, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        check_version(version, previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)

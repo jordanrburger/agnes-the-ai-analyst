@@ -67,8 +67,9 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
 root: there is exactly one writer of the version number and the rename.
 
-**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
-PR carries the `release-cut` label, because two open cuts would fight over the
+**One cut at a time, but never forever.** `daily-cut.yml` refuses to cut, and
+the run fails, while any open PR carries the `release-cut` label (a run with
+nothing to cut fails too, so a green run always opened a cut PR), because two open cuts would fight over the
 same CHANGELOG rename. That guard used to have no way out: a cut is authored
 by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
 and `main` requires an approving review — so an unnoticed cut waits for a
