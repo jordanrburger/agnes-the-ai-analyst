@@ -181,11 +181,12 @@ JSON for a person to read. Each model table carries `source_status`:
 calculated table, data entered in Power BI, a table built in M, or a custom
 connector function) and `no_expression` (the scan returned no source
 expression). `summary.unresolved_tables` counts `connector_without_table`;
-`summary.tables_by_source_status` counts all four. The M and DAX text is read by single-pass
-tokenizers (possessive quantifiers, no backtracking regex over the whole
-expression), so a hostile expression from the tenant cannot stall the run;
-`tests/test_pbi_access_inventory.py` feeds it twenty-thousand-character
-pathological inputs.
+`summary.tables_by_source_status` counts all four.
+
+The M and DAX text is read by single-pass tokenizers (possessive quantifiers,
+no backtracking regex over the whole expression), so a hostile expression from
+the tenant cannot stall the run; `tests/test_pbi_access_inventory.py` feeds it
+twenty-thousand-character pathological inputs.
 
 ## 3. App audiences: not exposed
 
