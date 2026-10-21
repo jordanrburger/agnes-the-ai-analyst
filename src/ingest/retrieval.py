@@ -60,9 +60,8 @@ DB fetch order, not relevance. Fixed by:
 1. IDF-weighting the lexical score over the in-memory candidate set (a chunk
    matching a term unique to it outweighs one matching only terms common to
    most candidates), normalized to the query's total IDF mass.
-2. Min-max normalizing each component (lexical, cosine) across the candidate
-   set before the fixed 0.5/0.5 blend, so a noisy/degenerate component can't
-   silently dominate.
+2. Min-max normalizing the lexical component across the candidate set before
+   the fixed 0.5/0.5 blend with the raw cosine.
 3. A stable ``(-score, chunk_id)`` sort key, so equal-scoring chunks resolve
    deterministically instead of by DB fetch order.
 4. A calibrated ``confidence`` ("high"/"medium"/"low") derived from the
@@ -436,12 +435,11 @@ def rank_chunks(
                 vec_raw[i] = max(0.0, _cosine(q_vec, list(emb)))
 
     lex_norm = _minmax_normalize(lex_raw)
-    vec_norm = _minmax_normalize(vec_raw) if q_vec is not None else None
 
     fused: list[float] = []
     for i in range(len(chunks)):
-        if vec_norm is not None:
-            fused.append(0.5 * lex_norm[i] + 0.5 * vec_norm[i])
+        if q_vec is not None:
+            fused.append(0.5 * lex_norm[i] + 0.5 * vec_raw[i])
         else:
             fused.append(lex_norm[i])
 
