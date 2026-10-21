@@ -733,6 +733,7 @@ def evaluate_proposal(
     budget: CheckBudget,
 ) -> str:
     proposal_id = proposal["id"]
+    _await_room(budget, deadline)
     if not _hold_lease(evaluation, owner):
         return PAUSED
     current = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
@@ -744,7 +745,6 @@ def evaluate_proposal(
         return _finish(evaluation, proposal_id, "audience_not_checkable")
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
-    _await_room(budget, deadline)
     try:
         with budget.attempt() as granted:
             if not granted:
