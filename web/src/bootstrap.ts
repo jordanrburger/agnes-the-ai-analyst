@@ -69,6 +69,7 @@ export const BootstrapSchema = z.object({
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
+  graph: z.boolean().optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

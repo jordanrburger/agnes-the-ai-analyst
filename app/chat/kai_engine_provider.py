@@ -128,6 +128,7 @@ from app.chat.config import ChatConfig
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.turn_usage import last_call_prompt_tokens
 from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
@@ -457,6 +458,7 @@ class _TurnState:
         self.local_cause: str | None = None
         self.compactions = 0
         self.compaction_open = False
+        self.compaction_prompt_tokens: list[int | None] = []
         self.engine_ended = False
         self.paused_for_spend = False
 
@@ -1954,6 +1956,7 @@ class KaiEngineHandle:
                     "seq": 1,
                     "final": True,
                     "compactions": state.compactions,
+                    "compaction_prompt_tokens": state.compaction_prompt_tokens,
                     "facts": state.end_facts(stop_requested=self._stop_requested),
                 }
             )
@@ -2001,6 +2004,14 @@ class KaiEngineHandle:
             if delta.strip() == _COMPACTION_STARTED:
                 state.compactions += 1
                 state.compaction_open = True
+                prompt_tokens = last_call_prompt_tokens(self._chat_id)
+                state.compaction_prompt_tokens.append(prompt_tokens)
+                logger.warning(
+                    "kai engine: chat %s compacting (compaction %d of this turn); last completion prompt tokens: %s",
+                    self._chat_id,
+                    state.compactions,
+                    prompt_tokens,
+                )
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
                 state.compaction_open = False

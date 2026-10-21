@@ -108,7 +108,9 @@ Dispatch `gh workflow run daily-cut.yml -f version=2026.42.0` (or run
 `scripts/release_cut.py --version 2026.42.0` directly). The script refuses a
 version that is not `YYYY.W.P`, whose year and week are not today's in
 Europe/Prague, or that is not above the current `pyproject.toml` version. The
-cut ships the entire current `[Unreleased]` content and every fragment.
+cut ships the entire current `[Unreleased]` content and every fragment. A
+hotfix on `release/YYYY.W` uses `--patch --version YYYY.W.P`: the next patch of
+the branch's version, in its own week, refused on any other branch.
 
 ## Landing PRs: the merge queue
 

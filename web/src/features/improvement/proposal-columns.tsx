@@ -98,7 +98,7 @@ export function proposalColumns(
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} />,
+      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} showReason={false} />,
     },
     {
       id: 'domain',

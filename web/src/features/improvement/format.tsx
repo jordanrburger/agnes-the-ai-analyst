@@ -54,6 +54,10 @@ export const SIGNAL_LABELS: Record<string, string> = {
   source_gap: 'Source gap',
   knowledge_missing: 'Missing knowledge',
   explicit_capture: 'Suggested',
+  reviewer: 'Reviewer',
+  legacy_item: 'Carried over',
+  recheck: 'Re-check',
+  signal: 'Signal',
 }
 
 const EVIDENCE_VERBS: Record<string, string> = {
@@ -65,7 +69,10 @@ const EVIDENCE_VERBS: Record<string, string> = {
   signal: 'Noted',
   reviewer: 'Added by a reviewer',
   legacy_item: 'Carried over',
+  recheck: 'Re-checked',
 }
+
+const REVIEWER_KIND = 'reviewer'
 
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
@@ -83,9 +90,13 @@ export function percent(rate: number | null | undefined): string {
   return rate === null || rate === undefined ? '–' : `${Math.round(rate * 100)}%`
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
-}
+const countOf = (count: number, singular: string, pluralForm = `${singular}s`): string =>
+  `${count} ${count === 1 ? singular : pluralForm}`
+
+const listInWords = (parts: readonly string[]): string =>
+  parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
+
+const lowerFirst = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`
 
 export function proposalChange(
   proposal: Pick<ProposalSummary, 'action' | 'target_kind'>,
@@ -96,29 +107,40 @@ export function proposalChange(
   return showTarget ? `${label(TARGET_LABELS, proposal.target_kind)} · ${action}` : action
 }
 
-export function whyText(
-  proposal: Pick<ProposalSummary, 'support_distinct_users' | 'evidence_count' | 'signal_kinds'>,
-): string {
-  const kinds = Object.entries(proposal.signal_kinds ?? {}).sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
-  )
-  const people = proposal.support_distinct_users
-  const conversations = proposal.evidence_count ?? 0
-  const by = people > 0 ? `by ${people === 1 ? '1 person' : `${people} people`}` : ''
-  if (kinds.length === 0) return [by ? `Supported ${by}` : 'No evidence yet'].join('')
-  if (kinds.length === 1) {
-    const verb = EVIDENCE_VERBS[kinds[0]![0]] ?? kinds[0]![0]
-    const where = conversations > 0 ? `in ${plural(conversations, 'conversation')}` : ''
-    return [verb, by, where].filter(Boolean).join(' ')
-  }
-  const parts = kinds.map(([kind, count]) => {
-    const verb = EVIDENCE_VERBS[kind] ?? kind
-    return `${verb.charAt(0).toLowerCase()}${verb.slice(1)} in ${plural(count, 'conversation')}`
-  })
-  const first = parts[0]!
-  const rest = parts.slice(1)
-  const sentence = `${first.charAt(0).toUpperCase()}${first.slice(1)}${rest.length ? `, ${rest.join(', ')}` : ''}`
-  return by ? `${sentence} · ${by}` : sentence
+type EvidenceCounts = Pick<ProposalSummary, 'evidence_people' | 'evidence_conversations'>
+
+export const evidenceCountsText = ({
+  evidence_people: people = 0,
+  evidence_conversations: conversations = 0,
+}: EvidenceCounts): string =>
+  [
+    people > 0 ? countOf(people, 'person', 'people') : '',
+    conversations > 0 ? countOf(conversations, 'conversation') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+const evidencePhrase = (kind: string, addedBy: readonly string[]): string =>
+  kind === REVIEWER_KIND && addedBy.length > 0
+    ? `Added by ${listInWords(addedBy)}`
+    : (EVIDENCE_VERBS[kind] ?? kind)
+
+export const whyText = (
+  proposal: EvidenceCounts & Pick<ProposalSummary, 'signal_kinds' | 'evidence_added_by'>,
+): string => {
+  const kinds = Object.entries(proposal.signal_kinds ?? {})
+    .sort(
+      (a, b) =>
+        Number(a[0] === REVIEWER_KIND) - Number(b[0] === REVIEWER_KIND) ||
+        b[1] - a[1] ||
+        a[0].localeCompare(b[0]),
+    )
+    .map(([kind]) => kind)
+  if (kinds.length === 0) return 'No evidence yet'
+  const phrases = kinds.map((kind) => evidencePhrase(kind, proposal.evidence_added_by ?? []))
+  const what = listInWords([phrases[0] ?? '', ...phrases.slice(1).map(lowerFirst)])
+  if (kinds.every((kind) => kind === REVIEWER_KIND)) return what
+  return [what, evidenceCountsText(proposal)].filter(Boolean).join(' · ')
 }
 
 export type SharedWith = ProposalSummary['shared_with']

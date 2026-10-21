@@ -16,6 +16,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
+from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
 
 TARGET_KIND_MEMORY = "memory"
@@ -24,7 +25,8 @@ SOURCE_GAP_SIGNAL = "source_gap"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
+EVIDENCE_KIND_REVIEWER = "reviewer"
+EVIDENCE_KINDS = ("signal", "legacy_item", EVIDENCE_KIND_REVIEWER, EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 NOT_SUPPORT_KINDS = (EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
@@ -112,6 +114,10 @@ _REPOINTED_FIELDS = tuple(
 
 def initial_status(target_kind: str) -> str:
     return STATUS_DRAFTED if target_kind in CHECKED_TARGET_KINDS else STATUS_UNVERIFIED
+
+
+def _empty_evidence_summary() -> dict[str, Any]:
+    return {"evidence_count": 0, "signal_kinds": {}, "people": 0, "conversations": 0, "reviewer_ids": []}
 
 
 def _proposal_id() -> str:
@@ -617,26 +623,48 @@ class ImprovementProposalsPgRepository:
     def evidence_summary(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_organisation()
         wanted = list(dict.fromkeys(proposal_ids))
-        summary: dict[str, dict[str, Any]] = {pid: {"evidence_count": 0, "signal_kinds": {}} for pid in wanted}
+        summary: dict[str, dict[str, Any]] = {pid: _empty_evidence_summary() for pid in wanted}
         if not wanted:
             return summary
         evidence = self._evidence
-        stmt = (
+        live = sa.and_(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.proposal_id.in_(self._admitted(reader)),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+        )
+        by_kind = (
             sa.select(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind, sa.func.count())
-            .where(
-                evidence.c.proposal_id.in_(wanted),
-                evidence.c.proposal_id.in_(self._admitted(reader)),
-                evidence.c.withdrawn_at.is_(None),
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
-            )
+            .where(live)
             .group_by(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind)
         )
+        conversation = sa.case(
+            (
+                sa.and_(evidence.c.thread_id.is_not(None), evidence.c.source.in_(CONVERSATION_SOURCES)),
+                sa.func.concat(evidence.c.source, ":", evidence.c.thread_id),
+            ),
+        )
+        reviewer = sa.case((evidence.c.evidence_kind == EVIDENCE_KIND_REVIEWER, evidence.c.user_id))
+        by_proposal = (
+            sa.select(
+                evidence.c.proposal_id,
+                sa.func.count(sa.distinct(evidence.c.user_id)),
+                sa.func.count(sa.distinct(conversation)),
+                sa.func.array_remove(sa.func.array_agg(sa.distinct(reviewer)), None),
+            )
+            .where(live)
+            .group_by(evidence.c.proposal_id)
+        )
         with self._engine.connect() as conn:
-            for proposal_id, evidence_kind, signal_kind, count in conn.execute(stmt):
+            for proposal_id, evidence_kind, signal_kind, count in conn.execute(by_kind):
                 entry = summary[proposal_id]
                 entry["evidence_count"] += count
                 kind = signal_kind or evidence_kind
                 entry["signal_kinds"][kind] = entry["signal_kinds"].get(kind, 0) + count
+            for proposal_id, people, conversations, reviewer_ids in conn.execute(by_proposal):
+                summary[proposal_id].update(
+                    people=int(people), conversations=int(conversations), reviewer_ids=sorted(reviewer_ids or [])
+                )
         return summary
 
     def evidence_topics(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:

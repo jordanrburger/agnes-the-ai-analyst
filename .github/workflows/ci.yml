@@ -25,7 +25,7 @@ on:
     # PRs targeting `integration` must run the full suite too — without
     # this filter GitHub fires no workflow at all for them and the PR shows
     # a green rollup that asserted nothing.
-    branches: [main, integration]
+    branches: [main, integration, "release/**"]
     types: [opened, synchronize, reopened, labeled, ready_for_review]
   # Inert until a merge queue is enabled on `main` (a ruleset rule). Once it
   # is, the queue builds the merged result once and needs this event to run

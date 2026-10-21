@@ -25,12 +25,15 @@ export function DomainCell({
             </Badge>
             <InfoTip label="Domain id">{id}</InfoTip>
           </span>
+        ) : unsharedIds.includes(id) ? (
+          <span key={id} className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+            <Badge variant="pill" color="orange-inverse">
+              {domainLabel(domains, id)}
+            </Badge>
+            <span className="tw:text-xs">Not shared</span>
+          </span>
         ) : (
-          <Badge
-            key={id}
-            variant="pill"
-            color={unsharedIds.includes(id) ? 'orange-inverse' : 'gray-inverse'}
-          >
+          <Badge key={id} variant="pill" color="gray-inverse">
             {domainLabel(domains, id)}
           </Badge>
         ),
