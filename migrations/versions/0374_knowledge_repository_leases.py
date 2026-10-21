@@ -1,7 +1,7 @@
 """knowledge_repository_leases: the Repository Writer Lease, one row per Personal Knowledge Repository
 
-Revision ID: 0373_knowledge_repository_leases
-Revises: 0372_certified_query_refresh
+Revision ID: 0374_knowledge_repository_leases
+Revises: 0373_users_slack_user_id_unique
 Create Date: 2026-10-21
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0373_knowledge_repository_leases"
-down_revision: str | Sequence[str] | None = "0372_certified_query_refresh"
+revision: str = "0374_knowledge_repository_leases"
+down_revision: str | Sequence[str] | None = "0373_users_slack_user_id_unique"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
