@@ -10658,7 +10658,7 @@ class ChatManager:
         pump = live.current_pump
         if pump is not None and not pump.done() and pump is not asyncio.current_task():
             await asyncio.wait({pump}, timeout=_CRASH_PUMP_DRAIN_SEC)
-        if not live.turn_in_flight and not live.turn_buffer:
+        if (not live.turn_in_flight and not live.turn_buffer) or live.turn_interrupted_notice_persisted:
             return
         turn_id = self._interrupted_turn_id(live)
         if turn_id:
