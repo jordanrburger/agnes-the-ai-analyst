@@ -21,7 +21,12 @@ type Dialog =
   | { kind: 'chat-off' }
   | { kind: 'grant' }
   | { kind: 'delete' }
-  | { kind: 'refusal'; refusal: SfRefusal; retry: (more: Partial<Confirmations>) => void }
+  | {
+      kind: 'refusal'
+      refusal: SfRefusal
+      back: Dialog | null
+      retry: (more: Partial<Confirmations>) => void
+    }
 
 type Confirmable = (confirm: Partial<Confirmations>) => Promise<void>
 
@@ -149,8 +154,9 @@ export function useSourceActions(
     work: Confirmable,
     done: () => void,
     failed: (e: unknown) => void,
+    back: Dialog | null,
     confirm: Partial<Confirmations> = {},
-  ) =>
+  ): Promise<void> =>
     run(async () => {
       try {
         await work(confirm)
@@ -161,7 +167,9 @@ export function useSourceActions(
         setDialog({
           kind: 'refusal',
           refusal,
-          retry: (more) => void confirmable(label, work, done, failed, { ...confirm, ...more }),
+          back,
+          retry: (more) =>
+            void confirmable(label, work, done, failed, back, { ...confirm, ...more }),
         })
         return
       }
@@ -199,6 +207,7 @@ export function useSourceActions(
         toast.error(
           refusalText(e, `Could not make it the default: ${message(e, 'unknown error')}`),
         ),
+      null,
     )
 
   const setEnforcement = (mode: EnforcementMode) =>
@@ -213,6 +222,7 @@ export function useSourceActions(
         void refresh()
       },
       (e) => toast.error(refusalText(e, 'Could not change the enforcement mode.')),
+      null,
     )
 
   const remove = () =>
@@ -225,6 +235,7 @@ export function useSourceActions(
         void refresh()
       },
       (e) => setError(`Delete failed: ${refusalText(e, message(e, 'unknown error'))}`),
+      { kind: 'delete' },
     )
 
   const saveName = () => {
@@ -236,11 +247,11 @@ export function useSourceActions(
     void run(
       async () => {
         await client.updateConnection(id, { name: trimmed })
-        toast.success('Connection renamed.')
+        toast.success('Source renamed.')
         close()
         await refresh()
       },
-      (e) => setError(`Could not rename the connection: ${message(e, 'unknown error')}`),
+      (e) => setError(`Could not rename the source: ${message(e, 'unknown error')}`),
     )
   }
 
@@ -253,7 +264,7 @@ export function useSourceActions(
     void run(
       async () => {
         await client.storeSecret(id, value, kind)
-        toast.success(kind === 'master' ? 'Master token saved.' : 'Token rotated.')
+        toast.success(kind === 'master' ? 'Semantic-layer token saved.' : 'Token rotated.')
         close()
         await refresh()
         if (kind === 'master') void coverage.refetch()
@@ -271,7 +282,7 @@ export function useSourceActions(
     void run(
       async () => {
         await client.removeSecret(id, 'master')
-        toast.success('Master token removed.')
+        toast.success('Semantic-layer token removed.')
         close()
         await refresh()
       },
@@ -413,7 +424,7 @@ export function useSourceActions(
     >
       <FormGroup>
         <Label htmlFor="ds-secret-value">
-          {dialog.secret === 'master' ? 'Master (owner) token' : 'New token'}
+          {dialog.secret === 'master' ? 'Semantic-layer token' : 'Storage token'}
         </Label>
         <TextInput
           id="ds-secret-value"
@@ -436,7 +447,7 @@ export function useSourceActions(
       {dialog?.kind === 'rename' && (
         <DialogShell
           open
-          title="Rename connection"
+          title="Rename source"
           onDismiss={close}
           error={error ?? undefined}
           initialFocusId="ds-rename"
@@ -464,12 +475,12 @@ export function useSourceActions(
         body={
           <>
             Semantic-layer sync for this project stops working until a new token is set.
-            {error && <p>{error}</p>}
           </>
         }
         confirmLabel="Remove token"
         busyLabel="Removing…"
         busy={busy}
+        error={error ?? undefined}
         onCancel={close}
         onConfirm={removeMasterNow}
       />
@@ -479,12 +490,12 @@ export function useSourceActions(
         body={
           <>
             The next token you store binds this connection to whichever project that token opens.
-            {error && <p>{error}</p>}
           </>
         }
         confirmLabel="Forget project"
         busyLabel="Clearing…"
         busy={busy}
+        error={error ?? undefined}
         onCancel={close}
         onConfirm={unbindNow}
       />
@@ -495,27 +506,27 @@ export function useSourceActions(
           <>
             The agent loses this project’s Keboola tools and the stored copy of the token is
             deleted.
-            {error && <p>{error}</p>}
           </>
         }
         confirmLabel="Turn off"
         busyLabel="Turning off…"
         busy={busy}
+        error={error ?? undefined}
         onCancel={close}
         onConfirm={chatToolsOffNow}
       />
       <ConfirmAction
         open={dialog?.kind === 'delete'}
-        title="Delete data connection?"
+        title="Delete source?"
         body={
           <>
             “{source.name}” will be removed. This cannot be undone.
-            {error && <p>{error}</p>}
           </>
         }
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={busy}
+        error={error ?? undefined}
         onCancel={close}
         onConfirm={remove}
       />
@@ -527,12 +538,13 @@ export function useSourceActions(
           }
           body={dialog.refusal.text}
           confirmLabel={dialog.refusal.kind === 'widen' ? 'Yes, widen access' : 'Apply anyway'}
+          tone="primary"
           busy={busy}
           onCancel={close}
           onConfirm={() => {
             const retry = dialog.retry
             const kind = dialog.refusal.kind
-            setDialog(null)
+            setDialog(dialog.back)
             retry(kind === 'widen' ? { widen: true } : { repoint: true })
           }}
         />

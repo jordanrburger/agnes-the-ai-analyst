@@ -1,4 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button, ButtonInline, Switch } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
   AppLink,
@@ -17,7 +17,7 @@ import type { DataSource, SourceConnection } from './types'
 const count = (n: number | undefined) => String(n ?? 0)
 
 const ENFORCEMENT_MEANING = {
-  service: 'Every query runs as the service account; Agnes grants decide who sees which table.',
+  service: 'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
 } as const
 
@@ -190,21 +190,12 @@ function ChatTools({
           : 'Give the chat agent this project’s own Keboola tools. The first run downloads the server, so it can take a minute.'
       }
       end={
-        on ? (
-          <Button type="button" variant="secondary" size="small" onClick={actions.chatToolsOff}>
-            Turn off
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={actions.busy}
-            onClick={() => actions.chatToolsOn(false)}
-          >
-            Turn on
-          </Button>
-        )
+        <Switch
+          aria-label="Chat tools"
+          checked={on}
+          disabled={actions.busy}
+          onCheckedChange={(next) => (next ? actions.chatToolsOn(false) : actions.chatToolsOff())}
+        />
       }
     >
       {on && (
@@ -290,7 +281,14 @@ export function SourceDetail({ source, actions }: { source: DataSource; actions:
   return (
     <>
       {actions.mismatch && (
-        <Note tone="warn" heading="The tokens point at different projects">
+        <Note
+          tone="warn"
+          heading="The tokens point at different projects"
+          actions={[
+            { label: 'Replace storage token', onClick: () => actions.setToken('storage') },
+            { label: 'Replace semantic-layer token', onClick: () => actions.setToken('master') },
+          ]}
+        >
           {actions.mismatch}
         </Note>
       )}
