@@ -52521,26 +52521,26 @@ export interface components {
         MemoryVerificationOut: {
             /**
              * Baseline Attempts
-             * @description Answers without the proposal, over its own checks' finished runs.
+             * @description Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
              */
-            baseline_attempts: number;
+            baseline_attempts: number | null;
             /**
              * Baseline Passes
-             * @description Right answers without the proposal, over its own checks' finished runs.
+             * @description Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
              */
-            baseline_passes: number;
+            baseline_passes: number | null;
             /** Baseline Rate */
             baseline_rate: number | null;
             /**
              * Candidate Attempts
-             * @description Answers with the proposal, over its own checks' finished runs.
+             * @description Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
              */
-            candidate_attempts: number;
+            candidate_attempts: number | null;
             /**
              * Candidate Passes
-             * @description Right answers with the proposal, over its own checks' finished runs.
+             * @description Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
              */
-            candidate_passes: number;
+            candidate_passes: number | null;
             /** Candidate Rate */
             candidate_rate: number | null;
             /** Cost Usd */
@@ -52591,9 +52591,9 @@ export interface components {
             role: string;
             /**
              * Title
-             * @description The check's title, or its question when it has none.
+             * @description The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see.
              */
-            title: string;
+            title: string | null;
         };
         /** MerchantControlResult */
         MerchantControlResult: {

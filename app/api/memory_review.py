@@ -204,7 +204,9 @@ class MemoryProposalSummaryOut(BaseModel):
 
 class MemoryWorseCheckOut(BaseModel):
     check_id: str
-    title: str = Field(description="The check's title, or its question when it has none.")
+    title: str | None = Field(
+        description="The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see."
+    )
     role: str = Field(description="`proposal` for one of the proposal's own checks, `regression` for a neighbouring item's.")
     item_id: str | None = Field(None, description="The neighbouring item the check belongs to, when the reviewer can see it.")
     item_title: str | None = None
@@ -225,10 +227,18 @@ class MemoryVerificationOut(BaseModel):
     cost_usd: float
     started_at: str | None
     finished_at: str | None
-    candidate_passes: int = Field(description="Right answers with the proposal, over its own checks' finished runs.")
-    candidate_attempts: int = Field(description="Answers with the proposal, over its own checks' finished runs.")
-    baseline_passes: int = Field(description="Right answers without the proposal, over its own checks' finished runs.")
-    baseline_attempts: int = Field(description="Answers without the proposal, over its own checks' finished runs.")
+    candidate_passes: int | None = Field(
+        description="Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times."
+    )
+    candidate_attempts: int | None = Field(
+        description="Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times."
+    )
+    baseline_passes: int | None = Field(
+        description="Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times."
+    )
+    baseline_attempts: int | None = Field(
+        description="Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times."
+    )
     worse_checks: list[MemoryWorseCheckOut] = Field(
         description="Checks that got more answers wrong with the proposal than without it."
     )
@@ -621,9 +631,10 @@ def _worse_check(comparison: CheckComparison, reviewer: _Reviewer) -> MemoryWors
     item_id = check.get("item_id") if comparison.role == ROLE_REGRESSION else None
     item = memory_items_repo().get(item_id, reader=reader) if item_id else None
     shown = item if item is not None and reviewer.sees(item.get("domain_ids") or []) else None
+    hidden = comparison.role == ROLE_REGRESSION and shown is None
     return MemoryWorseCheckOut(
         check_id=comparison.check_id,
-        title=str(check.get("title") or check.get("question") or ""),
+        title=None if hidden else str(check.get("title") or check.get("question") or ""),
         role=comparison.role,
         item_id=shown["id"] if shown else None,
         item_title=(shown.get("title") or None) if shown else None,
@@ -641,10 +652,10 @@ def _verification(row: dict[str, Any] | None, reviewer: _Reviewer) -> MemoryVeri
     fields = {
         **_fields(MemoryVerificationOut, row, "started_at"),
         "finished_at": _iso(row.get("finished_at")),
-        "candidate_passes": tally.with_item.passes,
-        "candidate_attempts": tally.with_item.attempts,
-        "baseline_passes": tally.without_item.passes,
-        "baseline_attempts": tally.without_item.attempts,
+        "candidate_passes": tally.with_item.passes if tally.with_item else None,
+        "candidate_attempts": tally.with_item.attempts if tally.with_item else None,
+        "baseline_passes": tally.without_item.passes if tally.without_item else None,
+        "baseline_attempts": tally.without_item.attempts if tally.without_item else None,
         "worse_checks": [_worse_check(c, reviewer) for c in tally.worse],
     }
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})

@@ -110,9 +110,7 @@ def _rate(summary: ArmSummary) -> float:
     return summary.passes / summary.attempts
 
 
-def verdict_text(
-    role: str, with_item: ArmSummary | None, without_item: ArmSummary | None, *, margin: float
-) -> str:
+def verdict_text(role: str, with_item: ArmSummary | None, without_item: ArmSummary | None, *, margin: float) -> str:
     if with_item is None or with_item.attempts == 0:
         reasons = ", ".join(with_item.problems) if with_item and with_item.problems else "it has not run yet"
         return f"No verdict yet: {reasons}."
@@ -124,13 +122,11 @@ def verdict_text(
     counts = f"{_ratio(with_item)} right with it vs {_ratio(without_item)} without"
     if got_worse(_rate(with_item), _rate(without_item)):
         return f"Worse: {counts} (any drop fails)."
+    if not got_worse(_rate(without_item), _rate(with_item)):
+        return f"No change: {counts}."
     if clears_margin(_rate(with_item) - _rate(without_item), margin):
         return f"Better: {counts}."
-    return f"Not enough gain: {counts} (needs a gain of {margin_points(margin)} percentage points)."
-
-
-def margin_points(margin: float) -> int:
-    return round(margin * 100)
+    return f"Slightly better: {counts}."
 
 
 ANSWERS_PARTIAL = "partial"
@@ -195,8 +191,8 @@ class CheckComparison:
 
 @dataclass(frozen=True)
 class EvaluationTally:
-    with_item: ArmTotal
-    without_item: ArmTotal
+    with_item: ArmTotal | None
+    without_item: ArmTotal | None
     worse: tuple[CheckComparison, ...]
 
 
@@ -229,8 +225,9 @@ def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
         by_check.setdefault(str(run["check_id"]), []).append(run)
     comparisons = [c for c in (_compared(check_id, rs) for check_id, rs in by_check.items()) if c is not None]
     own = [r for r in closed if r["role"] == ROLE_PROPOSAL]
+    countable = len({int(r.get("attempts") or 0) for r in own}) <= 1
     return EvaluationTally(
-        with_item=_total([r for r in own if r["arm"] == ARM_CANDIDATE]),
-        without_item=_total([r for r in own if r["arm"] == ARM_BASELINE]),
+        with_item=_total([r for r in own if r["arm"] == ARM_CANDIDATE]) if countable else None,
+        without_item=_total([r for r in own if r["arm"] == ARM_BASELINE]) if countable else None,
         worse=tuple(c for c in comparisons if _worse(c)),
     )

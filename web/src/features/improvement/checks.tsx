@@ -115,30 +115,37 @@ export function ChecksList({
     <CollapsibleList
       label="Checks"
       initialCount={10}
-      items={checks.data.map((check) => ({
-        id: check.id,
-        defaultOpen: worse.includes(check.id),
-        summary: (
-          <>
-            {worse.includes(check.id) && <StatusMark tone="failed" label="Got worse" />}{' '}
-            <strong>{check.title || check.question}</strong>
-            {check.title && check.title !== check.question ? ` — ${check.question}` : null}
-          </>
-        ),
-        detail: <CheckRuns client={client} check={check} />,
-      }))}
+      items={[...checks.data]
+        .sort((a, b) => Number(worse.includes(b.id)) - Number(worse.includes(a.id)))
+        .map((check) => ({
+          id: check.id,
+          defaultOpen: worse.includes(check.id),
+          summary: (
+            <>
+              {worse.includes(check.id) && <StatusMark tone="failed" label="Got worse" />}{' '}
+              <strong>{check.title || check.question}</strong>
+              {check.title && check.title !== check.question ? ` — ${check.question}` : null}
+            </>
+          ),
+          detail: <CheckRuns client={client} check={check} />,
+        }))}
     />
   )
 }
 
 const rightCount = (passes: number, attempts: number): string => `${passes} of ${attempts}`
 
-const rightAnswers = (verification: Verification): Fact[] =>
-  verification.baseline_attempts > 0 && verification.candidate_attempts > 0
+const rightAnswers = ({
+  baseline_passes,
+  baseline_attempts,
+  candidate_passes,
+  candidate_attempts,
+}: Verification): Fact[] =>
+  baseline_passes != null && candidate_passes != null && baseline_attempts && candidate_attempts
     ? [
         {
           label: 'Right answers',
-          value: `${rightCount(verification.baseline_passes, verification.baseline_attempts)} without it → ${rightCount(verification.candidate_passes, verification.candidate_attempts)} with it`,
+          value: `${rightCount(baseline_passes, baseline_attempts)} without it → ${rightCount(candidate_passes, candidate_attempts)} with it`,
         },
       ]
     : []

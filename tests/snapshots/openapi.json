@@ -55438,14 +55438,28 @@
       "MemoryVerificationOut": {
         "properties": {
           "baseline_attempts": {
-            "description": "Answers without the proposal, over its own checks' finished runs.",
-            "title": "Baseline Attempts",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Baseline Attempts"
           },
           "baseline_passes": {
-            "description": "Right answers without the proposal, over its own checks' finished runs.",
-            "title": "Baseline Passes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Baseline Passes"
           },
           "baseline_rate": {
             "anyOf": [
@@ -55459,14 +55473,28 @@
             "title": "Baseline Rate"
           },
           "candidate_attempts": {
-            "description": "Answers with the proposal, over its own checks' finished runs.",
-            "title": "Candidate Attempts",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Candidate Attempts"
           },
           "candidate_passes": {
-            "description": "Right answers with the proposal, over its own checks' finished runs.",
-            "title": "Candidate Passes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.",
+            "title": "Candidate Passes"
           },
           "candidate_rate": {
             "anyOf": [
@@ -55612,9 +55640,16 @@
             "type": "string"
           },
           "title": {
-            "description": "The check's title, or its question when it has none.",
-            "title": "Title",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see.",
+            "title": "Title"
           }
         },
         "required": [
