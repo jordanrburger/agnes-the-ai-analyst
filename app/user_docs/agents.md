@@ -228,7 +228,10 @@ Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
 - **Run again** for a problem that is usually temporary (the model was busy,
-  a restart). The card says what went wrong.
+  a restart). The card says what went wrong. A run that a server restart cut
+  short says "Interrupted by a server restart before it finished. Run it
+  again." Agnes cannot tell how far such a run got, so if it was buying
+  something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
 - A run that asked a contact, not you, is not counted: it finished with a
