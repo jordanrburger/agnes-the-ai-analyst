@@ -18,7 +18,7 @@ function PasswordLoginRoute() {
       instanceName={bootstrap.instance.name}
       next={options.data?.next ?? ''}
       googleUrl={options.data?.google_url ?? null}
-      error={options.data?.error ?? null}
+      error={error ? (options.data?.error ?? null) : null}
     />
   )
 }
