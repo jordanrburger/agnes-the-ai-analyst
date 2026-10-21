@@ -1476,7 +1476,8 @@ keeps every number.
 - **A run fitted before the taxonomy existed.** Its Topics carry no node id
   until the next fit matches them, so the same-topic comparison falls back to
   the run's clusters (`cluster_id` in `session_conversation_paths`) for those
-  conversations, and the per-node lists stay empty until that fit.
+  conversations, and the per-node lists stay empty until that fit. The
+  miscellaneous bucket is never a comparison group.
 - **Probes** count toward nothing, as in node health.
 
 ### Availability

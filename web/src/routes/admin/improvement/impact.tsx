@@ -145,7 +145,7 @@ function ImpactRoute() {
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs
-          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS, { q: search.q })}
+          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS, { q: search.q, group: search.group })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
@@ -233,7 +233,6 @@ function ImpactRoute() {
         rowKey: (row) => `${row.level}:${row.node_id}`,
         messages: {
           loading: 'Loading topics',
-          nothingFound: 'Nothing matches your search.',
           empty:
             data?.comparison.basis === 'same_topics'
               ? 'No conversation that used an item has a Conversation Topic yet.'

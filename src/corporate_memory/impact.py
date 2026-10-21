@@ -48,7 +48,9 @@ def _counted(rows: Sequence[dict], corpora: Sequence[dict]) -> list[dict]:
 def _topic_key(row: dict) -> str | None:
     if row["topic_id"] is not None:
         return str(row["topic_id"])
-    return None if row["cluster_id"] is None else f"cluster:{row['cluster_id']}"
+    if row["cluster_id"] is None or row["cluster_is_misc"]:
+        return None
+    return f"cluster:{row['cluster_id']}"
 
 
 def _compared_topics(rows: Sequence[dict]) -> set[str]:

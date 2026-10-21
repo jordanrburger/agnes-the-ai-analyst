@@ -36,15 +36,19 @@ _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 _WINDOW_CONVERSATIONS = (
     "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
-    "nullif(btrim(f.failure_type), '') AS failure_type, p.cluster_id, p.topic_id, p.category_id, p.theme_id, "
+    "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
+    "p.theme_id, "
     "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
     "AS attributed FROM session_conversation_paths p "
     "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
     "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until"
 )
 _CONVERSATION_OUTCOMES = sa.text(
-    "SELECT source, thread_id, task_succeeded, attributed, cluster_id, topic_id, category_id, theme_id "
-    f"FROM ({_WINDOW_CONVERSATIONS}) c ORDER BY source, thread_id"
+    "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
+    "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
+    f"FROM ({_WINDOW_CONVERSATIONS}) c "
+    "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
+    "ORDER BY c.source, c.thread_id"
 )
 
 

@@ -43,7 +43,7 @@ class World:
         self.node("billing", "category", "ops")
         self.node("invoices", "topic", "billing")
 
-    def topic_run(self, clusters, run_id="run1", completed_days_ago=1):
+    def topic_run(self, clusters, run_id="run1", completed_days_ago=1, misc=()):
         if self.run_id is not None:
             self._exec("UPDATE session_topic_runs SET status = 'superseded' WHERE id = :id", id=self.run_id)
         self.run_id = run_id
@@ -54,12 +54,13 @@ class World:
         )
         for cluster_id, node_id in clusters.items():
             self._exec(
-                "INSERT INTO session_topics (run_id, topic_id, size, centroid, provisional_name, node_id) "
-                "VALUES (:run, :id, 1, ARRAY[0.0]::real[], :name, :node)",
+                "INSERT INTO session_topics (run_id, topic_id, size, centroid, provisional_name, node_id, is_misc) "
+                "VALUES (:run, :id, 1, ARRAY[0.0]::real[], :name, :node, :misc)",
                 run=run_id,
                 id=cluster_id,
                 name=f"cluster {cluster_id} of {run_id}",
                 node=node_id,
+                misc=cluster_id in misc,
             )
 
     def assign(self, thread, cluster, source="chat"):
@@ -192,13 +193,15 @@ def test_a_refit_that_keeps_node_ids_keeps_the_comparison(w):
     assert after["comparison"] == before["comparison"]
 
 
-def test_a_run_fitted_before_the_taxonomy_still_compares_within_its_clusters(w):
+def test_a_run_fitted_before_the_taxonomy_compares_within_its_clusters_but_not_the_misc_bucket(w):
     from src.corporate_memory.impact import compute_impact
 
-    w.topic_run({1: None, 2: None})
+    w.topic_run({0: None, 1: None, 2: None}, misc=(0,))
     w.conversation("c1", topic=1, succeeded=True, used_item=True)
     w.conversation("c2", topic=1, succeeded=False, used_item=False)
     w.conversation("c3", topic=2, succeeded=True, used_item=False)
+    w.conversation("m1", topic=0, succeeded=True, used_item=True)
+    w.conversation("m2", topic=0, succeeded=True, used_item=False)
     body = compute_impact(days=14, now=NOW)
     assert body["comparison"] == {
         "basis": "same_topics",
