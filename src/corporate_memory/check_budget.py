@@ -88,9 +88,24 @@ class CheckBudget:
             return False
         return committed + self._estimate <= self._budget
 
+    def _spent(self, now: datetime) -> bool:
+        if self._budget <= 0:
+            return True
+        try:
+            if self._estimate is None:
+                self._estimate = attempt_estimate(now)
+            return spent_today(now) + self._estimate > self._budget
+        except Exception:
+            logger.exception("memory checks: ledger unreadable; treating the budget as spent")
+            return True
+
     def has_room(self) -> bool:
         with self._lock:
             return self._room(self._clock())
+
+    def spent(self) -> bool:
+        with self._lock:
+            return self._spent(self._clock())
 
     @contextmanager
     def attempt(self) -> Iterator[bool]:

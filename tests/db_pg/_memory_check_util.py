@@ -35,10 +35,8 @@ class RecordedTurnExecutor:
         cost: float = 0.01,
         prefix: str = "s",
         on_call=None,
-        chat_capped: bool = False,
     ):
         self.marker, self.right, self.wrong = marker, right, wrong
-        self.chat_capped = chat_capped
         self.errors = errors or {}
         self.cost = cost
         self.prefix = prefix
@@ -46,9 +44,6 @@ class RecordedTurnExecutor:
         self.calls = 0
         self.sessions: list[str] = []
         self._lock = threading.Lock()
-
-    def chat_cap_reached(self):
-        return self.chat_capped
 
     def run(self, *, question, on_session_created, timeout_s):
         from app.chat.check_executor import TurnOutcome
