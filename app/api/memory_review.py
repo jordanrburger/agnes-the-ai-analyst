@@ -62,6 +62,7 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_VERIFIED,
     TARGET_KIND_SOURCE_GAP,
 )
+from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError
 from src.semantic.annotation_review import volatile_counts_for
@@ -73,6 +74,7 @@ router = APIRouter(prefix="/api/memory", tags=["memory"])
 
 ProposalStatusFilter = Literal["open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied"]
 ItemStatus = Literal["active", "retired"]
+ItemVerification = Literal["verified", "unverified", "failing"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
@@ -353,6 +355,21 @@ class MemoryItemUsageResponse(BaseModel):
 
 class MemoryItemListResponse(BaseModel):
     items: list[MemoryItemOut]
+    next_cursor: str | None = Field(None, description="Pass as `cursor` to get the next page; null on the last page.")
+    total: int = Field(0, description="How many items match every filter and `q`; unaffected by `limit` and `cursor`.")
+    status_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many items the reviewer can list in each status for the same `q`, domain and verification.",
+    )
+    domain_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many items carry each domain id for the same `q`, status and verification; "
+        "an item in two domains counts in both.",
+    )
+    verification_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many items have each verification for the same `q`, status and domain.",
+    )
 
 
 class MemoryDecisionOut(BaseModel):
@@ -961,15 +978,8 @@ def _item_or_404(item_id: str) -> dict[str, Any]:
     return row
 
 
-def _curated_items(curated: set[str], domain_id: str | None, status: str | None, limit: int) -> list[dict[str, Any]]:
-    domains = [d for d in ([domain_id] if domain_id else sorted(curated)) if d in curated]
-    merged: dict[str, dict[str, Any]] = {}
-    for domain in domains:
-        for row in memory_items_repo().list_items(status=status, domain_id=domain, limit=limit, reader=MemoryReader.organisation()):
-            merged[row["id"]] = row
-    rows = sorted(merged.values(), key=lambda r: r["id"])
-    rows.sort(key=lambda r: r["updated_at"], reverse=True)
-    return rows[:limit]
+def _encode_item_cursor(row: dict[str, Any]) -> str:
+    return f"{row['updated_at'].isoformat()}|{row['id']}"
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -1236,18 +1246,42 @@ def _volatile_count_error(proposal_id: str, new_text: str | None) -> HTTPExcepti
 @router.get("/items", response_model=MemoryItemListResponse)
 def list_memory_items(
     status: ItemStatus | None = Query(None),
-    domain_id: str | None = Query(None),
+    domain_id: list[str] | None = Query(None),
+    verification: list[ItemVerification] | None = Query(None),
+    q: str | None = Query(None, max_length=200),
+    cursor: str | None = Query(None, max_length=300),
     limit: int = Query(50, ge=1, le=200),
     reviewer: _Reviewer = Depends(_reviewer),
 ) -> MemoryItemListResponse:
-    """Memory items in the store. Admins see all; a domain curator sees items in their domains."""
-    if reviewer.curated is None:
-        rows = memory_items_repo().list_items(status=status, domain_id=domain_id, limit=limit, reader=MemoryReader.organisation())
-    else:
-        rows = _curated_items(reviewer.curated, domain_id, status, limit)
-    hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in rows])
+    """Memory items in the store, last updated first. Admins see all; a domain curator sees items in their domains.
+
+    `domain_id` and `verification` may repeat and keep the items matching any of the given values. `q` keeps the
+    items whose title or statement contains every word of it. `cursor` (the `next_cursor` of the previous page)
+    pages through the list. `total` counts every matching item, and `status_counts`, `domain_counts` and
+    `verification_counts` count the items each value of that filter would show with the other filters kept.
+    """
+    filters = ItemFilter(
+        status=status,
+        domain_ids=tuple(domain_id or ()),
+        verifications=tuple(verification or ()),
+        query=q.strip() if q and q.strip() else None,
+        visible_domain_ids=None if reviewer.curated is None else tuple(sorted(reviewer.curated)),
+    )
+    repo = memory_items_repo()
+    reader = MemoryReader.organisation()
+    rows = repo.page_items(filters, limit=limit + 1, after=_decode_cursor(cursor), reader=reader)
+    page = rows[:limit]
+    counts = repo.item_facet_counts(filters, reader=reader)
+    hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in page])
     sharing = DomainSharing.load()
-    return MemoryItemListResponse(items=[_item(r, hidden, sharing) for r in mark_disputed(rows)])
+    return MemoryItemListResponse(
+        items=[_item(r, hidden, sharing) for r in mark_disputed(page)],
+        next_cursor=_encode_item_cursor(page[-1]) if len(rows) > limit else None,
+        total=counts.status.get(status, 0) if status else sum(counts.status.values()),
+        status_counts=counts.status,
+        domain_counts=counts.domain,
+        verification_counts=counts.verification,
+    )
 
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)

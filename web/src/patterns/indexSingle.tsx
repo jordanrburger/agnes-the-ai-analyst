@@ -544,7 +544,7 @@ export function SingleList<T>({
                   <span className="fbar__count" role="status" aria-live="polite">
                     {state === 'loading'
                       ? ''
-                      : countText(model.rows.length, all.length, facets.noun)}
+                      : countText(model.rows.length, query.total ?? all.length, facets.noun)}
                   </span>
                 )}
               </div>
