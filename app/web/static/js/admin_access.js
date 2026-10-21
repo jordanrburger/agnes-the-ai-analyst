@@ -820,7 +820,7 @@
     corpus_file: "file", knowledge_digest: "digest", data_app: "app",
     table: "table", marketplace_plugin: "plugin", store_entity: "skill",
     agent: "agent", chat: "chat", slack_channel: "slack", mcp_source: "mcp",
-    data_app_authoring: "authoring",
+    data_app_authoring: "apps",
   };
   const kindWord = (t) => KIND_WORD[t.type_key] || t.type_display;
 
