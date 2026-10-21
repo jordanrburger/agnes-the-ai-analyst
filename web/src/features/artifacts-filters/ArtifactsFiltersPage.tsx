@@ -1390,12 +1390,16 @@ export function ArtifactsFiltersPage({
           className="tw:grid tw:items-start"
           style={{
             gridTemplateColumns: `minmax(0, 1fr)${docked ? ` ${DRAWER_WIDTH}px` : ''}`,
+            maxWidth: docked
+              ? `calc(var(--width-page) + ${DRAWER_WIDTH + 32}px)`
+              : 'var(--width-page)',
+            marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
             marginBottom: 'calc(-1 * var(--space-10))',
           }}
         >
-          <div className="tw:min-w-0" style={{ maxWidth: 'var(--width-wide)' }}>
+          <div className="tw:min-w-0">
             <PageHeader
               title={placeTitle}
               count={

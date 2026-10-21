@@ -259,7 +259,6 @@ def marketplace_session(manager, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(marketplace_filter, "get_store_dir", lambda: tmp_path / "store")
     monkeypatch.setattr(session_context, "_overview_user", lambda *args: users.get_by_id("scope-owner"))
     monkeypatch.setattr(session_context, "_data_overview_members", lambda *args: {})
-    monkeypatch.setattr(session_context, "_user_memory_agent", lambda *args: None)
     monkeypatch.setattr(session_context, "_memory_rule_members", lambda *args: {})
     monkeypatch.setattr("app.chat.sandbox_uploads.visible_upload_paths", lambda *args: {})
     monkeypatch.setattr("src.initial_workspace.resolve_agent_prompt", lambda row: None)

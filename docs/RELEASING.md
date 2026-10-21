@@ -397,6 +397,58 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   flag; `--merge` on the `gh` command line only has to be *a* method so `gh`
   runs non-interactively.
 
+### Post-merge safety net: hourly full suite, bisect, revert PR
+
+`.github/workflows/postmerge.yml` runs hourly on weekdays (06-20 UTC) and on
+`workflow_dispatch`. It looks up `main`'s head and skips when a `ci.yml` run on
+that exact SHA already passed every `test-shard` and `test-pg` job (the merge
+queue's run, the nightly or an earlier hourly run); the check counts jobs, so a
+queue run that only ran a selected set of tests never counts. Otherwise it
+dispatches `ci.yml` with `suite_only=true` (the full suite without the image
+build, the wheel check, lint, `rich-extras` and `docker-e2e`), waits for it, and
+on a red result a triage job (`scripts/ci/postmerge_bisect.py`):
+
+1. reads the failing node ids from the failed shards' logs;
+2. re-runs them on the head; a test that passes the second time is flaky, is
+   reported and never bisected; a test matched by an unexpired entry of
+   `tests/quarantine.json` (optional; node id, node-id prefix or file) is skipped;
+3. finds the newest commit before the head with a full green run and bisects
+   the first-parent history between the two, running only the failing tests at
+   each step (each step retries once before it counts as a failure);
+4. names the culprit merge commit and PR. A test that already fails on the last
+   good commit has no culprit in range and is reported as such.
+
+The last job then opens a revert PR (`revert/<pr>-<short sha>`, `git revert -m 1`)
+reviewed by and assigned to the owner, mentioning the culprit PR's author.
+Nothing is merged automatically, at most 4 revert PRs open per day, and a
+release-cut PR is never reverted by the bot.
+
+Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
+secret (the nightly run's webhook), and only when the state of `main` changes:
+a message when `main` turned red (failing tests, the ones that passed on the
+re-run named as flaky, link to the run); a bisect result (culprit merge and PR
+with the revert PR link, or why none was opened: cap reached, release cut,
+revert does not apply, no culprit in range, more than 40 failures meaning an
+infrastructure break), repeated on a red `main` only when the culprit differs;
+a message when `main` is green again. A green head after a green head, and a
+skip because the head already has a full green run, post nothing unless they
+turn a red state green. A dry run sends the same messages prefixed `[dry-run]`
+and open nothing.
+
+The previous state is the artifact `postmerge-state` (`state.json`: state, head,
+run, reported culprits; 7 days retention) that every run uploads; the next run
+reads the newest unexpired one. No artifact counts as unknown: treated as not
+red, so a red head still posts the first message.
+
+Configuration is repository variables, not code: `POSTMERGE_OWNER` (default:
+`default_owner` of `tests/quarantine.json`, else `jhvlk-keb`) is the revert PR's
+assignee and reviewer; `POSTMERGE_LIVE=true` turns scheduled runs
+from dry run to live. A manual dispatch has its
+own `dry_run` input, true by default. A PR opened with `GITHUB_TOKEN` does not
+start `pull_request` CI; set the secret `POSTMERGE_BOT_TOKEN` (a fine-grained
+token or app token with contents and pull-requests write) and the job uses it
+instead.
+
 ### The pull-request test selector: `PR_SELECTION`
 
 `ci.yml`'s `decide` job picks what a pull request runs. The repository

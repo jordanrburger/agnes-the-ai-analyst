@@ -446,7 +446,7 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
         return False
 
 
-def readable_connection_ids() -> set[str]:
+def _readable_connection_ids_uncached() -> set[str]:
     """Ids of every source connection that can actually be read.
 
     RAISES rather than degrading. The caller — the chat landing's suggestion
@@ -499,6 +499,12 @@ def readable_connection_ids() -> set[str]:
     }
     rest = [r["id"] for r in rows if r["id"] not in by_env]
     return by_env | connection_secrets_repo().has_many(rest)
+
+
+def readable_connection_ids() -> set[str]:
+    from src.request_memo import memoized
+
+    return set(memoized(("readable_connection_ids",), _readable_connection_ids_uncached))
 
 
 def _area_data() -> dict:

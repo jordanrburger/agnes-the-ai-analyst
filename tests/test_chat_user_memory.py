@@ -322,9 +322,9 @@ def active_notes(monkeypatch):
 
 
 def test_the_note_count_is_what_fits_the_budget(active_notes):
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS
+    from src.corporate_memory.allocation import PERSONAL, RulesBudget, quota
 
-    size = _MEMORY_BUDGET_CHARS // 2 - 10
+    size = quota(RulesBudget.default(), PERSONAL) * 4 // 2 - 50
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
     assert len(um._notes_a_new_conversation_would_load("u1")) == 2
 

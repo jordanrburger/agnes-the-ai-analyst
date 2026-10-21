@@ -1043,6 +1043,32 @@ and `/api/admin/telemetry/identities`.
 
 Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all chat conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
 
+### Curating the Conversation Taxonomy (technical)
+
+[Session analysis](/admin/session-analysis) groups conversations into
+Conversation Topics and names them, then groups Topics into Conversation
+Categories and Categories into Conversation Themes. Names and groups are
+written by the model, so an admin can correct them from the CLI:
+
+- `agnes admin session-analysis taxonomy list` shows the tree with
+  conversation counts, plus how many conversations are Unplaced and how many
+  are probe and test traffic. `show <id>` shows one node with its member
+  conversations, and `events --since <YYYY-MM-DD>` shows what changed.
+- `rename <id> "<name>"` renames a node and pins the name, so later naming
+  runs keep it. `move <topic> <category>` and `move <category> <theme>`
+  change where a node sits. `merge <id> <into>` folds one node into another
+  at the same level. `retire <id>` removes a node; its conversations are
+  placed again after the next topic grouping.
+- `rebuild` regroups the Categories and Themes in one pass and keeps pinned
+  nodes where they are. `refit` regroups the conversations into Topics from
+  scratch.
+
+Every change is recorded with the admin who made it, both in the
+taxonomy's own history (`events`) and in the [Audit log](/admin/activity).
+The taxonomy needs an instance that keeps its state in Postgres; elsewhere these commands answer that the feature is unavailable. Node ids can be shortened to their first characters. Admin agents read the
+same tree and history through the `admin_session_taxonomy` tool, without
+the member conversations.
+
 ## Best practices
 
 - **Finish the chain before inviting people.** A person who signs in to an
