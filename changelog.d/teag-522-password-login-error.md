@@ -4,5 +4,5 @@
   "Incorrect email or password" (or the deactivated-account or server-error
   message) above the form instead of reloading it blank, and the page you were
   going to (`?next=`) is kept, so a successful retry lands there instead of on
-  the home page. A failed magic-link email send keeps `?next=` on its way back to
-  the sign-in page too.
+  the home page. The email-link sign-in keeps `?next=` too when it sends you
+  back to the sign-in page because mail delivery is unavailable or failed.
