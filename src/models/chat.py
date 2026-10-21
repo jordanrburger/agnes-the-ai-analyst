@@ -113,6 +113,7 @@ class ChatSession(Base):
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     origin: Mapped[str | None] = mapped_column(String, nullable=True)
     private_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    knowledge_repository_touched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_thread: Mapped[str | None] = mapped_column(String, nullable=True)
     thread_agent_post_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)

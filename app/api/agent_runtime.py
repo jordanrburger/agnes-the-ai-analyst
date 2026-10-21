@@ -1851,13 +1851,15 @@ async def list_agent_runs(
     rows = rows[:page_size]
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
+    touched = session_audience.repository_touched_ids([str(r["session_id"]) for r in rows if r.get("session_id")])
     cache: dict[str, str | None] = {}
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     owner_id = principal.agent.get("owner_user_id")
     return {
         "data": [
             _serialize_run(r, links, viewer)
-            if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            if (sees_all and r.get("session_id") not in touched)
+            or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
             else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
@@ -1888,9 +1890,10 @@ async def get_agent_run(
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
     viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
-    if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
-        row, principal.agent, principal.user["id"], {}
-    ):
+    sees_all = _caller_sees_all_runs(principal, conn) and not session_audience.repository_touched(
+        row.get("session_id")
+    )
+    if not sees_all and not started_and_ran_as(row, principal.agent, principal.user["id"], {}):
         return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
     return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 

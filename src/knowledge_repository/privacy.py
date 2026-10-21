@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from functools import cache, lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+POLICY_PATH = ".scout-state/privacy-policy.json"
+HEAD_BYTES = 64 * 1024
+FENCE = "---"
+POLICY_UNREADABLE = "privacy-policy-unreadable"
+
+_PERSON_RE = re.compile(r"^person:[^\s@,\[\]]+@[^\s@,\[\]]+$", re.IGNORECASE)
+_GROUP_RE = re.compile(r"^group:[A-Za-z0-9_-]{1,64}$")
+_SNAPSHOT = Path(__file__).with_name("privacy_snapshot.json")
+
+
+@dataclass(frozen=True)
+class Policy:
+    local_only_always: tuple[str, ...]
+    local_only: tuple[str, ...]
+    sync_allow: tuple[str, ...]
+    visibility_defaults: tuple[tuple[str, str], ...]
+    shared_files: tuple[str, ...]
+    unreadable: bool = False
+
+
+@dataclass(frozen=True)
+class Label:
+    path: str
+    visibility: str
+    visibility_source: str
+    federation_scope: str = "none"
+    federation_scope_declared: str | tuple[str, ...] = "none"
+    federation_source: str = "reserved"
+    local_only: bool = False
+    shared_file: bool = False
+    warnings: tuple[str, ...] = field(default=())
+
+    def to_json(self) -> dict[str, Any]:
+        declared = self.federation_scope_declared
+        return {
+            "path": self.path,
+            "visibility": self.visibility,
+            "visibility_source": self.visibility_source,
+            "federation_scope": self.federation_scope,
+            "federation_scope_declared": list(declared) if isinstance(declared, tuple) else declared,
+            "federation_source": self.federation_source,
+            "local_only": self.local_only,
+            "shared_file": self.shared_file,
+            "warnings": list(self.warnings),
+        }
+
+
+@cache
+def _glob_re(glob: str) -> re.Pattern[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def glob_match(glob: str, rel: str) -> bool:
+    return bool(_glob_re(glob).match(rel))
+
+
+def _any(globs: Iterable[str], rel: str) -> bool:
+    return any(glob_match(g, rel) for g in globs)
+
+
+def _dedup(items: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(items))
+
+
+def _parse_visibility(value: Any) -> str | None:
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("normal", "private"):
+            return v
+    return None
+
+
+def _str_list(value: Any) -> tuple[str, ...] | None:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        return None
+    return tuple(value)
+
+
+def _policy_from_document(raw: Mapping[str, Any]) -> Policy | None:
+    body = raw.get("policy", raw)
+    if not isinstance(body, Mapping):
+        return None
+    local = body.get("local_only")
+    if not isinstance(local, Mapping):
+        return None
+    always = _str_list(local.get("always", []))
+    default = _str_list(local.get("default", []))
+    sync_allow = _str_list(local.get("sync_allow", []))
+    shared = _str_list(body.get("shared_files", []))
+    entries = body.get("visibility_defaults", [])
+    if always is None or default is None or sync_allow is None or shared is None or not isinstance(entries, list):
+        return None
+    defaults: list[tuple[str, str]] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("glob"), str):
+            return None
+        defaults.append((entry["glob"], _parse_visibility(entry.get("visibility")) or "private"))
+    return Policy(
+        local_only_always=always,
+        local_only=default,
+        sync_allow=sync_allow,
+        visibility_defaults=tuple(defaults),
+        shared_files=shared,
+    )
+
+
+@lru_cache(maxsize=1)
+def engine_default() -> Policy:
+    policy = _policy_from_document(json.loads(_SNAPSHOT.read_text(encoding="utf-8")))
+    if policy is None:
+        raise ValueError("the bundled Scout privacy snapshot is malformed")
+    return policy
+
+
+def policy_from_overlay(overlay: Mapping[str, Any] | None) -> Policy:
+    base = engine_default()
+    if overlay is None or not isinstance(overlay, Mapping):
+        return base
+    local_only = base.local_only
+    add = _str_list(overlay.get("local_only_add")) if "local_only_add" in overlay else None
+    if add is not None:
+        local_only = _dedup((*local_only, *add))
+    vis_defaults = base.visibility_defaults
+    entries = overlay.get("visibility_defaults")
+    if isinstance(entries, list):
+        added = [
+            (entry["glob"], _parse_visibility(entry.get("visibility")) or "private")
+            for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("glob"), str)
+        ]
+        vis_defaults = (*added, *vis_defaults)
+    shared_files = base.shared_files
+    shared_add = _str_list(overlay.get("shared_files_add")) if "shared_files_add" in overlay else None
+    if shared_add is not None:
+        shared_files = _dedup((*shared_files, *shared_add))
+    return Policy(
+        local_only_always=base.local_only_always,
+        local_only=local_only,
+        sync_allow=base.sync_allow,
+        visibility_defaults=vis_defaults,
+        shared_files=shared_files,
+    )
+
+
+def policy_from_bytes(data: bytes | None) -> Policy:
+    base = engine_default()
+    if data is None:
+        return base
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raw = None
+    policy = _policy_from_document(raw) if isinstance(raw, Mapping) else None
+    if policy is None:
+        return Policy(
+            local_only_always=base.local_only_always,
+            local_only=base.local_only,
+            sync_allow=base.sync_allow,
+            visibility_defaults=base.visibility_defaults,
+            shared_files=base.shared_files,
+            unreadable=True,
+        )
+    return Policy(
+        local_only_always=_dedup((*base.local_only_always, *policy.local_only_always)),
+        local_only=policy.local_only,
+        sync_allow=base.sync_allow,
+        visibility_defaults=policy.visibility_defaults,
+        shared_files=_dedup((*base.shared_files, *policy.shared_files)),
+    )
+
+
+class Unparseable(Exception):
+    pass
+
+
+def frontmatter_lines(text: str) -> list[str] | None:
+    lines = text.removeprefix("﻿").splitlines()
+    if not lines or lines[0].rstrip() != FENCE:
+        return None
+    for i, raw in enumerate(lines[1:], 1):
+        if raw.rstrip() == FENCE:
+            return list(lines[1:i])
+    raise Unparseable
+
+
+def parse_frontmatter(text: str | None) -> dict[str, Any] | None:
+    if text is None:
+        return None
+    block = frontmatter_lines(text)
+    if block is None:
+        return None
+    try:
+        data = yaml.safe_load("\n".join(block))
+    except yaml.YAMLError as exc:
+        raise Unparseable from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise Unparseable
+    return data
+
+
+def _parse_principal(entry: Any) -> str | None:
+    if not isinstance(entry, str):
+        return None
+    p = entry.strip()
+    if _PERSON_RE.match(p):
+        return p.lower()
+    if _GROUP_RE.match(p):
+        return p
+    return None
+
+
+def _parse_federation_scope(value: Any) -> str | tuple[str, ...] | None:
+    if isinstance(value, str):
+        v = value.strip().lower()
+        return v if v in ("none", "org") else None
+    if isinstance(value, list):
+        principals = [_parse_principal(e) for e in value]
+        if any(p is None for p in principals):
+            return None
+        canon = _dedup(p for p in principals if p is not None)
+        return canon or "none"
+    return None
+
+
+def decode_head(data: bytes) -> str:
+    return data[:HEAD_BYTES].decode("utf-8", errors="replace")
+
+
+def classify(rel: str, text: str | None, policy: Policy) -> Label:
+    local_only = (_any(policy.local_only_always, rel) and not _any(policy.sync_allow, rel)) or _any(
+        policy.local_only, rel
+    )
+    shared_by_path = _any(policy.shared_files, rel)
+    if policy.unreadable:
+        return Label(
+            path=rel,
+            visibility="private",
+            visibility_source="forced",
+            local_only=local_only,
+            shared_file=shared_by_path,
+            warnings=(POLICY_UNREADABLE,),
+        )
+    try:
+        fm = parse_frontmatter(text)
+    except Unparseable:
+        return Label(
+            path=rel,
+            visibility="private",
+            visibility_source="forced",
+            local_only=local_only,
+            shared_file=shared_by_path,
+            warnings=("frontmatter-unparseable",),
+        )
+    warnings: list[str] = []
+    declared_visibility: str | None = None
+    declared: str | tuple[str, ...] = "none"
+    if fm:
+        if "visibility" in fm:
+            declared_visibility = _parse_visibility(fm["visibility"])
+            if declared_visibility is None:
+                warnings.append("visibility-value")
+                declared_visibility = "private"
+        if "federation_scope" in fm:
+            scope = _parse_federation_scope(fm["federation_scope"])
+            if scope is None:
+                warnings.append("visibility-value")
+            else:
+                declared = scope
+    if declared_visibility is not None:
+        visibility, source = declared_visibility, "frontmatter"
+    else:
+        match = next((v for g, v in policy.visibility_defaults if glob_match(g, rel)), None)
+        if match is None:
+            visibility, source = "normal", "default"
+        else:
+            visibility, source = ("normal" if match == "normal" else "private"), "path_default"
+    if visibility == "private" and declared != "none":
+        warnings.append("privacy-contradiction")
+    return Label(
+        path=rel,
+        visibility=visibility,
+        visibility_source=source,
+        federation_scope_declared=declared,
+        local_only=local_only,
+        shared_file=shared_by_path or declared != "none",
+        warnings=_dedup(warnings),
+    )

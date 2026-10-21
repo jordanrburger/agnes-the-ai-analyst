@@ -156,3 +156,27 @@ def remove_from_head(user_id: str, matches: Callable[[str], bool], message: str)
         if moved.returncode != 0:
             raise RuntimeError("the repository moved while Local-Only Paths were being removed")
     return doomed
+
+
+def tree_blobs(user_id: str, ref: str) -> dict[str, tuple[str, int]]:
+    result = git(repo_path(user_id), "ls-tree", "-r", "-z", "--long", ref)
+    if result.returncode != 0:
+        raise RuntimeError("could not list the repository tree")
+    out: dict[str, tuple[str, int]] = {}
+    for entry in result.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta, _, name = entry.partition(b"\t")
+        fields = meta.split()
+        if len(fields) < 4 or fields[1] != b"blob":
+            continue
+        size = int(fields[3]) if fields[3].isdigit() else 0
+        out[name.decode("utf-8", errors="surrogateescape")] = (fields[2].decode(), size)
+    return out
+
+
+def read_blob(user_id: str, sha: str) -> bytes:
+    result = git(repo_path(user_id), "cat-file", "blob", sha)
+    if result.returncode != 0:
+        raise RuntimeError("could not read a repository object")
+    return result.stdout

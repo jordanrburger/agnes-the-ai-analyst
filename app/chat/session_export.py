@@ -471,8 +471,22 @@ def messages_to_turns(chat_id: str, messages: list[ChatMessage]) -> list[dict]:
     return turns
 
 
+def _drop_withheld_export(owner_dir: Path, chat_id: str) -> None:
+    try:
+        target = chat_transcript_path(owner_dir, chat_id)
+    except ValueError:
+        return
+    for path in (target, _watermark_path(target)):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("chat session export: could not remove the withheld transcript of %s", chat_id)
+
+
 def chat_transcript_exportable(session: Any, owner: Mapping[str, Any] | None) -> bool:
     if not feature_enabled("sessions", "include_chat", env_var="AGNES_SESSIONS_INCLUDE_CHAT", default=True):
+        return False
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
         return False
     if getattr(session, "channel_thread_id", None) or not owner or is_system_identity(owner):
         return False
@@ -547,6 +561,9 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
                 chat_id,
                 session.user_email,
             )
+            return None
+        if getattr(session, "knowledge_repository_touched_at", None) is not None:
+            _drop_withheld_export(_session_data_dir() / owner["id"], chat_id)
             return None
         if transcript_expired(session.last_message_at, get_session_transcripts_retention_days()):
             return None

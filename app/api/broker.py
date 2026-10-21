@@ -1557,6 +1557,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     # `chat` allowlist entry as the broker's own completion spans, never a
     # different one.
     mode = _content_policy.content_export_mode(workload="chat")
+    if mode != "off" and _otel.session_content_withheld(row.get("session_id")):
+        mode = "off"
     encoding: Optional[str] = request.headers.get("content-encoding")
     try:
         if signal == "traces" and mode != "full":
@@ -2139,6 +2141,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise HTTPException(
                 status_code=503,
@@ -2169,6 +2172,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
         retried_resp: httpx.Response | None = None
@@ -2225,6 +2229,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
     # The response head is the first upstream byte of a buffered reply, and
@@ -2424,6 +2429,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=summary,
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
+                        session_id=completion_context.session_id if completion_context is not None else None,
                     )
 
         return StreamingResponse(
@@ -2518,6 +2524,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            session_id=completion_context.session_id if completion_context is not None else None,
             upstream_error_type=refusal,
         )
 

@@ -233,6 +233,15 @@ def _caller_may_search_conversations() -> bool:
     return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
 
 
+def _caller_may_read_repository() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(access.token)
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -762,6 +771,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
             caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

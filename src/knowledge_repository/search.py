@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from src.knowledge_repository import paths as kr_paths
+from src.knowledge_repository import privacy, storage
+from src.knowledge_repository.indexer import link_key
+from src.knowledge_repository.reader import RepositoryReader
+
+ORIGIN = "knowledge_repository"
+ORIGIN_LABEL = "your repository"
+PAGE_CHARS = 20_000
+MAX_K = 25
+_SNIPPET_CHARS = 320
+_MAX_PATH_CHARS = 1024
+
+
+class RepositoryReadError(Exception):
+    def __init__(self, code: str, status: int, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status = status
+        self.message = message
+
+
+def _index() -> Any:
+    from src.repositories import knowledge_repository_index_repo
+
+    return knowledge_repository_index_repo()
+
+
+def _snippet(text: str, query: str) -> str:
+    flat = " ".join(text.split())
+    terms = [t for t in re.findall(r"[a-z0-9]+", query.lower()) if len(t) > 1]
+    lowered = flat.lower()
+    hits = [lowered.find(t) for t in terms if lowered.find(t) >= 0]
+    start = max(0, min(hits) - _SNIPPET_CHARS // 3) if hits else 0
+    piece = flat[start : start + _SNIPPET_CHARS]
+    return ("…" if start else "") + piece + ("…" if start + _SNIPPET_CHARS < len(flat) else "")
+
+
+def search(
+    reader: RepositoryReader,
+    query: str,
+    *,
+    path_prefix: str | None = None,
+    note_type: str | None = None,
+    k: int = 10,
+) -> dict[str, Any]:
+    from src.ingest.retrieval import rank_chunks, retrieval_mode
+
+    k = max(1, min(int(k), MAX_K))
+    prefix = normalize_path(path_prefix, allow_folder=True) if path_prefix else None
+    candidates = _index().search_candidates(
+        reader=reader, query=query, path_prefix=prefix, note_type=(note_type or "").strip() or None
+    )
+    ranked, confidence = rank_chunks(candidates, query, k=k) if candidates else ([], "low")
+    results = [
+        {
+            "path": chunk["path"],
+            "title": chunk.get("title"),
+            "section": chunk.get("section_path"),
+            "snippet": _snippet(chunk.get("text") or "", query),
+            "type": chunk.get("type"),
+            "kind": chunk.get("kind"),
+            "visibility": chunk.get("visibility"),
+            "commit": chunk.get("commit_sha"),
+            "score": round(float(score), 4),
+            "origin": ORIGIN,
+            "origin_label": ORIGIN_LABEL,
+        }
+        for score, chunk in ranked
+    ]
+    return {
+        "source": "server",
+        "scope": ORIGIN,
+        "query": query,
+        "retrieval_mode": retrieval_mode(),
+        "confidence": confidence,
+        "results": results,
+    }
+
+
+def normalize_path(raw: str | None, *, allow_folder: bool = False) -> str:
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > _MAX_PATH_CHARS:
+        raise RepositoryReadError("invalid_path", 422, "Give a path inside your repository, such as notes/topic.md")
+    text = raw.strip().replace("\\", "/")
+    while text.startswith("./"):
+        text = text[2:]
+    folder = allow_folder and text.endswith("/")
+    parts = text.strip("/").split("/") if not text.startswith("/") else []
+    if not parts or any(part in ("", ".", "..") for part in parts) or any(c in text for c in ("\x00", "\n", "\r")):
+        raise RepositoryReadError(
+            "invalid_path", 422, "A path is relative to the repository root, with no '..' and no empty segment"
+        )
+    return "/".join(parts) + ("/" if folder else "")
+
+
+def _blob_at_head(user_id: str, path: str) -> tuple[str, str, int] | None:
+    head = storage.head(user_id)
+    if head is None:
+        return None
+    entry = storage.tree_blobs(user_id, head).get(path)
+    if entry is None:
+        return None
+    return head, entry[0], entry[1]
+
+
+def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, Any]:
+    user_id = reader.require_content()
+    clean = normalize_path(path)
+    if kr_paths.is_local_only(clean, ()):
+        raise RepositoryReadError("file_not_found", 404, "No such file in your repository")
+    found = _blob_at_head(user_id, clean)
+    if found is None:
+        raise RepositoryReadError(
+            "file_not_found", 404, "No such file in your repository. Search it with knowledge_repository_search"
+        )
+    head, blob_sha, size = found
+    data = storage.read_blob(user_id, blob_sha)
+    if b"\x00" in data[:8000]:
+        raise RepositoryReadError("binary_file", 415, "That file is not text, so it is not read here")
+    text = data.decode("utf-8", errors="replace")
+    indexed = _index().file(reader=reader, path=clean)
+    if indexed is not None and indexed.get("blob_sha") == blob_sha:
+        label = indexed["label"]
+        title = indexed.get("title")
+    else:
+        policy_blob = storage.tree_blobs(user_id, head).get(privacy.POLICY_PATH)
+        policy = privacy.policy_from_bytes(storage.read_blob(user_id, policy_blob[0]) if policy_blob else None)
+        label = privacy.classify(clean, privacy.decode_head(data), policy).to_json()
+        title = None
+    try:
+        frontmatter = privacy.parse_frontmatter(text) or {}
+    except privacy.Unparseable:
+        frontmatter = {}
+    start = max(0, int(offset))
+    page = text[start : start + PAGE_CHARS]
+    end = start + len(page)
+    return {
+        "path": clean,
+        "title": title,
+        "commit": head,
+        "blob_sha": blob_sha,
+        "size_bytes": size,
+        "visibility": label.get("visibility"),
+        "label": label,
+        "frontmatter": _plain(frontmatter),
+        "offset": start,
+        "text": page,
+        "next_offset": end if end < len(text) else None,
+        "total_chars": len(text),
+        "origin": ORIGIN,
+        "origin_label": ORIGIN_LABEL,
+    }
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain(v) for v in value]
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)
+
+
+@dataclass(frozen=True)
+class _Resolver:
+    paths: list[str]
+
+    @staticmethod
+    def _bare(path: str) -> str:
+        return (path[:-3] if path.lower().endswith(".md") else path).lower()
+
+    def resolve(self, key: str) -> str | None:
+        if "/" in key:
+            found = [p for p in self.paths if self._bare(p) == key or self._bare(p).endswith("/" + key)]
+        else:
+            found = [p for p in self.paths if self._bare(p).rsplit("/", 1)[-1] == key]
+        return found[0] if len(found) == 1 else None
+
+    def keys_for(self, path: str) -> list[str]:
+        parts = self._bare(path).split("/")
+        keys = ["/".join(parts[i:]) for i in range(len(parts))]
+        return [key for key in keys if self.resolve(key) == path]
+
+
+def links(reader: RepositoryReader, path: str) -> dict[str, Any]:
+    reader.require_content()
+    clean = normalize_path(path)
+    index = _index()
+    resolver = _Resolver(index.all_paths(reader=reader))
+    if clean not in resolver.paths:
+        key = link_key(clean)
+        resolved = resolver.resolve(key) if key else None
+        if resolved is None:
+            raise RepositoryReadError(
+                "file_not_found",
+                404,
+                "No such note in your repository's index. Search it with knowledge_repository_search",
+            )
+        clean = resolved
+    rows = index.link_rows(reader=reader, path=clean, keys=resolver.keys_for(clean))
+    outgoing = [
+        {"target": row["target"], "link_text": row["link_text"], "path": resolver.resolve(row["target"])}
+        for row in rows["outgoing"]
+    ]
+    incoming = [
+        {"path": row["from_path"], "title": row.get("title"), "link_text": row["link_text"]} for row in rows["incoming"]
+    ]
+    return {
+        "path": clean,
+        "outgoing": outgoing,
+        "incoming": incoming,
+        "origin": ORIGIN,
+        "origin_label": ORIGIN_LABEL,
+    }
