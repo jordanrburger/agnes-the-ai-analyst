@@ -1,4 +1,2193 @@
 {
+  "contracts": {
+    "addStandingInstruction": {
+      "parser": "parseInstructionChange",
+      "rows": null,
+      "fields": [
+        {
+          "path": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "revision_id",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agentCards": {
+      "parser": "parseAgentCards",
+      "rows": "",
+      "fields": [
+        {
+          "path": "[].card",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "[].card.counts.knowledge",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "[].card.counts.surfaces",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "[].card.counts.tools",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "[].card.management",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "[].card.management.delete",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "[].card.management.delete.available",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].card.management.delete.location",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].card.management.delete.path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].card.management.delete.reason",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].card.management.edit",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "[].card.management.edit.available",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].card.management.edit.location",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].card.management.edit.path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].card.management.edit.reason",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].card.ownership",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "[].card.ownership.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].card.ownership.owner_name",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].card.role",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].card.status",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].initials",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].slug",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "agentConversations": {
+      "parser": "parseAgentConversations",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].agent_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].agent_slug",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].session_id",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].agent_name",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].is_default",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "path": "data[].is_personal_agent",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "path": "data[].last_message_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].agent_post_seq",
+          "type": "integer|null",
+          "required": false
+        },
+        {
+          "path": "data[].read_seq",
+          "type": "integer|null",
+          "required": false
+        },
+        {
+          "path": "data[].unread",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].main_unread",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].topics",
+          "type": "array",
+          "required": false
+        }
+      ]
+    },
+    "agentThreads": {
+      "parser": "parseAgentThreads",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].agent_slug",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].closed_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].last_message_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].message_count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "data[].session_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].title",
+          "type": "string|null",
+          "required": true
+        },
+        {
+          "path": "data[].unread",
+          "type": "boolean|null",
+          "required": false
+        }
+      ]
+    },
+    "agentUsage": {
+      "parser": "parseAgentUsage",
+      "rows": null,
+      "fields": [
+        {
+          "path": "agent_slug",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "budget_limit",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "budget_remaining",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "cache_creation_tokens",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "path": "cache_read_tokens",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "path": "input_tokens",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "path": "output_tokens",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "path": "period",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "total_tokens",
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    "artifactComments": {
+      "parser": "ArtifactComments.decode",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].author_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].body",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].status",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].title",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].version_number",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "may_comment",
+          "type": "boolean",
+          "required": true
+        }
+      ]
+    },
+    "artifactDefaultWatchChannel": {
+      "parser": "parseValue",
+      "rows": null,
+      "fields": [
+        {
+          "path": "default_channel_id",
+          "type": "string|null",
+          "required": false
+        }
+      ]
+    },
+    "artifactList": {
+      "parser": "ArtifactPage.decode",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].access_label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].created_by_agent_name",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].head_summary",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].head_topics",
+          "type": "array|null",
+          "required": false
+        },
+        {
+          "path": "data[].head_version",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "data[].i_watch",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].my_tags",
+          "type": "array|null",
+          "required": false
+        },
+        {
+          "path": "data[].open_comments",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "data[].owner_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].status",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].updated_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].url",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "offset",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "total",
+          "type": "number|null",
+          "required": false
+        }
+      ]
+    },
+    "artifactShow": {
+      "parser": "ArtifactDetail.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "comments_open",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "head_version",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "status",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "url",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "artifactText": {
+      "parser": "ArtifactText.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "content",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "truncated",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "version",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    "artifactVersions": {
+      "parser": "ArtifactVersionRow.decodeList",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].finalized_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].note",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].number",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "data[].state",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "artifactWatchIDs": {
+      "parser": "parseValue",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "authLogout": {
+      "parser": "parseAuthLogout",
+      "rows": null,
+      "fields": [
+        {
+          "path": "server_token_revoked",
+          "type": "boolean|null",
+          "required": false
+        }
+      ]
+    },
+    "authStatus": {
+      "parser": "parseAuthStatus",
+      "rows": null,
+      "fields": [
+        {
+          "path": "account_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "credential",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "expires_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "instance_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "profile",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "server",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "signed_in",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "verified",
+          "type": "boolean",
+          "required": true
+        }
+      ]
+    },
+    "channelMembers": {
+      "parser": "ChannelMember.decodeList",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].email",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].role",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].user_id",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "channelMessages": {
+      "parser": "ChannelMessagePage.decode",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].author_kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].author_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].author_user_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].body",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].seq",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "data[].turn_id",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "has_more",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "last_seq",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "read_seq",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "thread_closed",
+          "type": "boolean|null",
+          "required": false
+        }
+      ]
+    },
+    "channelRail": {
+      "parser": "ChannelRailRow.decodeRail",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].agent_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].agent_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].channels",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].channels[].blocked",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].channels[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].channels[].mentioned",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].channels[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].channels[].sealed",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].channels[].unread",
+          "type": "number|null",
+          "required": false
+        }
+      ]
+    },
+    "channelShow": {
+      "parser": "ChannelDetail.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "agent_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "agent_slug",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "ask_agent_refusal",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "can_ask_agent",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "role",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "viewer_user_id",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "channelThreads": {
+      "parser": "ChannelThread.decodeList",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].closed_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].last_message_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "data[].message_count",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "data[].read_seq",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "data[].title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].unread",
+          "type": "number|null",
+          "required": false
+        }
+      ]
+    },
+    "chatSuggestions": {
+      "parser": "parseChatSuggestions",
+      "rows": "items",
+      "fields": [
+        {
+          "path": "items",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "items[].action",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "items[].action.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].action.text",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].icon",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].label",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "chatTranscriptMessages": {
+      "parser": "parseTranscriptMessages",
+      "rows": "messages",
+      "fields": [
+        {
+          "path": "messages",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "messages[].content",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "messages[].created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "messages[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "messages[].role",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "createChannelThread": {
+      "parser": "ChannelThread.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "closed_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "last_message_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "message_count",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "read_seq",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "unread",
+          "type": "number|null",
+          "required": false
+        }
+      ]
+    },
+    "createTopic": {
+      "parser": "parseAgentThread",
+      "rows": null,
+      "fields": [
+        {
+          "path": "agent_slug",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "closed_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "last_message_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "message_count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "session_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "unread",
+          "type": "boolean|null",
+          "required": false
+        }
+      ]
+    },
+    "libraryList": {
+      "parser": "parseLibraryList",
+      "rows": "tabs[].sections[].rows",
+      "fields": [
+        {
+          "path": "counts",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "counts.capabilities",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "counts.in_stack",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "counts.knowledge",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "definitions",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "definitions.browse_path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "definitions.glossary_terms",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "definitions.metrics",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "definitions.semantic_models",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "generated_for",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "generated_for.account_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "generated_for.credential",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "generated_for.instance_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "next_cursor",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "tabs",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "tabs[].key",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].key",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].lede",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.add",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.add.available",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.add.label",
+          "type": "string|null",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.add.reason",
+          "type": "string|null",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.remove",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.remove.available",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.remove.label",
+          "type": "string|null",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.actions.remove.reason",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.member",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].access.requirement",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].backing",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].backing.service",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].backing.type",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].detail_path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].key",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "tabs[].sections[].rows[].kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].owner",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].owner.is_me",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].owner.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].owner.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].owner.name",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "tabs[].sections[].rows[].sharing",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].sharing.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].rows[].sharing.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "tabs[].sections[].total",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    "libraryShow": {
+      "parser": "parseLibraryDetail",
+      "rows": null,
+      "fields": [
+        {
+          "path": "access",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "access.actions",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "access.actions.add",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "access.actions.add.available",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "access.actions.add.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "access.actions.add.reason",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "access.actions.remove",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "access.actions.remove.available",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "access.actions.remove.label",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "access.actions.remove.reason",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "access.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "access.member",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "access.requirement",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.detail_path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.name",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "libraryUpload": {
+      "parser": "parseLibraryRow",
+      "rows": null,
+      "fields": [
+        {
+          "path": "row",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.access",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.access.actions",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.access.actions.add",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.access.actions.add.available",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "row.access.actions.add.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.access.actions.add.reason",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "row.access.actions.remove",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.access.actions.remove.available",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "row.access.actions.remove.label",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "row.access.actions.remove.reason",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.access.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.access.member",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "row.access.requirement",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.backing",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.backing.service",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.backing.type",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.detail_path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.key",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "row.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.owner",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.owner.is_me",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "row.owner.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.owner.label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.owner.name",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "row.sharing",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "row.sharing.kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "row.sharing.label",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "listAgents": {
+      "parser": "parseAgents",
+      "rows": "",
+      "fields": [
+        {
+          "path": "[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].slug",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "listChatSessions": {
+      "parser": "parseChatSessions",
+      "rows": "",
+      "fields": [
+        {
+          "path": "[].agent_id",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].archived",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].last_message_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].message_count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "[].pinned",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].surface",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].title",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "listChatSessionsPage": {
+      "parser": "parseChatSessionsPage",
+      "rows": "",
+      "fields": [
+        {
+          "path": "[].agent_id",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "[].archived",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].last_message_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].message_count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "[].pinned",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "[].surface",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "[].title",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "markChannelThreadRead": {
+      "parser": "ChannelReadResult.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "read_seq",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "unread",
+          "type": "number|null",
+          "required": false
+        }
+      ]
+    },
+    "notificationCounts": {
+      "parser": "NotificationCounts.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "needs_you",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "needs_you_new",
+          "type": "number|null",
+          "required": false
+        },
+        {
+          "path": "updates_unread",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    "notifications": {
+      "parser": "parseNotifications",
+      "rows": "items",
+      "fields": [
+        {
+          "path": "items",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "items[].body",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].needs_you",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "items[].read_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].reason",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].resolution",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].resolved_at",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].target_id",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].target_type",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "items[].title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "items[].url",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "next_cursor",
+          "type": "string|null",
+          "required": false
+        }
+      ]
+    },
+    "postChannelMessage": {
+      "parser": "ChannelPostResult.decode",
+      "rows": null,
+      "fields": [
+        {
+          "path": "message",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "message.author_kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.author_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.author_user_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.body",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.created_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "message.seq",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "message.turn_id",
+          "type": "string|null",
+          "required": false
+        }
+      ]
+    },
+    "search": {
+      "parser": "parseSearch",
+      "rows": "results",
+      "fields": [
+        {
+          "path": "query",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "results[].file_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results[].filename",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results[].matched_on",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results[].open",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "results[].open.path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results[].ordinal",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "results[].score",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "results[].text",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "results[].type",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "retrieval",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "standingInstructions": {
+      "parser": "StandingInstructionList.decode",
+      "rows": "data",
+      "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
+        {
+          "path": "data[].id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].revision_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].shared",
+          "type": "boolean|null",
+          "required": false
+        },
+        {
+          "path": "data[].text",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "data[].updated_at",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "limits",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "limits.count",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "limits.max_count",
+          "type": "number",
+          "required": true
+        }
+      ]
+    },
+    "status": {
+      "parser": "parseStatus",
+      "rows": null,
+      "fields": [
+        {
+          "path": "account_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "api_url",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "instance_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "profile",
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "whoami": {
+      "parser": "parseWhoami",
+      "rows": null,
+      "fields": [
+        {
+          "path": "account_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "admin_elevated",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "brand",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "brand.name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "brand.short",
+          "type": "string|null",
+          "required": false
+        },
+        {
+          "path": "credential",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "email",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "features",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "features.can_agent_conversations",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_agent_panel",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_agent_profiles",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_agent_topics",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_agnes_features",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_artifacts",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_chat",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_chat_channels",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_news",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_notifications",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_personal_agent",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_review_memory",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_user_memory",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.can_wallet",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.data_apps",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "features.password_auth",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "first_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "instance",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "instance.id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "instance.web_url",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "is_admin",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "journey",
+          "type": "object",
+          "required": true
+        },
+        {
+          "path": "journey.completed_steps",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "journey.started",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "path": "journey.total_steps",
+          "type": "number",
+          "required": true
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "profile",
+          "type": "string",
+          "required": true
+        },
+        {
+          "path": "source",
+          "type": "string|null",
+          "required": false
+        }
+      ]
+    }
+  },
   "entries": [
     {
       "name": "whoami",
@@ -9,7 +2198,6 @@
         "--json"
       ],
       "call": "whoami",
-      "parser": "parseWhoami",
       "min_items": 1
     },
     {
@@ -22,7 +2210,6 @@
         "--json"
       ],
       "call": "authStatus",
-      "parser": "parseAuthStatus",
       "min_items": 1
     },
     {
@@ -34,7 +2221,6 @@
         "--json"
       ],
       "call": "status",
-      "parser": "parseStatus",
       "min_items": 1
     },
     {
@@ -47,7 +2233,6 @@
         "--json"
       ],
       "call": "chatSuggestions",
-      "parser": "parseChatSuggestions",
       "min_items": 1
     },
     {
@@ -60,7 +2245,6 @@
         "--json"
       ],
       "call": "notificationCounts",
-      "parser": "NotificationCounts.decode",
       "min_items": 0
     },
     {
@@ -74,7 +2258,6 @@
         "--json"
       ],
       "call": "artifactDefaultWatchChannel",
-      "parser": "parseValue",
       "min_items": 0
     },
     {
@@ -87,7 +2270,6 @@
         "--json"
       ],
       "call": "listAgents",
-      "parser": "parseAgents",
       "min_items": 0
     },
     {
@@ -100,7 +2282,6 @@
         "--json"
       ],
       "call": "agentCards",
-      "parser": "parseAgentCards",
       "min_items": 0
     },
     {
@@ -113,7 +2294,6 @@
         "--json"
       ],
       "call": "libraryList",
-      "parser": "parseLibraryList",
       "min_items": 0
     },
     {
@@ -129,7 +2309,6 @@
         "pricing"
       ],
       "call": "search",
-      "parser": "parseSearch",
       "min_items": 0
     },
     {
@@ -142,7 +2321,6 @@
         "--json"
       ],
       "call": "listChatSessions",
-      "parser": "parseChatSessions",
       "min_items": 0
     },
     {
@@ -155,7 +2333,6 @@
         "--json"
       ],
       "call": "listChatSessionsPage",
-      "parser": "parseChatSessionsPage",
       "min_items": 0
     },
     {
@@ -168,7 +2345,6 @@
         "--json"
       ],
       "call": "agentConversations",
-      "parser": "parseAgentConversations",
       "min_items": 0
     },
     {
@@ -184,7 +2360,6 @@
         "--json"
       ],
       "call": "notifications",
-      "parser": "parseNotifications",
       "min_items": 0
     },
     {
@@ -207,7 +2382,6 @@
         "--json"
       ],
       "call": "artifactList",
-      "parser": "ArtifactPage.decode",
       "min_items": 0
     },
     {
@@ -220,7 +2394,6 @@
         "--json"
       ],
       "call": "channelRail",
-      "parser": "ChannelRailRow.decodeRail",
       "min_items": 0
     },
     {
@@ -233,7 +2406,6 @@
         "--json"
       ],
       "call": "listAgents",
-      "parser": "parseAgents",
       "min_items": 1
     },
     {
@@ -246,7 +2418,6 @@
         "--json"
       ],
       "call": "agentCards",
-      "parser": "parseAgentCards",
       "min_items": 1
     },
     {
@@ -260,7 +2431,6 @@
         "--json"
       ],
       "call": "agentUsage",
-      "parser": "parseAgentUsage",
       "min_items": 1
     },
     {
@@ -274,13 +2444,9 @@
         "--json"
       ],
       "call": "libraryUpload",
-      "parser": "parseLibraryRow",
       "min_items": 1,
       "capture": {
-        "file_id": [
-          "row",
-          "id"
-        ]
+        "file_id": "row.id"
       }
     },
     {
@@ -293,7 +2459,6 @@
         "--json"
       ],
       "call": "libraryList",
-      "parser": "parseLibraryList",
       "min_items": 1
     },
     {
@@ -308,7 +2473,6 @@
         "--json"
       ],
       "call": "libraryShow",
-      "parser": "parseLibraryDetail",
       "min_items": 1
     },
     {
@@ -324,7 +2488,6 @@
         "pricing"
       ],
       "call": "search",
-      "parser": "parseSearch",
       "min_items": 1
     },
     {
@@ -337,7 +2500,6 @@
         "--json"
       ],
       "call": "listChatSessions",
-      "parser": "parseChatSessions",
       "min_items": 1
     },
     {
@@ -350,7 +2512,6 @@
         "--json"
       ],
       "call": "listChatSessionsPage",
-      "parser": "parseChatSessionsPage",
       "min_items": 1
     },
     {
@@ -364,7 +2525,6 @@
         "--json"
       ],
       "call": "chatTranscriptMessages",
-      "parser": "parseTranscriptMessages",
       "min_items": 0
     },
     {
@@ -377,7 +2537,6 @@
         "--json"
       ],
       "call": "agentConversations",
-      "parser": "parseAgentConversations",
       "min_items": 0
     },
     {
@@ -394,12 +2553,9 @@
         "Pricing review"
       ],
       "call": "createTopic",
-      "parser": "parseAgentThread",
       "min_items": 1,
       "capture": {
-        "topic_id": [
-          "session_id"
-        ]
+        "topic_id": "session_id"
       }
     },
     {
@@ -414,7 +2570,6 @@
         "support-bot"
       ],
       "call": "agentThreads",
-      "parser": "parseAgentThreads",
       "min_items": 1
     },
     {
@@ -430,7 +2585,6 @@
         "--json"
       ],
       "call": "notifications",
-      "parser": "parseNotifications",
       "min_items": 1
     },
     {
@@ -443,7 +2597,6 @@
         "--json"
       ],
       "call": "notificationCounts",
-      "parser": "NotificationCounts.decode",
       "min_items": 1
     },
     {
@@ -460,7 +2613,6 @@
         "Answer in English."
       ],
       "call": "addStandingInstruction",
-      "parser": "parseInstructionChange",
       "min_items": 1
     },
     {
@@ -476,7 +2628,6 @@
         "support-bot"
       ],
       "call": "standingInstructions",
-      "parser": "StandingInstructionList.decode",
       "min_items": 1
     },
     {
@@ -499,7 +2650,6 @@
         "--json"
       ],
       "call": "artifactList",
-      "parser": "ArtifactPage.decode",
       "min_items": 1
     },
     {
@@ -514,7 +2664,6 @@
         "{artifact_id}"
       ],
       "call": "artifactShow",
-      "parser": "ArtifactDetail.decode",
       "min_items": 1
     },
     {
@@ -529,7 +2678,6 @@
         "{artifact_id}"
       ],
       "call": "artifactVersions",
-      "parser": "ArtifactVersionRow.decodeList",
       "min_items": 1
     },
     {
@@ -544,7 +2692,6 @@
         "{artifact_id}"
       ],
       "call": "artifactComments",
-      "parser": "ArtifactComments.decode",
       "min_items": 0
     },
     {
@@ -561,7 +2708,6 @@
         "{artifact_id}"
       ],
       "call": "artifactText",
-      "parser": "ArtifactText.decode",
       "min_items": 1
     },
     {
@@ -577,7 +2723,6 @@
         "{artifact_id}"
       ],
       "call": "artifactWatchIDs",
-      "parser": "parseValue",
       "min_items": 0
     },
     {
@@ -590,7 +2735,6 @@
         "--json"
       ],
       "call": "channelRail",
-      "parser": "ChannelRailRow.decodeRail",
       "min_items": 1
     },
     {
@@ -605,7 +2749,6 @@
         "{channel_id}"
       ],
       "call": "channelShow",
-      "parser": "ChannelDetail.decode",
       "min_items": 1
     },
     {
@@ -621,7 +2764,6 @@
         "{channel_id}"
       ],
       "call": "channelMembers",
-      "parser": "ChannelMember.decodeList",
       "min_items": 1
     },
     {
@@ -638,12 +2780,9 @@
         "Q4 numbers"
       ],
       "call": "createChannelThread",
-      "parser": "ChannelThread.decode",
       "min_items": 1,
       "capture": {
-        "thread_id": [
-          "id"
-        ]
+        "thread_id": "id"
       }
     },
     {
@@ -659,7 +2798,6 @@
         "{channel_id}"
       ],
       "call": "channelThreads",
-      "parser": "ChannelThread.decodeList",
       "min_items": 1
     },
     {
@@ -675,7 +2813,6 @@
         "Hello team"
       ],
       "call": "postChannelMessage",
-      "parser": "ChannelPostResult.decode",
       "min_items": 1
     },
     {
@@ -693,7 +2830,6 @@
         "--json"
       ],
       "call": "channelMessages",
-      "parser": "ChannelMessagePage.decode",
       "min_items": 1
     },
     {
@@ -709,7 +2845,6 @@
         "--json"
       ],
       "call": "markChannelThreadRead",
-      "parser": "ChannelReadResult.decode",
       "min_items": 1
     },
     {
@@ -722,7 +2857,6 @@
         "--json"
       ],
       "call": "authLogout",
-      "parser": "parseAuthLogout",
       "min_items": 1
     }
   ]
