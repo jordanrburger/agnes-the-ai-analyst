@@ -92,7 +92,7 @@ function AdminAppsRoute() {
         title: 'Apps',
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
-      primaryAction={{ label: 'Clean up idle apps…', onClick: () => setCleaning(true) }}
+      primaryAction={{ label: 'Remove unused apps…', onClick: () => setCleaning(true) }}
       search={{
         label: 'Search apps',
         placeholder: 'Search names, slugs and owners',
@@ -191,7 +191,7 @@ function AdminAppsRoute() {
         />
       )}
       {cleaned && (
-        <ResultDialog title="Cleanup finished" onClose={() => setCleaned(null)}>
+        <ResultDialog title="Unused apps removed" onClose={() => setCleaned(null)}>
           <p>Deleted {plural(cleaned.deleted.length, 'app', 'apps')}.</p>
           {cleaned.failed.length > 0 && (
             <>

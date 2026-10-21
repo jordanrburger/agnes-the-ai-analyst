@@ -42,7 +42,7 @@ export function CleanupDialog({
   return (
     <DialogShell
       open
-      title="Clean up idle apps"
+      title="Remove unused apps"
       body="Finds apps nobody has used for a while. Nothing is deleted until you confirm the preview."
       initialFocusId="cleanup-idle-days"
       error={error}
