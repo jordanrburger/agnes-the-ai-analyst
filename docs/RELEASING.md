@@ -493,6 +493,16 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
 
+A hotfix on `release/YYYY.W` is tagged the same way: a push to that branch that
+moves `pyproject.toml`'s version (the `release_cut.py --patch` commit) fires
+`tag-release.yml`, and a dispatch may name a `target` reachable from
+`release/YYYY.W` for a `vYYYY.W.P` tag. The version, CHANGELOG and first-parent
+checks are the same as on `main`; the tag's image build pushes only
+`:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge stays with the
+highest version. Release branches have no ruleset yet, so anyone who can push
+to one can have a commit tagged: until one exists, push to `release/**` only
+through a reviewed pull request.
+
 A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
 run on the tag started) the repair is `gh workflow run release.yml --ref vX.Y.Z`
