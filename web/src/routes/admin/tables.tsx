@@ -490,7 +490,7 @@ function AdminTablesRoute() {
         eyebrow: 'Data',
         title: 'Tables',
         subtitle:
-          'Every registered table, and the data package that carries it to analysts. A table reaches nobody until it is in a package.',
+          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches.',
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
