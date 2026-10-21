@@ -48744,6 +48744,11 @@ export interface components {
             arguments: {
                 [key: string]: unknown;
             };
+            /**
+             * For Model
+             * @default false
+             */
+            for_model: boolean;
         };
         /** InvokeResponse */
         InvokeResponse: {
