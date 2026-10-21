@@ -292,11 +292,17 @@ class DockerSandboxHandle:
         try:
             status = await self._client.status(self.sandbox_id)
         except Exception:
-            logger.debug("sandbox %s status lookup failed after stream end", self.sandbox_id, exc_info=True)
-            return -1
-        if status.get("container") == "running":
+            logger.warning("sandbox %s status lookup failed after stream end", self.sandbox_id, exc_info=True)
             return -1
         code = status.get("exit_code")
+        logger.warning(
+            "sandbox %s attach ended: container=%s exit_code=%s",
+            self.sandbox_id,
+            status.get("container"),
+            code,
+        )
+        if status.get("container") == "running":
+            return -1
         return int(code) if code is not None else -1
 
     async def kill(self, *, grace_sec: float = 5.0) -> None:

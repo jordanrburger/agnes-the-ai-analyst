@@ -36261,6 +36261,8 @@ export interface components {
             num_turns?: number | null;
             /** Result Subtype */
             result_subtype?: string | null;
+            /** Sandbox Restarts */
+            sandbox_restarts?: number | null;
             /** Stop Reason */
             stop_reason?: string | null;
             /** Terminal Reason */
