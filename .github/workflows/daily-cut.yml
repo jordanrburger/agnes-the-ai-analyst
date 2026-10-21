@@ -2,8 +2,6 @@ name: Release cut
 
 # The cut arithmetic lives in scripts/release_cut.py (pure functions, unit
 # tested in tests/test_release_cut.py); this workflow only wires it up.
-# `[Unreleased]` empty on a given day is not an error — the run is a no-op
-# and no PR is opened.
 #
 # This workflow deliberately does NOT arm auto-merge (see the comment after
 # `gh pr create` below). release-cut-approve.yml approves the PR against the
@@ -111,6 +109,20 @@ jobs:
           python3 scripts/release_cut.py --version "$VERSION" --json | tee /tmp/plan.json
           echo "noop=$(jq -r .noop /tmp/plan.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -r .version /tmp/plan.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Fail a dispatch that opens no PR
+        if: steps.existing.outputs.count != '0' || steps.plan.outputs.noop == 'true'
+        env:
+          BLOCKED: ${{ steps.existing.outputs.count != '0' }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$BLOCKED" = "true" ]; then
+            echo "::error::an open release-cut PR blocks the cut of $VERSION; merge or close it, then dispatch again"
+          else
+            echo "::error::nothing to cut for $VERSION: no changelog.d fragment and no [Unreleased] bullet since the last cut"
+          fi
+          exit 1
 
       - name: Open the release-cut PR
         if: steps.existing.outputs.count == '0' && steps.plan.outputs.noop == 'false'
