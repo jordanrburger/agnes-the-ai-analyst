@@ -328,6 +328,18 @@ export function useLibraryPage({
     if (folder) document.getElementById(rowId(folder.key))?.scrollIntoView({ block: 'center' })
   }, [data, search.open, allEntries])
 
+  const uploadArrived = useRef(false)
+  useEffect(() => {
+    if (search.upload === undefined) {
+      uploadArrived.current = false
+      return
+    }
+    if (!data || uploadArrived.current) return
+    uploadArrived.current = true
+    if (data.add_menu.upload) setDialog({ type: 'upload' })
+    onSearch((previous) => ({ ...previous, upload: undefined }))
+  }, [data, search.upload, setDialog, onSearch])
+
   const copyLink = (entry: Entry) => {
     void navigator.clipboard
       ?.writeText(new URL(entry.detailPath, window.location.origin).toString())

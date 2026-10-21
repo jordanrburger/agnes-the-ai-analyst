@@ -71,6 +71,7 @@ export type LibrarySearch = {
   connected?: string
   connect_error?: string
   retry?: string
+  upload?: 1
 } & Partial<Record<FacetParam, string>>
 
 const LEGACY_ENTRY = ['tab', 'scope', 'stack'] as const
@@ -151,6 +152,7 @@ export function validateSearch(raw: Record<string, unknown>): LibrarySearch {
   if (group !== undefined && SEARCH_GROUPS.includes(group)) out.group = group
   const order = text(raw.order)
   if (order !== undefined && ORDERINGS.some((o) => o.id === order)) out.order = order
+  if (raw.upload === 1 || raw.upload === '1') out.upload = 1
   return out
 }
 
