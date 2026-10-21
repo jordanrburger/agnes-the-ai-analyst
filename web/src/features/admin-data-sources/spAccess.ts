@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import { formatTimestamp } from '../../patterns/timeFormat'
+import { formatAbsolute } from '../../patterns/timeFormat'
 import type { DataSource, SpScope } from './types'
 
 export type ConnectionAccessStatus = components['schemas']['ConnectionAccessStatus']
@@ -142,7 +142,7 @@ export function grantsLines(scopes: readonly SpScope[]): string[] {
     )
   if (mirrored.length) {
     const sync = mirrored.map((s) => s.acl_sync_last_run).find(Boolean)
-    const when = sync?.at ? formatTimestamp(sync.at) : 'never synced'
+    const when = sync?.at ? formatAbsolute(sync.at) : 'never synced'
     const match =
       sync && sync.matched != null
         ? ` · ${sync.matched} matched${sync.unmatched ? `, ${sync.unmatched} not` : ''}`
@@ -184,7 +184,7 @@ export function permissionCheckRows(report: ConsentCheckReport): CheckRow[] {
   }))
 }
 
-const when = (v: string | null | undefined) => (v ? formatTimestamp(v) : 'never')
+const when = (v: string | null | undefined) => (v ? formatAbsolute(v) : 'never')
 
 function countsText(obj: unknown): string {
   const parts = Object.entries(rec(obj)).map(

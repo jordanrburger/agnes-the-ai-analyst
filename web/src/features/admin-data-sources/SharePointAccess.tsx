@@ -44,6 +44,13 @@ function message(error: unknown, fallback: string): string {
 
 const ACCESS_POLL_MS = 30000
 
+const pollUnlessPgOnly = (query: { state: { error: unknown } }) =>
+  isPgOnlyError(query.state.error) ? false : ACCESS_POLL_MS
+
+function isPgOnlyError(error: unknown) {
+  return error instanceof ApiError && error.status === 501
+}
+
 function refreshAccess(queryClient: QueryClient, id: string) {
   return Promise.all(
     ['sp-scopes', 'sp-acl-snapshot', 'sp-access'].map((key) =>
@@ -84,13 +91,13 @@ export function SharePointAccess({ source, client, connection }: Props) {
   const scopes = useQuery({
     queryKey: ['admin-data-sources', 'sp-scopes', id],
     queryFn: () => client.spScopes(id),
-    refetchInterval: ACCESS_POLL_MS,
+    refetchInterval: pollUnlessPgOnly,
   })
   const snapshot = useQuery({
     queryKey: ['admin-data-sources', 'sp-acl-snapshot', id],
     queryFn: () => client.spAclSnapshot(id, false),
     retry: false,
-    refetchInterval: ACCESS_POLL_MS,
+    refetchInterval: pollUnlessPgOnly,
   })
   const [dialog, setDialog] = useState<Dialog>(null)
   const [busy, setBusy] = useState(false)
@@ -356,7 +363,7 @@ function DocumentsDialog({
     queryKey: ['admin-data-sources', 'sp-access', connectionId],
     queryFn: () => client.spAccessStatus(connectionId),
     retry: false,
-    refetchInterval: ACCESS_POLL_MS,
+    refetchInterval: pollUnlessPgOnly,
   })
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
