@@ -250,6 +250,7 @@ function ChatsRoute() {
       primaryAction={{ label: 'New chat', href: '/chat' }}
       query={{
         data: list ? rows : undefined,
+        narrowed: term.trim() !== '',
         isPending: overview.isPending,
         isError: overview.isError,
         error: overview.error,

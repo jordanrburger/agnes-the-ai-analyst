@@ -49,7 +49,7 @@ export function WhenCell({ iso, now }: { iso: string; now: Date }) {
 
 export function SearchAllButton({ count, onClick }: { count: number; onClick: () => void }) {
   return (
-    <Button type="button" variant="primary" size="small" onClick={onClick}>
+    <Button type="button" variant="secondary" size="small" onClick={onClick}>
       Show {count} in All
     </Button>
   )
