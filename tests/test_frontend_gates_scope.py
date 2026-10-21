@@ -29,6 +29,9 @@ def repo(tmp_path: Path) -> Repo:
         "web/pages/admin.users.json": {"path": "/admin/users", "gate": {}, "route": {"spa": True}},
         "web/pages/admin.groups.json": {"path": "/admin/groups", "gate": {}, "route": {"spa": True}},
         "web/pages/admin.groups.{id}.json": {"path": "/admin/groups/{id}", "gate": {}, "route": {"spa": True}},
+        "web/pages/objects.{slug}.$.json": {"path": "/objects/{slug}/$", "route": {"spa": True}},
+        "web/pages/objects.{slug}.{_splat}.json": {"path": "/objects/{slug}/{_splat:path}", "gate": {}},
+        "web/pages/ungated.json": {"path": "/ungated", "route": {"spa": True}},
     }
     files |= {f"web/pages/other{n}.json": {"path": f"/other{n}", "gate": {}} for n in range(10)}
     for rel, body in files.items():
@@ -40,6 +43,8 @@ def repo(tmp_path: Path) -> Repo:
         "web/src/features/users/index.tsx": "import { IndexPage } from '../../patterns'\nexport const load = () => api.GET('/api/admin/users')\n",
         "web/src/features/groups/Page.tsx": "import { IndexPage } from '../../patterns'\nexport const load = () => api.GET('/api/admin/groups')\n",
         "web/src/patterns/index.ts": "export const IndexPage = 1\n",
+        "web/src/routes/objects/$slug.$.tsx": "export const Route = createFileRoute('/objects/$slug/$')({})\n",
+        "web/src/routes/ungated.tsx": "export const Route = createFileRoute('/ungated')({})\n",
         "web/src/islands/rail.tsx": "export const Rail = 1\n",
         "app/api/groups.py": 'router = APIRouter(prefix="/api/admin")\n\n@router.get("/groups")\ndef groups():\n    return []\n',
         "app/web/templates/home.html": "<p>home</p>\n",
@@ -89,6 +94,13 @@ def repo(tmp_path: Path) -> Repo:
             id="router-selects-the-pages-calling-its-routes",
         ),
         pytest.param(["web/pages/admin.users.json"], "selected", {"/admin/users"}, id="page-record-selects-its-page"),
+        pytest.param(
+            ["web/src/routes/objects/$slug.$.tsx"],
+            "selected",
+            {"/objects/{slug}/{_splat:path}"},
+            id="splat-route-selects-the-gated-record-under-it",
+        ),
+        pytest.param(["web/src/routes/ungated.tsx"], "all", set(), id="route-without-a-gate-record-runs-everything"),
         pytest.param(["web/src/patterns/index.ts"], "all", set(), id="shared-pattern-runs-everything"),
         pytest.param(["web/src/islands/rail.tsx"], "all", set(), id="module-no-route-reaches-runs-everything"),
         pytest.param(["src/engine.py"], "all", set(), id="unmapped-input-runs-everything"),

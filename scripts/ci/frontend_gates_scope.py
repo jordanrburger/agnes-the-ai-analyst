@@ -70,6 +70,9 @@ def route_path_to_page(route: str) -> tuple[str, bool]:
     exact = route.endswith("/") and route != "/"
     segments = []
     for segment in route.strip("/").split("/"):
+        if segment == "$":
+            exact = False
+            break
         if not segment or segment.startswith("_"):
             continue
         segment = segment.rstrip("_")
@@ -140,7 +143,7 @@ class Repo:
 
     @cached_property
     def universe(self) -> set[str]:
-        return {f["path"] for f in self.fragments if "gate" in f or "route" in f}
+        return {f["path"] for f in self.fragments if "gate" in f}
 
     @cached_property
     def all_sources(self) -> dict[str, str]:
@@ -199,9 +202,10 @@ class Repo:
 
     def pages_for_route(self, route: str) -> set[str]:
         page, exact = route_path_to_page(route)
-        if exact:
-            return {page} & self.universe
-        return {p for p in self.universe if p == page or p.startswith(page + "/")}
+        pages = {p for p in self.universe if p == page or (not exact and p.startswith(page.rstrip("/") + "/"))}
+        if not pages:
+            raise Everything(f"route {route} maps to no page in the gate manifest")
+        return pages
 
     def pages_for_web_file(self, rel: str) -> set[str]:
         if matches_any(rel, self.config["everything"]):
@@ -503,6 +507,8 @@ def page_selection(rel: str, repo: Repo) -> set[str]:
         for text in (repo.head_text(rel), repo.base_text(rel)):
             if text:
                 found.add(json.loads(text)["path"])
+        if not found <= repo.universe:
+            raise Everything(f"{rel} names a page the gate manifest does not hold")
         return found
     if rel.startswith(config["web_src"] + "/"):
         return repo.pages_for_web_file(rel)
