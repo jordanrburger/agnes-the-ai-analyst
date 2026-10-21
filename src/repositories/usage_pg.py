@@ -27,12 +27,16 @@ from services.session_processors.usage_lib import (
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
 from src.repositories.usage import (
+    _ACTIVITY_BY_DAY,
+    _ACTIVITY_ROLLUP,
+    _activity_days,
+    _activity_params,
+    _activity_rows,
     _configured_bq_data_project,
     _merge_frequency,
     _merge_top_tables,
     _registry_identity_keys,
     _slow_actions_from_raw,
-    _window_day,
 )
 
 logger = logging.getLogger(__name__)
@@ -119,6 +123,7 @@ _TOKENS_SUM = (
 #: facets.py` uses to decide which driver owns a file. Mirrors the DuckDB
 #: sibling.
 _CHAT_FILE_PREDICATE = "regexp_replace(session_file, '^.*/', '') = 'chat-' || session_id || '.jsonl'"
+_TURN_KEY = f"CASE WHEN {_CHAT_FILE_PREDICATE} THEN regexp_replace(session_file, '^.*/', '') ELSE session_file END"
 
 _SESSION_SORT_KEYS = {
     "started_at": "started_at",
@@ -351,60 +356,46 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
-    _ACTIVE_SESSION_DAYS = """
+    _ACTIVE_SESSION_DAYS = f"""
         owned AS (
-            SELECT DISTINCT user_id, session, key
-            FROM (
-                SELECT user_id, regexp_replace(session_file, '^.*/', '') AS session, session_file AS key
-                FROM usage_session_summary
-                WHERE user_id IS NOT NULL {user_filter}
-                UNION ALL
-                SELECT user_id, regexp_replace(session_file, '^.*/', ''), regexp_replace(session_file, '^.*/', '')
-                FROM usage_session_summary
-                WHERE user_id IS NOT NULL {user_filter}
-            ) keys
+            SELECT
+                user_id,
+                regexp_replace(session_file, '^.*/', '') AS session,
+                {_TURN_KEY} AS turn_key,
+                started_at,
+                ended_at,
+                user_messages,
+                distinct_tools,
+                {_TOKENS_SUM} AS tokens
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL {{user_filter}}
         ),
         summaries AS (
             SELECT
-                s.user_id,
-                regexp_replace(s.session_file, '^.*/', '') AS session,
-                s.started_at,
-                CAST((s.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
+                o.*,
+                CAST((o.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
                 LEAST(
-                    CAST((GREATEST(s.started_at, COALESCE(s.ended_at, s.started_at)) AT TIME ZONE 'UTC') AS DATE),
+                    CAST((GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) AT TIME ZONE 'UTC') AS DATE),
                     CAST(:today AS DATE)
                 ) AS end_day,
-                s.user_messages,
-                s.distinct_tools,
-                CASE
-                    WHEN s.started_at >= :since
-                    THEN s.input_tokens + s.output_tokens + s.cache_read_tokens + s.cache_creation_tokens
-                    ELSE 0
-                END AS window_tokens,
+                o.started_at >= :since AS in_window,
                 EXISTS (
-                    SELECT 1 FROM usage_turns t
-                    WHERE t.session_file IN (s.session_file, regexp_replace(s.session_file, '^.*/', ''))
-                      AND t.occurred_at IS NOT NULL
+                    SELECT 1 FROM usage_turns t WHERE t.session_file = o.turn_key AND t.occurred_at IS NOT NULL
                 ) AS has_turns
-            FROM usage_session_summary s
-            WHERE s.user_id IS NOT NULL
-              AND GREATEST(s.started_at, COALESCE(s.ended_at, s.started_at)) >= :since
-              {user_filter}
+            FROM owned o
+            WHERE GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) >= :since
         ),
         active AS (
             SELECT o.user_id, o.session, t.day, t.tokens
             FROM (
-                SELECT
-                    session_file,
-                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                    SUM(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) AS tokens
+                SELECT session_file, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, SUM({_TOKENS_SUM}) AS tokens
                 FROM usage_turns
-                WHERE occurred_at >= :since {turn_filter}
+                WHERE occurred_at >= :since {{turn_filter}}
                 GROUP BY 1, 2
             ) t
-            JOIN owned o ON o.key = t.session_file
+            JOIN owned o ON o.turn_key = t.session_file
             UNION ALL
-            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day THEN s.window_tokens ELSE 0 END
+            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END
             FROM summaries s
             CROSS JOIN LATERAL (
                 SELECT CAST(g AS DATE) AS day
@@ -421,101 +412,37 @@ class UsagePgRepository:
         )
     """
 
-    def _activity_params(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
-        params: dict = {"since": since, "since_day": _window_day(since), "today": datetime.now(UTC).date()}
-        if user_id is None:
-            return self._ACTIVE_SESSION_DAYS.format(user_filter="", turn_filter=""), params
-        params["user_id"] = user_id
-        return (
-            self._ACTIVE_SESSION_DAYS.format(
-                user_filter="AND user_id = :user_id", turn_filter="AND session_file IN (SELECT key FROM owned)"
-            ),
-            params,
-        )
+    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
+        user_filter, turn_filter = "", ""
+        if user_id is not None:
+            user_filter = "AND user_id = :user_id"
+            turn_filter = "AND session_file IN (SELECT turn_key FROM owned)"
+        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, turn_filter=turn_filter)
+        return ctes, _activity_params(since, user_id)
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
         a session with turn rows in ``usage_turns`` counts on each day it has a
         turn in the window and contributes the tokens of those turns, so a
         session that started before the window still counts for what it did
-        inside it. A turn belongs to the summary whose file it is recorded
-        under (a chat summary's live turns sit under its basename). A summary
-        with no turn rows (not yet backfilled) falls back to the DuckDB rule,
-        and turns of a session with no summary do not count. ``prompts`` and ``prompted_sessions`` stay keyed on session
-        start: ``usage_turns`` holds assistant turns only."""
-        ctes, params = self._activity_params(since, user_id)
+        inside it. A summary's turns are the ones filed under its ``turn_key``
+        (the rule ``_priced_contributions_sql`` prices by). A summary with no
+        turn rows (not yet backfilled) falls back to the DuckDB rule, and
+        turns of a session with no summary do not count. ``prompts`` and
+        ``prompted_sessions`` stay keyed on session start: ``usage_turns``
+        holds assistant turns only."""
+        ctes, params = self._active_session_days(since, user_id)
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    f"""
-                    WITH {ctes},
-                    days AS (
-                        SELECT
-                            user_id,
-                            COUNT(DISTINCT day) AS active_days,
-                            COUNT(DISTINCT session) AS sessions,
-                            COALESCE(SUM(tokens), 0) AS tokens
-                        FROM active
-                        GROUP BY user_id
-                    ),
-                    tools AS (
-                        SELECT x.user_id, COALESCE(SUM(x.distinct_tools), 0) AS tools_used
-                        FROM (
-                            SELECT a.user_id, a.session, MAX(s.distinct_tools) AS distinct_tools
-                            FROM active_sessions a
-                            JOIN usage_session_summary s
-                              ON s.user_id = a.user_id AND regexp_replace(s.session_file, '^.*/', '') = a.session
-                            GROUP BY a.user_id, a.session
-                        ) x
-                        GROUP BY x.user_id
-                    ),
-                    started AS (
-                        SELECT
-                            user_id,
-                            COALESCE(SUM(user_messages), 0) AS prompts,
-                            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions
-                        FROM summaries
-                        WHERE started_at >= :since
-                        GROUP BY user_id
-                    )
-                    SELECT
-                        COALESCE(d.user_id, p.user_id) AS user_id,
-                        COALESCE(d.active_days, 0) AS active_days,
-                        COALESCE(d.sessions, 0) AS sessions,
-                        COALESCE(p.prompts, 0) AS prompts,
-                        COALESCE(p.prompted_sessions, 0) AS prompted_sessions,
-                        COALESCE(t.tools_used, 0) AS tools_used,
-                        COALESCE(d.tokens, 0) AS tokens
-                    FROM days d
-                    FULL OUTER JOIN started p ON p.user_id = d.user_id
-                    LEFT JOIN tools t ON t.user_id = COALESCE(d.user_id, p.user_id)
-                    ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC"""
-                ),
-                params,
-            ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "active_days": int(r[1] or 0),
-                "sessions": int(r[2] or 0),
-                "prompts": int(r[3] or 0),
-                "prompted_sessions": int(r[4] or 0),
-                "tools_used": int(r[5] or 0),
-                "tokens": int(r[6] or 0),
-            }
-            for r in rows
-        ]
+            rows = conn.execute(sa.text(f"WITH {ctes}, {_ACTIVITY_ROLLUP}"), params).fetchall()
+        return _activity_rows(rows)
 
-    def summary_sessions_by_day(self, user_id: str, since: datetime) -> list[dict]:
-        """Mirrors ``UsageRepository.summary_sessions_by_day`` with the turn
+    def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
+        """Mirrors ``UsageRepository.summary_activity_by_day`` with the turn
         days of :meth:`summary_active_days_by_user`."""
-        ctes, params = self._activity_params(since, user_id)
+        ctes, params = self._active_session_days(since, user_id)
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(f"WITH {ctes} SELECT day, COUNT(DISTINCT session) FROM active GROUP BY day ORDER BY day"),
-                params,
-            ).fetchall()
-        return [{"day": d.isoformat(), "sessions": int(n)} for d, n in rows]
+            rows = conn.execute(sa.text(f"WITH {ctes} {_ACTIVITY_BY_DAY}"), params).fetchall()
+        return _activity_days(rows)
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         # PG has no approx_quantile; pull raw durations and reuse the shared
@@ -1252,9 +1179,7 @@ class UsagePgRepository:
                 SELECT session_file,
                        primary_model,
                        {bucket_expr} AS bucket,
-                       CASE WHEN {_CHAT_FILE_PREDICATE}
-                            THEN regexp_replace(session_file, '^.*/', '')
-                            ELSE session_file END AS turn_key,
+                       {_TURN_KEY} AS turn_key,
                        COALESCE(input_tokens, 0) AS i,
                        COALESCE(output_tokens, 0) AS o,
                        COALESCE(cache_read_tokens, 0) AS cr,
@@ -1278,9 +1203,7 @@ class UsagePgRepository:
             ),
             dup AS (
                 SELECT turn_key FROM (
-                    SELECT CASE WHEN {_CHAT_FILE_PREDICATE}
-                                THEN regexp_replace(session_file, '^.*/', '')
-                                ELSE session_file END AS turn_key
+                    SELECT {_TURN_KEY} AS turn_key
                     FROM usage_session_summary
                 ) a
                 WHERE turn_key IN (SELECT turn_key FROM s)

@@ -238,7 +238,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
 
     daily: list[dict[str, Any]] = []
     daily_available = False
-    by_day: dict[str, dict[str, int]] = {}
+    by_day: dict[str, dict[str, Any]] = {}
     # Uploaded sessions the usage processor has not indexed yet. They are in
     # the Sessions view already (`processed=False`), so the strip must not
     # call the period empty while the record below lists one; it reports them
@@ -256,26 +256,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             for pend in usage_stats.pending_session_files(user_id, username or "", processed_names)
             if pend["started_at"] >= since
         )
-        for row in processed_rows:
-            started = row.get("started_at")
-            if started is None:
-                continue
-            if hasattr(started, "date"):
-                started_dt = started
-            else:
-                try:
-                    started_dt = datetime.fromisoformat(str(started))
-                except (TypeError, ValueError):
-                    continue
-            if started_dt.tzinfo is None:
-                started_dt = started_dt.replace(tzinfo=UTC)
-            if started_dt < since:
-                continue
-            key = started_dt.astimezone(UTC).date().isoformat()
-            bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
-            bucket["prompts"] += int(row.get("user_messages") or 0)
-        for day_row in usage_repo().summary_sessions_by_day(user_id, since):
-            by_day.setdefault(day_row["day"], {"sessions": 0, "prompts": 0})["sessions"] = day_row["sessions"]
+        by_day = {r["day"]: r for r in usage_repo().summary_activity_by_day(user_id, since)}
         daily_available = True
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)

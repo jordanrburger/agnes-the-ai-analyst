@@ -34,8 +34,85 @@ _GROUP_BY_COLUMNS = {
 }
 
 
-def _window_day(since: datetime) -> date:
-    return (since.astimezone(UTC) if since.tzinfo else since).date()
+def _activity_params(since: datetime, user_id: str | None = None) -> dict:
+    params: dict = {
+        "since": since,
+        "since_day": (since.astimezone(UTC) if since.tzinfo else since).date(),
+        "today": datetime.now(UTC).date(),
+    }
+    if user_id is not None:
+        params["user_id"] = user_id
+    return params
+
+
+_ACTIVITY_ROLLUP = """
+    days AS (
+        SELECT
+            user_id,
+            COUNT(DISTINCT day) AS active_days,
+            COUNT(DISTINCT session) AS sessions,
+            COALESCE(SUM(tokens), 0) AS tokens
+        FROM active
+        GROUP BY user_id
+    ),
+    tools AS (
+        SELECT a.user_id, COALESCE(SUM(o.distinct_tools), 0) AS tools_used
+        FROM active_sessions a
+        JOIN (
+            SELECT user_id, session, MAX(distinct_tools) AS distinct_tools FROM owned GROUP BY user_id, session
+        ) o ON o.user_id = a.user_id AND o.session = a.session
+        GROUP BY a.user_id
+    ),
+    started AS (
+        SELECT
+            user_id,
+            COALESCE(SUM(user_messages), 0) AS prompts,
+            SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions
+        FROM summaries
+        WHERE in_window
+        GROUP BY user_id
+    )
+    SELECT
+        COALESCE(d.user_id, p.user_id) AS user_id,
+        COALESCE(d.active_days, 0) AS active_days,
+        COALESCE(d.sessions, 0) AS sessions,
+        COALESCE(p.prompts, 0) AS prompts,
+        COALESCE(p.prompted_sessions, 0) AS prompted_sessions,
+        COALESCE(t.tools_used, 0) AS tools_used,
+        COALESCE(d.tokens, 0) AS tokens
+    FROM days d
+    FULL OUTER JOIN started p ON p.user_id = d.user_id
+    LEFT JOIN tools t ON t.user_id = COALESCE(d.user_id, p.user_id)
+    ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
+"""
+
+_ACTIVITY_BY_DAY = """
+    SELECT COALESCE(a.day, p.day) AS day, COALESCE(a.sessions, 0), COALESCE(p.prompts, 0)
+    FROM (SELECT day, COUNT(DISTINCT session) AS sessions FROM active GROUP BY day) a
+    FULL OUTER JOIN (
+        SELECT start_day AS day, SUM(user_messages) AS prompts FROM summaries WHERE in_window GROUP BY start_day
+    ) p ON p.day = a.day
+    ORDER BY 1
+"""
+
+
+def _activity_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "active_days": int(r[1] or 0),
+            "sessions": int(r[2] or 0),
+            "prompts": int(r[3] or 0),
+            "prompted_sessions": int(r[4] or 0),
+            "tools_used": int(r[5] or 0),
+            "tokens": int(r[6] or 0),
+        }
+        for r in rows
+    ]
+
+
+def _activity_days(rows: Sequence) -> list[dict]:
+    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
 
 
 class UsageRepository:
@@ -125,27 +202,29 @@ class UsageRepository:
         return {r[0]: int(r[1]) for r in rows}
 
     _ACTIVE_SESSION_DAYS = """
-        summaries AS (
+        owned AS (
             SELECT
                 user_id,
                 regexp_replace(session_file, '^.*/', '') AS session,
                 started_at,
-                CAST(started_at AS DATE) AS start_day,
-                LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE)) AS end_day,
+                ended_at,
                 user_messages,
                 distinct_tools,
-                CASE
-                    WHEN started_at >= $since
-                    THEN input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens
-                    ELSE 0
-                END AS window_tokens
+                {token_sum} AS tokens
             FROM usage_session_summary
-            WHERE user_id IS NOT NULL
-              AND GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
-              {user_filter}
+            WHERE user_id IS NOT NULL {user_filter}
+        ),
+        summaries AS (
+            SELECT
+                *,
+                CAST(started_at AS DATE) AS start_day,
+                LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE)) AS end_day,
+                started_at >= $since AS in_window
+            FROM owned
+            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
         ),
         active AS (
-            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day THEN s.window_tokens ELSE 0 END AS tokens
+            SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END AS tokens
             FROM summaries s, LATERAL (
                 SELECT CAST(unnest(generate_series(
                     CAST(GREATEST(s.start_day, CAST($since_day AS DATE)) AS TIMESTAMP),
@@ -158,6 +237,11 @@ class UsageRepository:
             SELECT DISTINCT user_id, session FROM active
         )
     """
+
+    def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
+        user_filter = "" if user_id is None else "AND user_id = $user_id"
+        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, token_sum=self._TOKENS_SUM)
+        return ctes, _activity_params(since, user_id)
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Per-user activity over ``[since, now)``, grouped by ``user_id``
@@ -182,82 +266,16 @@ class UsageRepository:
         reached for", not a true period-wide distinct count: a tool used in
         many sessions is counted every time.
         """
-        params: dict = {"since": since, "since_day": _window_day(since), "today": datetime.now(UTC).date()}
-        user_filter = ""
-        if user_id is not None:
-            user_filter = "AND user_id = $user_id"
-            params["user_id"] = user_id
-        rows = self.conn.execute(
-            f"""
-            WITH {self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter)},
-            days AS (
-                SELECT
-                    user_id,
-                    COUNT(DISTINCT day) AS active_days,
-                    COUNT(DISTINCT session) AS sessions,
-                    COALESCE(SUM(tokens), 0) AS tokens
-                FROM active
-                GROUP BY user_id
-            ),
-            tools AS (
-                SELECT x.user_id, COALESCE(SUM(x.distinct_tools), 0) AS tools_used
-                FROM (
-                    SELECT a.user_id, a.session, MAX(s.distinct_tools) AS distinct_tools
-                    FROM active_sessions a
-                    JOIN summaries s ON s.user_id = a.user_id AND s.session = a.session
-                    GROUP BY a.user_id, a.session
-                ) x
-                GROUP BY x.user_id
-            ),
-            started AS (
-                SELECT
-                    user_id,
-                    COALESCE(SUM(user_messages), 0) AS prompts,
-                    SUM(CASE WHEN user_messages > 0 THEN 1 ELSE 0 END) AS prompted_sessions
-                FROM summaries
-                WHERE started_at >= $since
-                GROUP BY user_id
-            )
-            SELECT
-                COALESCE(d.user_id, p.user_id) AS user_id,
-                COALESCE(d.active_days, 0) AS active_days,
-                COALESCE(d.sessions, 0) AS sessions,
-                COALESCE(p.prompts, 0) AS prompts,
-                COALESCE(p.prompted_sessions, 0) AS prompted_sessions,
-                COALESCE(t.tools_used, 0) AS tools_used,
-                COALESCE(d.tokens, 0) AS tokens
-            FROM days d
-            FULL OUTER JOIN started p ON p.user_id = d.user_id
-            LEFT JOIN tools t ON t.user_id = COALESCE(d.user_id, p.user_id)
-            ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
-            """,
-            params,
-        ).fetchall()
-        return [
-            {
-                "user_id": r[0],
-                "active_days": int(r[1] or 0),
-                "sessions": int(r[2] or 0),
-                "prompts": int(r[3] or 0),
-                "prompted_sessions": int(r[4] or 0),
-                "tools_used": int(r[5] or 0),
-                "tokens": int(r[6] or 0),
-            }
-            for r in rows
-        ]
+        ctes, params = self._active_session_days(since, user_id)
+        return _activity_rows(self.conn.execute(f"WITH {ctes}, {_ACTIVITY_ROLLUP}", params).fetchall())
 
-    def summary_sessions_by_day(self, user_id: str, since: datetime) -> list[dict]:
-        """Sessions active on each day of ``[since, now)`` for one user, by
-        the same rule as :meth:`summary_active_days_by_user`. Days with no
-        session are absent."""
-        rows = self.conn.execute(
-            f"""
-            WITH {self._ACTIVE_SESSION_DAYS.format(user_filter="AND user_id = $user_id")}
-            SELECT day, COUNT(DISTINCT session) FROM active GROUP BY day ORDER BY day
-            """,
-            {"since": since, "since_day": _window_day(since), "today": datetime.now(UTC).date(), "user_id": user_id},
-        ).fetchall()
-        return [{"day": d.isoformat(), "sessions": int(n)} for d, n in rows]
+    def summary_activity_by_day(self, user_id: str, since: datetime) -> list[dict]:
+        """Sessions active and prompts on each day of ``[since, now)`` for one
+        user: sessions by the rule of :meth:`summary_active_days_by_user`,
+        prompts on the day their session started. Days with neither are
+        absent."""
+        ctes, params = self._active_session_days(since, user_id)
+        return _activity_days(self.conn.execute(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params).fetchall())
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
