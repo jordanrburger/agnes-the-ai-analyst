@@ -97,8 +97,10 @@ class TestChainShape:
             "sources": 1,
             "sources_unhealthy": 0,
             "tables": 40,
+            "own_tables": 31,
             "packages": 3,
             "packages_with_tables": 2,
+            "packages_with_own_tables": 2,
             "unpackaged": 0,
         }
         base_people = {
@@ -135,6 +137,19 @@ class TestChainShape:
         steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
         assert all(steps[k]["done"] for k in _STEPS[:-1])
         assert steps["verify"]["done"] is False
+
+    def test_the_usage_tables_every_instance_ships_do_not_tick_the_data_steps(self, seeded_app):
+        from connectors.internal.registry import (
+            ensure_internal_package_seeded,
+            ensure_internal_tables_registered,
+        )
+
+        ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+        assert admin_dashboard._area_data()["tables"] > 0
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert steps["tables"]["done"] is False
+        assert steps["package"]["done"] is False
+        assert admin_dashboard._area_access()["packages"] == 0
 
     def test_an_unreadable_source_still_keeps_verify_open(self, monkeypatch):
         self._areas(monkeypatch, data={"sources_unhealthy": 1})
