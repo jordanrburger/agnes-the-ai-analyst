@@ -346,7 +346,7 @@ owner switched on usage tracking) and whose data it reads. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials, so it must be
 redeployed, and an app that reads data as its owner needs your confirmation
-because afterwards it reads what the new owner can reach. **Remove unused apps…**
+because afterwards it reads what the new owner can reach. **Remove unused apps**
 previews the apps nobody has used for a number of days (90 by default) and
 deletes them only after you confirm. The same is available as
 `agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for

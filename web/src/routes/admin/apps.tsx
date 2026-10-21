@@ -92,7 +92,7 @@ function AdminAppsRoute() {
         title: 'Apps',
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
-      primaryAction={{ label: 'Remove unused apps…', onClick: () => setCleaning(true) }}
+      primaryAction={{ label: 'Remove unused apps', onClick: () => setCleaning(true) }}
       search={{
         label: 'Search apps',
         placeholder: 'Search names, slugs and owners',
