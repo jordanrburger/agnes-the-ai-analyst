@@ -45,14 +45,20 @@ def _counted(rows: Sequence[dict], corpora: Sequence[dict]) -> list[dict]:
     return [r for r in rows if r["source"] in attributable]
 
 
+def _topic_key(row: dict) -> str | None:
+    if row["topic_id"] is not None:
+        return str(row["topic_id"])
+    return None if row["cluster_id"] is None else f"cluster:{row['cluster_id']}"
+
+
 def _compared_topics(rows: Sequence[dict]) -> set[str]:
-    return {r["topic_id"] for r in rows if r["attributed"] and r["topic_id"] is not None}
+    return {key for r in rows if r["attributed"] and (key := _topic_key(r)) is not None}
 
 
 def _comparison(rows: Sequence[dict], has_topics: bool) -> dict:
     if has_topics:
         topics = _compared_topics(rows)
-        others = [r for r in rows if not r["attributed"] and r["topic_id"] in topics]
+        others = [r for r in rows if not r["attributed"] and _topic_key(r) in topics]
         basis = BASIS_SAME_TOPICS
     else:
         others = [r for r in rows if not r["attributed"]]
@@ -77,7 +83,7 @@ def _impact_by_node(rows: Sequence[dict], level: str) -> dict[str, dict]:
     by_node: dict[str, dict] = {}
     for row in rows:
         node_id = row[column]
-        if node_id is None or (not row["attributed"] and row["topic_id"] not in topics):
+        if node_id is None or (not row["attributed"] and _topic_key(row) not in topics):
             continue
         entry = by_node.setdefault(node_id, empty_node_impact())
         prefix = "attributed" if row["attributed"] else "unattributed"

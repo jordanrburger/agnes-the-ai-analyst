@@ -1473,6 +1473,10 @@ keeps every number.
   conversation as one that used no item. Within an attributable analyst
   corpus the gaps above still apply: a Codex session or a telemetry-only
   session can use an item and be counted as unattributed.
+- **A run fitted before the taxonomy existed.** Its Topics carry no node id
+  until the next fit matches them, so the same-topic comparison falls back to
+  the run's clusters (`cluster_id` in `session_conversation_paths`) for those
+  conversations, and the per-node lists stay empty until that fit.
 - **Probes** count toward nothing, as in node health.
 
 ### Availability

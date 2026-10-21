@@ -36,14 +36,14 @@ _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 _WINDOW_CONVERSATIONS = (
     "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
-    "nullif(btrim(f.failure_type), '') AS failure_type, p.topic_id, p.category_id, p.theme_id, "
+    "nullif(btrim(f.failure_type), '') AS failure_type, p.cluster_id, p.topic_id, p.category_id, p.theme_id, "
     "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
     "AS attributed FROM session_conversation_paths p "
     "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
     "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until"
 )
 _CONVERSATION_OUTCOMES = sa.text(
-    "SELECT source, thread_id, task_succeeded, attributed, topic_id, category_id, theme_id "
+    "SELECT source, thread_id, task_succeeded, attributed, cluster_id, topic_id, category_id, theme_id "
     f"FROM ({_WINDOW_CONVERSATIONS}) c ORDER BY source, thread_id"
 )
 

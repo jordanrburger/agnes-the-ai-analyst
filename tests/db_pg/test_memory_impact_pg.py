@@ -192,6 +192,22 @@ def test_a_refit_that_keeps_node_ids_keeps_the_comparison(w):
     assert after["comparison"] == before["comparison"]
 
 
+def test_a_run_fitted_before_the_taxonomy_still_compares_within_its_clusters(w):
+    from src.corporate_memory.impact import compute_impact
+
+    w.topic_run({1: None, 2: None})
+    w.conversation("c1", topic=1, succeeded=True, used_item=True)
+    w.conversation("c2", topic=1, succeeded=False, used_item=False)
+    w.conversation("c3", topic=2, succeeded=True, used_item=False)
+    body = compute_impact(days=14, now=NOW)
+    assert body["comparison"] == {
+        "basis": "same_topics",
+        "unattributed_conversations": 1,
+        "unattributed_success_rate": 0.0,
+    }
+    assert (body["topics"], body["categories"], body["themes"]) == ([], [], [])
+
+
 def test_analyst_corpus_is_not_attributable_until_its_usage_is_recorded(w):
     from src.corporate_memory.impact import compute_impact
 

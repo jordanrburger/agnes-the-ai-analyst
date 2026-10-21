@@ -1,7 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { FactStrip, IndexPage, IndexSection, Note, SectionTabs, ViewTabs } from '../../../patterns'
+import {
+  FactStrip,
+  IndexPage,
+  Note,
+  SectionTabs,
+  ViewTabs,
+  type IndexDisplay,
+  type IndexGrouping,
+} from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
   countedShare,
@@ -40,12 +48,25 @@ function levelRows(impact: Impact): LevelImpact[] {
   ]
 }
 
-function byLevel(rows: LevelImpact[]) {
-  return LEVELS.map(({ level, label }) => ({
-    key: level,
-    label,
-    rows: rows.filter((row) => row.level === level),
-  })).filter((group) => group.rows.length > 0)
+const LEVEL_LABEL: Record<NodeLevel, string> = Object.fromEntries(
+  LEVELS.map(({ level, label }) => [level, label]),
+) as Record<NodeLevel, string>
+
+const GROUPINGS: readonly IndexGrouping<LevelImpact>[] = [
+  {
+    id: 'level',
+    label: 'Level',
+    groupOf: (row) => LEVEL_LABEL[row.level],
+    order: LEVELS.map(({ label }) => label),
+  },
+  { id: 'none', label: 'None' },
+]
+const DEFAULT_GROUPING = 'level'
+
+function groupSearch(raw: Record<string, unknown>): { group?: string } {
+  return GROUPINGS.some((g) => g.id === raw.group && g.id !== DEFAULT_GROUPING)
+    ? { group: raw.group as string }
+    : {}
 }
 
 function corpusSentence(impact: Impact): string {
@@ -70,7 +91,11 @@ function attributedHint(impact: Impact): string {
 }
 
 export const Route = createFileRoute('/admin/improvement/impact')({
-  validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
+  validateSearch: (raw: Record<string, unknown>) => ({
+    ...windowSearch(raw),
+    ...termSearch(raw),
+    ...groupSearch(raw),
+  }),
   component: ImpactRoute,
 })
 
@@ -98,6 +123,21 @@ function ImpactRoute() {
     queryFn: () => client.impact(days),
   })
   const data = impact.data
+  const grouping = search.group ?? DEFAULT_GROUPING
+  const display: IndexDisplay<LevelImpact> = {
+    grouping: {
+      items: GROUPINGS,
+      value: grouping,
+      onChange: (next) =>
+        void navigate({
+          resetScroll: false,
+          search: (prev) => ({ ...prev, group: next === DEFAULT_GROUPING ? undefined : next }),
+        }),
+    },
+    changed: search.group !== undefined,
+    onReset: () =>
+      void navigate({ resetScroll: false, search: (prev) => ({ ...prev, group: undefined }) }),
+  }
 
   return (
     <IndexPage
@@ -174,38 +214,33 @@ function ImpactRoute() {
           </Note>
         ) : null
       }
-      sections={
-        <IndexSection
-          title="Success by Conversation Theme, Category and Topic"
-          query={slice(impact, levelRows)}
-          search={{
-            label: 'Search themes, categories and topics',
-            placeholder: 'Search themes, categories and topics',
-            value: term,
-            onChange: (next) =>
-              void navigate({
-                resetScroll: false,
-                search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
-                replace: true,
-              }),
-            searchText: (row) => row.name ?? '',
-          }}
-          body={{
-            columns: NODE_COLUMNS,
-            rowKey: (row) => `${row.level}:${row.node_id}`,
-            groups: byLevel,
-            messages: {
-              loading: 'Loading topics',
-              nothingFound: 'Nothing matches your search.',
-              empty:
-                data?.comparison.basis === 'same_topics'
-                  ? 'No conversation that used an item has a Conversation Topic yet.'
-                  : 'Topics appear here once topic clustering is on.',
-              failed: impact.error ? 'Failed to load: ' + impact.error.message : undefined,
-            },
-          }}
-        />
-      }
+      query={slice(impact, levelRows)}
+      search={{
+        label: 'Search themes, categories and topics',
+        placeholder: 'Search themes, categories and topics',
+        value: term,
+        onChange: (next) =>
+          void navigate({
+            resetScroll: false,
+            search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
+            replace: true,
+          }),
+        searchText: (row) => row.name ?? '',
+      }}
+      display={display}
+      body={{
+        columns: NODE_COLUMNS,
+        rowKey: (row) => `${row.level}:${row.node_id}`,
+        messages: {
+          loading: 'Loading topics',
+          nothingFound: 'Nothing matches your search.',
+          empty:
+            data?.comparison.basis === 'same_topics'
+              ? 'No conversation that used an item has a Conversation Topic yet.'
+              : 'Topics appear here once topic clustering is on.',
+          failed: impact.error ? 'Failed to load: ' + impact.error.message : undefined,
+        },
+      }}
     />
   )
 }
