@@ -18,6 +18,7 @@ import {
   type ListSearch,
 } from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
+import { TabIntro } from '../../../features/improvement/TabIntro'
 
 const SUBTITLE =
   'Where memory items disagree with each other or with what people said. Open one to choose the statement that wins; the others are retired.'
@@ -78,7 +79,7 @@ function ConflictsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, CONFLICTS_PATH)} />}
       views={
         <ViewTabs

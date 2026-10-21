@@ -17,6 +17,7 @@ import {
   SOURCE_GAPS_PATH,
 } from '../../../features/improvement/paths'
 import type { PromoteBody, ProposalSummary } from '../../../features/improvement/types'
+import { TabIntro } from '../../../features/improvement/TabIntro'
 
 const SUBTITLE =
   'Where a documented data source is wrong or silent, as people found out in conversation, and the annotations already layered over the semantic layer. Source gaps never enter Review on their own.'
@@ -70,7 +71,7 @@ function SourceGapsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, SOURCE_GAPS_PATH)} />}
       sections={
         <>

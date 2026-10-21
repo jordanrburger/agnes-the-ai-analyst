@@ -21,6 +21,7 @@ import {
 } from '../../../features/improvement/loop-columns'
 import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
 import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/paths'
+import { TabIntro } from '../../../features/improvement/TabIntro'
 
 const DEFAULT_DAYS = 7
 
@@ -50,7 +51,7 @@ function HealthRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
       views={
         <ViewTabs

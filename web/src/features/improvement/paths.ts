@@ -10,6 +10,7 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
+export const REVIEW_GUIDE_PATH = '/documentation/corporate-memory#how-knowledge-gets-added'
 
 const ADMIN_ONLY_TABS = new Set([SOURCE_GAPS_PATH, QUESTIONS_PATH, HEALTH_PATH, IMPACT_PATH])
 

@@ -17,6 +17,7 @@ import {
   improvementTabs,
 } from '../../../features/improvement/paths'
 import type { Impact } from '../../../features/improvement/types'
+import { TabIntro } from '../../../features/improvement/TabIntro'
 
 const DEFAULT_DAYS = 14
 
@@ -24,7 +25,7 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how chat conversations that used an item went beside comparable ones that did not.'
+  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how chat conversations that used an item went beside comparable ones that did not.'
 
 export const Route = createFileRoute('/admin/improvement/impact')({
   validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
@@ -58,7 +59,7 @@ function ImpactRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs

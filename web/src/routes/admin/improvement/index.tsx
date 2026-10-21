@@ -37,6 +37,7 @@ import {
   type ListSearch,
 } from '../../../features/improvement/listState'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+import { TabIntro } from '../../../features/improvement/TabIntro'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -130,7 +131,7 @@ function ReviewRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
       views={
         <ViewTabs
