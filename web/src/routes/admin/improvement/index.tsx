@@ -265,6 +265,7 @@ function ReviewRoute() {
         <RejectDialog
           open
           count={dialog.kind === 'reject-many' ? dialog.proposals.length : 1}
+          skill={dialog.kind === 'reject-one' && dialog.proposal.target_kind === 'skill'}
           busy={decisions.busy}
           progress={decisions.progress}
           onCancel={cancelDialog}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -109,11 +110,36 @@ def _inputs(finding: dict[str, Any], failed: list[SampleFacet], catalog: list[Ex
     )
 
 
-def _decide(extractor: Any, finding: dict[str, Any], catalog: list[ExistingSkill]) -> Routing | None:
+@dataclass
+class _Drafter:
+    given: Any = None
+    built: Any = None
+    unavailable: str | None = None
+
+    def extractor(self) -> Any:
+        if self.given is not None:
+            return self.given
+        if self.built is None and self.unavailable is None:
+            try:
+                self.built = build_extractor()
+            except (LLMError, ValueError) as exc:
+                self.unavailable = str(exc)
+                logger.warning("skill-draft: no LLM to draft with: %s", exc)
+        return self.built
+
+    def model(self) -> str:
+        current = self.given if self.given is not None else self.built
+        return extractor_model(current) if current is not None else ""
+
+
+def _decide(drafter: _Drafter, finding: dict[str, Any], catalog: list[ExistingSkill]) -> Routing | None:
     failed = [_facet(r) for r in session_topic_findings_repo().facets_for(list(finding.get("evidence") or []))]
     gated = failure_gate([f.failure_type for f in failed])
     if gated is not None:
         return gated
+    extractor = drafter.extractor()
+    if extractor is None:
+        return None
     inputs = _inputs(finding, failed, catalog)
     try:
         with llm_context(workload="session_analysis", purpose="skill_draft", subject_id=finding["node_id"]):
@@ -173,16 +199,21 @@ def run(*, now: datetime | None = None, extractor: Any = None) -> dict[str, Any]
     from src.skill_catalog import existing_skills
 
     catalog, catalog_complete = existing_skills()
-    extractor = extractor if extractor is not None else build_extractor()
-    model = extractor_model(extractor)
+    drafter = _Drafter(given=extractor)
     counts = {"findings": len(pending), "drafted": 0, "to_memory": 0, "held": 0, "failed": 0, "superseded": 0}
     for finding in pending:
-        routing = _decide(extractor, finding, catalog)
+        routing = _decide(drafter, finding, catalog)
         if routing is None:
             counts["failed"] += 1
             continue
-        if not _record(finding, routing, model=model, catalog_complete=catalog_complete, now=now or datetime.now(UTC)):
+        recorded = _record(
+            finding, routing, model=drafter.model(), catalog_complete=catalog_complete, now=now or datetime.now(UTC)
+        )
+        if not recorded:
             counts["superseded"] += 1
             continue
         counts[{"skill": "drafted", "memory": "to_memory"}.get(routing.route, "held")] += 1
-    return {"status": "ok", **counts}
+    result: dict[str, Any] = {"status": "ok", **counts}
+    if drafter.unavailable:
+        result["llm_unavailable"] = drafter.unavailable
+    return result
