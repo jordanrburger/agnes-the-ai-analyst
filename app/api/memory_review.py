@@ -56,6 +56,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.improvement_proposals_pg import (
+    EVIDENCE_KIND_WITHDRAWAL,
     OPEN_STATUSES,
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
@@ -172,6 +173,19 @@ class MemoryProposalSummaryOut(BaseModel):
     support_distinct_users: int
     evidence_count: int = 0
     signal_kinds: dict[str, int] = Field(default_factory=dict)
+    evidence_people: int = Field(
+        0, description="How many people the live evidence comes from; the same count `evidence_summary.people` gives."
+    )
+    evidence_conversations: int = Field(
+        0,
+        description="How many conversations the live evidence comes from; the same count "
+        "`evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.",
+    )
+    evidence_added_by: list[str] = Field(
+        default_factory=list,
+        description="Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no "
+        "names from the evidence.",
+    )
     shared_with: MemorySharedWithOut
     directive_findings: list[dict[str, Any]]
     policy_decision: str | None
@@ -558,6 +572,9 @@ def _summary(
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
         "evidence_count": int((evidence or {}).get("evidence_count") or 0),
         "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
+        "evidence_people": int((evidence or {}).get("people") or 0),
+        "evidence_conversations": int((evidence or {}).get("conversations") or 0),
+        "evidence_added_by": _reviewer_names((evidence or {}).get("reviewer_ids") or [], names or {}),
         "shared_with": sharing.describe(scope, domain_ids).as_dict(),
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
@@ -573,6 +590,15 @@ def _summary(
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
     }
+
+
+def _visible_evidence(counts: Mapping[str, Any] | None, *, withheld: bool) -> dict[str, Any]:
+    visible = dict(counts or {})
+    return {**visible, "reviewer_ids": []} if withheld else visible
+
+
+def _reviewer_names(reviewer_ids: Sequence[str], names: Mapping[str, str | None]) -> list[str]:
+    return [name for name in (names.get(user_id) for user_id in reviewer_ids) if name]
 
 
 def _semantic(payload: dict[str, Any]) -> dict[str, Any]:
@@ -679,7 +705,10 @@ def _proposal(
 ) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"], reader=MemoryReader.organisation())
     wait = _check_waits([row["id"]]).get(row["id"])
-    evidence = improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"])
+    evidence = _visible_evidence(
+        improvement_proposals_repo().evidence_summary([row["id"]], reader=MemoryReader.organisation()).get(row["id"]),
+        withheld=withhold_evidence,
+    )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
     if withhold_evidence:
@@ -700,7 +729,7 @@ def _proposal(
                 **summary,
                 "evidence": [],
                 "evidence_withheld": True,
-                "evidence_summary": _evidence_summary(rows, summary["signal_kinds"]),
+                "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest),
             }
         )
@@ -715,15 +744,15 @@ def _proposal(
     )
 
 
-def _evidence_summary(rows: Sequence[dict[str, Any]], signal_kinds: Mapping[str, int]) -> MemoryEvidenceSummaryOut:
-    live = [e for e in rows if not e.get("withdrawn_at")]
+def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:
+    live = [e for e in rows if not e.get("withdrawn_at") and e.get("evidence_kind") != EVIDENCE_KIND_WITHDRAWAL]
     moments = sorted(m for m in (e.get("conversation_end") or e.get("created_at") for e in live) if m is not None)
     return MemoryEvidenceSummaryOut(
-        conversations=len({e["thread_id"] for e in live if e.get("thread_id")}),
-        people=len({e["user_id"] for e in live if e.get("user_id")}),
+        conversations=int(counts.get("conversations") or 0),
+        people=int(counts.get("people") or 0),
         first_at=_iso(moments[0]) if moments else None,
         last_at=_iso(moments[-1]) if moments else None,
-        signal_kinds=dict(signal_kinds),
+        signal_kinds=dict(counts.get("signal_kinds") or {}),
     )
 
 
@@ -953,7 +982,9 @@ def list_memory_proposals(
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
-    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values()])
+    evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
+    reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
+    names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
     return MemoryProposalListResponse(
         status_counts=status_counts,

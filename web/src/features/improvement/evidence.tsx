@@ -46,7 +46,7 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
     {
       id: 'kind',
       header: 'Signal',
-      cell: (row) => label(SIGNAL_LABELS, row.signal_kind) || row.evidence_kind,
+      cell: (row) => label(SIGNAL_LABELS, row.signal_kind || row.evidence_kind),
     },
     {
       id: 'quote',
