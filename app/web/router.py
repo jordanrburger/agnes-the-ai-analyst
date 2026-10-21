@@ -10230,9 +10230,23 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
     _lap("ctx_rest")
+    ctx["chat_inline_open"] = _chat_inline_open(request, user)
+    _lap("inline_open")
     response = templates.TemplateResponse(request, "chat.html", ctx)
     _lap("template")
     return response
+
+
+def _chat_inline_open(request: Request, user: dict) -> dict | None:
+    from app.middleware.frame_embedding import embedded_page
+
+    params = request.query_params
+    agent_ref = params.get("agent")
+    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
+        return None
+    from app.web.chat_inline_open import inline_agent_open
+
+    return inline_agent_open(request, user, agent_ref)
 
 
 def _artifact_public_links_enabled() -> bool:

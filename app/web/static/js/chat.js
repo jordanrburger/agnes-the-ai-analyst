@@ -9262,7 +9262,52 @@ async function _syncAgentConversation(chatId) {
   });
 }
 
+const INLINE_OPEN_MAX_AGE_MS = 30 * 1000;
+let _inlineOpen;
+let _inlineHistory = null;
+
+function _takeInlineConversation(agentRef) {
+  if (_inlineOpen === undefined) {
+    _inlineOpen = null;
+    try {
+      const node = document.getElementById("chat-inline-open-data");
+      const data = node ? JSON.parse(node.textContent) : null;
+      if (data && data.conversation && data.history) _inlineOpen = { ...data, at: Date.now() };
+    } catch (_) {}
+  }
+  const data = _inlineOpen;
+  if (!data) return null;
+  _inlineOpen = null;
+  const body = document.body.dataset;
+  const lean = data.conversation;
+  if (
+    data.agent_ref !== agentRef ||
+    Date.now() - data.at > INLINE_OPEN_MAX_AGE_MS ||
+    body.viewAs === "1" ||
+    !body.ident ||
+    data.ident !== body.ident ||
+    !_agentConversationsOn() ||
+    !lean.session_id ||
+    !lean.agent_id
+  ) {
+    return null;
+  }
+  _inlineHistory = { chatId: lean.session_id, envelope: data.history, at: data.at };
+  return lean;
+}
+
+function _takeInlineHistory(chatId) {
+  const held = _inlineHistory;
+  _inlineHistory = null;
+  if (!held || held.chatId !== chatId || Date.now() - held.at > INLINE_OPEN_MAX_AGE_MS) return null;
+  return held.envelope;
+}
+
 async function _resolveAgentSession(agentRef) {
+  const inlined = _takeInlineConversation(agentRef);
+  if (inlined) {
+    return { id: inlined.session_id, agent_id: inlined.agent_id, title: null, memory_off: inlined.memory_off === true };
+  }
   if (_agentConversationsOn()) {
     try {
       const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentRef)}/conversation`);
@@ -10372,6 +10417,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // while our fetch is in flight, the transcript below is no longer ours to
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
+  const inlineEnvelope = prefetched === null ? _takeInlineHistory(chatId) : null;
   const provisional = prefetched === null && _provisional && _provisional.chatId === chatId ? _provisional : null;
   if (prefetched === null) _provisional = null;
   if (!provisional) _resetTranscriptDom();
@@ -10418,6 +10464,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   try {
     if (prefetched !== null) {
       history = prefetched;
+    } else if (inlineEnvelope) {
+      envelope = _snapshotsEligible(chatId) ? inlineEnvelope : null;
+      history = _acceptHistoryEnvelope(chatId, inlineEnvelope);
     } else if (_snapshotsEligible(chatId)) {
       envelope = await _sharedGet(_newestPagePath(chatId));
       if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };

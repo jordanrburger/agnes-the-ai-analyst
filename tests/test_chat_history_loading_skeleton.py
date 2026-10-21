@@ -72,6 +72,7 @@ def _node(script: str) -> dict:
         "const _resetUserNoteIndex = () => {};\n"
         "let _provisional = null;\n"
         "let _progressive = null;\n"
+        "const _takeInlineHistory = () => null;\n"
         "const _snapshotsEligible = () => false;\n"
         "const _snapshots = { put: () => null };\n"
         "const _snapshotFailed = () => {};\n"

@@ -1319,6 +1319,11 @@
   <script id="chat-agent-reach-data" type="application/json">
     {{ chat_agent_reach | tojson }}
   </script>
+  {% if chat_inline_open %}
+  <script id="chat-inline-open-data" type="application/json">
+    {{ chat_inline_open | tojson }}
+  </script>
+  {% endif %}
   {# window.chatRowMenu — shared "⋮" row menu (Pin/Unpin · Rename · Delete),
      also loaded by _app_rail.html; the component self-guards against running
      twice. Classic + defer so it is defined before chat.js builds any row. #}
