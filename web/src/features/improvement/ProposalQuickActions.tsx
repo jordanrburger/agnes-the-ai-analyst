@@ -1,21 +1,27 @@
 import { Button } from '@keboola/design'
-import { InfoTip } from '../../patterns'
 import { proposalTitle } from './proposal-columns'
-import type { ProposalSummary } from './types'
+import type { Domain, ProposalSummary } from './types'
+import { needsDeciderText } from './who-decides'
 
 export interface ProposalQuickActionsProps {
   proposal: ProposalSummary
+  domains: readonly Domain[]
   onApprove: (proposal: ProposalSummary) => void
   onReject: (proposal: ProposalSummary) => void
 }
 
-export function ProposalQuickActions({ proposal, onApprove, onReject }: ProposalQuickActionsProps) {
+export function ProposalQuickActions({
+  proposal,
+  domains,
+  onApprove,
+  onReject,
+}: ProposalQuickActionsProps) {
   const title = proposalTitle(proposal)
   if (!proposal.can_decide)
     return (
-      <InfoTip label={`Why you cannot decide ${title}`}>
-        Only an admin, or a curator of every domain this proposal names, can decide it.
-      </InfoTip>
+      <span>
+        {proposal.who_decides ? needsDeciderText(proposal.who_decides, domains) : 'Needs an admin'}
+      </span>
     )
   return (
     <>

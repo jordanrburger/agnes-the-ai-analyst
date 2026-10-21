@@ -52544,6 +52544,8 @@ export interface components {
              */
             topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalSummaryOut */
         MemoryProposalSummaryOut: {
@@ -52653,6 +52655,8 @@ export interface components {
             title: string;
             /** @description The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on. */
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings, source gaps and skill proposals. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalTopicFindingOut */
         MemoryProposalTopicFindingOut: {
@@ -52938,6 +52942,20 @@ export interface components {
              * @description Checks that got more answers wrong with the proposal than without it.
              */
             worse_checks: components["schemas"]["MemoryWorseCheckOut"][];
+        };
+        /** MemoryWhoDecidesOut */
+        MemoryWhoDecidesOut: {
+            /**
+             * Domain Ids
+             * @description The domains whose curation decides it; empty for admins.
+             */
+            domain_ids: string[];
+            /**
+             * Kind
+             * @description admins: only an admin may decide it. domain_curators: an admin, or one person who curates every domain in `domain_ids`. no_shared_curator: only an admin, because no one person curates all of `domain_ids`.
+             * @enum {string}
+             */
+            kind: "admins" | "domain_curators" | "no_shared_curator";
         };
         /** MemoryWorseCheckOut */
         MemoryWorseCheckOut: {

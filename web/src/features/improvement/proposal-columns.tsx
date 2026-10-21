@@ -3,15 +3,8 @@ import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
 import { checkState } from './check-state'
 import { CheckMark } from './CheckMark'
-import {
-  ACTION_LABELS,
-  domainLabel,
-  label,
-  NextStepCell,
-  proposalChange,
-  TARGET_LABELS,
-  whyText,
-} from './format'
+import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
+import { NextStepCell } from './NextStepCell'
 import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 

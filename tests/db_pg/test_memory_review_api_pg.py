@@ -504,13 +504,20 @@ def _every_route(c, headers, proposal_id, item_id):
     ]
 
 
+def _agent_credential(scope):
+    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if scope == "mcp-oauth":
+        return mint_mcp_oauth_token("admin1", "admin@test.com")
+    return create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope})
+
+
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_admins_agent_credential_is_refused(api, scope):
-    from app.auth.jwt import create_access_token
-
     item_id = api["approve"](("md_finance",))
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     responses = _every_route(api["client"], agent, proposal["id"], item_id)
     assert [r.status_code for r in responses] == [403] * len(responses), [r.text for r in responses]
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
@@ -631,7 +638,7 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
     own = api["propose"](("md_finance",))
-    api["propose"](())
+    unassigned = api["propose"](())
 
     def can_decide(headers):
         rows = c.get("/api/memory/proposals?status=open", headers=headers).json()["proposals"]
@@ -641,6 +648,18 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert set(can_decide(api["admin"]).values()) == {True}
     assert c.get(f"/api/memory/proposals/{own['id']}", headers=api["curator"]).json()["can_decide"] is True
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"]).json()["can_decide"] is False
+
+    admin_rows = c.get("/api/memory/proposals?status=open", headers=api["admin"]).json()["proposals"]
+    assert {r["id"]: r["who_decides"]["kind"] for r in admin_rows} == {
+        proposal["id"]: "no_shared_curator",
+        own["id"]: "domain_curators",
+        unassigned["id"]: "admins",
+    }
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(api["curators_group"], "memory_domain_curation", "md_data", assigned_by="admin1")
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert detail["who_decides"] == {"kind": "domain_curators", "domain_ids": ["md_finance", "md_data"]}
     assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
@@ -1415,10 +1434,8 @@ def test_someone_without_rights_and_a_metric_owner_are_refused(api, requested_ch
 
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_agent_credential_cannot_edit_a_statement(api, requested_checks, scope):
-    from app.auth.jwt import create_access_token
-
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=agent)
     assert response.status_code == 403
     assert response.json()["detail"] == _PERSON_CREDENTIAL_REQUIRED

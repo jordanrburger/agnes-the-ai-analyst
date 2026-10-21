@@ -120,7 +120,9 @@ def test_quota_is_typed_429(env, monkeypatch):
 
 @pytest.mark.pg_only
 def test_agent_credential_rejected_403(env, seeded_app_both):
-    token = create_access_token("req1", "req1@test.com", extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    token = mint_mcp_oauth_token("req1", "req1@test.com")
     r = env["c"].post(
         "/api/artifacts/access-requests", json={"share_id": env["sid"], "message": ""}, headers=_auth(token)
     )

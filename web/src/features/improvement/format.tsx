@@ -1,7 +1,5 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink, InfoTip } from '../../patterns'
-import { useCanOpenAccess } from './access'
 import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
 import type { Domain, ProposalSummary } from './types'
 
@@ -179,7 +177,7 @@ const EDIT_STATEMENT: NextStepAction = { kind: 'edit', label: 'Edit statement' }
 
 export interface NextStep {
   label: string
-  detail: string
+  detail?: string
   href?: string
   action?: NextStepAction
   secondaryAction?: NextStepAction
@@ -351,23 +349,6 @@ export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) =
   check_pending: (n) => `${n} have not finished checking`,
   directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
   admins_only: (n) => `${n} will reach only admins`,
-}
-
-export function NextStepCell({
-  proposal,
-  domains,
-}: {
-  proposal: Parameters<typeof nextStep>[0]
-  domains: readonly Domain[]
-}) {
-  const step = nextStep(proposal, domains, useCanOpenAccess())
-  if (!step) return null
-  return (
-    <span className="tw:inline-flex tw:items-center tw:gap-1">
-      {step.href ? <AppLink href={step.href}>{step.label}</AppLink> : <span>{step.label}</span>}
-      <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
-    </span>
-  )
 }
 
 export const JOB_LABELS: Record<string, string> = {

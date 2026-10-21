@@ -21,7 +21,6 @@ import { nextStepNoteActions } from './next-step-action'
 import {
   evidenceCountsText,
   label,
-  nextStep,
   proposalChange,
   SIGNAL_LABELS,
   STATUS_LABELS,
@@ -33,6 +32,7 @@ import { StatementBody } from './StatementBody'
 import { FINDINGS_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
+import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
 
@@ -90,7 +90,7 @@ export function proposalHeader(
   const gap = proposal.target_kind === 'source_gap'
   const step = gap
     ? null
-    : nextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+    : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
   const requeueIsRecommended = step?.action?.kind === 'requeue'
   const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
@@ -126,7 +126,7 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
   const step =
     proposal.target_kind === 'source_gap'
       ? null
-      : nextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+      : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
   const actions = step
     ? nextStepNoteActions(step, {
         isAdmin: handlers.isAdmin,
@@ -143,16 +143,10 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
       {step && (
         <Note
           tone={step.href ? 'warn' : 'neutral'}
-          heading={`Next step: ${step.label}`}
+          heading={step.detail ? `Next step: ${step.label}` : undefined}
           actions={actions.length > 0 ? actions : undefined}
         >
-          {step.detail}
-        </Note>
-      )}
-      {isOpen(proposal) && !proposal.can_decide && (
-        <Note tone="neutral">
-          You cannot decide this proposal. Only an admin, a curator of every domain it names, or the
-          owner of the metric it is about can.
+          {step.detail ?? `Next step: ${step.label}`}
         </Note>
       )}
       {proposal.target_kind === 'source_gap' &&
@@ -448,6 +442,14 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
                   {
                     label: 'Conversation Topic',
                     value: proposal.topic.topic_name ?? 'Not named yet',
+                  },
+                ]
+              : []),
+            ...(proposal.who_decides
+              ? [
+                  {
+                    label: 'Decided by',
+                    value: decidedByText(proposal.who_decides, domains),
                   },
                 ]
               : []),
