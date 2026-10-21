@@ -37,7 +37,14 @@ function FindingsRoute() {
   const [closedFilter, setClosedFilter] = useState('')
 
   const queryKey = ['improvement', 'findings']
-  const findings = useQuery({ queryKey, queryFn: () => client.findings() })
+  const findings = useQuery({
+    queryKey: [...queryKey, 'live'],
+    queryFn: () => client.findings(['open', 'acted']),
+  })
+  const closedFindings = useQuery({
+    queryKey: [...queryKey, 'closed'],
+    queryFn: () => client.findings(['dismissed', 'resolved']),
+  })
   const dismiss = useMutation({
     mutationFn: (id: string) => client.dismissFinding(id),
     onSuccess: () => {
@@ -54,7 +61,7 @@ function FindingsRoute() {
   const data = findings.data
   const availability = data?.availability
   const open = data?.findings.filter(isLive)
-  const closed = data?.findings.filter((row) => !isLive(row))
+  const closed = closedFindings.data?.findings.filter((row) => !isLive(row))
 
   return (
     <IndexPage
@@ -105,7 +112,7 @@ function FindingsRoute() {
           />
           <IndexSection
             title="Closed"
-            query={{ ...findings, data: closed }}
+            query={{ ...closedFindings, data: closed }}
             count={{ noun: 'finding' }}
             search={{
               label: 'Filter closed findings',
@@ -123,7 +130,9 @@ function FindingsRoute() {
               messages: {
                 loading: 'Loading closed Topic Findings',
                 empty: '',
-                failed: findings.error ? 'Failed to load: ' + findings.error.message : undefined,
+                failed: closedFindings.error
+                  ? 'Failed to load: ' + closedFindings.error.message
+                  : undefined,
               },
             }}
           />

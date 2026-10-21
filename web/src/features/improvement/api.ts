@@ -151,10 +151,10 @@ export function improvementApi(api: ApiClient) {
         }),
       )
     },
-    findings: (): Promise<TopicFindings> =>
+    findings: (status: TopicFinding['status'][]): Promise<TopicFindings> =>
       unwrap(
         api.GET('/api/admin/session-analysis/taxonomy/findings', {
-          params: { query: { limit: 1000 } },
+          params: { query: { status, limit: 1000 } },
         }),
       ),
     dismissFinding: (id: string): Promise<TopicFinding> =>

@@ -1501,7 +1501,10 @@ Where findings go:
 
 - **The Improvement page** lists them on its **Topic Findings** tab (admins,
   shown while the switch is on), open and acted-on ones apart from closed
-  ones, with Dismiss.
+  ones, with Dismiss. Findings feed the Improvement Loop, so the tab sits
+  with the rest of Improvement and needs `corporate_memory_v2` on like the
+  other tabs; with memory off the job still runs and the CLI and API serve
+  the findings.
 - **Open Knowledge Questions** show each question's Conversation Topic and
   sort questions whose Topic, or whose Topic's Category, has an open
   recurring-missing-knowledge finding first (`topics[].finding_id`).

@@ -670,6 +670,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.proposal_id.in_(wanted),
                 evidence.c.proposal_id.in_(self._admitted(reader)),
                 evidence.c.withdrawn_at.is_(None),
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 paths.c.placement == "placed",
             )
             .group_by(evidence.c.proposal_id, paths.c.topic_id, paths.c.topic_name)

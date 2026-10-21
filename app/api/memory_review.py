@@ -618,11 +618,18 @@ def _teaching_findings(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     if not _findings_on():
         return []
     from src.repositories import session_topic_findings_repo
+    from src.repositories.improvement_proposals_pg import NOT_SUPPORT_KINDS
     from src.session_analysis.topic_findings import REPEATED_TEACHING
 
     threads = sorted(
-        {(str(e["source"]), str(e["thread_id"])) for e in rows if e.get("source") and e.get("thread_id")}
-        - {(str(e["source"]), str(e["thread_id"])) for e in rows if e.get("withdrawn_at")}
+        {
+            (str(e["source"]), str(e["thread_id"]))
+            for e in rows
+            if e.get("source")
+            and e.get("thread_id")
+            and not e.get("withdrawn_at")
+            and e.get("evidence_kind") not in NOT_SUPPORT_KINDS
+        }
     )
     return [
         {

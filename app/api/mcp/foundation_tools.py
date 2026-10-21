@@ -122,11 +122,16 @@ def _rounded(value: Any) -> Any:
 _TAXONOMY_FINDING_FIELDS = ("id", "node_id", "level", "kind", "status", "window_start", "window_end", "detected_at")
 
 
+_TAXONOMY_FINDINGS_LIMIT = 1000
+
+
 def _taxonomy_findings_aggregate(listing: dict) -> dict:
+    rows = listing.get("findings") or []
     return {
         "counts": listing.get("counts") or {},
         "available": bool((listing.get("availability") or {}).get("available")),
-        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in listing.get("findings") or []],
+        "open": [{k: f.get(k) for k in _TAXONOMY_FINDING_FIELDS} for f in rows],
+        "truncated": len(rows) >= _TAXONOMY_FINDINGS_LIMIT,
     }
 
 
@@ -5953,8 +5958,8 @@ def register_foundation_tools(
         being missed (``recurring_missing_knowledge``) or people keep teaching
         the assistant (``repeated_teaching``). It carries ``counts`` by status
         and kind and the ``open`` and acted-on findings with ``node_id``,
-        ``level``, ``kind``, ``status`` and their window, never the
-        conversations behind them (join ``node_id`` against the tree for names
+        ``level``, ``kind``, ``status`` and their window (``truncated`` past
+        1000), never the conversations behind them (join ``node_id`` against the tree for names
         and health). While Topic Findings are off, ``findings`` is
         ``{"available": false}`` with nothing in it.
 
@@ -5997,7 +6002,10 @@ def register_foundation_tools(
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
             if findings:
                 f = await c.get(
-                    f"{root}/findings", params={"status": ["open", "acted"]}, headers=headers_fn(), timeout=30
+                    f"{root}/findings",
+                    params={"status": ["open", "acted"], "limit": _TAXONOMY_FINDINGS_LIMIT},
+                    headers=headers_fn(),
+                    timeout=30,
                 )
                 if f.status_code == 404:
                     result["findings"] = {"counts": {}, "available": False, "open": []}

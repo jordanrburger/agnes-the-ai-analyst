@@ -515,17 +515,6 @@ auth:
 #                                   # this many days one starts from scratch
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
-#   findings:                 # Topic Findings: Topics and Categories that need attention
-#     enabled: false          # daily, no LLM calls; needs clustering on
-#     window_days: 30         # each run's window; a finding resolves after a clear window
-#     low_success_gap_points: 15            # success this far below the instance's...
-#     low_success_min_conversations: 20     # ...over this many conversations...
-#     low_success_min_users: 3              # ...from this many people...
-#     low_success_min_behavioral_share: 0.6 # ...with mostly behavioural failures
-#     missing_knowledge_min_signals: 3      # knowledge_missing signals in the Topic...
-#     missing_knowledge_min_users: 2        # ...from this many people
-#     teaching_rate_multiple: 2.0           # taught/corrected per conversation vs instance
-#     teaching_min_users: 3
 #
 # Turning this on registers the scheduler rows for the enabled corpora on the
 # next scheduler restart (hourly by default —
