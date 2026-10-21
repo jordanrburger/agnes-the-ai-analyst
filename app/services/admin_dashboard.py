@@ -336,9 +336,12 @@ def _is_distributable(row: dict) -> bool:
 
 
 def _data_package_grants() -> list[dict]:
-    from src.repositories import resource_grants_repo
+    from connectors.internal.registry import USAGE_PACKAGE_SLUG
+    from src.repositories import data_packages_repo, resource_grants_repo
 
-    return resource_grants_repo().list_all(resource_type="data_package")
+    usage = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG, include_deleted=True)
+    grants = resource_grants_repo().list_all(resource_type="data_package")
+    return [g for g in grants if not usage or g["resource_id"] != usage["id"]]
 
 
 def _plural(n: int, one: str, many: str) -> str:
