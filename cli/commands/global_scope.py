@@ -111,8 +111,13 @@ def _agnes_binary() -> str:
 
 def _redacted(text: str) -> str:
     from cli.commands.doctor import _scrub
+    from cli.profile import WorkspaceProfileMismatch
 
-    return _scrub(text, (get_token() or "",))
+    try:
+        token = get_token() or ""
+    except (OSError, ValueError, WorkspaceProfileMismatch):
+        token = ""
+    return _scrub(text, (token,))
 
 
 def _claude_failure(result: subprocess.CompletedProcess) -> str:
