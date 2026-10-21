@@ -37,6 +37,14 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header",
+      ".ax-toolbar",
+      ".ax-by",
+      "#ax-pane-edit",
+      "#ax-pane-sim",
+      ".split-view"
+    ],
+    "reason": "Access by group is redesigned in React as a list of groups beside the open group (D29): the page header, the toolbar with its three-lens switch and the two in-page panes of the Jinja page become a SplitView whose list carries the section tabs and whose pane is the group's DetailPage. The person lens stays on the twin and the resource lens moved to /admin/access/resources, so the two heads hold the same group data in shapes that cannot be compared record by record."
   }
 }
