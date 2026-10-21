@@ -126,15 +126,23 @@ describe('isUnknownDomain', () => {
 })
 
 describe('unsharedDomains', () => {
-  const row = (unshared_domains: string[]) => ({ shared_with: shared({ unshared_domains }) })
+  const row = (unshared_domains: string[], kind: 'admins_only' | 'groups' = 'admins_only') => ({
+    shared_with: shared({ kind, unshared_domains }),
+  })
 
-  it('names each unshared domain once and counts the proposals that use one', () => {
-    const result = unsharedDomains([row(['md_ops']), row(['md_fin', 'md_ops']), row([])], domains)
+  it('names each unshared domain once and counts only proposals that reach admins alone', () => {
+    const result = unsharedDomains(
+      [row(['md_ops']), row(['md_fin', 'md_ops'], 'groups'), row([])],
+      domains,
+    )
     expect(result.domains.map((domain) => domain.name)).toEqual(['Finance', 'Operations'])
-    expect(result.proposalCount).toBe(2)
+    expect(result.adminsOnlyCount).toBe(1)
   })
 
   it('leaves out a domain the catalog does not know', () => {
-    expect(unsharedDomains([row(['md_gone'])], domains)).toEqual({ domains: [], proposalCount: 0 })
+    expect(unsharedDomains([row(['md_gone'])], domains)).toEqual({
+      domains: [],
+      adminsOnlyCount: 0,
+    })
   })
 })

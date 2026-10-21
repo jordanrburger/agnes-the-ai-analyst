@@ -25,7 +25,11 @@ export const UnsharedDomainsNote = ({
   const fix = canOpenAccess
     ? `Share ${them} with a group on Access`
     : `Ask an admin to share ${them} with a group on Access`
-  const affected = `${unshared.proposalCount} ${plural(unshared.proposalCount, 'proposal below reaches', 'proposals below reach')}`
+  const adminsOnly = unshared.adminsOnlyCount
+  const consequence =
+    adminsOnly > 0
+      ? `${adminsOnly} waiting ${plural(adminsOnly, 'proposal reaches', 'proposals reach')} only admins because of this. `
+      : ''
   return (
     <Note
       tone="warn"
@@ -33,7 +37,7 @@ export const UnsharedDomainsNote = ({
       heading={`${names} ${plural(count, "isn't", "aren't")} shared with any group`}
       actions={canOpenAccess ? shareActions(unshared.domains) : undefined}
     >
-      {`${affected} only admins through ${them}. ${fix}.`}
+      {`${consequence}${fix}.`}
     </Note>
   )
 }
