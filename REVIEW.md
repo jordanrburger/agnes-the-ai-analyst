@@ -55,7 +55,7 @@ drops.
 
 **Rule.** Added or changed lines carry no comments. Code must explain itself
 through names and structure; the why belongs in the PR description.
-Full text: [`CLAUDE.md` → "No comments in code"](CLAUDE.md#no-comments-in-code).
+Full text: [`CONTRIBUTING.md` → "No comments in code"](CONTRIBUTING.md#no-comments-in-code).
 
 **Flag:**
 
@@ -88,7 +88,7 @@ own service needs explicit approval, and the PR description must state how
 on-prem gets the feature: the same code path through a portable seam (the
 default), an on-prem alternative behind the same interface, or deliberately
 unavailable on-prem with a clean failure.
-Full text: [`CLAUDE.md` → "Cloud-agnostic by default — on-prem parity"](CLAUDE.md#cloud-agnostic-by-default--on-prem-parity).
+Full text: [`CONTRIBUTING.md` → "Cloud-agnostic by default — on-prem parity"](CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity).
 
 **Flag** when the PR description does not name the approval and the on-prem
 outcome:
@@ -129,7 +129,7 @@ row named `<feature>/<name>`, read with `system_secrets_repo().get(...)` on
 every call and set through a write-only admin endpoint (`require_admin`, value
 never returned or audited). An admin changes either on a running instance with
 no restart.
-Full text: [`CLAUDE.md` → "New configuration values and secrets"](CLAUDE.md#new-configuration-values-and-secrets--runtime-resolved-no-restart).
+Full text: [`docs/CONFIGURATION.md` → "Adding a configuration value or secret"](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
 
 **Flag:**
 
@@ -158,7 +158,7 @@ already has; environment reads in `cli/` (the analyst's laptop) and `tests/`.
 Each need has one sanctioned way. Report an added line that uses the
 **Never** column as a bug, even when existing code does the same — existing
 code is not precedent
-([`CLAUDE.md` → "Existing code is not precedent"](CLAUDE.md#existing-code-is-not-precedent)).
+([`CONTRIBUTING.md` → "Existing code is not precedent"](CONTRIBUTING.md#existing-code-is-not-precedent)).
 
 | Need | Use | Never |
 |---|---|---|
@@ -218,7 +218,7 @@ security or adversarial property, non-obvious logic running the product does
 not exercise, a contract case for an existing frozen DuckDB↔PG pair, or a
 whole-surface sweep that replaces many tests — and the PR description names
 which.
-Full text: [`CLAUDE.md` → "Tests are the exception, not the default"](CLAUDE.md#tests-are-the-exception-not-the-default).
+Full text: [`CONTRIBUTING.md` → "Tests are the exception, not the default"](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
 
 **Flag:**
 
