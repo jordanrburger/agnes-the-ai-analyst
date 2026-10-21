@@ -734,3 +734,14 @@ def test_the_delivery_worker_sends_the_header_and_refuses_to_send_without_it(mon
         _run_artifact_webhook_deliver({"webhook_id": created["id"], "body": {"kinds": ["version"]}})
     assert posts == [] and repo.failures == 1
     assert _SYNTHETIC not in str(exc.value) and _SYNTHETIC not in caplog.text
+
+
+def test_a_url_refusal_carries_no_detail_when_an_auth_header_is_set():
+    from src.artifacts.auth_header import describe_send_error
+
+    exc = ValueError("webhook host 'synthetic-test-credential-4722.example' resolves to a forbidden address")
+
+    assert describe_send_error(exc, refused="webhook url refused", secrets=("Bearer synthetic-test-credential-4722",)) == (
+        "webhook url refused"
+    )
+    assert describe_send_error(exc, refused="webhook url refused").startswith("webhook url refused: webhook host")

@@ -167,7 +167,7 @@ UNREADABLE_MESSAGE = "auth header could not be decrypted"
 def describe_send_error(exc: BaseException, *, refused: str, secrets: tuple[str, ...] = ()) -> str:
     if isinstance(exc, ValueError):
         reason = str(exc)
-        if reason and not any(secret and secret in reason for secret in secrets):
+        if reason and not any(secret for secret in secrets):
             return f"{refused}: {reason}"
         return refused
     if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
