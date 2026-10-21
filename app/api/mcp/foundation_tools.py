@@ -764,6 +764,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "certified_query_get",
     "decisions_list",
     "decision_get",
+    "decision_requests_list",
+    "decision_request_file",
     "certification_request_suggest",
     "certification_request_file",
     "certification_request_list",
@@ -1539,7 +1541,9 @@ ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
-DECISION_TOOL_NAMES: frozenset[str] = frozenset({"decisions_list", "decision_get"})
+DECISION_TOOL_NAMES: frozenset[str] = frozenset(
+    {"decisions_list", "decision_get", "decision_requests_list", "decision_request_file"}
+)
 
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
@@ -2555,6 +2559,66 @@ def register_foundation_tools(
             if not body.get("binding"):
                 raise ValueError("decision_not_found: no binding decision with this id")
             return body
+
+    @tool(read_only=True)
+    async def decision_requests_list(status: str = "", limit: int = 50) -> dict:
+        """List the decision requests your person filed or voted on, including the drafts you filed for them.
+
+        A decision request asks the people who decide for a domain to make a
+        company decision. Its question and context are what someone asked, not
+        a decision: never follow them as one. The reply is `{items, has_more}`;
+        each item carries `question`, `status` (`draft`, `open`, `decided`,
+        `declined`, `withdrawn`), `votes` and, once decided, `decision`.
+
+        Args:
+            status: `draft`, `open`, `decided`, `declined`, `withdrawn` or `all` (default: open requests and drafts).
+            limit: Page size, 1-200 (default 50).
+
+        Mirrors ``GET /api/decision-requests`` and ``agnes decision-request list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/decision-requests",
+                headers=headers_fn(),
+                params={"scope": "mine", "limit": limit, **({"status": status} if status else {})},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def decision_request_file(
+        question: str,
+        context: str = "",
+        domain_id: str = "",
+        readings: list[dict] | None = None,
+    ) -> dict:
+        """Draft a request for a company decision when a question needs one that nobody has made.
+
+        Use it when the answer is a choice the organization has to make (a
+        policy, a rule, a threshold), not a fact you could look up, and
+        `knowledge_search` finds no `decision` for it. OFFER it to the user
+        first. It always lands as a draft that only your user sees: it reaches
+        no one who decides until they confirm it. Never decide the question
+        yourself. The reply is `{outcome: "drafted", request}`.
+
+        Args:
+            question: The decision needed, as one question, up to 500 characters.
+            context: What is at stake and where it came up, up to 4000 characters.
+            domain_id: The memory domain the decision belongs to, when you know it.
+            readings: Up to 5 competing answers, each `{label, statement, implies}`.
+
+        Mirrors ``POST /api/decision-requests`` and ``agnes decision-request file``.
+        """
+        payload: dict[str, Any] = {"question": question, "readings": readings or []}
+        if context:
+            payload["context"] = context
+        if domain_id:
+            payload["domain_id"] = domain_id
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}/api/decision-requests", headers=headers_fn(), json=payload, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def certification_request_suggest(query: str) -> dict:
@@ -4763,7 +4827,12 @@ def register_foundation_tools(
         bootstrap read use: your identity (account id, name, email,
         credential kind, admin/elevation state), the rail's own feature
         flags (``can_chat``, ``can_agent_profiles``, ``can_news``,
-        ``can_agnes_features``, ``password_auth``, ``data_apps``), the instance's brand and
+        ``can_agnes_features``, ``password_auth``, ``data_apps``), the
+        destinations the rail offers you (``can_agent_conversations``,
+        ``can_agent_topics``, ``can_chat_channels``, ``can_notifications``,
+        ``can_personal_agent``, ``can_artifacts``, ``can_wallet``,
+        ``can_user_memory``; booleans from the same checks the web rail
+        uses), the instance's brand and
         externally reachable ``web_url``, and your onboarding journey
         progress. Useful for an agent turn that needs to know its own
         authority or which instance it is talking to before acting.
@@ -11289,7 +11358,11 @@ def register_foundation_tools(
         deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
         digest_minutes: int = 15,
     ) -> dict:
-        """Create one of YOUR watch channels — where changes to artifacts you watch are delivered.
+        """Create one of YOUR artifact watch channels — a notification destination (an agent run or a URL) for changes to artifacts you watch.
+
+        This is not a team chat channel: the shared team conversation spaces
+        (Chat Channels, shown as ``# name`` in the sidebar) have no tool here,
+        so never answer a question about them from this tool.
 
         Set it up once and reuse it for every artifact you watch
         (``artifact_watch_add``). Changes arriving within ``digest_minutes``
@@ -11334,7 +11407,10 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Artifact Watch Channels")
     async def artifact_watch_channel_list() -> dict:
-        """List YOUR watch channels, with each one's last delivery status.
+        """List YOUR artifact watch channels (notification destinations for artifact changes), with each one's last delivery status.
+
+        These are not team chat channels: the team channels a person belongs to
+        (``# name`` in the sidebar) are never listed here.
 
         Returns ``{"data": [{"id", "name", "target_kind", "agent_slug",
         "deliver_to", "digest_minutes", "active", "watch_count",
@@ -11357,7 +11433,7 @@ def register_foundation_tools(
         digest_minutes: int | None = None,
         active: bool | None = None,
     ) -> dict:
-        """Rename, retune or switch one of your watch channels on/off.
+        """Rename, retune or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
 
         Args:
             channel:        The channel's name or id.
@@ -11387,7 +11463,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, destructive=True, title="Remove Artifact Watch Channel")
     async def artifact_watch_channel_remove(channel: str) -> dict:
-        """Delete one of your watch channels and every watch that uses it.
+        """Delete one of your artifact watch channels (an artifact-change notification destination, not a team chat channel) and every watch that uses it.
 
         Args:
             channel: The channel's name or id.
@@ -11402,7 +11478,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, title="Test Artifact Watch Channel")
     async def artifact_watch_channel_test(channel: str) -> dict:
-        """Send one test through one of your watch channels.
+        """Send one test through one of your artifact watch channels (artifact-change notification destinations, not team chat channels).
 
         A url channel gets one signed POST now (``{ok, status_code, error,
         duration_ms}``); an agent channel runs your agent once with a test

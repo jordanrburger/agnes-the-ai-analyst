@@ -6866,6 +6866,14 @@ document.querySelectorAll("[data-wsrc]").forEach((opt) => {
   });
 });
 
+function _openWizardFor(type) {
+  if (type === "sharepoint" && _spWizardAvailable) {
+    openSpWizard();
+    return;
+  }
+  openWizard(type !== "sharepoint" && Object.hasOwn(CONNECTOR, type) ? type : undefined);
+}
+
 // Step 1 primary: what "continue" means depends on the connector.
 document.getElementById("ds-wizard-connect-btn").addEventListener("click", () => {
   if (_wizardSource === "bigquery") {
@@ -7146,7 +7154,7 @@ loadConnections().then(() => {
       const strip = document.querySelector(".apg-strip--warn[role='alert']");
       if (strip) strip.scrollIntoView({ block: "center", behavior: "smooth" });
     } else {
-      openWizard();
+      _openWizardFor(_params.get("add"));
     }
   }
 });

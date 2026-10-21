@@ -2819,7 +2819,7 @@ def _memory_items_domains_section(dom_entries, user) -> list:
 
     audience = audience_for(user)
     repo = memory_domains_repo()
-    active = memory_items_repo().list_active_for_delivery() if delivery_enabled() else []
+    active = memory_items_repo().list_active_for_delivery(reader=audience.reader) if delivery_enabled() else []
     out: list = []
     for entry in dom_entries:
         dom = repo.get(entry.id)

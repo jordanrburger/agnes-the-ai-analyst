@@ -22,6 +22,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from src.db_transient import is_transient_db_error
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
+from src.repositories.session_taxonomy_pg import apply_fit_match
+from src.session_analysis.taxonomy import ClusterLink, MatchPolicy
 
 # Same 384-dim bge-small space as SessionFacetEmbedding.embedding (see
 # session_facet_embeddings_pg.py's own ``_EMBED_DIM``, itself mirroring
@@ -45,6 +47,12 @@ def _complete_run_retry_sleep(seconds: float) -> None:
     """The retry loop's only wall-clock wait, behind one seam — a test can
     monkeypatch this to assert the retry COUNT without spending the time."""
     time.sleep(seconds)
+
+
+def _link_columns(link: ClusterLink | None) -> dict[str, Any]:
+    if link is None:
+        return {"node_id": None, "match_kind": None, "match_cosine": None}
+    return {"node_id": link.node_id, "match_kind": link.match_kind, "match_cosine": link.match_cosine}
 
 
 class SessionTopicsPgRepository:
@@ -106,6 +114,8 @@ class SessionTopicsPgRepository:
         n_conversations: int,
         mean_distance: float,
         completed_at: datetime,
+        match_policy: MatchPolicy | None = None,
+        seed_run_id: str | None = None,
     ) -> None:
         """See the class docstring for the one-transaction contract.
 
@@ -156,6 +166,8 @@ class SessionTopicsPgRepository:
                     n_conversations=n_conversations,
                     mean_distance=mean_distance,
                     completed_at=completed_at,
+                    match_policy=match_policy or MatchPolicy(),
+                    seed_run_id=seed_run_id,
                 )
                 return
             except Exception as exc:
@@ -174,24 +186,22 @@ class SessionTopicsPgRepository:
         n_conversations: int,
         mean_distance: float,
         completed_at: datetime,
+        match_policy: MatchPolicy,
+        seed_run_id: str | None,
     ) -> None:
         """One SERIALIZABLE attempt at :meth:`complete_run` — split out so
         the retry loop there can re-run exactly this (idempotent: a failed
         attempt's writes never commit, so retrying from scratch is safe)."""
         with self._engine.connect().execution_options(isolation_level="SERIALIZABLE") as conn, conn.begin():
-            if topics:
-                conn.execute(
-                    pg_insert(SessionTopic.__table__),
-                    [{"run_id": run_id, **t} for t in topics],
-                )
-            if assignments:
-                conn.execute(
-                    pg_insert(SessionTopicAssignment.__table__),
-                    [{"run_id": run_id, **a} for a in assignments],
-                )
-            this_created_at = conn.execute(
-                select(SessionTopicRun.created_at).where(SessionTopicRun.id == run_id)
-            ).scalar_one()
+            this_run = conn.execute(
+                select(
+                    SessionTopicRun.created_at,
+                    SessionTopicRun.fit_mode,
+                    SessionTopicRun.embedding_model,
+                    SessionTopicRun.embedding_version,
+                ).where(SessionTopicRun.id == run_id)
+            ).one()
+            this_created_at = this_run.created_at
             # MAX, not an arbitrary row: if more than one run is ever active
             # at once, comparing against a single, unordered "first" active
             # row could pick an OLDER one and let this fit's unconditional
@@ -202,6 +212,7 @@ class SessionTopicsPgRepository:
             if current_active_created_at is not None and current_active_created_at > this_created_at:
                 # A run that started later is already active; this fit
                 # was working from older vectors, so leave it alone.
+                self._insert_members(conn, run_id, topics, assignments)
                 conn.execute(
                     update(SessionTopicRun.__table__)
                     .where(SessionTopicRun.id == run_id)
@@ -214,6 +225,18 @@ class SessionTopicsPgRepository:
                     )
                 )
                 return
+            match = apply_fit_match(
+                conn,
+                run_id=run_id,
+                fit_mode=this_run.fit_mode,
+                seed_run_id=seed_run_id,
+                embedding=(this_run.embedding_model, this_run.embedding_version),
+                topics=topics,
+                policy=match_policy,
+                now=completed_at,
+            )
+            linked = [{**t, **_link_columns(match.links.get(t["topic_id"]))} for t in topics]
+            self._insert_members(conn, run_id, linked, assignments)
             # Supersede first, activate second: two active runs must
             # never coexist, not even inside this transaction's own
             # ordering.
@@ -230,6 +253,21 @@ class SessionTopicsPgRepository:
                     mean_distance=mean_distance,
                     completed_at=completed_at,
                 )
+            )
+
+    @staticmethod
+    def _insert_members(
+        conn: Any, run_id: str, topics: list[dict[str, Any]], assignments: list[dict[str, Any]]
+    ) -> None:
+        if topics:
+            conn.execute(
+                pg_insert(SessionTopic.__table__),
+                [{"run_id": run_id, **t} for t in topics],
+            )
+        if assignments:
+            conn.execute(
+                pg_insert(SessionTopicAssignment.__table__),
+                [{"run_id": run_id, **a} for a in assignments],
             )
 
     def fail_run(self, run_id: str, *, error: str, completed_at: datetime) -> None:

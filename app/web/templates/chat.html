@@ -23,6 +23,9 @@
      rules of equal specificity are meant to win. #}
   <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
+  {% if can_chat_channels %}
+  <link rel="stylesheet" href="{{ static_url('css/chat_channels.css') }}" />
+  {% endif %}
   {# The readable body of an approval card (shared with the agent builder). #}
   <link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
@@ -77,6 +80,77 @@
      .rail-history), which owns #chat-list / #cloud-chat-empty-state /
      #chat-journey there — this page has no in-page sidebar of its own. #}
 
+  {% if can_chat_channels %}
+  <section id="channel-view" class="cc-view" aria-label="Channel" hidden>
+    <header class="cc-head">
+      <div class="cc-head-text">
+        <p id="cc-agent" class="cc-eyebrow"></p>
+        <h2 id="cc-title" class="cc-title"></h2>
+        <div class="cc-members-wrap">
+          <button type="button" id="cc-members" class="cc-members" aria-expanded="false" aria-controls="cc-members-pop" hidden></button>
+          <div id="cc-members-pop" class="cc-members-pop" role="dialog" aria-label="People in this channel" hidden>
+            <input id="cc-members-filter" class="cc-members-filter" type="search" placeholder="Filter people" aria-label="Filter people" autocomplete="off" hidden>
+            <ul id="cc-members-list" class="cc-members-list"></ul>
+            <a id="cc-members-add" class="cc-members-add" href="#" hidden>Add people</a>
+          </div>
+        </div>
+      </div>
+      <a id="cc-settings" class="btn btn-secondary btn-sm" href="#" hidden>Settings</a>
+    </header>
+    <p id="cc-status" class="cc-banner" role="status" hidden></p>
+    <div class="cc-body">
+      <aside class="cc-threads" aria-label="Team topics">
+        <h3 class="cc-threads-title">Team topics</h3>
+        <form id="cc-new-thread" class="cc-new-thread">
+          <label class="cc-sr" for="cc-new-thread-title">New team topic title</label>
+          <input id="cc-new-thread-title" type="text" maxlength="120" placeholder="New team topic" autocomplete="off">
+          <button type="submit" class="btn btn-secondary btn-sm">Start</button>
+        </form>
+        <p id="cc-thread-error" class="cc-error" role="alert" hidden></p>
+        <ul id="cc-thread-list" class="cc-thread-list"></ul>
+        <button type="button" id="cc-closed-toggle" class="cc-closed-toggle" aria-expanded="false" aria-controls="cc-closed-list">Done team topics</button>
+        <ul id="cc-closed-list" class="cc-thread-list" hidden></ul>
+      </aside>
+      <section class="cc-thread" aria-label="Thread">
+        <div id="cc-thread-head" class="cc-thread-head" hidden>
+          <h3 id="cc-thread-title" class="cc-thread-title"></h3>
+          <form id="cc-rename" class="cc-rename" hidden>
+            <label class="cc-sr" for="cc-rename-input">Team topic title</label>
+            <input id="cc-rename-input" type="text" maxlength="120" autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-sm">Save</button>
+            <button type="button" id="cc-rename-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+          </form>
+          <div class="cc-thread-actions">
+            <button type="button" id="cc-rename-open" class="btn btn-ghost btn-sm">Rename</button>
+            <button type="button" id="cc-close-thread" class="btn btn-secondary btn-sm">Mark done</button>
+          </div>
+        </div>
+        <div id="cc-empty" class="cc-empty" hidden></div>
+        <div id="cc-scroll" class="cc-scroll">
+          <button type="button" id="cc-earlier" class="btn btn-secondary btn-sm cc-earlier" hidden>Load earlier messages</button>
+          <ol id="cc-messages" class="cc-messages" role="log" aria-live="polite" aria-label="Messages"></ol>
+        </div>
+        <div id="cc-working" class="cc-working" role="status" hidden>
+          <span id="cc-working-text"></span>
+          <button type="button" id="cc-stop" class="btn btn-danger btn-sm" hidden>Stop</button>
+        </div>
+        <p id="cc-error" class="cc-error" role="alert" hidden></p>
+        <form id="cc-composer" class="cc-composer" hidden>
+          <label class="cc-sr" for="cc-input">Message</label>
+          <div id="cc-menu" class="cloud-chat-slash-menu" hidden>
+            <ul id="cc-menu-results" class="cloud-chat-slash-menu-results" role="listbox"></ul>
+          </div>
+          <textarea id="cc-input" rows="3" placeholder="Write a message" aria-autocomplete="list" aria-controls="cc-menu-results"></textarea>
+          <div class="cc-composer-row">
+            <button type="submit" id="cc-send" class="btn btn-primary">Send</button>
+          </div>
+          <p id="cc-ask-help" class="cc-help"></p>
+        </form>
+      </section>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="cloud-chat-main">
     {# Active conversation header. JS toggles ``hidden`` based on
        whether we're in an empty-state shell (no current chat) or
@@ -107,6 +181,15 @@
          reader's groups gave access, and a way to see how it is set up. Filled
          by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
       <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
+      <button type="button" id="chat-agent-panel-open" class="cloud-chat-agent-panel-btn"
+              title="Agent panel"
+              aria-label="Agent panel" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="1.5"/>
+          <path d="M10 2.5v11"/>
+        </svg>
+      </button>
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -143,7 +226,7 @@
       </button>
     </header>
     <div id="chat-topic-banner" class="cloud-chat-topic-banner" role="status" hidden>
-      <span class="cloud-chat-topic-banner-text">This topic is closed</span>
+      <span class="cloud-chat-topic-banner-text">This topic is done</span>
       <button type="button" id="chat-topic-reopen" class="cloud-chat-topic-banner-action">Reopen</button>
     </div>
 
@@ -1204,6 +1287,7 @@
   {# Deck preview widget island (ADR-FE-7). Hidden until chat.js opens a
      deck; hidden elements take no grid track. #}
   <div data-agnes-island="deck-preview" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
+  <div data-agnes-island="agent-panel" data-placement="docked" data-toasts="own" data-agnes-spa-portal class="tailwindcss-preflight" hidden></div>
 </div>
 {% endblock %}
 
@@ -1255,10 +1339,14 @@
      script, before chat.js, which reads window.suggestedQuestionChips. #}
   <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {% if can_chat_channels %}
+  <script src="{{ static_url('js/chat_channels.js') }}" defer></script>
+  {% endif %}
   {% if voice_presence is defined and voice_presence %}
   <script>window.AgnesVoiceCall.restore();</script>
   {% endif %}
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
   {{ spa_island_tags('src/islands/decision-panel/main.tsx') }}
   {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
+  {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
 {% endblock %}

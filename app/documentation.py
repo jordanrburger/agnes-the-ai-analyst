@@ -340,6 +340,7 @@ GATED_PATHS: dict[str, str] = {
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
     "/memory/items": "corporate_memory_v2",
+    "/channels/new": "chat_channels",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")

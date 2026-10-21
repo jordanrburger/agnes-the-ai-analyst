@@ -853,9 +853,10 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
-  (never `:daily`, and never the Artifact Registry mirror) and the failed
-  image gains a `:deprecated-*` audit alias.
+  preserved) — only the `:stable` and `:rapid` aliases are re-pointed (in
+  GHCR, and in the Artifact Registry mirror when it is configured; never
+  `:daily`) and the failed image gains a `:deprecated-*` audit alias in GHCR
+  and, when it is configured, in the mirror (copied by digest and verified).
 - Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
@@ -886,9 +887,22 @@ them carry the build's own digest, and the workflow verifies every one before
 reporting success. Keep it for instances already pinned to it; pin `daily` for
 anything new.
 
-`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
-Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
-older name `standard`) or a CalVer tag, never `rapid`.
+### Artifact Registry mirror
+
+`release.yml`, `promote-daily.yml` and `rollback.yml` also
+publish to a private Artifact Registry repository when all five repository
+variables are set: `AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`
+(the full Workload Identity provider resource name) and `AR_WRITER_SA` (the
+service account holding `roles/artifactregistry.writer` on that repository).
+With any of them unset, every workflow skips the mirror. The workflows
+authenticate through GitHub OIDC and Workload Identity Federation
+(`id-token: write`); no service-account key is stored in GitHub. The mirror
+carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
+`standard` — plus the `stable-YYYY.MM.N` CalVer tags of builds made while it
+was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
+`deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
+`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
+`dev-<slug>`, `dev-<prefix>-latest` and the `vX.Y.Z` version-tag images.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds

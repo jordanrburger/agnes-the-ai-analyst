@@ -1806,7 +1806,7 @@ def memory_approve(
     """Approve a pending memory, promoting it to active.
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
-    the server's `agent_memories_repo().approve` semantics.
+    the server's `memory_notes_repo().approve` semantics.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """

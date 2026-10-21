@@ -556,6 +556,18 @@ def _agent_topics_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def _chat_channels_nav_enabled(user: dict | None) -> bool:
+    from src.chat_channels.config import channels_enabled
+
+    if not _agent_conversations_nav_enabled(user):
+        return False
+    try:
+        return channels_enabled()
+    except Exception:
+        logger.warning("chat channels visibility could not be resolved", exc_info=True)
+        return False
+
+
 def _personal_agent_conversation_agent_id(user: dict | None) -> str | None:
     from src.repositories import personal_agents_repo
 
@@ -3927,13 +3939,17 @@ async def library_file_detail(
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
-    col, row, is_admin, _can_parent = _resolve_library_file(slug, file_id, user, conn)
+    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    url_scope = read_scope_for_request(user)
+    if not can_parent:
+        url_scope = url_scope.widened_by_file_grant(col["id"])
 
     size = row.get("size_bytes")
     # A file inside a source-managed collection is a mirror of something at the
     # source: deleting it here would be undone by the next crawl, so the page
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
+    from src.source_links import source_urls_for_files
 
     # A GET page: choose controls, never refuse the page — the API keeps
     # the fail-closed default for the write itself.
@@ -3947,6 +3963,7 @@ async def library_file_detail(
         collection=col,
         file=row,
         file_size_display=_human_size(size) if size else None,
+        file_source_url=source_urls_for_files(url_scope, [file_id]).get(file_id),
         file_visibility=visibility_for(ResourceType.CORPUS_FILE.value, file_id),
         # An owner (or admin) may change this one file's sharing from here.
         can_share=is_admin or col.get("created_by") == user["id"],
@@ -4913,6 +4930,19 @@ def _wallet_nav_enabled(user: dict | None) -> bool:
         return False
 
 
+def rail_capabilities(user: dict | None) -> dict[str, bool]:
+    return {
+        "can_agent_conversations": bool(_agent_conversations_nav_enabled(user)),
+        "can_agent_topics": bool(_agent_topics_nav_enabled(user)),
+        "can_chat_channels": bool(_chat_channels_nav_enabled(user)),
+        "can_notifications": bool(_notifications_nav_enabled(user)),
+        "can_personal_agent": bool(_personal_agent_nav_enabled(user)),
+        "can_artifacts": bool(_artifacts_nav_enabled()),
+        "can_wallet": bool(_wallet_nav_enabled(user)),
+        "can_user_memory": bool(_chat_user_memory_nav_enabled(user)),
+    }
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -5009,22 +5039,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
-        # "Artifacts" rail entry visibility (plan Task 11) — same
-        # read-live-not-cached rule as can_data_apps above; the hard gate is
-        # each `/artifacts*` page route's own redirect-to-`/` when the
-        # switch is off.
-        "can_artifacts": _artifacts_nav_enabled(),
-        "can_personal_agent": _personal_agent_nav_enabled(user),
-        "can_agent_conversations": _agent_conversations_nav_enabled(user),
-        "can_agent_topics": _agent_topics_nav_enabled(user),
+        **rail_capabilities(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
-        "can_wallet": _wallet_nav_enabled(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
         "can_corporate_memory": delivery_enabled(),
-        "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API
         # routers, this only hides the entry point).
@@ -5038,7 +5059,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
-        "can_notifications": _notifications_nav_enabled(user),
         "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on

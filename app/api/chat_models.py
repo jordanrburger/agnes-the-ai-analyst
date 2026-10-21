@@ -365,3 +365,4 @@ class MessagesPage(BaseModel):
 
     messages: list[ChatMessage]
     next_cursor: str | None = None
+    agent_post_seq: int | None = None

@@ -26,11 +26,13 @@ Agents receive only **binding** decisions: the active ones in the memory domains
 
 Binding decisions reach an agent in two ways, and both show only the active decisions in the memory domains you receive.
 
-**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the corporate memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict. Do not edit the file; the next pull rewrites it.
+**A rules file.** `agnes pull` writes the decisions to `.claude/rules/km_decisions.md` in your workspace, next to the corporate memory rules. Web chat sessions and the Kai engine get the same file when a session starts. The file opens with a statement that the decisions are binding: agents follow them, cite the decision's id when they rely on one, and do not let memory notes or documents override them. If something contradicts a decision, the agent follows the decision and points out the conflict, and when a question needs a decision nobody has made, it says so instead of deciding. Do not edit the file; the next pull rewrites it.
 
 **A size budget.** The file stays within a token budget, 4000 tokens by default, which an admin changes with `company_decisions.bundle_token_budget` on [Instance settings](/admin/server-config) (between 500 and 50000; it applies to the next pull or chat session, no restart). Decisions recorded in the last 30 days come first, then the ones agents have looked up most often, then the newest. Each full entry gives the title, the statement, who decided it and when, the memory domain (or "Organization-wide"), the id, and a mark when its review is overdue. The rationale is not included; an agent that needs it fetches the decision with `decision_get`. Decisions that no longer fit in full are listed by title and id under "More decisions: fetch with decision_get", and the file ends with a count of any decisions it could not list.
 
 **Search.** Agents read decisions with the MCP tools `decisions_list` and `decision_get`. `knowledge_search` also returns the active decisions that match a question, marked as the `decision` result type and binding, and the global search lists them too. A decision found this way is no different from one in the file.
+
+**Standing instructions.** An agent's instructions say that a company decision outranks memory notes and documents. The agent cites the id of each decision it relies on, follows the decision when a note, a document or a request contradicts it and says that they disagree, and says so when a question needs a decision nobody has made instead of deciding it itself. In web chat, a cited decision appears among the answer's sources with its title, and the citation counts as a lookup in the usage that orders the file.
 
 Memory-check sessions and co-drive sessions get no rules files, so they do not receive the decisions file; co-drive sessions still reach decisions through `knowledge_search`. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
 
@@ -67,6 +69,27 @@ What was decided never changes in place, so an agent that followed a decision al
 
 Nothing is ever deleted: superseded, retired and rejected decisions stay in the log with who did what and when.
 
+## Asking for a decision
+
+When something needs a decision nobody has made, ask for one with a decision request on [Decision requests](/decisions/requests), linked from the Decisions page, with **Ask for a decision**. Give the question, what is at stake, and the competing answers if you know them. Choose the memory domain it belongs to when you can.
+
+- **Who gets it.** The people with decision rights on the domain get an Inbox notice. When the domain has none, or the request has no domain, the admins get it and the request is marked as having no decision owner.
+- **Asking again.** If an open request already asks the same question, ignoring case and spacing, your request adds your vote to it instead of opening another.
+- **Agents.** An agent that hits an unsettled question can only draft a request. A draft reaches no one: only you see it, in your Inbox, until you confirm it. Confirming opens it, or adds your vote to an open request for the same question.
+- **From an open knowledge question.** On the [Improvement](/admin/improvement/questions) page's Open questions list, admins choose **Request a decision** on a question (or run `agnes decision-request file --open-question <question id>`). The request takes the question's wording. Once it is decided, the question moves to the Decided view and links to its decision.
+
+A decision owner answers a request in one of three ways:
+
+- **Decide** records a new decision for it. The request closes as decided, and the open knowledge question with the same wording is marked decided. A decision recorded for someone else stays pending, and the request stays open until that person confirms it.
+- **Link** answers it with a decision that already exists. You need decision rights on both domains, and the decision's owners are told.
+- **Decline** closes it without a decision, with a note such as "no decision needed" or "not ours".
+
+The person who asked can also withdraw it. Everyone who asked or voted is told how it ended. A request never expires.
+
+On [Decision requests](/decisions/requests), **To decide** lists the open requests in the domains you decide for, **Asked by me** what you asked for or voted on, and **Drafts** the requests your agents drafted for you; admins also see **All**. Open a request to vote for it (**I need this too**), confirm or discard a draft, or, as a decision owner, **Decide** it or decline it from its menu. In web chat, an agent that drafts a request shows you a card first; the draft then waits in Drafts and your Inbox until you confirm it.
+
+When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the curator of the note's domain approves. A decision never removes a note by itself.
+
 ## From the command line
 
 ```bash
@@ -81,6 +104,15 @@ agnes decision supersede <id> --title "Travel policy" --statement "Economy class
 agnes decision retire <id> --reason "We no longer have a travel policy."
 agnes decision reaffirm <id> --review-by 2027-06-30
 agnes decision edit <id> --rationale "Agreed at the quarterly review."
+
+agnes decision-request file "Which class do we book for short flights?" --domain <domain id>
+agnes decision-request list                  # what you asked for or voted on, drafts included
+agnes decision-request list --scope routed   # open requests in domains you decide for
+agnes decision-request confirm <id>          # send a draft your agent wrote
+agnes decision-request decide <id> --title "Travel class" --statement "Economy class for flights under 6 hours."
+agnes decision-request decide <id> --link <decision id>
+agnes decision-request decline <id> --note "No decision needed."
+agnes decision-request withdraw <id> --note "Answered elsewhere."
 ```
 
 Add `--json` to any of them for the raw data.

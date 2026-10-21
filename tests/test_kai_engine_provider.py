@@ -6000,6 +6000,22 @@ def test_destroying_an_api_session_ends_its_engine_sandbox(monkeypatch):
     asyncio.run(_run())
 
 
+def test_retiring_a_conversational_session_ends_its_engine_sandbox(monkeypatch):
+    async def _run():
+        import src.repositories as repos
+
+        chat_id = str(uuid.uuid4())
+        monkeypatch.setattr(repos, "chat_session_repo", lambda: _session_repo(Surface.WEB))
+        transport = _CloseTransport()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=transport)
+        await provider.retire_sandbox(chat_id=chat_id)
+        assert [(r.method, str(r.url)) for r in transport.calls] == [
+            ("DELETE", f"http://engine:3000/api/chat/{chat_id}/sandbox")
+        ]
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("surface", [Surface.WEB, Surface.SLACK_DM, Surface.SLACK_THREAD, Surface.TEAMS_DM])
 def test_a_conversational_session_keeps_its_engine_sandbox(monkeypatch, surface):
     async def _run():

@@ -156,6 +156,89 @@ def channel_delete(
     )
 
 
+@channel_app.command("rail")
+def channel_rail(
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
+) -> None:
+    """Your channels grouped by their agent, with the unread messages you can read in each."""
+
+    def render(body: dict) -> None:
+        groups = body.get("data") or []
+        if not groups:
+            typer.echo("You are not in any channel yet.")
+            return
+        for group in groups:
+            typer.echo(f"{group.get('agent_name')}")
+            for row in group.get("channels") or []:
+                flags = " (agent paused)" if row.get("blocked") else ""
+                flags += " (history hidden)" if row.get("sealed") else ""
+                typer.echo(f"  {row.get('id')}  {row.get('unread', 0):>4} unread  {row.get('name')}{flags}")
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json("/api/v1/chat-channels/rail"), render)
+
+
+@channel_app.command("agents")
+def channel_agents(
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
+) -> None:
+    """The agents you may seat in a new channel: yours or shared with you, and allowed in channels by their owner."""
+
+    def render(body: dict) -> None:
+        rows = body.get("data") or []
+        if not rows:
+            typer.echo("No agent is available for channels. Its owner allows it with: agnes channel allow-agent <slug>")
+            return
+        for row in rows:
+            typer.echo(f"{row.get('id')}  {row.get('slug') or '':<24}  {row.get('name')}")
+        typer.echo("source: server")
+
+    _show(as_json, lambda: api_get_json("/api/v1/chat-channels/agent-options"), render)
+
+
+@channel_app.command("scope-options")
+def channel_scope_options(
+    agent: str = typer.Argument(..., help="Agent slug or id from `agnes channel agents`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
+) -> None:
+    """What you may declare as the scope of a new channel with this agent: data both you and the agent reach."""
+
+    def render(body: dict) -> None:
+        for package in body.get("data_packages") or []:
+            typer.echo(f"data_package:{package['id']}  {package['name']}  ({package['table_count']} tables)")
+        for table in body.get("tables") or []:
+            typer.echo(f"table:{table['id']}  {table['name']}")
+        for collection in body.get("collections") or []:
+            typer.echo(f"collection:{collection['id']}  {collection['name']}")
+        typer.echo("source: server")
+
+    _show(
+        as_json,
+        lambda: api_get_json(f"/api/v1/chat-channels/agent-options/{encode_segment(agent)}/scope"),
+        render,
+    )
+
+
+@channel_app.command("read")
+def channel_read(
+    thread_id: str = typer.Argument(..., help="Thread id"),
+    seq: int | None = typer.Option(None, "--seq", help="Mark read up to this message number (default: the last one)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Mark a thread read up to a message. The mark only moves forward."""
+    path = f"/api/v1/chat-channel-threads/{encode_segment(thread_id)}"
+
+    def mark() -> dict:
+        target = seq if seq is not None else int(api_get_json(path).get("message_count", 0))
+        return api_post_json(f"{path}/read", {"seq": target})
+
+    _mutate(
+        as_json,
+        mark,
+        lambda body: f"Read up to {body.get('read_seq')} of {body.get('last_seq')}; {body.get('unread')} unread.",
+    )
+
+
 @channel_app.command("scope")
 def channel_scope(
     channel_id: str = typer.Argument(..., help="Channel id"),
@@ -349,7 +432,7 @@ def channel_messages(
 @channel_app.command("post")
 def channel_post(
     thread_id: str = typer.Argument(..., help="Thread id"),
-    text: str = typer.Argument(..., help="Message text; @<agent-slug> in it asks the agent"),
+    text: str = typer.Argument(..., help="Message text; @<agent-slug> asks the agent, @<handle> of a member notifies them"),
     ask: bool = typer.Option(False, "--ask", help="Ask the channel's agent even without an @mention in the text"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:

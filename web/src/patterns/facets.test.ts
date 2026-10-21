@@ -5,6 +5,7 @@ import {
   chipValues,
   countText,
   facetOptions,
+  relaxSuggestion,
   type Facet,
 } from './facets'
 
@@ -73,5 +74,27 @@ describe('wording copied from filter_toolbar.js', () => {
   })
   it('counts applied values, not facets', () => {
     expect(appliedCount({ shared: ['Shared'], tier: ['Automatic', 'Optional'], cat: [] })).toBe(3)
+  })
+})
+
+describe('relaxSuggestion', () => {
+  it('suggests dropping the facet that frees the most rows', () => {
+    const picked = { shared: ['Not shared'], cat: ['Finance'] }
+    const suggestion = relaxSuggestion(rows, [shared, cat], picked)
+    expect(suggestion).toMatchObject({
+      facetKey: 'shared',
+      total: 1,
+      selection: { cat: ['Finance'] },
+    })
+    expect(suggestion?.label).toBe('“Sharing: Not shared”')
+  })
+
+  it('offers nothing when no single facet is to blame, or when told to skip it', () => {
+    expect(
+      relaxSuggestion(rows, [shared, cat], { shared: ['Nope'], cat: ['Nope'] }),
+    ).toBeUndefined()
+    expect(
+      relaxSuggestion(rows, [shared, cat], { cat: ['Sales'] }, (f) => f.key === 'cat'),
+    ).toBeUndefined()
   })
 })

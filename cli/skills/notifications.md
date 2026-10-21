@@ -23,6 +23,8 @@ inbox for 90 days (Postgres-backed servers only):
 ```bash
 agnes notifications list --unread        # newest first; --limit N, --before CURSOR, --json
 agnes notifications read <id>            # or: agnes notifications read --all
+agnes notifications count                # needs you (new), unread updates, unread total; --json
+agnes notifications seen                 # resets only the "new" count; nothing is read or handled
 ```
 Each item has a `reason` (why you got it), a `url` (where to act) and
 `target_type`/`target_id` (the record it is about). Sync completions and

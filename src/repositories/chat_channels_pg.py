@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -101,6 +102,12 @@ class ActorCapReached(Exception):
 
 class TurnFenced(Exception):
     pass
+
+
+class ReadBeyondThread(Exception):
+    def __init__(self, last_seq: int) -> None:
+        super().__init__(f"read position beyond the thread's last message: {last_seq}")
+        self.last_seq = last_seq
 
 
 def _new_id(prefix: str) -> str:
@@ -416,11 +423,21 @@ class ChatChannelsPgRepository:
             members = self._members(conn, channel_id)
             if all(m["user_id"] != user_id for m in members) and len(members) >= max_members:
                 raise MemberLimitReached(max_members)
+            baseline = {
+                r[0]: int(r[1])
+                for r in conn.execute(
+                    sa.text("SELECT id, message_seq FROM chat_channel_threads WHERE channel_id = :c"),
+                    {"c": channel_id},
+                ).all()
+            }
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_channel_members (channel_id, user_id, role, added_by_user_id, added_via_group_id) "
-                    "VALUES (:c, :u, :role, :by, :via) "
+                    "INSERT INTO chat_channel_members "
+                    "(channel_id, user_id, role, added_by_user_id, added_via_group_id, joined_seq_by_thread) "
+                    "VALUES (:c, :u, :role, :by, :via, CAST(:baseline AS jsonb)) "
                     "ON CONFLICT (channel_id, user_id) DO UPDATE SET "
+                    "joined_seq_by_thread = CASE WHEN chat_channel_members.left_at IS NULL THEN "
+                    "chat_channel_members.joined_seq_by_thread ELSE EXCLUDED.joined_seq_by_thread END, "
                     "role = CASE WHEN chat_channel_members.left_at IS NULL THEN chat_channel_members.role "
                     "ELSE EXCLUDED.role END, "
                     "added_by_user_id = CASE WHEN chat_channel_members.left_at IS NULL THEN "
@@ -430,7 +447,14 @@ class ChatChannelsPgRepository:
                     "joined_at = CASE WHEN chat_channel_members.left_at IS NULL THEN chat_channel_members.joined_at "
                     "ELSE now() END, left_at = NULL"
                 ),
-                {"c": channel_id, "u": user_id, "role": role, "by": added_by_user_id, "via": added_via_group_id},
+                {
+                    "c": channel_id,
+                    "u": user_id,
+                    "role": role,
+                    "by": added_by_user_id,
+                    "via": added_via_group_id,
+                    "baseline": json.dumps(baseline),
+                },
             )
         member = self.get_member(channel_id, user_id)
         assert member is not None
@@ -646,6 +670,7 @@ class ChatChannelsPgRepository:
         mentions_agent: bool = False,
         turn_id: str | None = None,
         shared_from_private: bool = False,
+        mentioned_user_ids: list[str] | None = None,
     ) -> dict:
         seq = int(thread["message_seq"]) + 1
         message_id = _new_id("msg")
@@ -653,8 +678,9 @@ class ChatChannelsPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_channel_messages (id, channel_id, thread_id, seq, author_kind, author_user_id, "
-                    "turn_id, body, mentions_agent, shared_from_private) "
-                    "VALUES (:id, :c, :t, :seq, :kind, :author, :turn, :body, :mentions, :shared) RETURNING *"
+                    "turn_id, body, mentions_agent, shared_from_private, mentioned_user_ids) "
+                    "VALUES (:id, :c, :t, :seq, :kind, :author, :turn, :body, :mentions, :shared, "
+                    "CAST(:mentioned AS jsonb)) RETURNING *"
                 ),
                 {
                     "id": message_id,
@@ -667,6 +693,7 @@ class ChatChannelsPgRepository:
                     "body": body,
                     "mentions": bool(mentions_agent),
                     "shared": bool(shared_from_private),
+                    "mentioned": json.dumps(list(mentioned_user_ids or [])),
                 },
             )
             .mappings()
@@ -686,6 +713,7 @@ class ChatChannelsPgRepository:
         author_user_id: str,
         body: str,
         mentions_agent: bool,
+        resolve_mentions: Callable[[dict, list[dict]], list[str]] | None = None,
         precheck: Callable[[dict, dict, list[dict]], None] | None = None,
     ) -> dict:
         with self._engine.begin() as conn:
@@ -697,14 +725,190 @@ class ChatChannelsPgRepository:
             members = self._members(conn, channel["id"])
             if precheck is not None:
                 precheck(channel, thread, members)
-            return self._insert_message(
+            message = self._insert_message(
                 conn,
                 thread,
                 author_kind=AUTHOR_PERSON,
                 author_user_id=author_user_id,
                 body=body,
                 mentions_agent=mentions_agent,
+                mentioned_user_ids=resolve_mentions(channel, members) if resolve_mentions is not None else [],
             )
+            self._advance_mark(conn, thread_id, author_user_id, int(message["seq"]))
+            return message
+
+    @staticmethod
+    def _advance_mark(conn: Connection, thread_id: str, user_id: str, seq: int) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_channel_read_marks (thread_id, user_id, last_read_seq) VALUES (:t, :u, :seq) "
+                "ON CONFLICT (thread_id, user_id) DO UPDATE SET "
+                "last_read_seq = GREATEST(chat_channel_read_marks.last_read_seq, EXCLUDED.last_read_seq), "
+                "updated_at = now()"
+            ),
+            {"t": thread_id, "u": user_id, "seq": int(seq)},
+        )
+
+    def mark_read(self, thread_id: str, user_id: str, seq: int) -> int:
+        try:
+            with self._engine.begin() as conn:
+                thread = (
+                    conn.execute(
+                        sa.text("SELECT channel_id, message_seq FROM chat_channel_threads WHERE id = :t"),
+                        {"t": thread_id},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if thread is None:
+                    raise ThreadNotFound(thread_id)
+                member = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT joined_seq_by_thread FROM chat_channel_members "
+                            "WHERE channel_id = :c AND user_id = :u AND left_at IS NULL"
+                        ),
+                        {"c": thread["channel_id"], "u": user_id},
+                    )
+                    .mappings()
+                    .first()
+                )
+                if member is None:
+                    raise MemberNotFound(user_id)
+                last_seq = int(thread["message_seq"])
+                if int(seq) > last_seq:
+                    raise ReadBeyondThread(last_seq)
+                self._advance_mark(conn, thread_id, user_id, int(seq))
+                mark = conn.execute(
+                    sa.text("SELECT last_read_seq FROM chat_channel_read_marks WHERE thread_id = :t AND user_id = :u"),
+                    {"t": thread_id, "u": user_id},
+                ).scalar()
+        except sa.exc.IntegrityError as exc:
+            raise ThreadNotFound(thread_id) from exc
+        baseline = int((member["joined_seq_by_thread"] or {}).get(thread_id, 0))
+        return max(baseline, int(mark or 0))
+
+    def read_state(
+        self,
+        user_id: str,
+        *,
+        channel_ids: list[str] | None = None,
+        thread_ids: list[str] | None = None,
+    ) -> list[dict]:
+        if not channel_ids and not thread_ids:
+            return []
+        clauses = []
+        params: dict[str, Any] = {"u": user_id}
+        if channel_ids:
+            clauses.append("t.channel_id = ANY(:channels)")
+            params["channels"] = list(channel_ids)
+        if thread_ids:
+            clauses.append("t.id = ANY(:threads)")
+            params["threads"] = list(thread_ids)
+        sql = (
+            "SELECT t.id AS thread_id, t.channel_id, t.message_seq, (t.closed_at IS NOT NULL) AS closed, "
+            "GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), COALESCE(r.last_read_seq, 0)) "
+            "AS read_seq "
+            "FROM chat_channel_threads t "
+            "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
+            "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
+            "WHERE " + " OR ".join(clauses)
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                "thread_id": r["thread_id"],
+                "channel_id": r["channel_id"],
+                "closed": bool(r["closed"]),
+                "last_seq": int(r["message_seq"]),
+                "read_seq": int(r["read_seq"]),
+                "unread": max(int(r["message_seq"]) - int(r["read_seq"]), 0),
+            }
+            for r in rows
+        ]
+
+    def unread_mention_counts(self, user_id: str, channel_ids: list[str]) -> dict[str, int]:
+        if not channel_ids:
+            return {}
+        sql = (
+            "SELECT t.channel_id AS channel_id, COUNT(*) AS n "
+            "FROM chat_channel_messages msg "
+            "JOIN chat_channel_threads t ON t.id = msg.thread_id AND t.closed_at IS NULL "
+            "JOIN chat_channel_members m ON m.channel_id = t.channel_id AND m.user_id = :u AND m.left_at IS NULL "
+            "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
+            "WHERE t.channel_id = ANY(:channels) "
+            "AND msg.mentioned_user_ids @> CAST(:me AS jsonb) "
+            "AND msg.seq > GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
+            "COALESCE(r.last_read_seq, 0)) "
+            "GROUP BY t.channel_id"
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(sa.text(sql), {"u": user_id, "channels": list(channel_ids), "me": json.dumps([user_id])})
+                .mappings()
+                .all()
+            )
+        return {r["channel_id"]: int(r["n"]) for r in rows}
+
+    def thread_state(self, thread_id: str, user_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT t.channel_id, t.message_seq, (t.closed_at IS NOT NULL) AS closed, "
+                        "GREATEST(COALESCE((m.joined_seq_by_thread ->> t.id)::bigint, 0), "
+                        "COALESCE(r.last_read_seq, 0)) AS read_seq, "
+                        "u.id AS turn_id, u.kind AS turn_kind, u.status AS turn_status, "
+                        "u.actor_user_id AS turn_actor_user_id "
+                        "FROM chat_channel_threads t "
+                        "JOIN chat_channel_members m ON m.channel_id = t.channel_id "
+                        "AND m.user_id = :u AND m.left_at IS NULL "
+                        "LEFT JOIN chat_channel_read_marks r ON r.thread_id = t.id AND r.user_id = :u "
+                        "LEFT JOIN LATERAL (SELECT id, kind, status, actor_user_id FROM chat_channel_turns "
+                        "WHERE thread_id = t.id AND status = 'running' LIMIT 1) u ON TRUE "
+                        "WHERE t.id = :t"
+                    ),
+                    {"t": thread_id, "u": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        last_seq = int(row["message_seq"])
+        return {
+            "channel_id": row["channel_id"],
+            "last_seq": last_seq,
+            "read_seq": min(int(row["read_seq"]), last_seq),
+            "thread_closed": bool(row["closed"]),
+            "turn": (
+                {
+                    "id": row["turn_id"],
+                    "kind": row["turn_kind"],
+                    "status": row["turn_status"],
+                    "actor_user_id": row["turn_actor_user_id"],
+                }
+                if row["turn_id"] is not None
+                else None
+            ),
+        }
+
+    def list_channels_for_agent_member(self, agent_id: str, user_id: str) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.* FROM chat_channels c JOIN chat_channel_members m ON m.channel_id = c.id "
+                        "WHERE c.agent_id = :a AND c.archived_at IS NULL AND m.user_id = :u AND m.left_at IS NULL "
+                        "ORDER BY c.created_at DESC, c.id"
+                    ),
+                    {"a": agent_id, "u": user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     def list_messages(self, thread_id: str, *, after_seq: int = 0, limit: int = 100) -> list[dict]:
         with self._engine.connect() as conn:

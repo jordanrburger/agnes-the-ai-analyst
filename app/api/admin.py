@@ -66,7 +66,7 @@ from src.orchestrator_security import (
     is_config_secret_env_allowed,
     is_producer_key_env_allowed,
 )
-from src.registry_view_name import view_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -4931,6 +4931,90 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "taxonomy": {
+            "kind": "object",
+            "hint": (
+                "Conversation taxonomy: how each fit's clusters are matched to the durable "
+                "Conversation Topics, so Topics keep their identity across refits. "
+                "Runs whenever clustering runs; no LLM calls."
+            ),
+            "fields": {
+                "match_threshold": {
+                    "kind": "float",
+                    "default": 0.95,
+                    "hint": (
+                        "Lowest centroid cosine at which a new cluster keeps an existing "
+                        "Conversation Topic. Neighbouring Topics sit at 0.88-0.91, so lowering "
+                        "this merges different work. Clamped 0.5-1.0. Read on every fit."
+                    ),
+                },
+                "retire_after_cold_refits": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "Consecutive cold refits a Conversation Topic may go unmatched before it "
+                        "is retired. Until then it is dormant and can come back. Clamped 1-100."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Model that names Conversation Topics and groups them into Conversation Categories "
+                        "and Themes. Blank uses session_analysis.model, then the ai: block's model. "
+                        "Read on every naming run."
+                    ),
+                },
+                "rename_check_below": {
+                    "kind": "float",
+                    "default": 0.92,
+                    "hint": (
+                        "When a named Conversation Topic's centroid has moved below this cosine from where it "
+                        "was named, the next naming run asks whether the name still fits. Clamped 0.5-1.0."
+                    ),
+                },
+                "max_naming_calls_per_run": {
+                    "kind": "int",
+                    "default": 200,
+                    "hint": (
+                        "Most LLM calls one naming run makes. Conversation Topics over the cap wait for the "
+                        "next run. 0 names nothing. Clamped 0-10000."
+                    ),
+                },
+                "max_new_categories_per_run": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": (
+                        "Most new Conversation Categories one naming run may add. A proposal over the cap goes "
+                        "to the closest existing Category. Clamped 0-100. Does not limit the first grouping."
+                    ),
+                },
+                "max_new_themes_per_run": {
+                    "kind": "int",
+                    "default": 1,
+                    "hint": (
+                        "Most new Conversation Themes one naming run may add. A proposal over the cap goes to "
+                        "the closest existing Theme. Clamped 0-50. Does not limit the first grouping."
+                    ),
+                },
+                "induction_max_topics": {
+                    "kind": "int",
+                    "default": 400,
+                    "hint": (
+                        "Most Conversation Topics sent in one grouping call. Above it, Topics are grouped in "
+                        "batches of similar Topics, then the batches' Categories are reconciled. Clamped 20-5000."
+                    ),
+                },
+                "naming_backfill_threshold": {
+                    "kind": "float",
+                    "default": 0.10,
+                    "hint": (
+                        "While more than this share of analysed conversations still lack a current embedding, "
+                        "naming waits and the previous names stay. Clamped 0.0-1.0."
+                    ),
+                },
+            },
+        },
         "failure_issues": {
             "kind": "object",
             "hint": (
@@ -4987,6 +5071,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Largest size, in tokens (about four characters each), of the decisions file delivered "
                 "to an agent. Between 500 and 50000. Decisions that do not fit are listed by title, then "
                 "counted. Applies to the next sync or chat session, no restart."
+            ),
+        },
+        "request_file_per_minute": {
+            "kind": "int",
+            "default": 6,
+            "hint": (
+                "How many decision requests one person (or their agents) may file a minute. "
+                "Between 1 and 120. Applies at once, no restart."
             ),
         },
     },
@@ -6025,6 +6117,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "personal_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_memory_capture", False),
+            "hint": (
+                "Session analysis proposes notes to each person from what they said about "
+                "themselves, their work and the people they work with; each waits for them "
+                "to save it. OFF by default. Requires corporate memory, session analysis "
+                "and chat user memory."
+            ),
+        },
+        "agent_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_memory_capture", False),
+            "hint": (
+                "What people teach a named agent in its conversations also waits as a note in that "
+                "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
             ),
         },
         "chat_pdf_conversion": {
@@ -10808,6 +10918,7 @@ def _read_registry():
         t["rows"] = state.get("rows") if state else None
         t["file_size_bytes"] = state.get("file_size_bytes") if state else None
 
+        t["display_name"] = display_name_for_registry_row(t)
         t["refresh_mode"] = refresh_mode_for_row(t)
         # The cadence the sweep actually applies — differs from the stored
         # string only for a materialized row with none (the hourly default).

@@ -231,6 +231,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
+| How many decision requests one person, or their agents, may file a minute. Clamped to 1 to 120 | — | `company_decisions.request_file_per_minute` | `6` | `get_company_decisions_request_file_per_minute()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
@@ -495,6 +496,35 @@ reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Conversation taxonomy match policy | `session_analysis.taxonomy.match_threshold` | `0.95` | `get_session_analysis_taxonomy_policy()` |
+| Conversation taxonomy naming policy | `session_analysis.taxonomy.max_naming_calls_per_run` | `200` | `get_session_analysis_taxonomy_config()` |
+
+Matching runs whenever clustering runs and makes no LLM call. `match_threshold` (default
+`0.95`, clamped `0.5`-`1.0`) is the lowest centroid cosine at which a new
+cluster keeps an existing Conversation Topic; `retire_after_cold_refits`
+(default `2`, clamped `1`-`100`) is how many consecutive cold refits a Topic
+may go unmatched before it is retired. Both are editable in
+`/admin/server-config` and read on every fit. See
+[`session-analysis.md`](session-analysis.md#conversation-taxonomy-durable-topics)
+for the full reference.
+
+The naming pass, which does make LLM calls (one per new or drifted Conversation Topic, plus the
+grouping calls of a first fit, recorded in `llm_calls` as `purpose="session_taxonomy"`), reads the
+rest of the section on every run: `model` (blank
+uses `session_analysis.model`, then the `ai:` block's model);
+`rename_check_below` (default `0.92`, clamped `0.5`-`1.0`), the cosine below
+which a named Conversation Topic is asked whether its name still fits;
+`max_naming_calls_per_run` (default `200`, clamped `0`-`10000`);
+`max_new_categories_per_run` (default `3`, clamped `0`-`100`) and
+`max_new_themes_per_run` (default `1`, clamped `0`-`50`), which do not limit
+the first grouping; `induction_max_topics` (default `400`, clamped
+`20`-`5000`); and `naming_backfill_threshold` (default `0.10`, clamped
+`0.0`-`1.0`), the share of analysed conversations still waiting for an
+embedding above which naming waits. See
+[`session-analysis.md`](session-analysis.md#naming-and-placement).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|

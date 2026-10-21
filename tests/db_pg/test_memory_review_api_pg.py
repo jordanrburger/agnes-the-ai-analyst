@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 
 import pytest
@@ -52,7 +54,7 @@ def api(pg_engine_with_schema, monkeypatch, tmp_path):
                 "title": "definition of bench",
                 "statement": "Bench means the is_bench flag.",
                 "entities": [],
-                "audience": "all",
+                "scope": "all",
                 "domain_ids": list(domains),
                 "conflict_item_ids": list(conflicts),
                 **({"audience_hint": hint} if hint else {}),
@@ -118,7 +120,7 @@ def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
             "title": "fiscal year",
             "statement": "Our fiscal year starts in July.",
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
             "conflict_item_ids": [],
         },
@@ -168,7 +170,7 @@ def test_the_reviewer_sees_when_an_evidence_row_was_withdrawn(api):
             "title": "fiscal year",
             "statement": "Our fiscal year starts in July.",
             "entities": [],
-            "audience": "all",
+            "scope": "all",
             "domain_ids": ["md_finance"],
             "conflict_item_ids": [],
         },
@@ -189,7 +191,7 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     c = api["client"]
     detail = c.get(f"/api/memory/proposals/{team['id']}", headers=api["admin"])
     assert detail.status_code == 200, detail.text
-    assert (detail.json()["audience"], detail.json()["audience_hint"]) == ("all", "team")
+    assert (detail.json()["scope"], detail.json()["audience"], detail.json()["audience_hint"]) == ("all", "all", "team")
     listed = {p["id"]: p for p in c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]}
     assert listed[team["id"]]["audience_hint"] == "team"
     assert listed[plain["id"]]["audience_hint"] is None
@@ -350,11 +352,28 @@ def test_an_invalid_edit_is_unprocessable(api):
     proposal = api["propose"]()
     response = api["client"].patch(
         f"/api/memory/proposals/{proposal['id']}",
-        json={"decision": "approve", "audience": "everyone"},
+        json={"decision": "approve", "scope": "everyone"},
         headers=api["admin"],
     )
     assert response.status_code == 422
-    assert response.json()["detail"]["error"] == "invalid_audience"
+    assert response.json()["detail"]["error"] == "invalid_scope"
+
+
+def test_a_decision_accepts_scope_or_the_old_audience_and_returns_both(api):
+    c, admin, group_id = api["client"], api["admin"], api["curators_group"]
+    for body in ({"scope": f"group:{group_id}"}, {"audience": f"group:{group_id}"}):
+        proposal = api["propose"]()
+        decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve", **body}, headers=admin)
+        assert decided.status_code == 200, decided.text
+        item = c.get(f"/api/memory/items/{decided.json()['item']['id']}", headers=admin).json()
+        assert item["scope"] == item["audience"] == f"group:{group_id}"
+        assert item["revisions"][-1]["scope"] == f"group:{group_id}"
+    refused = c.patch(
+        f"/api/memory/proposals/{api['propose']()['id']}",
+        json={"decision": "approve", "scope": "user:analyst1"},
+        headers=admin,
+    )
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "invalid_scope"
 
 
 def test_retiring_an_item(api):
@@ -424,8 +443,8 @@ def test_an_admins_agent_credential_is_refused(api, scope):
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
-    assert memory_items_repo().get(item_id)["status"] == "active"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
+    assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
 def _pat(user_id, email, scope):
@@ -536,19 +555,19 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert decided.status_code == 403
     retired = c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"])
     assert retired.status_code == 403
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
-    assert memory_items_repo().get(item_id)["status"] == "active"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
+    assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_a_curator_cannot_retire_an_item_outside_their_domains(api):
     from src.repositories import memory_items_repo
 
     other = api["approve"](("md_data",))
-    before = memory_items_repo().get(other)
+    before = memory_items_repo().get(other, reader=MemoryReader.organisation())
     retired = api["client"].post(f"/api/memory/items/{other}/retire", json={"note": "x"}, headers=api["curator"])
     assert retired.status_code == 403
     assert retired.json()["detail"]["error"] == "not_a_curator"
-    after = memory_items_repo().get(other)
+    after = memory_items_repo().get(other, reader=MemoryReader.organisation())
     assert (after["status"], after["revision"]) == (before["status"], before["revision"])
 
 
@@ -605,7 +624,7 @@ def test_an_unknown_or_oversized_field_is_rejected(api, body):
     proposal = api["propose"]()
     response = api["client"].patch(f"/api/memory/proposals/{proposal['id']}", json=body, headers=api["admin"])
     assert response.status_code == 422, response.text
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def _decide_as_curator(api, proposal_id, decision="approve"):
@@ -615,7 +634,7 @@ def _decide_as_curator(api, proposal_id, decision="approve"):
 def _state(item_id):
     from src.repositories import memory_items_repo
 
-    item = memory_items_repo().get(item_id)
+    item = memory_items_repo().get(item_id, reader=MemoryReader.organisation())
     return item["status"], item["revision"], item["domain_ids"]
 
 
@@ -629,7 +648,7 @@ def test_a_curator_cannot_update_an_item_in_a_domain_they_do_not_curate(api):
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_a_proposal(api):
@@ -642,7 +661,7 @@ def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_curate(api):
@@ -656,7 +675,7 @@ def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_cu
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert (_state(mine), _state(other)) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
+    assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
 
 def test_a_curator_updates_and_resolves_conflicts_inside_their_domain(api):
@@ -746,7 +765,7 @@ def test_a_revision_without_recorded_domains_is_shown_only_to_an_admin(api):
         title="t",
         statement="s",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=[],
         provenance="proposal",
         proposal_id=None,
@@ -757,7 +776,7 @@ def test_a_revision_without_recorded_domains_is_shown_only_to_an_admin(api):
         title="t",
         statement="s2",
         entities=[],
-        audience="all",
+        scope="all",
         domain_ids=["md_finance"],
         proposal_id=None,
         created_by="admin1",
@@ -778,7 +797,7 @@ def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
     item_id = api["approve"](("md_finance",))
     response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
     assert response.status_code == 422, response.text
-    assert memory_items_repo().get(item_id)["status"] == "active"
+    assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
 def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_engine_with_schema):
@@ -902,7 +921,7 @@ def test_a_semantic_proposal_retargets_to_memory_with_its_evidence(api):
     assert (new["target_kind"], new["action"], new["statement"]) == ("memory", "create", "N/A means unknown")
     assert new["retargeted_from"] == old["id"]
     assert sorted(e["evidence_quote"] for e in new["evidence"]) == ["quote 0", "quote 1"]
-    closed = improvement_proposals_repo().get(old["id"])
+    closed = improvement_proposals_repo().get(old["id"], reader=MemoryReader.organisation())
     assert (closed["status"], closed["policy_decision"]) == ("rejected", "retargeted")
 
 

@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -53,6 +54,9 @@ class ChatChannelMember(Base):
     added_via_group_id: Mapped[str | None] = mapped_column(String, nullable=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    joined_seq_by_thread: Mapped[dict[str, int]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), nullable=False
+    )
 
 
 class ChatChannelScopeItem(Base):
@@ -105,6 +109,7 @@ class ChatChannelMessage(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     mentions_agent: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     shared_from_private: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    mentioned_user_ids: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
 
 
@@ -135,3 +140,15 @@ class ChatChannelTurn(Base):
     seat_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ChatChannelReadMark(Base):
+    __tablename__ = "chat_channel_read_marks"
+    __table_args__ = (Index("idx_chat_channel_read_marks_user", "user_id"),)
+
+    thread_id: Mapped[str] = mapped_column(
+        String, ForeignKey("chat_channel_threads.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_read_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("0"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
