@@ -164,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -665,6 +665,21 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
   for an admin) reads the same ledger as an ordinary `agnes query` table.
+
+**Personal-memory calls.** The calls made for a person's own memory — the
+personal signal pass and the check a captured note passes before it is saved
+(`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
+with an opaque `personal:<random>` `subject_id` and no `session_id` or
+`turn_id`, so neither the ledger row nor its span names the conversation.
+Their rows are listed only to the person they belong to: `llm-calls` leaves
+out another person's personal-memory calls, and so does `agnes_llm_calls` for
+an admin, so an admin summing that table gets less than `llm-cost`. The
+aggregates still count every call: `llm-cost` per user, per workload, per model
+and in total is exact, and `by=purpose` (with the memory pipeline view) shows
+the two purposes as one `personal_memory` group, so it gives cost and volume
+but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
+applies the same to ledger rows recorded before; spans an OTLP collector has
+already received are out of its reach.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501

@@ -1893,6 +1893,26 @@ SWITCHES: tuple[Switch, ...] = (
             "app-state backend the switch has no effect."
         ),
     ),
+    Switch(
+        name="knowledge_repository",
+        stage="rollout",
+        introduced="2026-10-20",
+        config_keys=("knowledge_repository", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault "
+            "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
+            "Admins see counts and sizes and can erase one, never its content. Members of "
+            "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
+            "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
+            "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

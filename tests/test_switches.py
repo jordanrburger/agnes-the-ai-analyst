@@ -35,6 +35,7 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "desktop_app_download",
         "graph",
         "issue_reports",
+        "knowledge_repository",
         "mcp_fast_start_windows",
         "metric_governance",
         "named_browse_destinations",

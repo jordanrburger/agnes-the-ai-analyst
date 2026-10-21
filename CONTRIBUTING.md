@@ -116,6 +116,20 @@ head; a later Devin review that lists issues dismisses it too. What follows from
 
 ## Testing conventions
 
+**A pull request's test CPU has a budget.** The `suite-cost` job in `ci.yml`
+(`scripts/ci/suite_cpu_ratchet.py`, part of the required `test` check) adds up
+the recorded `.test_durations` seconds of the tests the PR adds to the test
+files it changes, takes away those it removes, and charges 0.5 s per test with
+no recorded duration (a parametrised test counts per literal case, three when
+the cases are computed). Growth past 5 s fails the check, which is about ten new
+tests. The way out is the one `CLAUDE.md` already allows: name the file in
+`tests/suite_cpu_exceptions.json` (`{"tests/test_x.py": "bug"}`) with one of
+`new_feature`, `bug`, `security`, `non_obvious_logic`, `frozen_pair_contract`,
+`whole_surface_sweep`, and say why in the PR description. The exception lives
+in a file, not in the PR body, because a body edit does not re-run CI and the
+required check could never see it. Moving or renaming tests costs nothing
+(growth is net), and so does pruning, which pays for the next test.
+
 Whether a change needs a test, and how to write the few that do, is in
 `CLAUDE.md` → *Tests are the exception, not the default* and the
 `agnes-test-writing` skill; deleting with evidence is `agnes-test-pruning`;
@@ -185,8 +199,8 @@ how to treat WARN findings, when to add a new check) is
 
 ### Test lanes — what to run locally, and what CI runs
 
-**Broad suites are CI's job, not yours.** The full suite is ~52 000 tests: 12
-`test-shard` and 22 `test-pg` parallel jobs in CI. The fast lane, once the
+**Broad suites are CI's job, not yours.** The full suite is ~65 000 tests: 10
+`test-shard` and 10 `test-pg` parallel jobs in CI. The fast lane, once the
 3-minute local gate, had grown past 37 000 tests by 2026-10 because new tests
 land without a recorded duration. Running either before every push — then
 again after each review round — is where a two-line fix turns into a two-hour
@@ -246,11 +260,12 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 
 | Event | Scope |
 |---|---|
-| `pull_request` (draft or ready; `opened`, `synchronize`, `reopened`, `labeled`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, ready (`opened`, `synchronize`, `reopened`, `labeled`, `ready_for_review`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `pull_request`, draft | **the light lane** — what the ready lane would pick, cut by `scripts/ci/draft_lane.py` to the smoke set on the smallest shards, with no `docker-build` and no `cli-wheel-clean-install`; `Web`, `lint`, `lock-check`, `suite-cost` and the markdown lane run as for a ready PR. Marking the PR ready runs the full pull-request lane (`ready_for_review` is a trigger), and the `full-ci` label opts a draft into the full suite. A draft can never enter the merge queue, so the skipped `docker-build` required check costs nothing; the queue runs everything. |
 | `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
 
-The full scope is 12 `test-shard` and 22 `test-pg` jobs, both packed whole-file
+The full scope is 10 `test-shard` and 10 `test-pg` jobs (`MAIN_SHARDS` and `PG_SHARDS` in `ci.yml`'s `decide` job are the one place the counts live), both packed whole-file
 by `scripts/ci/shard_files.py` on `.test_durations` (largest unit first onto the
 least-loaded job), so stale durations shift load between shards instead of
 piling new tests onto the last one. A file heavier than a quarter of a shard's

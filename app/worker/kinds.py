@@ -309,6 +309,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
 # take a while over a large lake — same shape of issue
@@ -2121,6 +2122,12 @@ def _run_client_session_projection(payload: dict) -> dict:
     return run_client_session_projection(payload)
 
 
+def _run_private_batch_purge(payload: dict) -> dict:
+    from app.worker.kinds_private_batch_purge import run_private_batch_purge
+
+    return run_private_batch_purge(payload)
+
+
 def _run_session_facets(payload: dict) -> dict:
     """``session-facets`` — extract conversation facets for the chat corpus
     (design 2026-09-14). All logic lives in
@@ -3358,6 +3365,15 @@ def register_all_kinds() -> None:
             handler=_run_client_session_projection,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="private-session-batch-purge",
+            handler=_run_private_batch_purge,
+            lane=LIGHT_LANE,
+            lease_seconds=_PRIVATE_BATCH_PURGE_LEASE_S,
             retry_in_seconds=300,
         )
     )

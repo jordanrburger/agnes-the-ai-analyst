@@ -512,6 +512,19 @@ def test_active_users_since_excludes_rows_before_window(audit_repo):
     assert repo.active_users_since(future) == 0
 
 
+def test_mcp_tool_call_groups_counts_per_day_user_ip_and_client(audit_repo):
+    repo, _, _ = audit_repo
+    since = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    for _ in range(2):
+        repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "client": "claude_ai"}, client_ip="8.8.8.8")
+    repo.log(user_id="u1", action="mcp.tool_call", params={"tool": "t", "surface": "channel"}, client_ip="8.8.8.8")
+    repo.log(user_id="u2", action="mcp.tool_call", params={"tool": "t"}, client_ip="10.0.0.1")
+    repo.log(user_id="u1", action="other", client_ip="8.8.8.8")
+    repo.log(user_id=None, action="mcp.tool_call", params={"tool": "t"}, client_ip="8.8.8.8")
+    groups = {(g["user_id"], g["client_ip"], g["client"]): g["calls"] for g in repo.mcp_tool_call_groups(since)}
+    assert groups == {("u1", "8.8.8.8", "claude_ai"): 2, ("u2", "10.0.0.1", None): 1}
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------

@@ -322,7 +322,11 @@ uvicorn app.main:app --reload
 # an image.
 #
 # What CI runs for a code change depends on the event:
-# - pull request (draft or ready): the SMOKE set plus the IMPACTED lane — the
+# - draft pull request: a LIGHT lane — the smoke set on the smallest shards,
+#   `Web`, `lint` and `lock-check`; no `docker-build`, no
+#   `cli-wheel-clean-install`. Marking it ready (`ready_for_review`) runs the
+#   full PR lane below; the `full-ci` label opts a draft into the full suite.
+# - ready pull request: the SMOKE set plus the IMPACTED lane — the
 #   test files `scripts/dev/impacted_tests.py` selects for the diff, sharded by
 #   recorded runtime; code no test names runs the smoke set alone; `Web` only
 #   when `web/` or the OpenAPI snapshot changed; `docker-build`,
@@ -336,8 +340,13 @@ uvicorn app.main:app --reload
 #   runtime of every area the diff touches (all areas for a merge magnet),
 #   chosen deterministically per head SHA. The `full-ci` label is the explicit
 #   human opt-in to the full suite on a PR (adding it re-runs CI).
+#   With the repository variable `PR_SELECTION=coverage` a ready PR runs
+#   `scripts/ci/coverage_select.py` instead (the latest `coverage-map`
+#   artifact plus `scripts/ci/selection_rules.json`), sharded by test id;
+#   unset keeps the impacted lane and sample above. Full-suite triggers, the
+#   docs lane and the `full-ci` label are unchanged.
 # - merge queue, push to `main`/`integration`/`feature/**`, nightly schedule,
-#   manual dispatch: the FULL suite (12 `test-shard` + 22 `test-pg` jobs). The
+#   manual dispatch: the FULL suite (10 `test-shard` + 10 `test-pg` jobs). The
 #   merge queue is the gate that tests everything before anything lands.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
@@ -1217,7 +1226,7 @@ exactly the sources it has.
 - Keep commit messages clean and concise.
 - **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.
 - **A finished PR is ready, not draft — un-drafting is what starts the review.** `gh pr ready <N>` (or opening the PR non-draft) is the trigger for the whole automated pipeline: Devin reviews ready PRs and ignores drafts, so a finished PR parked in draft sits waiting for a verdict that never arrives, and with no verdict there is no approval and no queue entry. It is also a commitment — ready means "this lands as-is once the gates are green", not "someone please glance at this while I keep working", and nobody will come back to ask whether you meant it. Flip it when the change is complete, the `changelog.d/` CHANGELOG fragment is in, the test lane you owe is green, and the person you work for has shown they want the change shipped (their intent, not a particular phrase); an agent that cannot tell from what they asked for leaves the PR in draft and asks. What the review then finds, you fix on the ready PR.
-- **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval and no queue entry, so a PR you want reviewed leaves draft first.
+- **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval, no queue entry and only the light CI lane, so a PR you want reviewed leaves draft first.
 - **Arm the two switches when you make it ready.** *Autofix* — Claude Code desktop's CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`, which are one switch on this machine) — wakes the session on CI failures, merge conflicts and review comments, so Devin's findings get addressed instead of polled for; outside the desktop app, run `python3 scripts/dev/pr_next_step.py <N>` (skill `pr-next-step`) after every push, since Devin posts a review only when it has findings and its `Devin Review` commit status is what says it is done. *Auto-merge* — `gh pr merge <N> --merge --auto` — hands the PR to the merge queue the moment the gates are satisfied. The bridge's approval holds only for a head Devin has analysed: a push dismisses it, and it comes back once Devin's `Devin Review` status on the new head is `success` and two minutes old (#3619), so an armed PR cannot reach the queue with a head Devin has not seen.
 - **The chain, end to end:** ready → Devin reviews (typically ~15 min after the PR goes ready) → autofix wakes the session on its comments and you address them → a clean Devin verdict auto-approves an organization member's PR (`.github/workflows/devin-clean-approves.yml`) → armed auto-merge puts the PR in the merge queue, which tests `main` + the PR and merges it. Every link is automatic except addressing the findings: you make it ready, arm the two switches, and answer the review.
 - **A PR answering a client-reported problem carries its tracker ID.** Client reports are tracked outside this repo (Linear, `TEAG-…`); the GitHub issue and the PR are where the engineering lives. Put the identifier in the PR title or body — `Fixes TEAG-123` — in the slot that would otherwise hold `Closes #123`, or in the branch name. Without it the PR never links back, so the client-side issue stays open while the work is merged and nobody can tell what shipped for whom: checked on 2026-09-15, **none of the 50 most recent PRs on this repo was linked to an issue**, because no branch or body had ever carried an identifier. Engineering work nobody outside asked for needs none of this — a GitHub issue is the whole record. The triage rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.

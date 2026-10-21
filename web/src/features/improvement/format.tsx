@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { useCanOpenAccess } from './access'
 import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
@@ -285,13 +286,16 @@ export function CheckBadge({
 
 export type NextStepAction =
   | { kind: 'link'; label: string; href: string }
-  | { kind: 'requeue' | 'reject' | 'approve'; label: string }
+  | { kind: 'requeue' | 'reject' | 'approve' | 'edit'; label: string }
+
+const EDIT_STATEMENT: NextStepAction = { kind: 'edit', label: 'Edit statement' }
 
 export interface NextStep {
   label: string
   detail: string
   href?: string
   action?: NextStepAction
+  secondaryAction?: NextStepAction
 }
 
 export function nextStep(
@@ -306,6 +310,7 @@ export function nextStep(
     | 'check_wait'
   >,
   domains: readonly Domain[],
+  canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
@@ -319,6 +324,11 @@ export function nextStep(
           'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
       }
     const names = known.map((id) => domainLabel(domains, id)).join(', ')
+    if (!canOpenAccess)
+      return {
+        label: `Ask an admin to share ${domainLabel(domains, first)}`,
+        detail: `Ask an admin to share ${names} with a group on Access, or only admins receive this.`,
+      }
     return {
       label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
@@ -336,6 +346,7 @@ export function nextStep(
       detail:
         'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
       action: { kind: 'approve', label: 'Edit and approve' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
@@ -346,6 +357,7 @@ export function nextStep(
       detail:
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
       action: { kind: 'reject', label: 'Reject' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (check.label === "Couldn't check") {
     if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
@@ -444,7 +456,7 @@ export function NextStepCell({
   proposal: Parameters<typeof nextStep>[0]
   domains: readonly Domain[]
 }) {
-  const step = nextStep(proposal, domains)
+  const step = nextStep(proposal, domains, useCanOpenAccess())
   if (!step) return null
   return (
     <span className="tw:inline-flex tw:items-center tw:gap-1">

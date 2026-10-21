@@ -10,7 +10,10 @@ import { ConfirmAction } from '../../patterns'
 import { flashToast, toast } from '../../patterns/toast'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { ConversationHeader } from './ConversationHeader'
+import type { AgentIndexRow } from '../agents-list/model'
+import type { ScheduleRow } from '../agent-schedules/types'
 import {
+  AGENT_CONTEXT_MESSAGE,
   asConversationDetail,
   CONVERSATION_EVENT,
   DELETE_MESSAGE,
@@ -25,10 +28,12 @@ import {
   SHARE_MESSAGE,
   tellParent,
   type ConversationDetail,
+  type TopicItem,
 } from './model'
 
 const INDEX_KEY = ['agents-index'] as const
 const SCHEDULES_KEY = ['agent-schedules'] as const
+const CONTEXT_OVERDUE_MS = 4500
 
 function useSlot(id: string, active: boolean): HTMLElement | null {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
@@ -48,6 +53,14 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   const [sharing, setSharing] = useState(false)
   const [templating, setTemplating] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [parentContext, setParentContext] = useState<{
+    agent: AgentIndexRow
+    schedules: ScheduleRow[]
+    topicsManaged: boolean
+    topics: TopicItem[] | null | undefined
+  } | null>(null)
+  const embedded = document.documentElement.dataset.embedded === 'pane' && window.parent !== window
+  const [contextOverdue, setContextOverdue] = useState(false)
   const client = useMemo(() => agentsListApi(api), [api])
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
 
@@ -62,8 +75,24 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
       if (event.origin !== window.location.origin || event.source !== window.parent) return
       const data: unknown = event.data
       if (!data || typeof data !== 'object') return
-      const message = data as { type?: unknown; open?: unknown; shown?: unknown }
-      if (message.type === PANEL_STATE_MESSAGE) setPanelOpen(message.open === true)
+      const message = data as {
+        type?: unknown
+        open?: unknown
+        shown?: unknown
+        agent?: AgentIndexRow
+        schedules?: ScheduleRow[]
+        topicsManaged?: boolean
+        topics?: TopicItem[] | null
+      }
+      if (message.type === AGENT_CONTEXT_MESSAGE) {
+        if (message.agent && typeof message.agent.id === 'string')
+          setParentContext({
+            agent: message.agent,
+            schedules: message.schedules ?? [],
+            topicsManaged: message.topicsManaged === true,
+            topics: message.topics,
+          })
+      } else if (message.type === PANEL_STATE_MESSAGE) setPanelOpen(message.open === true)
       else if (message.type === LIST_SHOWN_MESSAGE) setListShown(message.shown === true)
       else if (message.type === PANEL_FOCUS_MESSAGE)
         document.querySelector<HTMLElement>('[data-panel-toggle]')?.focus()
@@ -94,16 +123,26 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   const index = useQuery({
     queryKey: INDEX_KEY,
     queryFn: client.index,
-    enabled: detail !== null,
+    enabled: detail !== null && (!embedded || contextOverdue),
   })
   const schedulesQuery = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
-    enabled: detail !== null,
+    enabled: detail !== null && (!embedded || contextOverdue),
     retry: false,
   })
 
-  const agent = detail ? (index.data?.agents.find((a) => a.id === detail.agentId) ?? null) : null
+  const forwarded = parentContext?.agent.id === detail?.agentId ? parentContext : null
+  const waitingForContext = embedded && detail !== null && forwarded === null
+  useEffect(() => {
+    setContextOverdue(false)
+    if (!waitingForContext) return
+    const timer = window.setTimeout(() => setContextOverdue(true), CONTEXT_OVERDUE_MS)
+    return () => window.clearTimeout(timer)
+  }, [waitingForContext, detail?.agentId])
+  const agent = detail
+    ? (forwarded?.agent ?? index.data?.agents.find((a) => a.id === detail.agentId) ?? null)
+    : null
   const saveTemplate = useMutation({
     mutationFn: (draft: { name: string; description: string }) =>
       client.saveTemplate(agent?.id ?? '', draft),
@@ -139,9 +178,9 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
     window.dispatchEvent(new CustomEvent('agnes:agent-conversation-ready'))
   }, [])
   if (!detail || !agent) return null
-  const schedules = (schedulesQuery.data?.data ?? []).filter((s) => s.agent_id === agent.id)
+  const schedules =
+    forwarded?.schedules ?? (schedulesQuery.data?.data ?? []).filter((s) => s.agent_id === agent.id)
   const isAdmin = index.data?.is_admin ?? false
-  const embedded = window.parent !== window
   const changed = () => {
     void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
     void queryClient.invalidateQueries({ queryKey: INDEX_KEY })
@@ -156,6 +195,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
               brand={brand}
               schedules={schedules}
               detail={detail}
+              parentTopics={forwarded?.topicsManaged ? { items: forwarded.topics } : undefined}
               listShown={embedded && listShown}
               panelOpen={panelOpen}
               onShare={() => {

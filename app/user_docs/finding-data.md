@@ -9,7 +9,7 @@ The [Library](/library) is where you see everything your agents can draw on: dat
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, a short list of skills your team uses that your agents don't have yet, and one card per kind summarising what you can use. The other tabs list one kind each:
+Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, what Agnes can use, counted by kind (hover a count such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
 
 - **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
@@ -97,7 +97,7 @@ With live (`remote`) tables, the question you ask is what counts:
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name. While some warehouse tables read as each person, paths are refused altogether; the refusal then names the catalog name to use for the paths (up to ten) that point at a table you can read.
 
-A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. Treat such a result as your slice, not the whole table.
+A query over {{ brand }}'s own usage tables (sessions, telemetry, audit) returns only your own rows unless you are an admin, and the answer says so in a scope note, the same note a table with an access policy gives. Treat such a result as your slice, not the whole table. Even an admin does not get another person's rows from the LLM calls table (`agnes_llm_calls`) for calls made for that person's own memory, so a sum over it is lower than the cost report in [Telemetry](/admin/telemetry).
 
 ## Bringing a SharePoint folder up to date
 

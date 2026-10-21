@@ -307,8 +307,8 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
     if value is not None and (not isinstance(value, str) or (value.strip() and not is_logo_mark_markup(value))):
         raise HTTPException(
             status_code=422,
-            detail="Square logo mark (SVG) needs the SVG code itself, not a web address. "
-            "Open the SVG file in a text editor and paste everything in it.",
+            detail="Square logo mark takes SVG code or an <img> tag with an embedded image, not a web address. "
+            "Upload the file in Instance settings.",
         )
 
 
@@ -323,16 +323,24 @@ def _validate_logo_mark_in_patch(before: dict, sections: dict[str, dict[str, Any
 # save into a 422; the resolvers already refuse to render it. Not danger fields: an ordinary value is
 # nothing to confirm, an unusable one is something to refuse.
 def _validate_sink_values_in_patch(before: dict, sections: dict[str, dict[str, Any]]) -> None:
-    """Refuse a NEW value for ``instance.privacy_policy_url``, ``instance.workspace_dir`` or a ``theme.*``
-    colour, font or radius that its page cannot use safely. ``before`` is the stored config the patch is
-    merged into; a value equal to the stored one, blank or ``null`` is never refused.
-    """
     from app.instance_config import (
+        FAVICON_MAX_BYTES,
         THEME_CSS_VAR_MAP,
         clean_css_value,
         is_safe_link_href,
         is_safe_workspace_dir_name,
+        is_usable_favicon_data_uri,
     )
+
+    value = _changed_patch_value(before, sections, "instance", "favicon")
+    if value is not None and (
+        not isinstance(value, str)
+        or (value.strip().lower().startswith("data:") and not is_usable_favicon_data_uri(value))
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Browser tab icon takes an image up to {FAVICON_MAX_BYTES // 1024} KB, a web address or a path.",
+        )
 
     value = _changed_patch_value(before, sections, "instance", "privacy_policy_url")
     if value is not None:
@@ -1882,6 +1890,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
     }
@@ -1893,7 +1902,8 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
                 "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
-                "data_apps.credential_expiry_warning_days, data_apps.files_max_* and data_apps.deployments_keep are. "
+                "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
+                "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -2990,6 +3000,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "auth",
     "ai",
     "materialize",
+    "memory",
     "marketplace",
     "connectors",
     # `extraction` carries no switch of its own since the SharePoint feature
@@ -3047,7 +3058,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
 _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     "data_apps": (
         "only data_apps.object_store.* (where hosted apps store their files), "
-        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length) "
+        "data_apps.files_max_* (per-app file caps), data_apps.deployments_keep (deployment history length), "
+        "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
@@ -3096,6 +3108,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
         ("code_review", "model"),
@@ -3312,6 +3325,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
+    "memory": "live",
     "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -3324,6 +3338,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
+    "knowledge_repository": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -3599,6 +3614,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
                 "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+        "purge_lock_timeout_seconds": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+                "another operation holds, after which the background job runs again a minute later, and how "
+                "long each delete statement of the final step may run, after which the job uses up one of its "
+                "attempts (that statement limit is twice this value). Read on every purge."
             ),
         },
     },
@@ -4179,6 +4204,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "data_apps": {
+        "host_memory_reserve_bytes": {
+            "kind": "int",
+            "default": 0,
+            "hint": "Host memory reserved outside bounded containers; positive values enable shared allocation admission.",
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -4405,6 +4435,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "knowledge_repository": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("knowledge_repository", "enabled", False),
+            "hint": (
+                "Off by default. On: members of the groups below may create a Personal Knowledge Repository, a "
+                "private git copy of their Scout vault that only they fetch and push. Admins see counts and can "
+                "erase one, never read it. Needs the Postgres app-state backend."
+            ),
+        },
+        "include_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Group names whose members may create a Personal Knowledge Repository. Empty means nobody. Names "
+                "are case-insensitive; a name with no matching group is ignored. Read on every call."
+            ),
+        },
+        "max_repository_mb": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Largest a repository may grow, in MB. A push past it is refused. Read on every push.",
+        },
+        "max_blob_mb": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Largest single file a push may carry, in MB. Read on every push.",
+        },
+        "default_local_only_paths": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Extra Local-Only Paths a new repository starts with, on top of the machine plumbing that never "
+                "reaches Agnes (.scout-logs/, .scout-cache/, .scout-state/, .claude/, .venv/, .obsidian/, "
+                ".pytest_cache/, .mcp.json, .env*). Folders end in /. Empty by default: notes, including private "
+                "ones, sync. Each person can add paths afterwards. Read when a repository is created."
             ),
         },
     },
@@ -5257,6 +5328,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
+    "memory": {
+        "rules_budget_tokens": {
+            "kind": "int",
+            "default": 15000,
+            "hint": (
+                "Total size, in tokens (about four characters each), of the memory delivered to one chat "
+                "session: the organisation's items, the person's notes and the agent's notes together. "
+                "Between 0 and 200000. Applies to the next chat session, no restart."
+            ),
+        },
+        "rules_share_organisation": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the organisation's items, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_personal": {
+            "kind": "float",
+            "default": 0.4,
+            "hint": "Part of the memory budget kept for the person's own notes, from 0 to 1. Unused room goes to the others.",
+        },
+        "rules_share_agent": {
+            "kind": "float",
+            "default": 0.2,
+            "hint": "Part of the memory budget kept for the agent's notes, from 0 to 1. Unused room goes to the others.",
         },
     },
     "company_decisions": {
@@ -6618,7 +6715,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "favicon": {
             "kind": "string",
-            "hint": "Favicon href — static path, data: URI, or absolute URL.",
+            "hint": "Favicon href: an uploaded image (a data: URI, up to 50 KB), a static path or an absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
         # The hint documents the per-item shape so the

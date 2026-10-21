@@ -543,6 +543,10 @@ remembers about you, and it saves automatically unless you choose otherwise
 on [Settings › Memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
 
+An agent you own also reads those notes about you, in conversations that are
+yours alone; it cannot add to them. Agents other people own never receive
+them.
+
 **Who a note reaches.** Every note records whose run wrote it.
 
 - Your own runs use the notes you shared and the notes your own runs wrote. A

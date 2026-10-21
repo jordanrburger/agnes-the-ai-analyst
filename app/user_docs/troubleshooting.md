@@ -257,6 +257,10 @@ Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
 
+In a chat, you can also ask {{ brand }} to report the problem for you. A
+screenshot or file you added to that conversation, or a chart it made there,
+can go with the report or a comment on it: say which one.
+
 From the CLI:
 
 ```bash
