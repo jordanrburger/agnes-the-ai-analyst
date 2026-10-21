@@ -18,7 +18,12 @@ import {
   statusTotal,
 } from '../../../features/improvement/proposalList'
 import { ProposalQuickActions } from '../../../features/improvement/ProposalQuickActions'
-import { IMPROVEMENT_PATH, improvementTabs, reviewRoles } from '../../../features/improvement/paths'
+import {
+  IMPROVEMENT_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+  reviewRoles,
+} from '../../../features/improvement/paths'
 import {
   proposalTitle,
   proposalColumns,
@@ -38,6 +43,7 @@ import {
   viewSearch,
 } from '../../../features/improvement/reviewQueue'
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -126,7 +132,11 @@ function ReviewRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
       notice={
         waiting && rows ? (

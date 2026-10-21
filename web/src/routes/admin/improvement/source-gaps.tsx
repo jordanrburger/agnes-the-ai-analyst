@@ -13,10 +13,12 @@ import {
 } from '../../../features/improvement/semanticEdits'
 import {
   improvementTabs,
+  REVIEW_GUIDE_MENU,
   proposalPath,
   SOURCE_GAPS_PATH,
 } from '../../../features/improvement/paths'
 import type { PromoteBody, ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -64,7 +66,11 @@ function SourceGapsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, SOURCE_GAPS_PATH)} />}
       notice={
         semanticCounts.data ? (
