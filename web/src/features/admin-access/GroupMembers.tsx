@@ -88,6 +88,11 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
         return
       }
       await reload()
+      const warning = response.data?.domain_warning
+      if (warning) {
+        toast.error(`${email} is now in ${name}, but: ${warning}`)
+        return
+      }
       toast.success(
         response.response.status === 409
           ? `${email} already had an account and is now in ${name}`
