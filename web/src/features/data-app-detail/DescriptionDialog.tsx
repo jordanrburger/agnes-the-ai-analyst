@@ -68,14 +68,14 @@ export function DescriptionDialog({
       }
     >
       <FormGroup>
-        <Label htmlFor="app-description-text">
-          Description (Markdown){' '}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Label htmlFor="app-description-text">Description (Markdown)</Label>
           <InfoTip label="How Markdown works here">
             Write plain text or Markdown: **bold**, *italic*, [a link](https://example.com), and
             lists with - . Headings show as bold text, images are not shown, and the app list shows
             the text without formatting.
           </InfoTip>
-        </Label>
+        </div>
         <Textarea
           id="app-description-text"
           value={text}
