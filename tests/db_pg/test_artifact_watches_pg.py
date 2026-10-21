@@ -197,7 +197,7 @@ def test_testing_a_url_channel_posts_one_signed_test(env, monkeypatch):
     import src.artifacts.watches as w
 
     sent = []
-    monkeypatch.setattr(w, "post_signed", lambda url, key, body: sent.append((url, key, body)) or 204)
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body, extra_headers=None: sent.append((url, key, body)) or 204)
     made = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     result = w.test_channel(READER, "hook")
     assert result["ok"] is True and result["status_code"] == 204
@@ -320,7 +320,7 @@ def _capture_posts(monkeypatch, ok=True):
 
     posts = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or ok)
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or ok)
     return posts
 
 
@@ -359,7 +359,7 @@ def test_a_url_digest_verifies_with_the_plain_recipe_and_the_shown_secret(env, m
 
     sent = []
 
-    def _capture(url, key, ip, body):
+    def _capture(url, key, ip, body, extra_headers=None):
         raw = json.dumps(body).encode()
         sent.append((raw, wd.sign(key, raw)))
         return True
@@ -488,7 +488,7 @@ def test_a_retried_digest_resends_the_same_event_id(env, monkeypatch):
     answers = iter([False, True, True])
     posts: list[dict] = []
     monkeypatch.setattr(wd, "validate_and_resolve", lambda url: "203.0.113.7")
-    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body: posts.append(body) or next(answers))
+    monkeypatch.setattr(wd, "_post_to_pinned_ip", lambda url, key, ip, body, extra_headers=None: posts.append(body) or next(answers))
     a, b = _artifact(env), _artifact(env, title="Expenses")
     ch = w.create_channel(READER, name="hook", target_kind="url", url="https://example.com/hook")
     for pub in (a, b):
@@ -521,7 +521,7 @@ def test_a_concurrent_delivery_never_resends_a_batch_in_flight(env, monkeypatch)
     posts: list[dict] = []
     nested: list[BaseException] = []
 
-    def _post(url, key, ip, body):
+    def _post(url, key, ip, body, extra_headers=None):
         posts.append(body)
         if len(posts) == 1:
             try:

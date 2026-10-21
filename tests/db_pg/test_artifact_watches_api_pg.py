@@ -123,7 +123,7 @@ def test_update_test_and_delete_a_channel_with_audit_rows(state_backend, seeded_
     ch = _channel(c, tok)
     upd = c.patch(f"/api/me/artifact-watch-channels/{ch['id']}", json={"digest_minutes": 0}, headers=tok)
     assert upd.status_code == 200 and upd.json()["digest_minutes"] == 0
-    monkeypatch.setattr(w, "post_signed", lambda url, key, body: 200)
+    monkeypatch.setattr(w, "post_signed", lambda url, key, body, extra_headers=None: 200)
     tested = c.post("/api/me/artifact-watch-channels/hook/test", headers=tok)
     assert tested.status_code == 200 and tested.json()["ok"] is True
     assert c.delete("/api/me/artifact-watch-channels/hook", headers=tok).status_code == 204
@@ -164,7 +164,7 @@ def _stub_webhook_io(monkeypatch, sent: list) -> None:
             raise ValueError("resolves to a private address")
         return "203.0.113.9"
 
-    def _send(url, key, body):
+    def _send(url, key, body, extra_headers=None):
         sent.append((url, key, body))
         return 204
 
