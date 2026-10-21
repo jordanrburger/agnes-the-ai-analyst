@@ -80,6 +80,14 @@ if ! id -u agnes-applier >/dev/null 2>&1; then
             --gid agnes-applier agnes-applier
 fi
 
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.pending.json ]; then
+    echo "Incomplete chat runtime transition requires operator recovery" >&2
+    exit 78
+fi
+if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
+    exec systemctl start agnes-chat-runtime-boot.service
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually
@@ -2367,8 +2375,15 @@ docker pull "$AGNES_DATA_APPS_RUNTIME_IMAGE" || echo "WARN: could not pre-pull d
 # something restarted the app. Best-effort by the same rule as the pre-pull
 # above — a build failure must not strand the boot before cron and the
 # watchdog are installed; the app's gate then says why chat is off.
-"$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}" \
-    || echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+if "$APP_DIR/scripts/ops/agnes-chat-sandbox-image.sh" "$${IMAGE_REPO}:$${IMAGE_TAG}"; then
+    :
+else
+    SANDBOX_IMAGE_STATUS=$?
+    if [ "$SANDBOX_IMAGE_STATUS" -eq 78 ]; then
+        exit 78
+    fi
+    echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
+fi
 %{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
 # (fresh image, DuckDB->PG data migration, keboola table attach), which makes

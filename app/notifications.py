@@ -53,6 +53,10 @@ _REASONS: dict[str, str] = {
     "artifact_expiry": "You own or edit this artifact",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",
+    "agent_task_failed": "You own this agent",
+    "agent_question": "An agent you can run asked you a question",
+    "agent_question_expired": "You own this agent",
+    "agent_question_late_answer": "You own this agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
@@ -63,9 +67,14 @@ _REASONS: dict[str, str] = {
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
+    "agent_transferred": "An admin made you this agent's owner",
     "agent_shared_with_you": "You're in a group it was shared with",
+    "template_share_decision": "You asked to share this template",
+    "template_share_declined": "You asked to share this template",
+    "template_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
+    "memory_capture": "You keep notes about yourself",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
@@ -73,19 +82,24 @@ _REASONS: dict[str, str] = {
     "decision_request_routed": "You decide for this request's domain",
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
+    "metric_owner": "You own this metric",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
         "artifact_access_request",
         "agent_schedule_attention",
+        "agent_task_failed",
+        "agent_question",
         "agent_share_declined",
+        "template_share_declined",
         "artifact_expiry",
         "artifact_code_review",
         "sharepoint_crawl_overdue",
         "decision_confirmation_requested",
         "decision_request_routed",
         "decision_request_draft",
+        "metric_owner",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
@@ -335,3 +349,15 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
             "notification dropped for %s: coordination backend unavailable",
             user,
         )
+
+
+def enqueue_push(user_id: str, intent: Any) -> int:
+    from src.push.service import enqueue
+
+    return enqueue(user_id, intent)
+
+
+def enqueue_push_for_email(email: str | None, intent: Any) -> int:
+    from src.push.service import enqueue_for_email
+
+    return enqueue_for_email(email, intent)

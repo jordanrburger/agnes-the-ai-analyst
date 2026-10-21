@@ -1,7 +1,4 @@
-import { Button, Checkbox } from '@keboola/design'
-import { useState } from 'react'
-import { ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
-import { DialogShell } from '../../patterns/DialogShell'
+import { ResourcePicker } from '../../patterns/ResourcePicker'
 import type { RegistryTable } from './api'
 
 const NOUN = { one: 'table', other: 'tables' }
@@ -24,86 +21,30 @@ export interface TablePickerProps {
 }
 
 export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePickerProps) {
-  const [term, setTerm] = useState('')
-  const [picked, setPicked] = useState<string[]>([])
-  const available = tables.filter((table) => !chosen.includes(table.id))
-  const close = () => {
-    setPicked([])
-    setTerm('')
-    onDismiss()
-  }
-  const toggle = (id: string, on: boolean) =>
-    setPicked((current) => (on ? [...current, id] : current.filter((item) => item !== id)))
   return (
-    <DialogShell
+    <ResourcePicker
       open={open}
       title="Add tables"
-      onDismiss={close}
-      actions={
-        <>
-          <Button variant="invisible" onClick={close}>
-            Cancel
-          </Button>
-          <Button
-            disabled={picked.length === 0}
-            onClick={() => {
-              onAdd(picked)
-              close()
-            }}
-          >
-            {picked.length > 1 ? `Add ${picked.length} tables` : 'Add table'}
-          </Button>
-        </>
-      }
-    >
-      {available.length === 0 ? (
-        <StateView
-          state="empty"
-          message={
-            tables.length === 0
-              ? 'No source to draw from yet. Register tables in Tables first.'
-              : 'Every registered table is already in this package.'
-          }
-        />
-      ) : (
-        <div className="tw:flex tw:flex-col tw:gap-3">
-          {available.length > 6 && (
-            <ListSearch count={available.length} noun={NOUN} value={term} onChange={setTerm} />
-          )}
-          <LongList
-            rows={available}
-            term={term}
-            noun={NOUN}
-            matches={(table, query) =>
-              matchesAllTerms(
-                [tableLabel(table), table.name, table.id, tableMeta(table)].join(' '),
-                query,
-              )
-            }
-          >
-            {(visible, state) =>
-              state === 'nothing_found' ? (
-                <StateView state="nothing_found" message="No table matches your search." />
-              ) : (
-                <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
-                  {visible.map((table) => (
-                    <li key={table.id}>
-                      <Checkbox
-                        id={`pick-${table.id}`}
-                        checked={picked.includes(table.id)}
-                        description={tableMeta(table)}
-                        onCheckedChange={(checked) => toggle(table.id, checked === true)}
-                      >
-                        {tableLabel(table)}
-                      </Checkbox>
-                    </li>
-                  ))}
-                </ul>
-              )
-            }
-          </LongList>
-        </div>
-      )}
-    </DialogShell>
+      noun={NOUN}
+      kinds={[
+        {
+          key: 'table',
+          label: 'Tables',
+          glyph: 'table',
+          items: tables.map((table) => ({
+            id: table.id,
+            kind: 'table',
+            name: tableLabel(table),
+            meta: tableMeta(table),
+            keywords: `${table.name} ${table.id}`,
+          })),
+        },
+      ]}
+      unavailable={(item) => (chosen.includes(item.id) ? 'Already in this package' : null)}
+      empty="No source to draw from yet. Register tables in Tables first."
+      submitLabel={(n) => (n > 1 ? `Add ${n} tables` : 'Add table')}
+      onSubmit={(picked) => onAdd(picked.map((item) => item.id))}
+      onDismiss={onDismiss}
+    />
   )
 }

@@ -14,10 +14,10 @@ Start with the question that matches what you're seeing.
 something is missing, it's usually for one of these reasons:
 
 1. **It's available, but you haven't added it yet.** Open the
-   [Library](/library) and search for it. Open **Filter** and choose **Not added
-   yet** to see things you could add, and use the row's **Add to my agents**
+   [Library](/library) and search for it. Open **Filter**, choose **Agents use it** and
+   then **Not added** to see things you could add, and use the row's **Add**
    button to add it to your stack.
-2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
+2. **You don't have access yet.** Open your [Settings](/settings/access) (also in
    the account menu). **Groups** lists the groups you belong to, and
    **Effective access** shows what those groups give you and which group gives
    each item. If the thing you need isn't there, ask an admin to grant it to a
@@ -82,9 +82,13 @@ You can also repeat step 1 on [How it works](/how-it-works#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
-Your tokens are listed under **Personal Authentication Tokens** on your
-[Profile](/me/profile#tokens), where you can create new ones and revoke old
+Your tokens are listed under **Personal access tokens** on your
+[Settings](/settings/api), where you can create new ones and revoke old
 ones.
+
+If the sign-in page in your browser says the sign-in came from an older Agnes
+CLI, press Ctrl-C in the terminal, run `agnes self-upgrade`, then
+`agnes auth login` again. If the request came from the Agnes app, update the app.
 
 ## The CLI is broken or out of date
 
@@ -156,6 +160,18 @@ If the reindex answers that the folder does not exist although you can see a
 file in it, you can open that file but not the folder: ask someone who can
 open the folder in SharePoint to reindex it.
 
+## I was just added to a group but still can't see its SharePoint files
+
+When your instance uses the Document read model, the SharePoint files you can
+find follow your groups in Microsoft Entra ID, and {{ brand }} reads those
+groups again on a schedule. After you are added to or removed from a group,
+open [Settings › Access](/settings/access) and click **Refresh my access** in the
+**SharePoint documents** section, or run `agnes auth sharepoint-refresh`.
+Your files follow your groups within a minute. You can refresh once a minute.
+The section is there only when you sign in with your Microsoft account. If the
+files are still missing after a refresh, check in SharePoint that the group
+really gives access to them, then tell an admin.
+
 ## The CLI says the server is upgrading
 
 {{ brand }} is restarting, usually for an upgrade, and is back within a minute
@@ -186,7 +202,10 @@ problem** in the **Help** menu (the **?** button beside your account, or press
 - **What happened:** what you were doing, what you expected and what
   happened instead.
 - **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share.
+  the page shows something you don't want to share. If your administrators
+  post new reports to a Google Chat channel, everyone in that channel can open
+  the screenshot from the post, through a link that works without signing in
+  for 30 days.
 
 {{ brand }} automatically attaches where you were (the page, and the chat if
 you were in one), the version you're on and any recent errors, so you don't
@@ -238,6 +257,10 @@ Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
 
+In a chat, you can also ask {{ brand }} to report the problem for you. A
+screenshot or file you added to that conversation, or a chart it made there,
+can go with the report or a comment on it: say which one.
+
 From the CLI:
 
 ```bash
@@ -261,7 +284,7 @@ connectors and group membership. To get a quick answer:
 - For CLI problems, run `agnes doctor`. It writes a support file
   (`agnes-doctor-<timestamp>.md`) with passwords and tokens removed, which
   you can attach.
-- The **Session & troubleshooting** section of your [Profile](/me/profile)
+- The **Session & troubleshooting** section of your [Settings](/settings/api)
   shows account details an admin may ask for.
 
 ## Tips

@@ -33,7 +33,6 @@ const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },
   artifact_access_request_declined: { label: 'Access request', glyph: 'doc', tone: 'library' },
-  agent_schedule_attention: { label: 'Scheduled agent', glyph: 'agent', tone: 'agent' },
   artifact_expiry: { label: 'Expiry', glyph: 'doc', tone: 'library' },
   artifact_code_review: { label: 'Live data review', glyph: 'doc', tone: 'library' },
   artifact_mention: { label: 'Mention', glyph: 'doc', tone: 'library' },
@@ -49,7 +48,12 @@ const KINDS: Record<string, KindStyle> = {
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_transferred: { label: 'Agent ownership', glyph: 'agent', tone: 'agent' },
+  template_share_decision: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_share_declined: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
+  template_shared_with_you: { label: 'Template sharing', glyph: 'agent', tone: 'agent' },
   memory_auto_default: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
+  memory_capture: { label: 'What Agnes remembers', glyph: 'memory', tone: 'memory' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
@@ -65,9 +69,19 @@ const ADMIN_QUEUES: Record<string, KindStyle> = {
   source_gaps: { label: 'Source gaps', glyph: 'memory', tone: 'memory' },
   open_questions: { label: 'Open questions', glyph: 'memory', tone: 'memory' },
   memory_review: { label: 'Memory review', glyph: 'memory', tone: 'memory' },
+  membership_change_tracking: {
+    label: 'Membership Change Tracking',
+    glyph: 'library',
+    tone: 'library',
+  },
 }
 
-const ROLLED_UP_QUEUES = new Set(['source_gaps', 'open_questions', 'memory_review'])
+const ROLLED_UP_QUEUES = new Set([
+  'source_gaps',
+  'open_questions',
+  'memory_review',
+  'membership_change_tracking',
+])
 
 export const QUEUE_GROUP_LABELS: Record<string, string> = {
   store_submissions: 'Store submissions',
@@ -82,6 +96,7 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   source_gaps: 'Source gaps',
   open_questions: 'Open questions',
   memory_review: 'Memory review',
+  membership_change_tracking: 'Membership Change Tracking',
 }
 
 const QUEUE_NOUNS: Record<string, [string, string]> = {
@@ -181,6 +196,7 @@ const QUEUE_AREAS: [string, string][] = [
   ['/admin/agents/requests', 'Agent sharing'],
   ['/admin/agents', 'Agents'],
   ['/admin/access', 'Access'],
+  ['/admin/data-sources', 'Data'],
 ]
 
 export function queueArea(url: string | null | undefined): string {

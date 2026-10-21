@@ -268,6 +268,12 @@ Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
 (copy the objects first, then change `instance.yaml`), never a setting.
 
+**Adding an `artifacts:` setting.** Declare it in `app/api/admin.py`
+`_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set) so an admin can
+change it in `/admin/server-config`, or add it to the `NOT_EDITABLE` allowlist
+in `tests/test_artifacts_config_editable.py` with the reason it stays
+file-only. That test fails on a key the resolver reads that is in neither.
+
 **Credentials.** The access key and secret key are a pair of vault rows
 (`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
 never `instance.yaml` keys. Set or rotate them on a running instance:
@@ -1024,8 +1030,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only
@@ -1957,7 +1965,7 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `agnes` — the bell icon (top right) and the agent's conversation history
     (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
     until Agnes can push to you there they are disabled with the next step —
-    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    *Connect Telegram in your profile* (`/settings/notifications`), *Connect
     Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
     the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
@@ -4594,6 +4602,7 @@ agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact list --made-by-agents          # also --agent <id>, --watching
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # {data, total, limit, offset, view, source}; plain --json stays the bare array
 agnes artifact facets [--json]             # sidebar counts under the same filters
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags
@@ -4676,7 +4685,7 @@ assistant can work out what it is holding and how to get in.
 - **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
-  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `<main origin>/settings/api`; the Agnes MCP `artifact_*` tools; the
   `agnes artifact` CLI), the three roles, [comments](#comments) (how a
   reviewer's assistant posts one document comment, and that only Editors
   publish versions) and live data (signed-in readers only). They link each other. Neither
@@ -4733,9 +4742,12 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py` guards the write path; which actor a
-  new caller passes to `_write_version` is a review item, since no structural
-  check can tell a target owner from a source author.
+  `tests/test_artifacts_invariants.py` guards the write path and freezes the
+  callers that pass an `actor` into `ArtifactsService.create` /
+  `set_data_settings` (`ACTOR_SITES`), so a new clone, import or hand-over
+  caller fails the test until its author reads this rule. Which actor such a
+  caller passes is still a review item, since no structural check can tell a
+  target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

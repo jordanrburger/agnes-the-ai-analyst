@@ -443,7 +443,7 @@ class UserGroupMembersRepository:
         Each row: ``{group_id, id, name, description, is_system,
         created_by, source, added_at}`` (``id`` aliases ``group_id`` for
         callers that key off the group's own id). Powers the user-detail
-        endpoints in ``app.api.users`` and the ``/me/profile`` page that
+        endpoints in ``app.api.users`` and the ``/settings/profile`` page that
         need the membership graph + group metadata in a single round-trip.
         """
         rows = self.conn.execute(
@@ -514,7 +514,7 @@ class UserGroupMembersRepository:
         """Count + most recent ``added_at`` of the user's
         ``source='google_sync'`` rows.
 
-        Backs the /me/profile diagnostic's "when did Agnes last hear from
+        Backs the /settings/profile diagnostic's "when did Agnes last hear from
         Google about me?" panel (``app.api.me_debug._last_sync_summary``).
         Not authoritative timestamps — Google sync writes DELETE+INSERT
         every login, so all rows share the same ``added_at`` — but

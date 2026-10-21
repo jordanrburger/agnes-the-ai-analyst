@@ -1,2 +1,0 @@
-### Fixed
-- **A failed load on the extraction page now shows as failed straight away instead of sitting on "Loading…" for a second.** The React page no longer waits out a one-second retry before it reports a refused or failing fleet, connection-list or breakdown request, and no longer drops back to "Loading…" for that second after every five-second refresh; the polling already retries. The classic page no longer leaves its fleet table on "Loading…" forever when the first fleet request fails; the "Refresh failed" readout in its toolbar is what names the failure.

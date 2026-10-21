@@ -194,6 +194,14 @@ STATE_CASES = [
     ({"is_draft": True}, 30, State.DRAFT, Verdict.ESCALATE),
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True}, 30, State.MIGRATION_PARENT_TAKEN, Verdict.ACT),
+    ({"mergeable": "CONFLICTING", "adds_migration": True, "is_draft": True}, 30, State.CONFLICTS, Verdict.ACT),
+    (
+        {"last_removal": Removal("merge_conflict", _at(40)), "adds_migration": True},
+        45,
+        State.MIGRATION_PARENT_TAKEN,
+        Verdict.ACT,
+    ),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
     ({"last_removal": Removal("failed_checks", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
     ({"last_removal": Removal("merge_conflict", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
@@ -215,6 +223,17 @@ STATE_CASES = [
         Verdict.ESCALATE,
     ),
     ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
+    (
+        {
+            "devin_status": DevinStatus(
+                "SUCCESS", "Full review skipped: trial expired and no credits remaining", _at(1)
+            ),
+            "review_decision": "REVIEW_REQUIRED",
+        },
+        30,
+        State.DEVIN_SKIPPED,
+        Verdict.ESCALATE,
+    ),
     ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
     ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
     (

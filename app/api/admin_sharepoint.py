@@ -1251,10 +1251,9 @@ def _extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
         }
 
     try:
-        import markitdown  # noqa: F401
-        import pypdfium2  # noqa: F401
+        from src.ingest.convert import import_conversion_backends
 
-        import src.ingest.convert  # noqa: F401
+        import_conversion_backends()
     except ImportError:
         return False, {
             "error": "extraction_dependencies_missing",

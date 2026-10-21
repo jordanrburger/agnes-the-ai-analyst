@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 _QUERY_COLUMNS = (
     "id, slug, title, question, sql, parameters, metric_id, definition, definition_hash, canon_version, "
-    "owner_user_id, created_by, created_at, updated_at, deleted_at"
+    "refresh_on_open, owner_user_id, created_by, created_at, updated_at, deleted_at"
 )
 _CERT_COLUMNS = (
     "id, certified_query_id, definition_hash, reference_owner_user_id, reference_params, expected_result, "
@@ -136,6 +136,17 @@ class CertifiedQueriesPgRepository:
                     "WHERE id = :id AND deleted_at IS NULL"
                 ),
                 params,
+            )
+        return self.get(query_id) if result.rowcount else None
+
+    def set_refresh_on_open(self, query_id: str, refresh_on_open: bool) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE certified_queries SET refresh_on_open = :flag, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE id = :id AND deleted_at IS NULL"
+                ),
+                {"id": query_id, "flag": refresh_on_open},
             )
         return self.get(query_id) if result.rowcount else None
 

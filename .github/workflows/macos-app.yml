@@ -1,0 +1,90 @@
+name: macOS app package
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit SHA to build; the image that carries the app is built from the same commit"
+        type: string
+        required: true
+      version:
+        description: "Release version, X.Y.Z (CFBundleShortVersionString)"
+        type: string
+        required: true
+      build_id:
+        description: "Shared build id, YYYY.MM.RUN_ID"
+        type: string
+        required: true
+    outputs:
+      available:
+        description: "'true' when the app was packaged and uploaded as the macos-app artifact; 'false' when the ref predates the packaging script"
+        value: ${{ jobs.package.outputs.available }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Universal macOS app
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      available: ${{ steps.probe.outputs.available }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check that this ref can package the app
+        id: probe
+        env:
+          SOURCE_SHA: ${{ inputs.ref }}
+        run: |
+          if [ -x clients/macos/scripts/package-app.sh ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::clients/macos/scripts/package-app.sh is not in $SOURCE_SHA; this ref predates the macOS app download, so its image carries no app"
+          fi
+
+      - name: Install uv
+        if: steps.probe.outputs.available == 'true'
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.19"
+
+      - name: Make sure x86_64 code can run, for the bundled CLI smoke test
+        if: steps.probe.outputs.available == 'true'
+        run: |
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 /usr/bin/true
+
+      - name: Build, verify and package the app
+        if: steps.probe.outputs.available == 'true'
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          BUILD_ID: ${{ inputs.build_id }}
+          SOURCE_SHA: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD), expected $SOURCE_SHA"
+            exit 1
+          fi
+          clients/macos/scripts/package-app.sh \
+            --version "$APP_VERSION" \
+            --build-id "$BUILD_ID" \
+            --source-sha "$SOURCE_SHA" \
+            --out "$RUNNER_TEMP/desktop-dist"
+
+      - name: Upload the packaged app
+        if: steps.probe.outputs.available == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-app
+          path: ${{ runner.temp }}/desktop-dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

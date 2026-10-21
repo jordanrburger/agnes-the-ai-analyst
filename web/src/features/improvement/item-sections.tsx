@@ -4,6 +4,7 @@ import {
   FactList,
   FactStrip,
   IndexBody,
+  Note,
   StateView,
   type Column,
   type DetailHeader,
@@ -14,9 +15,25 @@ import {
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
 import { EvidenceTable } from './evidence'
-import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
-import { ITEMS_PATH, proposalPath } from './paths'
+import { DomainCell } from './DomainCell'
+import { ITEM_VERIFICATION_LABELS, label } from './format'
+import { ReachCell } from './ReachCell'
+import { StatementBody } from './StatementBody'
+import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
+
+export function itemNotes(item: ItemDetail) {
+  if (!item.disputed) return null
+  return (
+    <Note
+      tone="warn"
+      heading="A newer statement contradicts this item"
+      actions={[{ label: 'Open the conflict', href: CONFLICTS_PATH }]}
+    >
+      Agents receive it marked as disputed until someone decides which statement holds.
+    </Note>
+  )
+}
 
 export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader {
   const menu: OverflowMenuItem[] =
@@ -102,13 +119,13 @@ function usageBody(usage: UseQueryResult<UsageResponse>) {
 
 export function itemSections(
   item: ItemDetail,
-  ctx: { client: ImprovementApi; usage: UseQueryResult<UsageResponse> },
+  ctx: { client: ImprovementApi; usage: UseQueryResult<UsageResponse>; isAdmin: boolean },
 ): DetailSection[] {
   return [
     {
       id: 'statement',
       title: 'Statement',
-      body: <FactList facts={[{ label: 'Statement', value: item.statement }]} />,
+      body: <StatementBody statement={item.statement} />,
     },
     {
       id: 'revisions',
@@ -126,7 +143,13 @@ export function itemSections(
     {
       id: 'evidence',
       title: 'Evidence',
-      body: <EvidenceTable rows={item.evidence} empty="No evidence you can see." />,
+      body: (
+        <EvidenceTable
+          rows={item.evidence}
+          empty="No evidence you can see."
+          isAdmin={ctx.isAdmin}
+        />
+      ),
     },
     {
       id: 'checks',
@@ -146,13 +169,22 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
         <FactList
           facts={[
             {
-              label: 'Shared with',
+              label: 'Reaches',
               value: (
-                <SharedWithCell
+                <ReachCell
                   shared={item.shared_with}
-                  domainIds={item.domain_ids}
                   domains={domains}
                   retired={item.status !== 'active'}
+                />
+              ),
+            },
+            {
+              label: 'Domain',
+              value: (
+                <DomainCell
+                  domainIds={item.domain_ids}
+                  unsharedIds={item.shared_with.unshared_domains}
+                  domains={domains}
                 />
               ),
             },

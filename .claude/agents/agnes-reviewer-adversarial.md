@@ -75,7 +75,7 @@ For every new or modified test in the diff, classify it:
   expression) is present in the implementation's own source text.
 
 Every existence-proving test is `EXISTENCE_ONLY_TEST`, NON-BLOCKING advice
-under `CLAUDE.md` → *Tests are the exception, not the default*: recommend
+under `CONTRIBUTING.md` → *Tests are the exception, not the default*: recommend
 deleting it, or replacing it with a test that exercises the code path. When
 it guards code that carries or filters data (a guard condition, a serialized
 field, a computed value), also trace the dataflow the guard assumes: read the *producer* (the endpoint/serializer/repository method

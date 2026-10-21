@@ -33,6 +33,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.memory_queue_counts import invalidate_counts
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
     ZONE_NEEDS_FIXING,
@@ -275,6 +276,7 @@ def invalidate_cache() -> None:
     """Drop the Zone-2 cache. Used by tests, which must not inherit a rollup
     computed against a previous fixture's data."""
     global _cache_value, _cache_at, _setup_rail_value, _setup_rail_at
+    invalidate_counts()
     with _cache_lock:
         _cache_value = None
         _cache_at = 0.0
@@ -444,7 +446,7 @@ def connection_is_readable(row: dict, secrets=None) -> bool:
         return False
 
 
-def readable_connection_ids() -> set[str]:
+def _readable_connection_ids_uncached() -> set[str]:
     """Ids of every source connection that can actually be read.
 
     RAISES rather than degrading. The caller — the chat landing's suggestion
@@ -497,6 +499,12 @@ def readable_connection_ids() -> set[str]:
     }
     rest = [r["id"] for r in rows if r["id"] not in by_env]
     return by_env | connection_secrets_repo().has_many(rest)
+
+
+def readable_connection_ids() -> set[str]:
+    from src.request_memo import memoized
+
+    return set(memoized(("readable_connection_ids",), _readable_connection_ids_uncached))
 
 
 def _area_data() -> dict:

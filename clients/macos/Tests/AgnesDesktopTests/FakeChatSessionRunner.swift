@@ -1,5 +1,6 @@
 import Foundation
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// An in-memory `ChatSessionRunning` for controller and model tests.
@@ -278,11 +279,16 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// What `status(executable:)` answers. `nil` falls back to the
   /// shared "not used" default.
   private var _statusResult: Result<CLIStatusReport, Error>?
+  private var _statusCallCount = 0
+  private var _whoamiCallCount = 0
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
   // command-unavailable paths override this explicitly.
   private var _versionResult = "agnes, version \(CLIRequirements.step1Release.displayText)"
   private var _authLoginCallCount = 0
+  private var _authLoginTargets: [SignInTarget?] = []
+  private var _authLoginError: Error?
+  private var _authStatusResult: Result<AuthStatus, Error>?
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
   private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse())
@@ -300,6 +306,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 5 (Agents): what `agentCards(executable:)` answers. `nil` falls
   /// back to the shared "not used" default (empty array).
   private var _agentCardsResult: Result<[AgentCard], Error>?
+  private var _agentCardsCallCount = 0
   /// Lets a test suspend an in-flight `agentCards` call — after it has
   /// already claimed its result — until `resumeAgentCards()` releases it,
   /// so a workspace-switch `invalidate()` can be interleaved before the old
@@ -406,6 +413,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _whoamiResult } }
     set { lock.withLock { _whoamiResult = newValue } }
   }
+  var statusCallCount: Int { lock.withLock { _statusCallCount } }
+  var whoamiCallCount: Int { lock.withLock { _whoamiCallCount } }
   var statusResult: Result<CLIStatusReport, Error>? {
     get { lock.withLock { _statusResult } }
     set { lock.withLock { _statusResult = newValue } }
@@ -415,6 +424,15 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     set { lock.withLock { _versionResult = newValue } }
   }
   var authLoginCallCount: Int { lock.withLock { _authLoginCallCount } }
+  var authLoginTargets: [SignInTarget?] { lock.withLock { _authLoginTargets } }
+  var authLoginError: Error? {
+    get { lock.withLock { _authLoginError } }
+    set { lock.withLock { _authLoginError = newValue } }
+  }
+  var authStatusResult: Result<AuthStatus, Error>? {
+    get { lock.withLock { _authStatusResult } }
+    set { lock.withLock { _authStatusResult = newValue } }
+  }
   var authLogoutCallCount: Int { lock.withLock { _authLogoutCallCount } }
   var authLogoutError: Error? {
     get { lock.withLock { _authLogoutError } }
@@ -457,6 +475,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     get { lock.withLock { _agentCardsResult } }
     set { lock.withLock { _agentCardsResult = newValue } }
   }
+  var agentCardsCallCount: Int { lock.withLock { _agentCardsCallCount } }
 
   func blockNextAgentCards() {
     lock.withLock { _blockNextAgentCards = true }
@@ -717,17 +736,29 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
 
   func version(executable: URL) async throws -> String { versionResult }
   func whoami(executable: URL) async throws -> AccountIdentity {
-    try whoamiResult.get()
+    lock.withLock { _whoamiCallCount += 1 }
+    await gate("whoami")
+    return try whoamiResult.get()
   }
   func status(executable: URL) async throws -> CLIStatusReport {
+    lock.withLock { _statusCallCount += 1 }
+    await gate("status")
     guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
     return try statusResult.get()
   }
-  // `authStatus` is unused by any test today and comes from the shared
-  // default in `AgnesCLIProvidingTestDefaults.swift` (dropped rather than
-  // kept as scaffolding nothing exercises).
-  func authLogin(executable: URL) async throws {
-    lock.withLock { _authLoginCallCount += 1 }
+  func authLogin(executable: URL, target: SignInTarget?) async throws {
+    lock.withLock {
+      _authLoginCallCount += 1
+      _authLoginTargets.append(target)
+    }
+    if let error = lock.withLock({ _authLoginError }) { throw error }
+  }
+  func authStatus(executable: URL) async throws -> AuthStatus {
+    await gate("authStatus")
+    guard let result = lock.withLock({ _authStatusResult }) else {
+      throw AgnesCLIError.invalidJSON("not used")
+    }
+    return try result.get()
   }
   func authLogout(executable: URL) async throws -> AuthLogoutResult {
     lock.withLock { _authLogoutCallCount += 1 }
@@ -748,6 +779,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     if shouldBlock {
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         lock.withLock { _libraryListContinuation = continuation }
+      }
+      if Task.isCancelled {
+        throw AgnesCLIError.commandFailed(exitCode: 2, standardError: "KeyboardInterrupt")
       }
     }
     if let queued { return try queued.get() }
@@ -786,10 +820,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
     }
     return try result.get()
   }
+  var chatHelp = ""
+  func chatHelpText(executable: URL) async throws -> String { chatHelp }
   func agentCards(executable: URL) async throws -> [AgentCard] {
     let (shouldBlock, result) = lock.withLock { () -> (Bool, Result<[AgentCard], Error>?) in
       let block = _blockNextAgentCards
       _blockNextAgentCards = false
+      _agentCardsCallCount += 1
       return (block, _agentCardsResult)
     }
     if shouldBlock {

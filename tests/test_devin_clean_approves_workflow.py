@@ -67,9 +67,13 @@ esac
 """
 
 
-def step_script() -> str:
+def bridge_step() -> dict:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return workflow["jobs"]["bridge"]["steps"][0]["run"]
+    return workflow["jobs"]["bridge"]["steps"][0]
+
+
+def step_script() -> str:
+    return bridge_step()["run"]
 
 
 def devin_review(review_id: int, body: str, commit: str) -> dict:
@@ -102,6 +106,7 @@ DEVIN_ANALYSED_HEAD = [
     {
         "context": "Devin Review",
         "state": "success",
+        "description": "Completed analysis in 1m 15s",
         "updated_at": "2020-01-01T00:00:00Z",
         "creator": {"type": "Bot", "login": DEVIN},
     }
@@ -121,8 +126,8 @@ def run_bridge(
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
-    fake_dir.mkdir()
-    fake_bin.mkdir()
+    fake_dir.mkdir(parents=True)
+    fake_bin.mkdir(parents=True)
     gh = fake_bin / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
@@ -180,6 +185,7 @@ def run_bridge(
         "REF": "refs/heads/main",
         "DEFAULT_BRANCH": "main",
         "ONLY_PR": "7",
+        "DEVIN_ANALYSED_RE": bridge_step()["env"]["DEVIN_ANALYSED_RE"],
     }
     if fail_dismissal:
         env["FAKE_FAIL_DISMISS"] = "1"
@@ -382,3 +388,33 @@ def test_it_re_approves_once_devin_analysed_the_new_head(tmp_path: Path) -> None
         threads=[thread(True, VERDICT_ID)],
     )
     assert actions == ["APPROVE", "7"]
+
+
+@pytest.mark.parametrize("description", ["Full review skipped: trial expired and no credits remaining", ""])
+def test_a_status_without_an_analysis_never_approves(tmp_path: Path, description: str) -> None:
+    skipped = [{**DEVIN_ANALYSED_HEAD[0], "description": description}]
+    clean = run_bridge(
+        tmp_path / "clean", reviews=[devin_review(VERDICT_ID, CLEAN, REVIEWED)], threads=[], statuses=skipped
+    )
+    resolved = run_bridge(
+        tmp_path / "resolved",
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, REVIEWED)],
+        threads=[thread(True, VERDICT_ID)],
+        statuses=skipped,
+    )
+    approved = run_bridge(
+        tmp_path / "approved",
+        reviews=[devin_review(VERDICT_ID, CLEAN, REVIEWED), our_approval(REVIEWED)],
+        threads=[],
+        statuses=skipped,
+    )
+    approved_at_head = run_bridge(
+        tmp_path / "approved_at_head",
+        reviews=[devin_review(VERDICT_ID, CLEAN, HEAD), our_approval(HEAD)],
+        threads=[],
+        statuses=skipped,
+    )
+    assert clean == []
+    assert resolved == []
+    assert approved == ["DISMISS", "777"]
+    assert approved_at_head == ["DISMISS", "777"]

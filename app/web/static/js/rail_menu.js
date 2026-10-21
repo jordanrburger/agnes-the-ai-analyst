@@ -694,6 +694,7 @@
       var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
       var badge = marker(row, doc, "data-rail-badge", badgeClass);
       badge.textContent = cappedCount(c.needs_you);
+      badge.setAttribute("title", c.needs_you + (c.needs_you === 1 ? " item needs you" : " items need you"));
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();

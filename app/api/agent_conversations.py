@@ -14,15 +14,21 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_conversations import conversation_view, require_conversations_enabled, topics_enabled
 from app.chat.manager import get_current_chat_manager
 from app.resource_types import ResourceType
-from src.personal_agent.provisioning import is_personal_agent
+from src.personal_agent.provisioning import personal_agent_ids
+from src.agent_runnable import runnable_agent_ids
 from src.repositories import agent_conversation_repo, agents_repo
+from src.request_memo import request_memo_scope
 from src.source_access import session_audience
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 router = APIRouter(
     prefix="/api/v1",
     tags=["agent-conversations"],
-    dependencies=[Depends(require_agent_profiles_enabled), Depends(require_conversations_enabled)],
+    dependencies=[
+        Depends(request_memo_scope),
+        Depends(require_agent_profiles_enabled),
+        Depends(require_conversations_enabled),
+    ],
 )
 
 
@@ -39,6 +45,7 @@ class ConversationOut(BaseModel):
     read_seq: int
     unread: bool
     segment_started_at: datetime | None = None
+    memory_off: bool = False
 
 
 class RailTopicOut(BaseModel):
@@ -121,10 +128,14 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
                 }
             )
     rows: list[dict] = []
-    for session, unread in repo.list_main_for_user(user["email"]):
+    main = repo.list_main_for_user(user["email"])
+    agents_by_id = agents.get_by_ids(sorted({s.agent_id for s, _ in main if s.agent_id}))
+    runnable = runnable_agent_ids(user["id"], agents_by_id)
+    personal_ids = personal_agent_ids(sorted(runnable))
+    for session, unread in main:
         if session_audience.hidden_under_view_as(session, user):
             continue
-        agent = agents.get_runnable_by_slug(user["id"], session.agent_id) if session.agent_id else None
+        agent = agents_by_id.get(session.agent_id) if session.agent_id in runnable else None
         if agent is None or agent.get("deleted_at") is not None:
             continue
         topics = topics_by_agent.get(session.agent_id, [])
@@ -135,7 +146,7 @@ def list_agent_conversations(user: dict = Depends(_conversation_caller)) -> list
                 "agent_slug": agent["slug"],
                 "agent_name": agent["name"],
                 "is_default": bool(agent.get("is_default")),
-                "is_personal_agent": is_personal_agent(agent["id"]),
+                "is_personal_agent": agent["id"] in personal_ids,
                 "last_message_at": session.last_message_at,
                 "agent_post_seq": session.thread_agent_post_seq,
                 "read_seq": session.thread_read_seq,

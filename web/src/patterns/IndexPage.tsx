@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -26,6 +26,7 @@ import { usePaneHost } from './PaneHost'
 import { matchesAllTerms } from './quickFilter'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SidePanel, type SidePanelBar } from './SidePanel'
+import { withSideNav } from './SideNavPage'
 import type { StateMessage } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
@@ -82,7 +83,7 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
   count?: ReactNode | 'auto'
 }
 
-export type PageAction = { label: string; hint?: string } & (
+export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
   { onClick: () => void } | { href: string }
 )
 
@@ -135,6 +136,7 @@ export interface IndexPageBase {
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
   aside?: IndexAside | IndexAsideLegacy
+  nav?: ReactNode
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
@@ -238,7 +240,18 @@ function ActionButton({
   )
 }
 
+function menuRuns(menu: readonly PageAction[]) {
+  const runs: { group?: string; items: { item: PageAction; i: number }[] }[] = []
+  menu.forEach((item, i) => {
+    const last = runs[runs.length - 1]
+    if (last && last.group === item.group) last.items.push({ item, i })
+    else runs.push({ group: item.group, items: [{ item, i }] })
+  })
+  return runs
+}
+
 export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  const menuId = useId()
   if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
   return (
     <DropdownMenu>
@@ -248,20 +261,55 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
           <ChevronDown aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {action.menu.map((item) =>
-          'href' in item ? (
-            <DropdownMenu.Item key={item.label} asChild>
-              <a href={item.href} title={item.hint}>
-                {item.label}
-              </a>
-            </DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item key={item.label} title={item.hint} onSelect={item.onClick}>
-              {item.label}
-            </DropdownMenu.Item>
-          ),
-        )}
+      <DropdownMenu.Content align="end" className="page-action-menu">
+        {menuRuns(action.menu).map((run, r) => {
+          const items = run.items.map(({ item, i }) => {
+            const hintId = item.hint ? `${menuId}-hint-${i}` : undefined
+            const body = (
+              <>
+                {item.icon}
+                <span className="page-action-menu__text">
+                  <span>{item.label}</span>
+                  {item.hint && (
+                    <span className="page-action-menu__hint" aria-hidden id={hintId}>
+                      {item.hint}
+                    </span>
+                  )}
+                </span>
+              </>
+            )
+            return 'href' in item ? (
+              <DropdownMenu.Item
+                key={item.label}
+                asChild
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+              >
+                <a href={item.href}>{body}</a>
+              </DropdownMenu.Item>
+            ) : (
+              <DropdownMenu.Item
+                key={item.label}
+                className="page-action-menu__item"
+                aria-describedby={hintId}
+                onSelect={item.onClick}
+              >
+                {body}
+              </DropdownMenu.Item>
+            )
+          })
+          if (run.group === undefined) return <Fragment key={`run-${r}`}>{items}</Fragment>
+          const labelId = `${menuId}-group-${r}`
+          return (
+            <Fragment key={`run-${r}`}>
+              {r > 0 && <DropdownMenu.Separator />}
+              <DropdownMenu.Group aria-labelledby={labelId}>
+                <DropdownMenu.Label id={labelId}>{run.group}</DropdownMenu.Label>
+                {items}
+              </DropdownMenu.Group>
+            </Fragment>
+          )
+        })}
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -329,6 +377,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     intro,
     notice,
     aside,
+    nav,
     children,
   } = props
   const host = usePaneHost()
@@ -436,15 +485,17 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     </SidePanel>
   )
   if (!aside)
-    return (
+    return withSideNav(
+      nav,
       <TooltipProvider>
         <IndexLayoutContext.Provider value={layout}>
           {list}
           {children}
         </IndexLayoutContext.Provider>
-      </TooltipProvider>
+      </TooltipProvider>,
     )
-  return (
+  return withSideNav(
+    nav,
     <TooltipProvider>
       <IndexLayoutContext.Provider value={layout}>
         <div ref={setFrame} className={docked ? 'index-page-frame is-docked' : 'index-page-frame'}>
@@ -463,7 +514,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {!docked && aside.open && (legacy ? legacy.panel : panel)}
         {children}
       </IndexLayoutContext.Provider>
-    </TooltipProvider>
+    </TooltipProvider>,
   )
 }
 

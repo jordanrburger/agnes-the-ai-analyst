@@ -90,11 +90,13 @@ def test_body_is_the_spec_shape(client):
         "can_agent_conversations",
         "can_agent_topics",
         "can_chat_channels",
+        "can_agent_panel",
         "can_notifications",
         "can_personal_agent",
         "can_artifacts",
         "can_wallet",
         "can_user_memory",
+        "can_review_memory",
     }
     assert all(isinstance(value, bool) for value in body["features"].values())
     assert set(body["brand"]) == {"name", "short"}

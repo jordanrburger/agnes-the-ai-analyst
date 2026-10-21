@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
+from app.services.memory_queue_counts import invalidate_counts
 from src.models.issue_reports import issue_ref
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,9 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "semantic_findings": ("semantic finding", "semantic findings"),
     "semantic_reports": ("wrong-answer report", "wrong-answer reports"),
     "certification_requests": ("certification request", "certification requests"),
+    "memory_review": ("proposal to review", "proposals to review"),
+    "open_questions": ("open question", "open questions"),
+    "source_gaps": ("source gap", "source gaps"),
 }
 
 
@@ -46,7 +50,7 @@ class RolledUpQueue:
     url: str
 
 
-def _memory_enabled() -> bool:
+def memory_enabled() -> bool:
     from src.corporate_memory.delivery import delivery_enabled
 
     return delivery_enabled()
@@ -54,7 +58,7 @@ def _memory_enabled() -> bool:
 
 def _open_proposals(target_kind: str) -> Callable[[], int | None]:
     def count() -> int | None:
-        if not _memory_enabled():
+        if not memory_enabled():
             return None
         from src.corporate_memory.scope import MemoryReader
         from src.repositories import improvement_proposals_repo
@@ -64,14 +68,28 @@ def _open_proposals(target_kind: str) -> Callable[[], int | None]:
     return count
 
 
-def _open_questions() -> int | None:
-    if not _memory_enabled():
+def _unrouted_source_gaps() -> int | None:
+    total = _open_proposals("source_gap")()
+    if total is None:
         return None
-    from src.corporate_memory.scope import MemoryReader
-    from src.repositories import memory_open_questions_repo
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+    from src.repositories import admin_queue_items_repo
+    from src.semantic.metric_owner_routes import live_owners
 
-    return memory_open_questions_repo().count_open(SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+    return max(0, total - admin_queue_items_repo().routed_fix_gap_count(list(live_owners())))
+
+
+def _open_questions() -> int | None:
+    if not memory_enabled():
+        return None
+    from src.corporate_memory.open_questions import count_open_questions
+
+    return count_open_questions()
+
+
+def _membership_tracking_attention() -> int | None:
+    from src.sharepoint_access.membership_tracking import connections_needing_attention
+
+    return connections_needing_attention(datetime.now(UTC))
 
 
 def _counted(one: str, many: str) -> Callable[[int], str]:
@@ -80,7 +98,7 @@ def _counted(one: str, many: str) -> Callable[[int], str]:
 
 ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
     "source_gaps": RolledUpQueue(
-        count=_open_proposals("source_gap"),
+        count=_unrouted_source_gaps,
         title=_counted("source gap found in conversations", "source gaps found in conversations"),
         url="/admin/improvement/source-gaps",
     ),
@@ -93,6 +111,13 @@ ROLLED_UP_QUEUES: dict[str, RolledUpQueue] = {
         count=_open_proposals("memory"),
         title=lambda count: f"Memory review: {count} waiting",
         url="/admin/improvement",
+    ),
+    "membership_change_tracking": RolledUpQueue(
+        count=_membership_tracking_attention,
+        title=lambda count: (
+            f"Membership Change Tracking needs attention on {count} {'connection' if count == 1 else 'connections'}"
+        ),
+        url="/admin/data-sources",
     ),
 }
 ROLLED_UP_QUEUE_KEYS = frozenset(ROLLED_UP_QUEUES)
@@ -115,6 +140,11 @@ def item_event_key(queue_key: str, item_id: str) -> str:
 
 def queue_title(count: int, blurb: str) -> str:
     return f"{count} {blurb}".rstrip(".")
+
+
+def waiting_phrase(queue_key: str, count: int, title: str) -> str:
+    one, many = _QUEUE_NOUNS.get(queue_key, (title.lower(), title.lower()))
+    return f"{count} {one if count == 1 else many}"
 
 
 def backlog_title(queue_key: str, count: int) -> str:
@@ -141,8 +171,22 @@ def _person(value: Any) -> str | None:
     return text
 
 
+def display_name(name: Any) -> str:
+    text = re.sub(r"__archived__\d+$", "", str(name or "")).strip()
+    if re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", text):
+        words = _humanize(text)
+        return words[:1].upper() + words[1:]
+    return text
+
+
+def _readable_version(version: Any) -> str | None:
+    text = str(version or "").strip()
+    return None if not text or re.fullmatch(r"[0-9a-f]{12,}", text, re.IGNORECASE) else text
+
+
 def _submission_card(row: dict) -> dict:
-    name = _join(row.get("name"), row.get("version"), sep=" ") or "Untitled"
+    name = _join(row.get("title") or display_name(row.get("name")), _readable_version(row.get("version")), sep=" ")
+    name = name or "Untitled"
     event = _SUBMISSION_EVENTS.get(row.get("status"), "Blocked before publishing")
     return {
         "title": name,
@@ -160,10 +204,12 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    group = row.get("group_name") or "a group"
+    name = row.get("group_name")
+    group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
+    template = row.get("resource_type") == "store_entity"
     return {
-        "title": row.get("resource_name") or "Agent",
-        "body": _join(f"Share with {group}?", _person(row.get("requester"))),
+        "title": row.get("resource_name") or ("Template" if template else "Agent"),
+        "body": _join(f"Share {'template ' if template else ''}with {group}?", _person(row.get("requester"))),
         "url": f"/admin/agents/requests#request-{quote(str(row['id']), safe='')}",
     }
 
@@ -253,8 +299,9 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "agent_share_requests": {
         "approved": lambda actor: _by("Approved", actor),
-        "rejected": lambda actor: _by("Rejected", actor),
+        "rejected": lambda actor: _by("Declined", actor),
         "withdrawn": lambda actor: _by("Withdrawn", actor),
+        "covered": lambda actor: "Closed, everyone already has it",
         "pending": lambda actor: "Agent deleted",
     },
     "studio_suggestions": {
@@ -287,11 +334,21 @@ _CERTIFICATION_RESOLUTIONS = {
 }
 
 
+def _still_open(queue_key: str, state: dict) -> bool:
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
+    if queue_key == "semantic_findings":
+        return state.get("state") in OPEN_STATUSES
+    return queue_key == "semantic_reports" and state.get("state") != "resolved"
+
+
 def outcome_text(queue_key: str, state: dict | None) -> str:
     if state is None:
         return "Deleted"
     if queue_key == "store_submissions" and state.get("state") == "approved" and state.get("model"):
         return "Approved by the automatic review"
+    if state.get("routed") and _still_open(queue_key, state):
+        return "Sent to the metric owner"
     if queue_key == "semantic_findings" and state.get("policy") in _FINDING_CLOSES:
         return _by(_FINDING_CLOSES[str(state["policy"])], state.get("actor"))
     if queue_key == "certification_requests" and state.get("state") == "resolved":
@@ -303,7 +360,11 @@ def outcome_text(queue_key: str, state: dict | None) -> str:
 def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
-    return [spec.key for spec in signals_for_zone(ZONE_NEEDS_YOU) if spec.severity == "action"]
+    return [
+        spec.key
+        for spec in signals_for_zone(ZONE_NEEDS_YOU)
+        if spec.severity == "action" and spec.key not in ROLLED_UP_QUEUE_KEYS
+    ]
 
 
 def _announce_queue_row(
@@ -549,15 +610,19 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
 
     if not use_pg():
         return {"status": "skipped", "reason": "requires_postgres_backend"}
+    from app.services.library_sharing import close_requests_covered_by_everyone
+
+    close_requests_covered_by_everyone()
     inbox = notifications_inbox_repo()
     state = admin_queue_notification_state_repo()
     with state.exclusive_run() as acquired:
         if not acquired:
             return {"status": "skipped", "reason": "already_running"}
+        owners = _run_owner_notifications()
         recipient_ids = [r["id"] for r in admin_recipients()]
         if not recipient_ids:
             logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
-            return {"status": "skipped", "reason": "no_admin_recipients"}
+            return {"status": "skipped", "reason": "no_admin_recipients", "metric_owners": owners}
         items = admin_queue_items_repo()
         previous = state.counts()
         rolled_out = set(state.cutoffs())
@@ -590,7 +655,17 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
             except Exception:
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
-        return {"status": "ok", "recipients": len(recipient_ids), "queues": report}
+        return {"status": "ok", "recipients": len(recipient_ids), "queues": report, "metric_owners": owners}
+
+
+def _run_owner_notifications() -> dict[str, Any]:
+    from app.services.metric_owner_notify import run_metric_owner_notifications
+
+    try:
+        return run_metric_owner_notifications()
+    except Exception:
+        logger.exception("admin-queue-notifications: metric owner items could not be updated")
+        return {"status": "failed"}
 
 
 def request_refresh() -> None:
@@ -619,6 +694,7 @@ def refreshes_admin_queue(func: _F) -> _F:
         @functools.wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             result = await func(*args, **kwargs)
+            invalidate_counts()
             await run_in_threadpool(request_refresh)
             return result
 
@@ -627,6 +703,7 @@ def refreshes_admin_queue(func: _F) -> _F:
     @functools.wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         result = func(*args, **kwargs)
+        invalidate_counts()
         request_refresh()
         return result
 

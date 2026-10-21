@@ -169,6 +169,7 @@ async function patchJourney(f) { journey = { ...journey, ...f }; }
 async function subscribe() {}
 async function browseStack() { return [{ id: 'pkg', name: 'Sales', resource_type: 'data_package', in_stack: false }]; }
 const ready = true;
+const window = {};
 function greetOnce() {}
 let addCommand = false;
 async function maybeHandleAddCommand() { return addCommand; }

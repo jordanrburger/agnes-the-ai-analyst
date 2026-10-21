@@ -125,4 +125,5 @@ Environment variables: `BIGQUERY_PROJECT`, `BIGQUERY_LOCATION`,
 `BIGQUERY_SERVICE_ACCOUNT_JSON`.
 
 See [`docs/DATA_SOURCES.md`](../../docs/DATA_SOURCES.md) for registration and
-the analyst-side query rails in the repository `CLAUDE.md`.
+the analyst-side query rails in
+[`cli/skills/agnes-data-querying.md`](../../cli/skills/agnes-data-querying.md).

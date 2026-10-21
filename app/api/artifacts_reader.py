@@ -38,6 +38,7 @@ import json
 import logging
 import mimetypes
 import re
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +115,7 @@ from src.artifacts.secrets import (
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
 from src.audit_helpers import log_safe
+from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
 
@@ -1876,6 +1878,17 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             ctx.artifact,
             actor=ctx.actor,
             attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
+        )
+        reader_email = (ctx.actor or {}).get("email")
+        reader_key = product_events.person_id_for(reader_email) if reader_email else "anon"
+        product_events.record(
+            "artifact.opened",
+            actor=ctx.actor,
+            actor_kind="anonymous" if ctx.actor is None else None,
+            object_id=ctx.artifact_id,
+            client_kind="web" if ctx.actor is None else None,
+            source_ref=("artifact_read", f"{ctx.artifact_id}:{reader_key}:{int(time.time() // 900)}"),
+            attrs={"route": source},
         )
     _mark_user_grant_seen(ctx)
 

@@ -1,5 +1,7 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
+import base64
+import binascii
 import logging
 import math
 import os
@@ -8,7 +10,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Final
+from urllib.parse import unquote_to_bytes
 
+from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
@@ -1896,6 +1900,29 @@ def is_logo_mark_markup(value: str) -> bool:
         pos = after
 
 
+FAVICON_MAX_BYTES: Final = 50 * 1024
+
+
+def is_usable_favicon_data_uri(value: str) -> bool:
+    text = value.strip()
+    if not text.startswith("data:image/"):
+        return False
+    header, comma, payload = text[len("data:") :].partition(",")
+    media_type, *params = (part.strip().lower() for part in header.split(";"))
+    if not comma or len(media_type) == len("image/") or "base64" in params[:-1]:
+        return False
+    if params[-1:] == ["base64"]:
+        if len(payload) > (FAVICON_MAX_BYTES + 2) // 3 * 4:
+            return False
+        try:
+            data = base64.b64decode(payload, validate=True)
+        except binascii.Error:
+            return False
+    else:
+        data = unquote_to_bytes(payload)
+    return len(data) <= FAVICON_MAX_BYTES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -2819,6 +2846,11 @@ def get_company_decisions_bundle_token_budget() -> int:
     if not isinstance(raw, int) or isinstance(raw, bool):
         return 4000
     return max(500, min(50000, raw))
+
+
+def get_memory_rules_budget() -> RulesBudget:
+    section = get_value("memory", default=None)
+    return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:

@@ -164,7 +164,7 @@ their own usage with `agnes query` instead of an admin page:
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -306,6 +306,15 @@ Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
+**Pricing invariant.** `src/llm_pricing.py` is the only place token counts
+become USD. A model resolves by exact id, then by longest known prefix; an
+unknown model prices at `DEFAULT_PRICE`, the most expensive general-purpose
+tier, so a guess errs toward stopping sooner. Both budget surfaces (the
+agent `token_budget_monthly` and the chat quota/daily cap) share one
+definition of a chargeable token, stated by `budget_tokens()`: input + output +
+cache writes, with cache reads excluded. The ledger row is priced with the same
+table when it is written (`src/observability/llm_record.py`).
+
 **Self-service, for the caller's own conversation.** A user who wants to
 gauge whether their own ongoing/long-term use is worth its cost is not an
 admin, so this readout does not answer that on its own —
@@ -343,7 +352,8 @@ The same rows carry the session's **measured LLM latency**: `llm_calls`,
 `llm_duration_ms` and `llm_ttfb_ms` are the number of completions the
 session's turns made, their summed wall time (request start → last upstream
 byte) and their summed time-to-first-byte, exactly as the secret broker
-measured each completion on its way through; `avg_completion_ms` /
+measured each completion on its way through, summed per turn by
+`app/chat/turn_usage.py`; `avg_completion_ms` /
 `avg_ttfb_ms` are derived per row and for the window. `timing_accounting`
 is the honesty marker for them — a message written before the timing columns
 existed (migration `0115_*`), or by a turn whose completions never transited
@@ -665,6 +675,21 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
   for an admin) reads the same ledger as an ordinary `agnes query` table.
+
+**Personal-memory calls.** The calls made for a person's own memory — the
+personal signal pass and the check a captured note passes before it is saved
+(`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
+with an opaque `personal:<random>` `subject_id` and no `session_id` or
+`turn_id`, so neither the ledger row nor its span names the conversation.
+Their rows are listed only to the person they belong to: `llm-calls` leaves
+out another person's personal-memory calls, and so does `agnes_llm_calls` for
+an admin, so an admin summing that table gets less than `llm-cost`. The
+aggregates still count every call: `llm-cost` per user, per workload, per model
+and in total is exact, and `by=purpose` (with the memory pipeline view) shows
+the two purposes as one `personal_memory` group, so it gives cost and volume
+but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
+applies the same to ledger rows recorded before; spans an OTLP collector has
+already received are out of its reach.
 
 All three read routes are admin-gated and resolve the ledger repository as a
 FastAPI dependency, so a DuckDB-backed instance answers the typed `501

@@ -281,6 +281,15 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     volumes = _validate_mounts(spec.get("mounts") or [])
 
     network = str(spec.get("network") or "")
+    owner_network = str(spec.get("owner_network") or network)
+    owned_networks = {owner_network, f"{owner_network}-internal"} if owner_network else set()
+    if network and network not in owned_networks:
+        raise HTTPException(status_code=400, detail="sandbox_network_conflict")
+    old = _api()._container(name)
+    if old is not None:
+        old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+        if not owned_networks.intersection(old_networks):
+            raise HTTPException(status_code=409, detail="sandbox_network_conflict")
     if network:
         # Docker's `name` network filter is a SUBSTRING match, so a request
         # for `agnes-apps` also matches `agnes-apps-internal` — left as-is
@@ -306,43 +315,36 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
             if not attrs.get("Internal"):
                 raise HTTPException(status_code=400, detail="network_not_internal")
 
-    old = _api()._container(name)
-    if old is not None:
-        old.remove(force=True)
+    from services.apps_runner.memory_budget import admission
 
-    pids_limit = int(spec.get("pids_limit") or 0)
-    client.containers.run(
-        image,
-        name=name,
-        detach=True,
-        # docker-init (tini) as PID 1: the runner shells out constantly
-        # (agent Bash tool, `claude` CLI, pip) and Python does not reap
-        # re-parented grandchildren — without an init each orphaned child
-        # would linger as a zombie against the pids limit for the life of
-        # the session. (A microVM-style sandbox with its own init would not.)
-        init=True,
-        # Keeps the container's stdin open across attach/detach cycles so the
-        # gateway can push `user_msg` / `ticket_push` frames at any time
-        # (StdinOnce stays false — docker only closes stdin on detach when it
-        # is set).
-        stdin_open=True,
-        tty=False,
-        command=spec.get("cmd") or None,
-        working_dir=str(spec.get("working_dir") or "") or None,
-        environment=spec.get("env") or {},
-        labels=spec.get("labels") or {},
-        network=network or None,
-        volumes=volumes,
-        mem_limit=spec.get("mem_limit") or None,
-        nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
-        pids_limit=pids_limit or None,
-        user=str(spec.get("user") or "") or None,
-        cap_drop=["ALL"],
-        security_opt=["no-new-privileges:true"],
-        # Linux needs the explicit mapping for `host.docker.internal` to
-        # resolve; bare-host operators point AGNES_INTERNAL_URL at it.
-        extra_hosts={"host.docker.internal": "host-gateway"},
-    )
+    with admission(client, spec.get("mem_limit"), replace_name=name) as old:
+        if old is not None:
+            old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+            if not owned_networks.intersection(old_networks):
+                raise HTTPException(status_code=409, detail="sandbox_network_conflict")
+            old.remove(force=True)
+        pids_limit = int(spec.get("pids_limit") or 0)
+        client.containers.run(
+            image,
+            name=name,
+            detach=True,
+            init=True,
+            stdin_open=True,
+            tty=False,
+            command=spec.get("cmd") or None,
+            working_dir=str(spec.get("working_dir") or "") or None,
+            environment=spec.get("env") or {},
+            labels=spec.get("labels") or {},
+            network=network or None,
+            volumes=volumes,
+            mem_limit=spec.get("mem_limit") or None,
+            nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
+            pids_limit=pids_limit or None,
+            user=str(spec.get("user") or "") or None,
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges:true"],
+            extra_hosts={"host.docker.internal": "host-gateway"},
+        )
     return {"status": "started"}
 
 
@@ -421,6 +423,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "status": _state(c),
                 "chat_id": labels.get(SESSION_LABEL, ""),
                 "age_seconds": _age_seconds(c),
+                "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
     return {"sandboxes": rows}

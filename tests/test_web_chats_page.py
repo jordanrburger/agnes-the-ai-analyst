@@ -161,16 +161,94 @@ class TestTheAgentCell:
 
         return agents_repo().get_or_create_default("admin1")["id"]
 
-    def test_a_named_agent_wears_its_own_initials(self, web_client, admin_cookie, monkeypatch):
+    def test_a_named_agent_conversation_is_not_listed(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
         sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
+        orphan = _seed(web_client, title="Lost agent", agent_id="agt_missing")
 
-        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
+        page = web_client.get("/_legacy/chats", cookies=admin_cookie).text
+        assert f'data-item-id="{sid}"' not in page
+        assert f'data-item-id="{orphan}"' not in page
 
-        assert "agent-mark--named" in cell
-        assert ">DH" in cell, "letters are what tell two agents apart at a glance"
-        assert "Delivery Health" in cell
+    def test_a_named_agent_link_opens_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+
+        by_agent = web_client.get("/chat?agent=delivery-health", cookies=admin_cookie, follow_redirects=False)
+        by_session = web_client.get(f"/chat?session={sid}", cookies=admin_cookie, follow_redirects=False)
+        asking = web_client.get(
+            "/chat?agent=delivery-health&q=Why%20did%20churn%20rise%3F", cookies=admin_cookie, follow_redirects=False
+        )
+
+        assert by_agent.headers["location"] == "/agents?open=agt_dh"
+        assert by_session.headers["location"] == "/agents?open=agt_dh"
+        assert asking.headers["location"] == "/agents?open=agt_dh&ask=Why%20did%20churn%20rise%3F"
+
+    def test_an_earlier_conversation_carries_its_session_to_the_agents_page(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        earlier = _seed(web_client, title="Old", agent_id="agt_dh", messages=2, archived=True)
+        _seed(web_client, title="Current", agent_id="agt_dh", messages=2)
+
+        r = web_client.get(f"/chat?session={earlier}", cookies=admin_cookie, follow_redirects=False)
+
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={earlier}"
+
+    @staticmethod
+    def _as_topic(web_client, monkeypatch, sid, *, topics_on=True):
+        import dataclasses
+
+        import app.chat.agent_conversations as conversations
+
+        repo = web_client.app.state.chat_repo
+        real = repo.get_session
+
+        def get_session(session_id):
+            session = real(session_id)
+            if session is None or session_id != sid:
+                return session
+            if dataclasses.is_dataclass(session):
+                return dataclasses.replace(session, agent_thread="topic")
+            return session.model_copy(update={"agent_thread": "topic"})
+
+        monkeypatch.setattr(repo, "get_session", get_session)
+        monkeypatch.setattr(conversations, "topics_enabled", lambda: topics_on)
+
+    def test_a_topic_link_opens_the_topic_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert r.headers["location"] == f"/agents?open=agt_dh&session={topic}"
+
+    def test_a_topic_link_stays_in_chat_when_topics_are_off(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_dh", messages=2)
+        self._as_topic(web_client, monkeypatch, topic, topics_on=False)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
+
+    def test_a_topic_link_stays_in_chat_when_the_agent_is_not_yours_to_run(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        _enable_chat(web_client, monkeypatch)
+        self._agent(web_client, uid="someone-else", id="agt_x", name="Not Shared", slug="not-shared")
+        topic = _seed(web_client, title="Q3 churn", agent_id="agt_x", messages=2)
+        self._as_topic(web_client, monkeypatch, topic)
+
+        r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
+
+        assert f"session={topic}" not in r.headers.get("location", "")
 
     def test_the_default_agent_wears_the_glyph_and_the_instance_name(self, web_client, admin_cookie, monkeypatch):
         """Its row is literally named "Default", which answers "who am I talking
@@ -188,9 +266,7 @@ class TestTheAgentCell:
         assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
         assert "Default" not in cell
 
-    def test_a_deleted_agent_keeps_its_name_and_says_it_is_gone(self, web_client, admin_cookie, monkeypatch):
-        """The regression. Agents are soft-deleted, so the name is still there
-        to show; the old code threw it away and claimed the default agent."""
+    def test_a_deleted_agent_conversation_is_not_listed(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         from src.repositories import agents_repo
 
@@ -198,11 +274,7 @@ class TestTheAgentCell:
         agents_repo().soft_delete("agt_rq")
         sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
 
-        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
-
-        assert "Revenue QA" in cell
-        assert "removed" in cell
-        assert "agent-mark--gone" in cell
+        assert f'data-item-id="{sid}"' not in web_client.get("/_legacy/chats", cookies=admin_cookie).text
 
     def test_a_conversation_from_before_agents_reads_as_the_default_one(self, web_client, admin_cookie, monkeypatch):
         """A session predating `chat_sessions.agent_id`. It ran on the default
@@ -1347,7 +1419,6 @@ class TestMutationResponsesAreTyped:
 
 
 class TestChatsPageScript:
-
     def test_every_mutation_refreshes_the_rail(self):
         """The rail sits BESIDE this page and lists the same conversations, so
         anything that moves here has to move there. It did not: an archived
@@ -1433,7 +1504,6 @@ class TestChatsPageScript:
 
 
 class TestNothingIsUnreachable:
-
     def test_the_count_has_a_control_behind_it(self):
         """ "7 of 27" is a filter's readout; without something to click it reads
         as a fault. The way into the archived view sits beside the number that
@@ -1463,7 +1533,6 @@ class TestNothingIsUnreachable:
 
 
 class TestRailWorkingSet:
-
     def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
         """`.on` in the rail means "you are looking at this". /chats is a
         destination like Library or Agents, so it takes the tint there — and only

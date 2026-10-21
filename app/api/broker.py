@@ -566,6 +566,12 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     refusal = channel_turns.gate_broker_ticket(row)
     if refusal is not None:
         raise HTTPException(status_code=401, detail=refusal)
+    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, session_agent_is_paused, session_run_is_yielded
+
+    if session_agent_is_paused(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=AGENT_PAUSED)
+    if session_run_is_yielded(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=TASK_YIELDED)
     return row
 
 
@@ -909,10 +915,10 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
-    from app.api import kai as kai_host
+    from app.api import sandbox_foundation
 
-    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
-    return await kai_host._forward_mcp_request(request, token)
+    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await sandbox_foundation._forward_mcp_request(request, token)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's

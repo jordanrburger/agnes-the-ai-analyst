@@ -1,3 +1,4 @@
+import AgnesCore
 import AppKit
 import SwiftUI
 
@@ -17,7 +18,7 @@ struct ChatFilesDrawerView: View {
       if let error = chat.filesError {
         Text(error)
           .font(.caption)
-          .foregroundStyle(.orange)
+          .foregroundStyle(AgnesTheme.warnInk)
       }
 
       // `SessionFilesResponse.truncated` — say so rather than let a

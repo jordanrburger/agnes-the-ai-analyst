@@ -119,6 +119,7 @@ def conversation_view(session: ChatSession) -> dict:
         "read_seq": session.thread_read_seq,
         "unread": session.thread_agent_post_seq > session.thread_read_seq,
         "segment_started_at": session.thread_segment_started_at,
+        "memory_off": bool(getattr(session, "memory_off", False) or False),
     }
 
 
@@ -149,3 +150,21 @@ def new_thread_session_id() -> str:
     if not config.enabled:
         raise RuntimeError("chat.enabled is false")
     return engine_session_id(config) or f"chat_{secrets.token_hex(6)}"
+
+
+def ensure_main_for_run(user_email: str, agent_id: str) -> str | None:
+    """Make sure the person has their main conversation with the agent before a run
+    of it lands there, so its card has a conversation to appear in. `None` when agent
+    conversations are off."""
+    if not conversations_enabled():
+        return None
+    from src.repositories import agent_conversation_repo
+    from src.voice.instructions import assert_email_may_use
+
+    try:
+        session_id = new_thread_session_id()
+    except RuntimeError:
+        return None
+    assert_email_may_use(user_email, agent_id)
+    session, _ = agent_conversation_repo().ensure_main(user_email=user_email, agent_id=agent_id, session_id=session_id)
+    return session.id

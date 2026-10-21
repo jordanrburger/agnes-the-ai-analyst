@@ -11,8 +11,12 @@ from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
+from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_pauses import AgentPause
+from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
@@ -82,6 +86,7 @@ from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
+from src.models.knowledge_repositories import KnowledgeRepository
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -143,7 +148,7 @@ from src.models.memory_items import (
     MemoryItemRevision,
     MemoryItemUsage,
 )
-from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -176,6 +181,8 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
+from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
 from src.models.standing_instructions import StandingInstruction, StandingInstructionRevision
 from src.models.rbac import (
@@ -276,6 +283,11 @@ __all__ = [
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentContact",
+    "AgentPause",
+    "AgentQuestion",
+    "AgentTask",
+    "AgentTaskRun",
     "AgentJobBinding",
     "AgentJobDelivery",
     "AgentTurnOutcome",
@@ -345,6 +357,7 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "KnowledgeRepository",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",
@@ -412,6 +425,7 @@ __all__ = [
     "MemoryItemRevision",
     "MemoryItemUsage",
     "MemoryOpenQuestion",
+    "MemoryOpenQuestionGroup",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
@@ -419,6 +433,7 @@ __all__ = [
     "Notification",
     "NotificationInboxSeen",
     "AdminQueueNotificationState",
+    "AgentNotifyOutbox",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
@@ -515,6 +530,11 @@ __all__ = [
     "UserWorkdir",
     "ViewOwnership",
     "WebJourneySample",
+    "McpClientName",
+    "ProductEvent",
+    "ProductEventsState",
+    "PushDelivery",
+    "PushDevice",
     "AgentInstructionArtifact",
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",

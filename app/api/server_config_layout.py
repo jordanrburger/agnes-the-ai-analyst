@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 
@@ -425,6 +426,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
     },
+    "sharepoint.access.membership_refresh_interval_hours": {
+        "label": "How often people's SharePoint group memberships are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between scheduled refreshes of each person's group memberships. An admin can refresh them now at any time.",
+    },
     "sharepoint.access.reconcile_interval_hours": {
         "label": "How often SharePoint permissions are fully reconciled",
         "area": "privacy",
@@ -621,6 +629,17 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
     },
+    "data_apps.host_memory_reserve_bytes": {
+        "label": "Host memory reserve",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Memory kept free from container allocations. Zero disables shared admission. "
+        "Before enabling, the operator must set persistent memory limits on every active "
+        "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -801,6 +820,77 @@ FIELDS: dict[str, _Field] = {
         "versions, comments and sharing. The daily summary is sent "
         "either way. On by default.",
     },
+    "product_events.enabled": {
+        "label": "Report product events",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Records what people and agents do and sends it to the receiver below. "
+        "Never includes prompts, messages, titles, queries or file names. Off by default. "
+        "Needs the Postgres app-state backend.",
+    },
+    "product_events.endpoint": {
+        "label": "Product events receiver URL",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Full https address that receives product events as JSON batches.",
+    },
+    "product_events.instance_slug": {
+        "label": "Name in reports",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "Short name this instance reports under: lower-case letters, digits and "
+        "hyphens. Leave empty to use the host of the public URL.",
+    },
+    "product_events.crm_account_id": {
+        "label": "CRM account",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "The CRM account every event of this instance is attributed to.",
+    },
+    "product_events.domain_accounts": {
+        "label": "CRM account per e-mail domain",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "For an instance shared by several accounts: people whose e-mail domain "
+        "is listed are attributed to that account instead of the one above.",
+    },
+    "product_events.include_person": {
+        "label": "Include hashed person ids",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "help": "On by default. Turn off to leave person ids, e-mail domains and who a "
+        "user event is about out of what is sent and exported.",
+    },
+    "product_events.batch_size": {
+        "label": "Events per request",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "events",
+        "help": "How many events go in one request, 1 to 1000.",
+    },
+    "product_events.flush_interval_s": {
+        "label": "Send every",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often queued events are sent, 60 to 3600.",
+    },
+    "product_events.retention_days": {
+        "label": "Keep events for",
+        "area": "integrations",
+        "group": "Product events",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -977,6 +1067,15 @@ FIELDS: dict[str, _Field] = {
         "turns it on for them and agnes update turns it back on when it was switched off. Group "
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
+    },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock and statement limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
     },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
@@ -1722,6 +1821,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Pages that explain what Agnes can do and what is new, reached from the Help menu. Off by default.",
         "control": "toggle",
     },
+    "features.desktop_app_download": {
+        "label": "macOS app download",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets signed-in people download the Agnes app for macOS that ships with this server, from How it works "
+        "and with agnes desktop download. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
@@ -1946,7 +2054,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
+        "help": "The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.",
+        "control": "upload",
     },
     "instance.custom_scripts": {
         "label": "Custom page scripts",
@@ -2376,6 +2485,36 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "company_decisions.enabled": {
         "label": "Company decision log",
@@ -2840,11 +2979,13 @@ FIELDS: dict[str, _Field] = {
         "hidden": "unused",
     },
     "instance.logo_mark_svg": {
-        "label": "Square logo mark (SVG)",
+        "label": "Square logo mark",
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
+        "help": "A square version of your logo for the collapsed side menu and the chat welcome. "
+        "Upload a PNG or SVG file. It shows only when Logo is set.",
+        "control": "upload",
     },
     "instance.overview": {
         "label": "Home page overview",
@@ -2925,6 +3066,55 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "What people teach a named agent also waits as a note in that agent's notebook for its owner; a note meant for everyone still goes to review. Needs corporate memory and agent profiles.",
         "control": "toggle",
+    },
+    "push.apns.enabled": {
+        "label": "Push notifications",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "Sends a push notification to a person's iPhone when an answer is ready or something waits for their approval or answer. Off by default; it needs the Apple team ID, the key IDs and the signing keys too.",
+    },
+    "push.apns.team_id": {
+        "label": "Apple team ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The Apple Developer team that owns the push signing keys.",
+    },
+    "push.apns.topic": {
+        "label": "iPhone app bundle ID",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The bundle ID of the iPhone app build your people run. Push notifications reach only builds signed with this ID.",
+    },
+    "push.apns.sandbox_key_id": {
+        "label": "Key ID for development builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for development builds. Store the key itself with the push secrets command.",
+    },
+    "push.apns.production_key_id": {
+        "label": "Key ID for App Store builds",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The ID of the push signing key for App Store and TestFlight builds. Store the key itself with the push secrets command.",
+    },
+    "push.max_devices_per_user": {
+        "label": "iPhones per person",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most iPhones one person can have registered for push notifications at once.",
+    },
+    "push.registrations_per_hour": {
+        "label": "Registrations per person per hour",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most times one person's iPhone app can register for push notifications in an hour.",
     },
     "voice.enabled": {
         "label": "Voice calls",
@@ -3304,6 +3494,45 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
     },
+    "knowledge_repository.enabled": {
+        "label": "Host Personal Knowledge Repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "knowledge_repository.include_groups": {
+        "label": "Offer a repository to these groups",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Only members of these groups may create a Personal Knowledge Repository. Empty means nobody.",
+    },
+    "knowledge_repository.max_repository_mb": {
+        "label": "Largest repository",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push that would make a repository larger than this is refused.",
+    },
+    "knowledge_repository.max_blob_mb": {
+        "label": "Largest file",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push carrying a file larger than this is refused.",
+    },
+    "knowledge_repository.default_local_only_paths": {
+        "label": "Default Local-Only Paths",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
+    },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",
@@ -3338,6 +3567,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
+    },
+    "features.agent_panel_enabled": {
+        "label": "Show the agent panel",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
     },
     "chat_channels.max_members": {
         "label": "People per channel",
@@ -3374,12 +3610,54 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Most tables and collections one channel scope may hold.",
     },
+    "features.autonomous_agent_enabled": {
+        "label": "Let agents work on their own",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent's owner can pause an agent, an unattended run's message to its owner also sends one Slack direct message with a link, an agent can keep a task per subject across runs, and it can ask one of its contacts a question and wait for the answer. Needs agent conversations, agent topics and durable agent runs. Off by default.",
+    },
     "features.agent_topics_enabled": {
         "label": "Let people keep several topics with an agent",
         "area": "server",
         "group": "AI",
         "tier": "advanced",
         "help": "Besides the main conversation a person can keep topics with an agent, and the agent can post into a topic. Needs agent conversations. Off by default.",
+    },
+    "autonomous_agent.task_max_attempts": {
+        "label": "Attempts per agent task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent task may fail with a confirmed outcome before it is marked failed. A run with an unknown outcome is never retried.",
+    },
+    "autonomous_agent.task_retry_after_minutes": {
+        "label": "Minutes before an agent task is retried",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How long a task waits before a new run starts after a run failed with a confirmed outcome.",
+    },
+    "autonomous_agent.question_reminder_working_days": {
+        "label": "Working days before an unanswered agent question is reminded",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Monday to Friday in the addressee's time zone, no holidays. The person gets one reminder.",
+    },
+    "autonomous_agent.question_expiry_working_days": {
+        "label": "Working days before an unanswered agent question expires",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The agent's owner is told and the task continues without the answer. A late answer is still kept and shown to the owner.",
+    },
+    "autonomous_agent.max_questions_per_task": {
+        "label": "Questions an agent may ask per task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many times an agent may ask a contact about one task.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",
@@ -3570,6 +3848,10 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (
+        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        {"key": "push.apns.enabled", "values": [True]},
+    ),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
@@ -3605,3 +3887,12 @@ def only_when(key: str) -> _OnlyWhen | None:
 def _shown_together(key: str, switch: str) -> bool:
     here, there = FIELDS.get(key), FIELDS.get(switch)
     return bool(here and there and not here.get("hidden") and not there.get("hidden"))
+
+
+def setting_label(key: str) -> str:
+    return FIELDS[key]["label"]
+
+
+def setting_path(key: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
+    return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"

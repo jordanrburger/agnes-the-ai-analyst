@@ -79,6 +79,7 @@ _VERBS = frozenset(
 # Each entry should include a brief note on why it is intentional RPC.
 _VERB_PATH_ALLOWLIST = frozenset(
     {
+        "/api/admin/product-events/export",
         # Command-bus triggers — fire-and-forget, no idiomatic REST resource
         "/api/sync/trigger",
         "/api/scripts/run",
@@ -332,6 +333,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # re-renders HTML (200), not a JSON resource create. The GET on the same
         # path renders the confirmation form (security audit F2 CSRF fix).
         "/slack/bind",
+        "/api/v1/agents/{agent_id}/pause",
     }
 )
 
@@ -389,6 +391,7 @@ _PUBLIC_API_PATHS = frozenset(
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
         "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
+        "/api/issue-screenshot-links/{issue_id}/{expires}/{signature}",
     }
 )
 

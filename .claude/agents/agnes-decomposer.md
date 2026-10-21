@@ -13,16 +13,24 @@ conflicts. Read-only: you analyze and emit JSON; you never edit code.
 A writing-plans plan (path passed by the parent) or a task description, plus the
 `CONTRIBUTING.md` sync-map. Read both first.
 
+## Check open PRs first
+
+Before decomposing, list the open PRs that touch the plan's planned paths
+(`gh pr list --state open --json number,title,files`, or `gh pr view <N> --json
+files` per candidate) and diff each planned file against them. Report every
+overlap in `notes`; an open PR editing the same region is a conflict the build
+will hit at merge time, and it may already implement part of the plan.
+
 ## Tests in a task
 
-A task carries a test only where `CLAUDE.md` → *Tests are the exception, not
-the default* allows one: basic coverage of the new feature it builds (a
+A task carries a test only where `CONTRIBUTING.md` → *Tests are the exception,
+not the default* allows one: basic coverage of the new feature it builds (a
 handful of tests in the owning file) or a named exception. Name that case in
 the task; never a separate "write the failing test" step per task. A task that
 removes or changes behaviour names the tests it deletes or updates
 (`agnes-test-pruning`).
 
-## Coupling rules (NEVER split these across tasks)
+## Coupling rules (keep each of these in one task)
 
 Derived from the sync-map — surfaces that must change together go in ONE task:
 
@@ -42,21 +50,36 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
    `ResourceTypeSpec` registration in `app/resource_types.py`. One task.
 4. **An endpoint + its CLI + MCP coverage** (per the sync-map's API-coverage row)
    — one task, so the three surfaces land together.
+5. **A feature and its rollout switch** — when the plan builds a new feature
+   (per `CONTRIBUTING.md` → *New features ship behind a rollout switch*), the task
+   that adds its `Switch` in `app/switches.py` and the `docs/feature-flags.md`
+   row comes first, and every task that adds a code path of the feature
+   depends on it. A plan that names no switch for a feature is returned with
+   that question in `notes`.
 
-## Merge magnets (do NOT let implementers edit these in parallel)
+## Merge magnets (implementers leave these to the integrator)
 
-`CLAUDE.md` collides if edited in parallel worktrees, and `CHANGELOG.md` is
-never edited by a feature change at all (entries are `changelog.d/` fragments).
-Mark both in EVERY task as "emit bullet via structured output" — the integrator
-writes one fragment and one `CLAUDE.md` edit. Implementers must NOT edit these
-files directly.
+`CHANGELOG.md` is never edited by a feature change at all (entries are
+`changelog.d/` fragments). Documentation homes — the doc or skill the root
+`CLAUDE.md` routing map points to for an area, and the root `CLAUDE.md` itself —
+collide when edited in parallel worktrees. Give every task a
+`changelog_bullet_hint` and, where documentation changes, `doc_notes`: one
+entry per target file (an area reference and an end-user page are two
+entries), each naming the file and the change. `/agnes-build` passes each
+builder its task record and reserves every `doc_notes` target for the
+integrator; builders
+report their bullet and doc note rather than editing these files. The
+integrator writes one fragment, applies the doc notes from the builder reports
+(seeded by these hints) as each target's single writer, and edits the root
+`CLAUDE.md` only when routing changes (a new area, path pattern or hard rule).
 
 ## Output (JSON only)
 
     {"tasks": [
        {"id": "t1", "title": "...", "files": ["..."],
         "depends_on": [], "is_migration": false,
-        "changelog_bullet_hint": "...", "claude_md_note": null}
+        "changelog_bullet_hint": "...",
+        "doc_notes": [{"file": "docs/<home>.md", "change": "..."}]}
      ],
      "migration_task_id": "t3" | null,
      "notes": "anything that could not be cleanly parallelized -> keep in one task"}

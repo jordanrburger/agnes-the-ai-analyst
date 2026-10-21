@@ -1,0 +1,946 @@
+import { Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type ReactNode } from 'react'
+import { ApiError } from '../../api/errors'
+import {
+  AppLink,
+  ChoiceList,
+  FactList,
+  LogoOrMonogram,
+  Note,
+  PanelSteps,
+  StateView,
+  type PanelStep,
+} from '../../patterns'
+import { TreePicker, type TreeNode, type TreePick } from '../../patterns/TreePicker'
+import type { AdminDataSourcesClient } from './api'
+import {
+  LEAVE_OUT,
+  commitBundle,
+  existingValue,
+  planOf,
+  seedByBucket,
+  seedExisting,
+  seedNone,
+  seedOne,
+  unnamedProblem,
+  writeGrants,
+  type Board,
+  type Bundled,
+  type FailedGrant,
+  type BundleTable,
+  type Plan,
+  type Shares,
+  type Tray,
+} from './bundle'
+import {
+  ConnectError,
+  EMPTY_KEBOOLA_FORM,
+  checkKeboolaForm,
+  connectKeboola,
+  type Connected,
+  type KeboolaForm,
+} from './connect'
+import { BundleBody, PackagesOutcome, ShareBody, type Seed } from './PackageSteps'
+import {
+  QUERY_MODES,
+  bucketNodes,
+  isBucketKey,
+  pickFor,
+  registryId,
+  passesRegisterCheck,
+  registerBody,
+  searchTables,
+  selectedKeys,
+  tableNodes,
+  toggleBucket,
+  type QueryMode,
+  type TablePick,
+} from './tablePicks'
+import type { DataSource, RegistryRow } from './types'
+
+type Family = 'keboola' | 'csv' | 'jira'
+type Choice = Family | `project:${string}`
+
+const FAMILIES: readonly Family[] = ['keboola', 'csv', 'jira']
+
+export function initialChoice(add: string | undefined): Choice {
+  return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
+}
+
+interface Registered {
+  ok: string[]
+  already: string[]
+  failed: { name: string; error: string }[]
+  syncError: string | null
+}
+
+const NOTHING_REGISTERED: Registered = { ok: [], already: [], failed: [], syncError: null }
+
+export interface AddSourcePanelProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  client: AdminDataSourcesClient
+  sources: readonly DataSource[]
+  initial: Choice
+  brand: string
+  uploadsShared: boolean
+  fromPackageBuilder: boolean
+}
+
+interface Settled {
+  table: BundleTable
+  label: string
+}
+
+const PACKAGE_BUILDER_HREF = '/admin/data-packages/new'
+
+const projectChoice = (id: string): Choice => `project:${id}`
+const projectId = (choice: Choice) =>
+  choice.startsWith('project:') ? choice.slice('project:'.length) : null
+
+const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+function bundleLabel(plan: Plan | null): string {
+  const made = plan?.trays.length ?? 0
+  const added = plan?.existing.length ?? 0
+  if (made === 0 && added === 0) return 'Continue'
+  const parts = [
+    made > 0 ? `Create ${made === 1 ? '1 package' : `${made} packages`}` : '',
+    added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
+  ].filter(Boolean)
+  return `${parts.join(' · ')} & continue`
+}
+
+function tablesCount(source: DataSource | undefined): string {
+  const n = source?.tables?.count ?? 0
+  if (n === 0) return 'No tables yet'
+  return `${n} ${n === 1 ? 'table' : 'tables'}`
+}
+
+function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: boolean }) {
+  return (
+    <>
+      <p>
+        There is nothing to connect. Upload the file and {brand} registers it as a table you can
+        query. PDFs and other documents become searchable for your agents.
+      </p>
+      <p>
+        {uploadsShared
+          ? 'This instance shares admin uploads with Everyone as soon as they land. You can also add the table to a data package.'
+          : 'It starts private to you. When the upload finishes you land on its page in the Library: share it there, or add the table to a data package to reach everyone the package is shared with.'}
+      </p>
+      <p>
+        If the file is an export from a system you can connect, connect that system instead, so the
+        table stays current.
+      </p>
+    </>
+  )
+}
+
+function GuideJira() {
+  return (
+    <>
+      <p>
+        The Jira connector is configured on the instance (site, credentials and a webhook registered
+        in Jira's admin), not through this form. Once wired, issues, sprints and worklogs update as
+        they change and surface as ordinary tables you can bundle and share like any other.
+      </p>
+      <p>
+        Setup: whoever deploys the instance sets the <code>JIRA_*</code> variables in its
+        environment (site, credentials, webhook secret), then registers a Jira webhook pointing at{' '}
+        <code>/webhooks/jira</code> on this instance.
+      </p>
+    </>
+  )
+}
+
+function KeboolaFields({
+  value,
+  onChange,
+  brand,
+}: {
+  value: KeboolaForm
+  onChange: (next: KeboolaForm) => void
+  brand: string
+}) {
+  const set = (key: 'name' | 'stackUrl' | 'token' | 'masterToken') => (next: string) =>
+    onChange({ ...value, [key]: next })
+  return (
+    <>
+      <FormGroup>
+        <Label htmlFor="ds-add-name">Connection name</Label>
+        <TextInput
+          id="ds-add-name"
+          value={value.name}
+          onValueChange={set('name')}
+          placeholder="e.g. Production (auto-detected if left blank)"
+          autoComplete="off"
+        />
+        <FormGroup.Help>
+          Leave blank to use the project name Keboola returns once connected.
+        </FormGroup.Help>
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="ds-add-stack">Connection URL</Label>
+        <TextInput
+          id="ds-add-stack"
+          value={value.stackUrl}
+          onValueChange={set('stackUrl')}
+          placeholder="https://connection.keboola.com"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="ds-add-token">Storage API token</Label>
+        <TextInput
+          id="ds-add-token"
+          type="password"
+          value={value.token}
+          onValueChange={set('token')}
+          placeholder="Paste token here"
+          autoComplete="off"
+          required
+        />
+        <FormGroup.Help>Stored in the server vault, never echoed back.</FormGroup.Help>
+      </FormGroup>
+      <FormGroup>
+        <Checkbox
+          id="ds-add-semantic"
+          checked={value.semantic}
+          onCheckedChange={(on) => onChange({ ...value, semantic: on === true })}
+        >
+          Also sync business metrics &amp; glossary (semantic layer)
+        </Checkbox>
+        <FormGroup.Help>
+          Keeps this project's metric definitions in {brand} so analysts and agents compute metrics
+          one way. Keboola's Metastore requires a second token for this — a project owner token,
+          separate from the storage token above. Optional: skip it and tables still work; you can
+          set it any time later on this connection.
+        </FormGroup.Help>
+      </FormGroup>
+      {value.semantic && (
+        <FormGroup>
+          <Label htmlFor="ds-add-master">Semantic-layer token (project owner)</Label>
+          <TextInput
+            id="ds-add-master"
+            type="password"
+            value={value.masterToken}
+            onValueChange={set('masterToken')}
+            placeholder="Paste owner token"
+            autoComplete="off"
+            autoFocus
+          />
+          <FormGroup.Help>
+            Keboola calls this the project's master token — search your Keboola project for that
+            term if "owner token" turns up nothing.
+          </FormGroup.Help>
+        </FormGroup>
+      )}
+    </>
+  )
+}
+
+export function AddSourcePanel({
+  open,
+  onOpenChange,
+  client,
+  sources,
+  initial,
+  brand,
+  uploadsShared,
+  fromPackageBuilder,
+}: AddSourcePanelProps) {
+  const queryClient = useQueryClient()
+  const [choice, setChoice] = useState<Choice>(initial)
+  const [form, setForm] = useState<KeboolaForm>(EMPTY_KEBOOLA_FORM)
+  const [savedId, setSavedId] = useState<string | null>(null)
+  const [failure, setFailure] = useState<ConnectError | null>(null)
+  const [connected, setConnected] = useState<Connected | null>(null)
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [discardError, setDiscardError] = useState<string | null>(null)
+  const [picks, setPicks] = useState<Map<string, TablePick>>(new Map())
+  const [registered, setRegistered] = useState<Registered | null>(null)
+  const [earlier, setEarlier] = useState<Registered>(NOTHING_REGISTERED)
+  const [done, setDone] = useState<Map<string, Settled>>(new Map())
+  const [board, setBoard] = useState<Board | null>(null)
+  const [trays, setTrays] = useState<Tray[]>([])
+  const [assign, setAssign] = useState<Record<string, string>>({})
+  const [committedKeys, setCommittedKeys] = useState<ReadonlySet<string>>(new Set())
+  const [bundled, setBundled] = useState<Bundled | null>(null)
+  const [shares, setShares] = useState<Shares>({})
+  const [shareErrors, setShareErrors] = useState<FailedGrant[]>([])
+  const [existingChoice, setExistingChoice] = useState('')
+  const committed = useRef(new Map<string, { id: string; name: string }>())
+  const trayCounter = useRef(0)
+  const generation = useRef(0)
+
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setChoice(initial)
+      setForm(EMPTY_KEBOOLA_FORM)
+      setSavedId(null)
+      setFailure(null)
+      setConnected(null)
+      setRenameError(null)
+      setDiscardError(null)
+      setPicks(new Map())
+      setRegistered(null)
+      setEarlier(NOTHING_REGISTERED)
+      startOver()
+    }
+  }
+
+  function startOver() {
+    generation.current += 1
+    setDone(new Map())
+    setBoard(null)
+    setTrays([])
+    setAssign({})
+    setCommittedKeys(new Set())
+    setBundled(null)
+    setShares({})
+    setShareErrors([])
+    setExistingChoice('')
+    committed.current = new Map()
+  }
+
+  const projects = useQuery({
+    queryKey: ['admin-data-sources', 'keboola-connections'],
+    queryFn: () => client.connections('keboola'),
+    enabled: open,
+  })
+  const rows = projects.data ?? []
+  const browsable = rows.filter((c) => c.has_secret || Boolean(c.token_env?.trim()))
+  const tokenless = rows.length - browsable.length
+  const chosenProject = projectId(choice)
+  const connectionId = chosenProject ?? connected?.id ?? null
+
+  const listingKey = ['admin-data-sources', 'tables', connectionId] as const
+  const listingOptions = {
+    queryKey: listingKey,
+    queryFn: () => client.tables(connectionId ?? ''),
+    staleTime: 60_000,
+  }
+  const listing = () => queryClient.fetchQuery(listingOptions)
+  const cachedListing = useQuery({ ...listingOptions, enabled: open && connectionId !== null }).data
+
+  const load = async (trail: readonly TreeNode[]): Promise<TreeNode[]> => {
+    const data = await listing()
+    const bucket = trail[0]
+    return bucket ? tableNodes(data, bucket.id) : bucketNodes(data)
+  }
+
+  const toggle = async (pick: TreePick, on: boolean) => {
+    const data = await listing()
+    if (isBucketKey(pick.node.id)) {
+      setPicks((current) => toggleBucket(data, pick.node.id, current, on))
+      return
+    }
+    const chosen = on ? pickFor(data, pick.node.id) : undefined
+    setPicks((current) => {
+      const next = new Map(current)
+      if (chosen) next.set(chosen.key, chosen)
+      else next.delete(pick.node.id)
+      return next
+    })
+  }
+
+  const updatePick = (key: string, patch: Partial<TablePick>) =>
+    setPicks((current) => {
+      const existing = current.get(key)
+      if (!existing) return current
+      return new Map(current).set(key, { ...existing, ...patch })
+    })
+
+  const rowExtra = (pick: TreePick, checked: boolean): ReactNode => {
+    const entry = checked ? picks.get(pick.node.id) : undefined
+    if (!entry) return null
+    return (
+      <>
+        {(entry.taken || !passesRegisterCheck(entry.label)) && (
+          <TextInput
+            aria-label={`Table name for ${entry.label}`}
+            value={entry.name}
+            onValueChange={(name) => updatePick(entry.key, { name })}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        )}
+        <Select
+          aria-label={`How ${entry.label} is queried`}
+          items={QUERY_MODES.map((m) => ({ value: m.value, label: m.label }))}
+          value={entry.mode}
+          onValueChange={(mode: string) => updatePick(entry.key, { mode: mode as QueryMode })}
+        />
+      </>
+    )
+  }
+
+  const connect = async (): Promise<string | null> => {
+    const invalid = checkKeboolaForm(form)
+    if (invalid) return invalid
+    setFailure(null)
+    try {
+      const result = await connectKeboola(client, form, savedId)
+      queryClient.removeQueries({ queryKey: ['admin-data-sources', 'tables', result.id] })
+      setSavedId(result.id)
+      setConnected(result)
+      setPicks(new Map())
+      setEarlier(NOTHING_REGISTERED)
+      startOver()
+      return null
+    } catch (error) {
+      if (error instanceof ConnectError) {
+        if (error.connectionId) setSavedId(error.connectionId)
+        setFailure(error)
+        return error.message
+      }
+      return detailOf(error)
+    }
+  }
+
+  const discard = async () => {
+    if (!savedId) return
+    setDiscardError(null)
+    try {
+      await client.deleteConnection(savedId)
+    } catch (error) {
+      setDiscardError(
+        `Could not discard the connection: ${detailOf(error)}. Delete it from its card on this page instead.`,
+      )
+      return
+    }
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    onOpenChange(false)
+  }
+
+  const adoptName = async () => {
+    if (!connected?.detectedName) return
+    setRenameError(null)
+    try {
+      await client.updateConnection(connected.id, { name: connected.detectedName })
+      setConnected({ id: connected.id, name: connected.detectedName })
+    } catch (error) {
+      setRenameError(`Could not rename the connection: ${detailOf(error)}`)
+    }
+  }
+
+  const hasEarlier = earlier.ok.length + earlier.already.length > 0
+  const pending = [...picks.values()].filter((p) => !done.has(p.key))
+
+  const applyBoard = (next: Board) => {
+    setBoard(next)
+    setTrays(next.trays)
+    setAssign(next.assign)
+  }
+
+  const enterBundle = (settled: ReadonlyMap<string, Settled>) => {
+    const tables = [...settled.values()].map((d) => d.table)
+    if (board && board.tables.length === tables.length) return
+    applyBoard({
+      trays,
+      tables,
+      assign: Object.fromEntries(tables.map((t) => [t.id, assign[t.id] ?? LEAVE_OUT])),
+    })
+  }
+
+  const register = async (): Promise<string | null> => {
+    if (!connectionId) return 'Connect a project first.'
+    if (pending.length === 0) {
+      if (!hasEarlier) return 'Select at least one table.'
+      setRegistered(earlier)
+      enterBundle(done)
+      return null
+    }
+    const unnamed = pending.find((p) => !passesRegisterCheck(p.name))
+    if (unnamed)
+      return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
+    const outcome: Registered = {
+      ok: [...earlier.ok],
+      already: [...earlier.already],
+      failed: [],
+      syncError: earlier.syncError,
+    }
+    const fresh: string[] = []
+    const settled = new Map(done)
+    const taken: TablePick[] = []
+    let registry: RegistryRow[] | null = null
+    const settle = (pick: TablePick, id: string) =>
+      settled.set(pick.key, { table: { id, bucket: pick.bucket }, label: pick.name })
+    for (const pick of pending) {
+      try {
+        const row = await client.register(registerBody(pick, connectionId))
+        fresh.push(row.id)
+        settle(pick, row.id)
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 409)) {
+          outcome.failed.push({ name: pick.name, error: detailOf(error) })
+          continue
+        }
+        registry ??= await client.registry().catch(() => [])
+        const existing = registry.find((r) => r.id === registryId(pick.name))
+        const same =
+          existing?.connection_id === connectionId &&
+          existing.bucket === pick.bucket &&
+          existing.source_table === pick.table
+        if (same) {
+          outcome.already.push(pick.name)
+          settle(pick, existing.id)
+        } else taken.push(pick)
+      }
+    }
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    setDone(settled)
+    outcome.ok.push(...fresh)
+    if (fresh.length > 0)
+      outcome.syncError =
+        (await client.sync(fresh).then(
+          () => null,
+          (error: unknown) => detailOf(error),
+        )) ?? outcome.syncError
+    setEarlier(outcome)
+    if (taken.length > 0) {
+      setPicks((current) => {
+        const next = new Map<string, TablePick>()
+        for (const [key, pick] of current)
+          next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
+        return next
+      })
+      const names = taken.map((t) => `“${t.name}”`).join(', ')
+      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again, or untick ${taken.length === 1 ? 'it' : 'them'} to continue with the tables already registered.`
+    }
+    if (outcome.ok.length === 0 && outcome.already.length === 0)
+      return `No table was registered. ${outcome.failed.map((f) => `${f.name}: ${f.error}`).join(' · ')}`
+    setRegistered(outcome)
+    enterBundle(settled)
+    return null
+  }
+
+  const packagesQuery = useQuery({
+    queryKey: ['admin-data-sources', 'packages'],
+    queryFn: client.packages,
+    enabled: open && board !== null,
+  })
+  const groupsKey = ['admin-data-sources', 'groups'] as const
+  const groupsQuery = useQuery({
+    queryKey: groupsKey,
+    queryFn: client.groups,
+    enabled: open && (bundled?.created.length ?? 0) > 0,
+  })
+
+  const plan = board ? planOf(trays, board.tables, assign) : null
+  const labels = new Map([...done.values()].map((d) => [d.table.id, d.label]))
+
+  const nextTrayKey = () => `new-${++trayCounter.current}`
+
+  const bundle = async (): Promise<string | null> => {
+    if (!plan) return 'Register tables first.'
+    const problem = unnamedProblem(plan)
+    if (problem) return problem
+    const run = generation.current
+    const packages =
+      plan.trays.length === 0
+        ? (packagesQuery.data ?? [])
+        : await queryClient
+            .fetchQuery({
+              queryKey: ['admin-data-sources', 'packages'],
+              queryFn: client.packages,
+              staleTime: 0,
+            })
+            .catch(() => packagesQuery.data ?? [])
+    if (run !== generation.current) return null
+    const outcome = await commitBundle(client, plan, packages, committed.current)
+    if (run !== generation.current) return null
+    setCommittedKeys(new Set(committed.current.keys()))
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    if (outcome.error) return outcome.error
+    setBundled(outcome.bundled)
+    return null
+  }
+
+  const share = async (): Promise<string | null> => {
+    const failed = bundled ? await writeGrants(client, bundled.created, shares) : []
+    setShareErrors(failed)
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    return null
+  }
+
+  const createGroup = async (name: string): Promise<string | null> => {
+    let group
+    try {
+      group = await client.createGroup(name)
+    } catch (error) {
+      return `Could not create the group: ${detailOf(error)}`
+    }
+    const only = bundled?.created.length === 1 ? bundled.created[0] : undefined
+    if (only)
+      setShares((current) => ({
+        ...current,
+        [only.id]: { ...current[only.id], [group.id]: 'available' },
+      }))
+    await queryClient.invalidateQueries({ queryKey: groupsKey })
+    return null
+  }
+
+  const projectName = connected?.name ?? rows.find((c) => c.id === chosenProject)?.name ?? ''
+
+  const sourceItems = [
+    {
+      value: 'keboola' as Choice,
+      title: browsable.length > 0 ? 'Connect a new Keboola project' : 'Keboola project',
+      description: 'Buckets & tables, synced copies or live',
+      leading: <LogoOrMonogram name="Keboola" seed="keboola" size={24} />,
+    },
+    ...browsable.map((c) => ({
+      value: projectChoice(c.id),
+      title: `Add tables from ${c.name}`,
+      description: `Keboola · ${tablesCount(sources.find((s) => s.id === c.id))}`,
+      leading: <LogoOrMonogram name={c.name} seed="keboola" size={24} />,
+      searchText: c.name,
+    })),
+    {
+      value: 'csv' as Choice,
+      title: 'CSV / files',
+      description: 'Upload a file, nothing to connect',
+      leading: <LogoOrMonogram name="Files" seed="local" size={24} />,
+      detail: <GuideCsv brand={brand} uploadsShared={uploadsShared} />,
+    },
+    {
+      value: 'jira' as Choice,
+      title: 'Jira',
+      description: 'Real-time via webhooks',
+      leading: <LogoOrMonogram name="Jira" seed="jira" size={24} />,
+      detail: <GuideJira />,
+    },
+  ]
+
+  const sourceStep: PanelStep = {
+    label: 'Source',
+    body: (
+      <>
+        <ChoiceList
+          label="Source"
+          items={sourceItems}
+          value={choice}
+          onChange={(next) => {
+            setChoice(next)
+            setPicks(new Map())
+            setEarlier(NOTHING_REGISTERED)
+            startOver()
+          }}
+        />
+        {projects.isPending && (
+          <StateView state="loading" message="Loading your Keboola projects…" />
+        )}
+        {projects.isError && (
+          <Note tone="warn">
+            Could not load your Keboola projects, so adding tables to one is not offered right now.
+          </Note>
+        )}
+        {tokenless > 0 && (
+          <Note tone="neutral">
+            {browsable.length === 0
+              ? `${tokenless === 1 ? 'A Keboola project is' : `${tokenless} Keboola projects are`} registered but no token is stored, so their tables cannot be listed. Add a token on the source first.`
+              : `${tokenless} other Keboola ${tokenless === 1 ? 'project still needs' : 'projects still need'} a token.`}
+          </Note>
+        )}
+      </>
+    ),
+    ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
+  }
+
+  const connectStep: PanelStep = {
+    label: 'Connect',
+    body: (
+      <>
+        <KeboolaFields value={form} onChange={setForm} brand={brand} />
+        {failure?.connectionId && (
+          <Note tone="neutral" action={{ label: 'Discard it', onClick: () => void discard() }}>
+            The connection was saved — fix the URL or token above and retry; it is reused, not
+            duplicated. Cancel keeps it on the Sources page.
+            {failure.raw ? ` Technical details: ${failure.raw}` : ''}
+          </Note>
+        )}
+        {discardError && <Note tone="danger">{discardError}</Note>}
+      </>
+    ),
+    submitLabel: 'Connect & validate',
+    busyLabel: 'Connecting…',
+    validate: connect,
+  }
+
+  const banner = connected ? (
+    <>
+      <Note
+        tone="neutral"
+        action={
+          connected.detectedName
+            ? { label: 'Use this name instead', onClick: () => void adoptName() }
+            : undefined
+        }
+      >
+        {connected.detectedName
+          ? `Connected as “${connected.name}”. Keboola reports this project as “${connected.detectedName}”.`
+          : `Connected — ${connected.name}.`}
+      </Note>
+      {renameError && <Note tone="warn">{renameError}</Note>}
+      {connected.semanticNote && (
+        <Note tone={connected.semanticNote.tone}>{connected.semanticNote.text}</Note>
+      )}
+    </>
+  ) : chosenProject ? (
+    <Note tone="neutral">{`Adding tables from “${projectName}”.`}</Note>
+  ) : null
+
+  const scopeNote =
+    cachedListing?.scope === 'token_buckets' ? (
+      <Note tone="neutral">
+        Bucket-scoped token — showing only the buckets this token can read.
+      </Note>
+    ) : null
+
+  const tablesStep: PanelStep = {
+    label: 'Tables',
+    body: (
+      <>
+        {banner}
+        {scopeNote}
+        {connectionId ? (
+          <TreePicker
+            key={connectionId}
+            label="Tables to register"
+            rootLabel="Buckets"
+            noun={{ one: 'table', other: 'tables' }}
+            load={load}
+            search={{
+              modes: [{ value: 'name', label: 'Name' }],
+              minLength: 1,
+              run: async (term, _mode, trail) => ({
+                matches: searchTables(await listing(), term, trail[0]?.id),
+              }),
+            }}
+            selected={selectedKeys(cachedListing, picks)}
+            onToggle={toggle}
+            rowExtra={rowExtra}
+          />
+        ) : (
+          <StateView state="failed" message="Connect a project first." />
+        )}
+      </>
+    ),
+    ...(fromPackageBuilder
+      ? {
+          validate: () => (pending.length > 0 || hasEarlier ? null : 'Select at least one table.'),
+          alternative: { label: 'Register only', busyLabel: 'Registering…', run: register },
+        }
+      : {
+          submitLabel:
+            pending.length === 0
+              ? hasEarlier
+                ? 'Continue'
+                : 'Register & continue'
+              : `Register ${pending.length === 1 ? '1 table' : `${pending.length} tables`} & continue`,
+          busyLabel: 'Registering…',
+          validate: register,
+          alternative: {
+            label: 'Register only & finish',
+            busyLabel: 'Registering…',
+            run: register,
+          },
+        }),
+  }
+
+  const seed = (kind: Seed) => {
+    const tables = board?.tables ?? []
+    setExistingChoice('')
+    if (kind === 'none') applyBoard(seedNone(tables))
+    else if (kind === 'one') applyBoard(seedOne(tables, projectName, nextTrayKey()))
+    else applyBoard(seedByBucket(tables, nextTrayKey))
+  }
+
+  const bundleStep: PanelStep = {
+    label: 'Bundle',
+    body: board ? (
+      <BundleBody
+        board={board}
+        trays={trays}
+        assign={assign}
+        labels={labels}
+        packages={packagesQuery}
+        committed={committedKeys}
+        newTrayKey={nextTrayKey}
+        onSeed={seed}
+        existingChoice={existingChoice}
+        onSeedExisting={(id) => {
+          setExistingChoice(id)
+          applyBoard(seedExisting(board.tables, trays, id))
+        }}
+        onTrays={setTrays}
+        onAssign={(next) => {
+          setAssign(next)
+          if (
+            existingChoice &&
+            Object.values(next).some((value) => value !== existingValue(existingChoice))
+          )
+            setExistingChoice('')
+        }}
+      />
+    ) : (
+      <StateView state="failed" message="Register tables first." />
+    ),
+    submitLabel: bundleLabel(plan),
+    busyLabel: 'Creating packages…',
+    validate: bundle,
+    alternative: {
+      label: 'Finish without packages',
+      run: () => {
+        setBundled(null)
+        return null
+      },
+    },
+  }
+
+  const created = bundled?.created.length ?? 0
+  const shareStep: PanelStep = {
+    label: 'Share',
+    body: (
+      <ShareBody
+        bundled={bundled}
+        groups={groupsQuery}
+        shares={shares}
+        onShares={setShares}
+        onCreateGroup={createGroup}
+      />
+    ),
+    ...(created > 0
+      ? {
+          alternative: {
+            label: 'Skip sharing',
+            run: () => {
+              setShares({})
+              return null
+            },
+          },
+        }
+      : {}),
+  }
+
+  const tableFlow = choice === 'keboola' || chosenProject !== null
+  const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
+  const steps: PanelStep[] =
+    choice === 'keboola'
+      ? [sourceStep, connectStep, tablesStep, ...packageSteps]
+      : chosenProject
+        ? [
+            {
+              ...sourceStep,
+              validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+            },
+            tablesStep,
+            ...packageSteps,
+          ]
+        : [sourceStep]
+
+  const finishLabel = tableFlow
+    ? fromPackageBuilder
+      ? 'Register & back to the package'
+      : created > 0
+        ? 'Share & finish'
+        : 'Finish'
+    : choice === 'csv'
+      ? 'Upload a file'
+      : 'Close'
+
+  const onFinish = (): Promise<string | null> | null => {
+    if (tableFlow && fromPackageBuilder)
+      return register().then((error) => {
+        if (!error) window.location.assign(PACKAGE_BUILDER_HREF)
+        return error
+      })
+    if (tableFlow) return share()
+    if (choice === 'csv') window.location.assign('/library?upload=1')
+    return null
+  }
+
+  const result = registered ? (
+    <>
+      <FactList
+        label="Registration"
+        facts={[
+          { label: 'Registered', value: String(registered.ok.length) },
+          { label: 'Already registered', value: String(registered.already.length) },
+          {
+            label: 'Failed',
+            value: String(registered.failed.length),
+            tone: registered.failed.length > 0 ? 'danger' : undefined,
+          },
+        ]}
+      />
+      {registered.failed.length > 0 && (
+        <Note
+          items={registered.failed.map((f) => ({
+            id: f.name,
+            tone: 'danger' as const,
+            title: f.name,
+            detail: f.error,
+          }))}
+        />
+      )}
+      {registered.ok.length > 0 && (
+        <Note tone={registered.syncError ? 'warn' : 'neutral'}>
+          {registered.syncError
+            ? `The tables are registered, but starting the sync failed: ${registered.syncError}`
+            : 'Sync started — pulling the newly registered tables.'}
+        </Note>
+      )}
+      {bundled && (
+        <PackagesOutcome
+          bundled={bundled}
+          shares={shares}
+          groups={groupsQuery.data ?? []}
+          shareErrors={shareErrors}
+        />
+      )}
+      {fromPackageBuilder ? (
+        <p>
+          The tables are registered. Add them to your package in the{' '}
+          <AppLink href={PACKAGE_BUILDER_HREF}>package builder</AppLink>.
+        </p>
+      ) : bundled ? (
+        <p>
+          Change packages and who gets them any time in{' '}
+          <AppLink href="/admin/data-packages">Data packages</AppLink>.
+        </p>
+      ) : (
+        <p>
+          People get these tables once they are in a data package that is shared with them. Bundle
+          them in <AppLink href="/admin/data-packages">Data packages</AppLink>.
+        </p>
+      )}
+    </>
+  ) : null
+
+  return (
+    <PanelSteps
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Add source"
+      subtitle={
+        fromPackageBuilder
+          ? 'Connect a project and choose its tables for your package.'
+          : 'Connect a project, choose its tables, bundle them, share them — stop after any step.'
+      }
+      label="Add source steps"
+      steps={steps}
+      finishLabel={finishLabel}
+      busyLabel={fromPackageBuilder ? 'Registering…' : 'Sharing…'}
+      onFinish={onFinish}
+      {...(tableFlow ? { result: { label: 'Done', body: result } } : {})}
+    />
+  )
+}

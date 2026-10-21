@@ -378,9 +378,10 @@ def _sweep_leaked_scratch(session) -> None:
     tmp_root = Path(_tf.gettempdir())
     reaped: list[Path] = []
     try:
-        from tests.db_pg.pgserver_reaper import reap_orphaned_pgserver_dirs
+        from tests.db_pg.pgserver_reaper import pgdata_roots, reap_orphaned_pgserver_dirs
 
-        reaped.extend(reap_orphaned_pgserver_dirs(tmp_root))
+        for pg_root in pgdata_roots():
+            reaped.extend(reap_orphaned_pgserver_dirs(pg_root))
     except Exception:
         pass  # psutil missing, permissions, racing session — never break a run
     try:

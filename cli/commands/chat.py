@@ -554,7 +554,7 @@ def _dim(text: str) -> str:
 # ``extractNextActions`` (the CLI ships standalone and never imports
 # ``app.*``): same tolerant opener, same linear ``find``-based close scan,
 # same "an unterminated opener is not a block" rule.
-_NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
+_NEXT_ACTIONS_OPEN_RE = re.compile(r"```(?:next_actions|run_report)[ \t]*\r?\n", re.IGNORECASE)
 _NEXT_ACTIONS_CLOSE = "```"
 
 #: How much buffer tail is worth holding while it could still grow into the
@@ -587,13 +587,14 @@ def _is_opener_prefix(s: str) -> bool:
     """Could ``s`` still be the START of a ```next_actions opener once more
     characters arrive? (``s`` begins at a backtick; a newline would already
     have completed the opener and matched the regex instead.)"""
-    head = "```next_actions"
     sl = s.lower()
-    if len(sl) <= len(head):
-        return head.startswith(sl)
-    if not sl.startswith(head):
-        return False
-    return re.fullmatch(r"[ \t]*\r?", sl[len(head) :]) is not None
+    for head in ("```next_actions", "```run_report"):
+        if len(sl) <= len(head):
+            if head.startswith(sl):
+                return True
+        elif sl.startswith(head) and re.fullmatch(r"[ \t]*\r?", sl[len(head) :]) is not None:
+            return True
+    return False
 
 
 def _possible_opener_start(text: str) -> int:
@@ -2001,7 +2002,8 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
     elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
-        if status == 409:
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if status == 409 and isinstance(detail, dict) and detail.get("code") == "turn_in_flight":
             msg += (
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
@@ -2469,6 +2471,78 @@ def _mutate(as_json: bool, fn, summary) -> None:
         typer.echo(json.dumps(body, indent=2, default=str))
     else:
         typer.echo(summary(body))
+
+
+def _conversation_path(agent: str) -> str:
+    return f"/api/chat/agents/{encode_segment(agent)}/conversation"
+
+
+@chat_app.command("conversation")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
+    _mutate(
+        as_json,
+        lambda: api_get_json(_conversation_path(agent)),
+        _conversation_summary,
+    )
+
+
+def _conversation_summary(body: dict) -> str:
+    session = body.get("session") or {}
+    sid = session.get("id", "")
+    link = conversation_link(None, sid)
+    return f"{sid}  {link}" if link else str(sid)
+
+
+@chat_app.command("conversations")
+def chat_conversations(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Your earlier conversations with an agent, newest first."""
+
+    def summary(body: dict) -> str:
+        rows = body.get("items") or []
+        lines = [
+            f"{'*' if r.get('live') else ' '} {r.get('id', ''):20s} {r.get('title') or '(untitled)':40.40s} "
+            f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
+            for r in rows
+        ]
+        return "\n".join(lines) or "No conversations."
+
+    _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
+
+
+@chat_app.command("conversation-runs")
+def chat_conversation_runs(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    session: str | None = typer.Option(
+        None,
+        "--session",
+        help="Conversation id (see `agnes chat conversations`). Leave out before your first conversation "
+        "with the agent to see the runs it will start with",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """The scheduled and Run now results that landed in one conversation with an agent."""
+    params = {"session_id": session} if session else {}
+
+    def summary(body: dict) -> str:
+        lines = [
+            f"{r.get('run_id', ''):22s} {r.get('report_kind') or '-':9s} {r.get('status', ''):16s} "
+            f"{r.get('headline') or ''}"
+            for r in body.get("items") or []
+        ]
+        return "\n".join(lines) or ("No runs in this conversation." if session else "No runs yet.")
+
+    _mutate(
+        as_json,
+        lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/runs", **params),
+        summary,
+    )
 
 
 sessions_app = typer.Typer(
