@@ -27,6 +27,8 @@ export function itemFacets(domains: Domain[], counts: ItemFacetCounts = {}): Fac
       key: 'verification',
       label: 'Verification',
       values: (row) => [label(ITEM_VERIFICATION_LABELS, row.verification)],
+      options: Object.values(ITEM_VERIFICATION_LABELS),
+      order: Object.values(ITEM_VERIFICATION_LABELS),
       ...(counts.verification ? { counts: counts.verification } : {}),
     },
   ]
