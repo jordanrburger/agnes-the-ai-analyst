@@ -54,6 +54,7 @@
  */
 
 html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
+html.agnes-presenting [data-agnes-slide-current] { display: block !important; }
 
 /* The toolbar OVERLAYS the slide (fixed, on top) rather than reserving
    space at the bottom of the layout — a slide sized to exactly fill the
@@ -440,6 +441,24 @@ html.agnes-presenting.agnes-present-scroll body {
     for (var i = 0; i < marked.length; i++) { marked[i].removeAttribute("data-agnes-slide-hidden"); }
   }
 
+  function clearCurrent() {
+    var marked = document.querySelectorAll("[data-agnes-slide-current]");
+    for (var i = 0; i < marked.length; i++) { marked[i].removeAttribute("data-agnes-slide-current"); }
+  }
+
+  function isAuthorHidden(el) {
+    return typeof window.getComputedStyle === "function" && window.getComputedStyle(el).display === "none";
+  }
+
+  function documentHidesItsOwnSlides() {
+    var marks = document.querySelectorAll("[data-slide], .slide");
+    if (marks.length < 2) { return false; }
+    for (var i = 0; i < marks.length; i++) {
+      if (isAuthorHidden(marks[i])) { return true; }
+    }
+    return false;
+  }
+
   /* Rule 1 (explicit): walking from the slide mark up to the content root,
      at every level hide the siblings NOT on the path and keep the one on
      it. Ancestors themselves are never hidden, so wrappers and their
@@ -678,6 +697,7 @@ html.agnes-presenting.agnes-present-scroll body {
     if (!detection || !detection.slides.length) { return; }
     current = Math.max(0, Math.min(i, detection.slides.length - 1));
     clearHidden();
+    clearCurrent();
     restoreFit();
     var slide = detection.slides[current];
     if (detection.rule === "explicit") {
@@ -690,6 +710,10 @@ html.agnes-presenting.agnes-present-scroll body {
        reaches its presented position once it is on — and at scroll (0, 0).
        `fitElements` (via `refitCurrent`) measures after both. */
     applyHtmlClasses(false);
+    if (detection.rule === "explicit") {
+      var markNow = elements[slide.nodeIndexes[0]];
+      if (markNow && isAuthorHidden(markNow)) { markNow.setAttribute("data-agnes-slide-current", ""); }
+    }
     window.scrollTo(0, 0);
     refitCurrent();
     renderChrome();
@@ -1008,6 +1032,7 @@ html.agnes-presenting.agnes-present-scroll body {
     if (hideTimer) { window.clearTimeout(hideTimer); hideTimer = null; }
     if (document.fullscreenElement) { document.exitFullscreen(); }
     clearHidden();
+    clearCurrent();
     restoreFit();
     unwrapBareDepthZeroText();
     destroyChrome();
@@ -1065,7 +1090,7 @@ html.agnes-presenting.agnes-present-scroll body {
     var match = HASH_RE.exec(window.location.hash);
     if (match) {
       enter(match[1] ? parseInt(match[1], 10) : undefined);
-    } else if (presentationMode === "start") {
+    } else if (presentationMode === "start" && !documentHidesItsOwnSlides()) {
       enter();
     }
   }

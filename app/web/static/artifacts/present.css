@@ -20,6 +20,7 @@
  */
 
 html.agnes-presenting [data-agnes-slide-hidden] { display: none !important; }
+html.agnes-presenting [data-agnes-slide-current] { display: block !important; }
 
 /* The toolbar OVERLAYS the slide (fixed, on top) rather than reserving
    space at the bottom of the layout — a slide sized to exactly fill the

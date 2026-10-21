@@ -364,6 +364,7 @@ class El {
       const s = part.trim();
       const attr = /^\[([a-z-]+)/.exec(s);
       if (attr) return this.hasAttribute(attr[1]);
+      if (s[0] === ".") return this.classList.contains(s.slice(1));
       return this.tagName === s.toUpperCase();
     });
   }
@@ -437,6 +438,11 @@ global.window = {
   removeEventListener: (t, f) => off(winListeners, t, f),
   dispatchEvent: (ev) => fire(winListeners, ev),
 };
+if (cfg.ownEngine) {
+  window.getComputedStyle = (el) => ({
+    display: el.classList.contains("slide") && !el.classList.contains("active") && !el.hasAttribute("data-agnes-slide-current") ? "none" : "block",
+  });
+}
 const docState = cfg.historyState === undefined ? null : cfg.historyState;
 global.history = {
   state: docState,
@@ -473,6 +479,7 @@ function snapshot() {
     chromeHidden: chrome ? chrome.hidden : null,
     focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
     hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
+    current: html.querySelectorAll("[data-agnes-slide-current]").map(describe),
     textSpans: html.querySelectorAll("[data-agnes-slide-text]").length,
     bodyText: body.childNodes.filter((c) => c.nodeType === 3).map((c) => c.nodeValue),
     hash: window.location.hash,
@@ -586,6 +593,17 @@ def test_present_js_auto_starts_only_at_initial_load():
 
     (available,) = _present(_slides("s1", "s2"), presentation="available")
     assert available["presenting"] is False
+
+
+def test_present_js_leaves_a_deck_with_its_own_slide_engine_alone():
+    deck = _slides("s1", "s2")
+    deck[0]["cls"] = "slide active"
+    (loaded,) = _present(deck, presentation="start", ownEngine=True)
+    assert loaded["presenting"] is False
+
+    (entered,) = _present(deck, hash="#present=2", ownEngine=True)
+    assert entered["presenting"] is True and entered["counter"] == "2 / 2"
+    assert entered["current"] == ["s2"]
 
 
 def test_status_badge_moves_to_the_top_right_corner_while_presenting():

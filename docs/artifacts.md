@@ -3052,7 +3052,11 @@ reader menu offers "Present"), `off` (no "Present" item in the reader menu;
 never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
 mode, deferred to `load` exactly like `#present`. Leaving the presentation
 (Exit or Esc) shows the plain document and does not re-enter until the page
-is reloaded.
+is reloaded. A document that hides its own slides (its CSS gives an
+explicit slide mark `display: none` at load, the sign of a hand-written
+slide engine) is not auto-started: it opens as its author built it, and the
+Present button or `#present` still enters, with the slide Agnes shows forced
+visible over the author's hiding.
 
 1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
    any depth. If a document nests one `.slide` inside another (a carousel
