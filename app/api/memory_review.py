@@ -50,6 +50,7 @@ from src.corporate_memory.source_gap_promotion import (
 from src.corporate_memory.review import ReviewError, close_retire_proposals, decide, edit_statement, retire_item
 from src.corporate_memory.sharing import DomainSharing
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
+from src.corporate_memory.who_decides import curators_domain_sets, needs_curator_sets, who_decides
 from src.repositories import (
     chat_session_repo,
     improvement_proposals_repo,
@@ -124,6 +125,14 @@ class MemorySharedWithOut(BaseModel):
     groups: list[str]
     unshared_domains: list[str]
     narrowed_by: list[str]
+
+
+class MemoryWhoDecidesOut(BaseModel):
+    kind: Literal["admins", "domain_curators", "no_shared_curator"] = Field(
+        description="admins: only an admin may decide it. domain_curators: an admin, or one person who curates every "
+        "domain in `domain_ids`. no_shared_curator: only an admin, because no one person curates all of `domain_ids`."
+    )
+    domain_ids: list[str] = Field(description="The domains whose curation decides it; empty for admins.")
 
 
 class MemoryEvaluationSummaryOut(BaseModel):
@@ -216,6 +225,11 @@ class MemoryProposalSummaryOut(BaseModel):
         False,
         description="Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric "
         "a semantic-layer finding is about, or a curator of every domain it names.",
+    )
+    who_decides: MemoryWhoDecidesOut | None = Field(
+        None,
+        description="Who may decide an open memory proposal, named by role and domain, never by person. Absent once "
+        "it is decided and for semantic-layer findings and source gaps.",
     )
 
 
@@ -611,6 +625,10 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _curator_sets(rows: Sequence[dict[str, Any]]) -> list[frozenset[str]]:
+    return curators_domain_sets() if needs_curator_sets(rows) else []
+
+
 def _gap_owners(rows: Sequence[dict[str, Any]]) -> dict[str, str]:
     if not any(r.get("target_kind") == TARGET_KIND_SOURCE_GAP for r in rows):
         return {}
@@ -634,6 +652,7 @@ def _summary(
     owners: Mapping[str, str] | None = None,
     wait: Mapping[str, Any] | None = None,
     can_decide: bool = False,
+    curator_sets: Sequence[frozenset[str]] = (),
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
     scope = str(payload.get("scope") or payload.get("audience") or "all")
@@ -675,6 +694,7 @@ def _summary(
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
+        "who_decides": who_decides(row, curator_sets),
     }
 
 
@@ -830,6 +850,7 @@ def _proposal(
     )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
+    curator_sets = _curator_sets([row])
     if withhold_evidence:
         summary = _summary(
             row,
@@ -840,6 +861,7 @@ def _proposal(
             owners,
             wait,
             can_decide=can_decide,
+            curator_sets=curator_sets,
         )
         if summary["semantic"] is not None:
             summary["semantic"]["probe_reason"] = None
@@ -855,7 +877,17 @@ def _proposal(
     names = _user_names([*(e.get("user_id") for e in rows), row.get("decided_by"), *owners.values()])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest, DomainSharing.load(), evidence, names, owners, wait, can_decide=can_decide),
+            **_summary(
+                row,
+                latest,
+                DomainSharing.load(),
+                evidence,
+                names,
+                owners,
+                wait,
+                can_decide=can_decide,
+                curator_sets=curator_sets,
+            ),
             **_original_statement(row, reviewer),
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
@@ -1119,6 +1151,7 @@ def list_memory_proposals(
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
+    curator_sets = _curator_sets(rows)
     return MemoryProposalListResponse(
         status_counts=status_counts,
         next_cursor=next_cursor,
@@ -1133,6 +1166,7 @@ def list_memory_proposals(
                     owners,
                     waits.get(r["id"]),
                     can_decide=reviewer.may_decide(r),
+                    curator_sets=curator_sets,
                 )
             )
             for r in rows

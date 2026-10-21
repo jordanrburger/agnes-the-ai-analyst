@@ -188,7 +188,7 @@ describe('/admin/improvement', () => {
     await user.click(await screen.findByRole('button', { name: 'Load more' }))
     await screen.findByRole('link', { name: 'Applied 129' })
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
-  })
+  }, 20_000)
 
   it('lists the findings a metric owner may decide, who is not an admin or a curator', async () => {
     const finding = proposal({

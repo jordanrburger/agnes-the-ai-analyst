@@ -54928,6 +54928,17 @@
                 "type": "null"
               }
             ]
+          },
+          "who_decides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryWhoDecidesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps."
           }
         },
         "required": [
@@ -55234,6 +55245,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "who_decides": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryWhoDecidesOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps."
           }
         },
         "required": [
@@ -56131,6 +56153,34 @@
           "worse_checks"
         ],
         "title": "MemoryVerificationOut",
+        "type": "object"
+      },
+      "MemoryWhoDecidesOut": {
+        "properties": {
+          "domain_ids": {
+            "description": "The domains whose curation decides it; empty for admins.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "kind": {
+            "description": "admins: only an admin may decide it. domain_curators: an admin, or one person who curates every domain in `domain_ids`. no_shared_curator: only an admin, because no one person curates all of `domain_ids`.",
+            "enum": [
+              "admins",
+              "domain_curators",
+              "no_shared_curator"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "domain_ids"
+        ],
+        "title": "MemoryWhoDecidesOut",
         "type": "object"
       },
       "MemoryWorseCheckOut": {

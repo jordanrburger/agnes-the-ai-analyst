@@ -161,11 +161,15 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
   })
 
   it('shows no decide controls to a viewer who cannot decide', async () => {
-    open({ evaluation: failedChecks, status: 'unverified', can_decide: false })
-    await screen.findByText('Next step: Reject, or edit and re-check')
+    open({
+      evaluation: failedChecks,
+      status: 'unverified',
+      can_decide: false,
+      who_decides: { kind: 'domain_curators', domain_ids: ['md_finance'] },
+    })
+    await screen.findByText(/^Next step: Needs/)
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
-    expect(screen.getByText(/You cannot decide this proposal/)).toBeInTheDocument()
   })
 
   it('shows no actions once decided', async () => {

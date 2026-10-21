@@ -4329,6 +4329,11 @@ button.resource-chip:active {
   pointer-events: none;
 }
 
+.pattern-code__pre[data-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .pattern-code__pre[data-expanded='true'] {
   max-height: none;
 }
