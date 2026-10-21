@@ -14,6 +14,7 @@ import {
   draftStatus,
   errorDetail,
   failureMessage,
+  GRAPH_OFF_MESSAGE,
   ontologySections,
   sampleRows,
   SaveToSemanticLayerButton,
@@ -22,7 +23,7 @@ import {
   type SectionDeps,
   type SectionRows,
 } from '../../features/admin-ontology/sections'
-import { CodeBlock, FactStrip, Note, StateView } from '../../patterns'
+import { CodeBlock, FactStrip, Note, PageHeader, StateView } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
@@ -41,10 +42,16 @@ function preview(data: OntologyData): string {
 }
 
 function AdminOntologyRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const graphEnabled = bootstrap.graph === true
   const client = useMemo(() => ontologyApi(api), [api])
   const queryClient = useQueryClient()
-  const ontology = useQuery({ queryKey: QUERY_KEY, queryFn: client.load })
+  const ontology = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: client.load,
+    retry: false,
+    enabled: graphEnabled,
+  })
   const [report, setReport] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState<DryRun | null>(null)
   const [pending, setPending] = useState<PendingState>(null)
@@ -109,11 +116,13 @@ function AdminOntologyRoute() {
     }
   }
 
-  const failure = failureMessage(ontology.error)
+  const failure = graphEnabled
+    ? failureMessage(ontology.error)
+    : { blocked: true, database: false, message: GRAPH_OFF_MESSAGE }
 
   return (
     <FormPage
-      query={ontology}
+      query={graphEnabled ? ontology : { isPending: false, isError: true }}
       header={(data) => ({
         eyebrow: 'Knowledge',
         title: 'Ontology builder',
@@ -176,11 +185,14 @@ function AdminOntologyRoute() {
       }}
       loading="Loading ontology…"
       failed={
-        <StateView
-          state={failure.blocked ? 'blocked' : 'failed'}
-          message={failure.message}
-          action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
-        />
+        <div className="form-page">
+          <PageHeader eyebrow="Knowledge" title="Ontology builder" subtitle={SUBTITLE} />
+          <StateView
+            state={failure.blocked ? 'blocked' : 'failed'}
+            message={failure.message}
+            action={failure.database ? <a href="/admin/database">Open Database</a> : undefined}
+          />
+        </div>
       }
     />
   )

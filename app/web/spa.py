@@ -57,6 +57,7 @@ from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
+    feature_enabled_with_legacy,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_contribute_skill_enabled,
@@ -1307,6 +1308,8 @@ def build_bootstrap(
         bootstrap["standing_instructions"] = True
     if get_news_enabled():
         bootstrap["news"] = True
+    if route.path == "/admin/ontology" and _graph_enabled():
+        bootstrap["graph"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1318,6 +1321,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+
+
+def _graph_enabled() -> bool:
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _standing_instructions_enabled() -> bool:
