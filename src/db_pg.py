@@ -1160,12 +1160,28 @@ _semantic_model_apply_local_locks: dict[str, list] = {}
 _semantic_model_apply_local_locks_guard = threading.Lock()
 
 
+_semantic_model_apply_connection_slots: threading.BoundedSemaphore | None = None
+
+
 class SemanticModelApplyLeaseBusy(TimeoutError):
     pass
 
 
 class SemanticModelApplyLeaseUnavailable(ConnectionError):
     pass
+
+
+def _semantic_model_apply_slots() -> threading.BoundedSemaphore:
+    global _semantic_model_apply_connection_slots
+    with _semantic_model_apply_local_locks_guard:
+        if _semantic_model_apply_connection_slots is None:
+            pool_size, max_overflow, _ = _resolve_pool_settings()
+            _semantic_model_apply_connection_slots = threading.BoundedSemaphore(max(pool_size + max_overflow, 1))
+        return _semantic_model_apply_connection_slots
+
+
+def _remaining_seconds(deadline: float) -> float:
+    return max(deadline - time.monotonic(), 0)
 
 
 @contextlib.contextmanager
@@ -1195,7 +1211,16 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
         if not _lease_use_pg():
             yield
             return
-        lease_engine = sa.create_engine(get_engine().url, poolclass=sa.pool.NullPool)
+        slots = _semantic_model_apply_slots()
+        if not slots.acquire(timeout=_remaining_seconds(deadline)):
+            raise SemanticModelApplyLeaseUnavailable(
+                f"no lease connection is free for semantic model '{slug}'; too many applies are running"
+            )
+        lease_engine = sa.create_engine(
+            get_engine().url,
+            poolclass=sa.pool.NullPool,
+            connect_args={"connect_timeout": max(int(_remaining_seconds(deadline)), 1)},
+        )
         try:
             try:
                 conn = lease_engine.connect()
@@ -1204,7 +1229,9 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
                     f"could not open a lease connection for semantic model '{slug}'"
                 ) from exc
             with conn:
-                remaining_ms = max(int((deadline - time.monotonic()) * 1000), 1)
+                if wait_seconds > 0 and _remaining_seconds(deadline) == 0:
+                    raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
+                remaining_ms = max(int(_remaining_seconds(deadline) * 1000), 1)
                 conn.exec_driver_sql(f"SET lock_timeout = {remaining_ms}")
                 try:
                     conn.execute(
@@ -1221,6 +1248,7 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
                 yield
         finally:
             lease_engine.dispose()
+            slots.release()
 
 
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
