@@ -61,10 +61,10 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
 
 def next_private_attempt(workspace: Path, session_id: str, now: datetime) -> datetime | None:
     failures = read_private_failures(workspace, session_id)
-    if not failures:
+    if not failures or max(failures) > now:
         return None
     delay = REPORTED_FAILURE_RETRY_DELAYS[min(len(failures), len(REPORTED_FAILURE_RETRY_DELAYS)) - 1]
-    return min(max(failures), now) + delay
+    return max(failures) + delay
 
 
 def send_private_when_due(workspace: Path, session_id: str) -> Outcome:
