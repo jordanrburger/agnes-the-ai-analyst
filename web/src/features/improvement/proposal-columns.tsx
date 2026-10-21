@@ -12,7 +12,6 @@ import {
   TARGET_LABELS,
   whyText,
 } from './format'
-import { proposalPath } from './paths'
 import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 
@@ -64,14 +63,18 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
-export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<ProposalSummary>[] {
+export function proposalColumns(
+  showTarget: boolean,
+  domains: Domain[],
+  linkFor: (row: ProposalSummary) => string,
+): Column<ProposalSummary>[] {
   return [
     {
       id: 'title',
       header: 'Proposal',
       cell: (row) => (
         <TitleCell
-          href={proposalPath(row.id)}
+          href={linkFor(row)}
           title={proposalTitle(row)}
           badge={
             <Badge variant="pill" color="blue">

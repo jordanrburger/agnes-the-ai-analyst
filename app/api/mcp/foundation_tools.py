@@ -13411,15 +13411,16 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Report Actions Or Read An Action Run")
     async def artifact_actions(artifact_id: str, run_id: str | None = None) -> dict:
-        """List the actions a report declares, or read one action run's status.
+        """List the actions a report declares, or read an earlier action run's status.
 
         Without ``run_id``: ``{"version", "actions": [{"id", "label",
         "inputs"}]}`` for the artifact's current version. With ``run_id``:
-        that run's status (``prepared``, ``running``, ``succeeded``,
+        that earlier run's status (``prepared``, ``running``, ``succeeded``,
         ``failed``, ``unknown``, ``cancelled`` or ``expired``), its external
-        link and, for the reader who confirmed it, the frozen task. Preparing
-        and confirming an action is a browser-session gesture on the trusted
-        page and has no tool.
+        link and, for the reader who owns it, the frozen task. A report
+        action now opens a pre-filled chat instead of running an agent;
+        preparing it is a browser-session gesture on the trusted page and
+        has no tool.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.

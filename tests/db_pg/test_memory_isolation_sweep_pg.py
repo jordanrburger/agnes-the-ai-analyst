@@ -9,6 +9,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.memory_items_pg import ItemFilter
 from tests.test_memory_reader_guard import ERASURE, REPOSITORIES, WRITES, _public_methods
 
 pytestmark = pytest.mark.pg
@@ -423,6 +424,7 @@ def _argument(name, world, conn):
         "domain_id": None,
         "id": "n_personal",
         "session_ids": ["t-secret"],
+        "filters": ItemFilter(),
     }
     return values[name]
 

@@ -292,4 +292,66 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(hrefs.filter((href) => href?.startsWith('/chat?session='))).toEqual(['/chat?session=c1'])
     expect(document.querySelector('img')).toBeNull()
   })
+
+  const FINANCE_FILTER = '?f=%7B%22domain%22%3A%5B%22Finance%22%5D%7D'
+  type WaitingPages = Partial<Record<string, Record<string, unknown>[][]>>
+  const rejectInFilter = async (waiting: Record<string, unknown>[] | WaitingPages) => {
+    const pages: WaitingPages = Array.isArray(waiting) ? { memory: [waiting] } : waiting
+    const router = renderAt(`/admin/improvement/proposals/prop_1${FINANCE_FILTER}`, {
+      [`GET ${PATH}`]: () => json(detail({ evaluation: passedChecks })),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+      [`PATCH ${PATH}`]: () => json({ proposal: detail({ status: 'rejected' }), item: null }),
+      'GET /api/memory/proposals': (req) => {
+        const params = new URL(req.url).searchParams
+        const kind = params.get('target_kind') ?? ''
+        const index = Number(params.get('cursor') ?? 0)
+        const ofKind = pages[kind] ?? []
+        return json({
+          proposals: (ofKind[index] ?? []).map((row) => proposal({ target_kind: kind, ...row })),
+          next_cursor: index + 1 < ofKind.length ? String(index + 1) : null,
+          status_counts: {},
+        })
+      },
+    })
+    const user = userEvent.setup()
+    await user.click((await inHeader()).getByRole('button', { name: 'Reject' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
+    await user.click(dialog.getByRole('button', { name: 'Reject' }))
+    return router
+  }
+
+  it('opens the next waiting proposal in the same filter after a decision', async () => {
+    const router = await rejectInFilter([
+      { id: 'prop_newer', created_at: '2026-10-11T09:00:00Z' },
+      { id: 'prop_sales', created_at: '2026-10-09T09:00:00Z', domain_ids: ['md_sales'] },
+      { id: 'prop_next', created_at: '2026-10-08T09:00:00Z' },
+    ])
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/admin/improvement/proposals/prop_next'),
+    )
+    expect(router.state.location.search).toEqual({ f: { domain: ['Finance'] } })
+  })
+
+  it('returns to the filtered list when the filter has nothing left', async () => {
+    const router = await rejectInFilter([
+      { id: 'prop_sales', created_at: '2026-10-09T09:00:00Z', domain_ids: ['md_sales'] },
+    ])
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement'))
+    expect(router.state.location.search).toEqual({ f: { domain: ['Finance'] } })
+  })
+
+  it('finds a newer semantic proposal on a later page before an older memory one', async () => {
+    const router = await rejectInFilter({
+      memory: [[{ id: 'prop_memory', created_at: '2026-10-01T09:00:00Z' }]],
+      semantic_model: [
+        [{ id: 'prop_semantic_newer', created_at: '2026-10-12T09:00:00Z' }],
+        [{ id: 'prop_semantic_next', created_at: '2026-10-09T09:00:00Z' }],
+      ],
+    })
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        '/admin/improvement/proposals/prop_semantic_next',
+      ),
+    )
+  })
 })
