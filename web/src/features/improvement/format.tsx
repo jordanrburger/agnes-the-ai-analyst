@@ -503,6 +503,7 @@ export const COST_PURPOSE_LABELS: Record<string, string> = {
   memory_check_grade: 'Grading memory check answers',
   personal_signal_pass: 'Finding personal notes',
   personal_capture_gate: 'Deciding which personal notes to keep',
+  personal_capture_covered: 'Checking notes a conversation already saved',
 }
 
 export const OTHER_MEMORY_WORK = 'Other memory work'
