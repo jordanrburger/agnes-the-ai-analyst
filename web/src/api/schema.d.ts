@@ -60935,6 +60935,22 @@ export interface components {
             collections_no_group: number;
             /** Crawl Status */
             crawl_status: string | null;
+            /**
+             * Extraction Ready
+             * @default false
+             */
+            extraction_ready: boolean;
+            /** Extraction Unready Reason */
+            extraction_unready_reason?: string | null;
+            /**
+             * Facts Extraction Ready
+             * @default false
+             */
+            facts_extraction_ready: boolean;
+            /** Facts Extraction Unready Switch */
+            facts_extraction_unready_switch?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
         };
         /** SourceGapRouteOut */
         SourceGapRouteOut: {
