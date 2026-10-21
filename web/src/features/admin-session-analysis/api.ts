@@ -26,6 +26,15 @@ export type Topic = Schemas['Topic']
 export type TopicConversation = Schemas['TopicConversation']
 export type TopicConversations = Schemas['TopicConversations']
 export type RefitResult = Schemas['RefitResult']
+export type TaxonomyTree = Schemas['TaxonomyTree']
+export type TaxonomyNode = Schemas['TaxonomyNode']
+export type TaxonomyLevel = TaxonomyNode['level']
+export type TaxonomyNodeHealth = Schemas['TaxonomyNodeHealth']
+export type TaxonomyNodeDetail = Schemas['TaxonomyNodeDetail']
+export type TaxonomyConversation = Schemas['TaxonomyConversation']
+export type TaxonomyEvent = Schemas['TaxonomyEvent']
+export type TaxonomyEditResult = Schemas['TaxonomyEditResult']
+export type RebuildResult = Schemas['RebuildResult']
 
 export const WINDOWS = ['7', '30', '90'] as const
 export type Window = (typeof WINDOWS)[number]
@@ -34,6 +43,8 @@ export type Corpus = (typeof CORPORA)[number]
 export const UNPLACED = '__unplaced__'
 export const UNPLACED_LABEL = 'Unplaced'
 export const PAGE_SIZE = 20
+export const NODE_SAMPLE = 10
+export const EVENTS_LIMIT = 1000
 export const FLAGGED_PAGE_SIZE = 25
 
 export interface FacetQuery {
@@ -45,6 +56,9 @@ export interface FacetQuery {
   failure_type?: string
   flag?: 'any' | FacetFlag
   thread_id?: string
+  q?: string
+  theme?: string
+  topic?: string
   limit: number
   offset: number
 }
@@ -101,7 +115,66 @@ export function sessionAnalysisApi(api: ApiClient) {
           params: { path: { topic_id: topicId }, query: { limit: 20 } },
         }),
       ),
-    refit: (): Promise<RefitResult> => unwrap(api.POST('/api/admin/session-analysis/topics/refit')),
+    refit: (cold = false): Promise<RefitResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/topics/refit', {
+          params: { query: cold ? { cold } : {} },
+        }),
+      ),
+    taxonomy: (days: number): Promise<TaxonomyTree> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy', {
+          params: { query: { days, trend: true } },
+        }),
+      ),
+    node: (nodeId: string, days: number): Promise<TaxonomyNodeDetail> =>
+      unwrap(
+        api.GET('/api/admin/session-analysis/taxonomy/nodes/{node_id}', {
+          params: { path: { node_id: nodeId }, query: { days, limit: NODE_SAMPLE } },
+        }),
+      ),
+    events: (query: {
+      since?: string
+      until?: string
+      node_id?: string
+      limit?: number
+    }): Promise<TaxonomyEvent[]> =>
+      unwrap(api.GET('/api/admin/session-analysis/taxonomy/events', { params: { query } })).then(
+        (response) => response.events,
+      ),
+    rename: (
+      nodeId: string,
+      name: string,
+      description: string | null,
+    ): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename', {
+          params: { path: { node_id: nodeId } },
+          body: { name, description },
+        }),
+      ),
+    move: (nodeId: string, parentId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/move', {
+          params: { path: { node_id: nodeId } },
+          body: { parent_id: parentId },
+        }),
+      ),
+    merge: (nodeId: string, intoId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge', {
+          params: { path: { node_id: nodeId } },
+          body: { into_id: intoId },
+        }),
+      ),
+    retire: (nodeId: string): Promise<TaxonomyEditResult> =>
+      unwrap(
+        api.POST('/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire', {
+          params: { path: { node_id: nodeId } },
+        }),
+      ),
+    rebuild: (): Promise<RebuildResult> =>
+      unwrap(api.POST('/api/admin/session-analysis/taxonomy/rebuilds')),
   }
 }
 

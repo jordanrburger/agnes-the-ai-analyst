@@ -39,6 +39,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
 from app.instance_config import (
     get_memory_config,
@@ -258,6 +259,7 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
+    hierarchy: bool = False
 
 
 class RunCorpusDetail(BaseModel):
@@ -649,6 +651,24 @@ def facets(
         pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
         description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
     ),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Text search over `task_label` and `task_summary`: case-insensitive, every "
+        "whitespace-separated word must appear in one of the two (the first 8 words count). Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    theme: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations whose path reaches this Conversation Theme id. Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    topic: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _user: dict = Depends(require_admin),
@@ -659,6 +679,8 @@ def facets(
     20 of 137" — without it the page cannot tell a full last page from a
     truncated one, and cannot page at all.
     """
+    q = q.strip() if q else None
+    refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
     since = _since(days) if days else None
     repo = _repo()
     filters = {
@@ -671,6 +693,9 @@ def facets(
         "flag": flag,
         "thread_id": thread_id,
         "agent_id": agent_id,
+        "q": q or None,
+        "theme": theme,
+        "topic": topic,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -759,6 +784,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
+        "hierarchy": hierarchy_enabled(),
     }
 
 

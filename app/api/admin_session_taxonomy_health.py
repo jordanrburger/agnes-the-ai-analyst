@@ -3,15 +3,32 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.switches import switch_value
 from src.repositories import session_taxonomy_repo
 
 router = APIRouter(prefix="/api/admin/session-analysis/taxonomy", tags=["admin-session-analysis"])
 
 TaxonomyLevel = Literal["topic", "category", "theme"]
+
+
+def hierarchy_enabled() -> bool:
+    return bool(switch_value("session_analysis_hierarchy"))
+
+
+def refuse_unless_hierarchy(**params: object) -> None:
+    used = sorted(name for name, value in params.items() if value not in (None, False, ""))
+    if used and not hierarchy_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "session_analysis_hierarchy_disabled",
+                "message": f"{', '.join(used)} needs the session_analysis_hierarchy switch on",
+            },
+        )
 
 
 class TaxonomyNodeHealth(BaseModel):

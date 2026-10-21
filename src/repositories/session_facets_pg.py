@@ -61,6 +61,23 @@ def category_filter_sql(value: str, *, facet: str, param: str) -> tuple[str, dic
     return keys + f"category_id = :{param} OR lower(category_name) = lower(:{param}))", {param: value}
 
 
+MAX_SEARCH_TERMS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def text_search_terms(q: str | None) -> list[str]:
+    return (q or "").split()[:MAX_SEARCH_TERMS]
+
+
+def _path_filter(table: sa.Table, column: str, value: str) -> Any:
+    return sa.tuple_(table.c.source, table.c.thread_id).in_(
+        sa.select(_PATHS.c.source, _PATHS.c.thread_id).where(_PATHS.c[column] == value)
+    )
+
+
 def _breakdown_row(r: Any) -> dict[str, Any]:
     return {
         **{key: value for key, value in r._mapping.items() if key.endswith(("_id", "_name"))},
@@ -763,6 +780,9 @@ class SessionFacetsPgRepository:
         flag: str | None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -780,6 +800,18 @@ class SessionFacetsPgRepository:
         if category:
             sql, params = category_filter_sql(category, facet=table.name, param="category")
             terms.append(sa.text(sql).bindparams(**params))
+        if theme:
+            terms.append(_path_filter(table, "theme_id", theme))
+        if topic:
+            terms.append(_path_filter(table, "topic_id", topic))
+        for term in text_search_terms(q):
+            pattern = f"%{_escape_like(term)}%"
+            terms.append(
+                sa.or_(
+                    table.c.task_label.ilike(pattern, escape="\\"),
+                    table.c.task_summary.ilike(pattern, escape="\\"),
+                )
+            )
         if succeeded is not None:
             terms.append(table.c.task_succeeded.is_(succeeded))
         if sentiment:
@@ -812,6 +844,9 @@ class SessionFacetsPgRepository:
         flag: str | None = None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -839,6 +874,9 @@ class SessionFacetsPgRepository:
             flag=flag,
             thread_id=thread_id,
             agent_id=agent_id,
+            q=q,
+            theme=theme,
+            topic=topic,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -870,6 +908,9 @@ class SessionFacetsPgRepository:
         flag: str | None = None,
         thread_id: str | None = None,
         agent_id: str | None = None,
+        q: str | None = None,
+        theme: str | None = None,
+        topic: str | None = None,
     ) -> int:
         """How many rows the same filters match, for paging."""
         stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
@@ -883,6 +924,9 @@ class SessionFacetsPgRepository:
             flag=flag,
             thread_id=thread_id,
             agent_id=agent_id,
+            q=q,
+            theme=theme,
+            topic=topic,
         ):
             stmt = stmt.where(term)
         with self._engine.connect() as conn:

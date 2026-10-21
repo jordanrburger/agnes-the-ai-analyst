@@ -163,3 +163,110 @@ def local_only_remove(
         typer.echo(f"{path} is not one of your Local-Only Paths.", err=True)
         raise typer.Exit(1)
     _save([entry for entry in current["local_only_paths"] if entry != path], as_json)
+
+
+lease_app = typer.Typer(
+    help="The writer lease: one place at a time may push to your repository.\n\n"
+    "Its holder is your laptop or a run in Agnes.",
+    no_args_is_help=True,
+)
+knowledge_repo_app.add_typer(lease_app, name="lease")
+
+_LEASE_PATH = f"{_PATH}/lease"
+_TOKEN_HEADER = "X-Agnes-Lease-Token"
+
+
+def _print_lease(data: dict) -> None:
+    if data.get("held"):
+        typer.echo(
+            f"Held by {data['holder_kind']} {data.get('holder_label') or data.get('holder_ref')} "
+            f"until {data['expires_at']} (generation {data['generation']})"
+        )
+    elif data.get("expired"):
+        typer.echo(f"Free: the lease of {data.get('holder_label') or data.get('holder_ref')} expired")
+    else:
+        typer.echo(f"Free (generation {data['generation']})")
+    if data.get("enforced"):
+        typer.echo("Every push needs the current lease.")
+    else:
+        typer.echo("No lease yet: pushes are accepted without one until the first lease is taken.")
+
+
+@lease_app.command("status")
+def lease_status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show who holds the writer lease and until when."""
+    resp = api_get(_LEASE_PATH)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_lease(data)
+
+
+@lease_app.command("acquire")
+def lease_acquire(
+    holder_ref: str = typer.Option(
+        None, "--holder-ref", help="Who holds it, stable across runs; defaults to this computer"
+    ),
+    label: str = typer.Option(None, "--label", help="A name you recognise, shown to you when the lease is held"),
+    holder_kind: str = typer.Option("laptop", "--holder-kind", help="laptop or agnes"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Take the writer lease.
+
+    Prints the token and generation to send with every push, for example
+    git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c
+    http.extraHeader="X-Agnes-Lease-Generation: <generation>" push.
+    From the first lease on, a push without the current lease is refused.
+    """
+    import socket
+
+    host = socket.gethostname() or "laptop"
+    body = {"holder_kind": holder_kind, "holder_ref": holder_ref or f"laptop:{host}", "holder_label": label or host}
+    resp = api_post(_LEASE_PATH, json=body)
+    if resp.status_code not in (200, 201):
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"Token: {data['token']}")
+    typer.echo(f"Generation: {data['generation']}")
+    typer.echo(f"Expires: {data['expires_at']}; renew with `agnes knowledge-repo lease renew --token <token>`")
+
+
+@lease_app.command("renew")
+def lease_renew(
+    token: str = typer.Option(..., "--token", help="The token that lease acquire printed"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Extend the lease you hold."""
+    resp = api_post(f"{_LEASE_PATH}/renew", headers={_TOKEN_HEADER: token})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_lease(data)
+
+
+@lease_app.command("release")
+def lease_release(
+    token: str = typer.Option(None, "--token", help="The token that lease acquire printed"),
+    force: bool = typer.Option(
+        False, "--force", help="Free a wedged lease without its token; its old holder can never push again"
+    ),
+):
+    """Give the writer lease back."""
+    if not token and not force:
+        typer.echo("Pass the lease --token, or --force to free a lease you no longer have the token of.", err=True)
+        raise typer.Exit(2)
+    resp = api_delete(
+        _LEASE_PATH, headers={_TOKEN_HEADER: token} if token else None, params={"force": force} if force else None
+    )
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("The writer lease is free." if not force else "The writer lease is free; its old holder is fenced.")
