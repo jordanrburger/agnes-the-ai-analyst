@@ -95,13 +95,14 @@ def test_sync_fails_when_the_folder_has_no_manifest(data_dir, switch_on, subfold
 
 
 @pytest.mark.parametrize("value", ["../x", "a/../b", "x/..", "/etc", "/", ".git", "a/.git", "a\\b", "c:x", "a//b"])
-def test_escaping_manifest_dir_is_refused(data_dir, switch_on, subfolder_remote, value):
+def test_escaping_manifest_dir_is_refused(data_dir, switch_on, value):
     from src.marketplace import _sync_spec, normalize_manifest_dir
 
     with pytest.raises(ValueError, match="manifest_dir must be a folder inside the repository"):
         normalize_manifest_dir(value)
     with pytest.raises(ValueError, match="manifest_dir must be a folder inside the repository"):
-        _sync_spec(_spec(subfolder_remote, value))
+        _sync_spec(_spec("https://example.test/never-cloned.git", value))
+    assert not (data_dir / "marketplaces" / "scoutmkt").exists()
 
 
 def test_symlinked_manifest_dir_outside_the_clone_is_refused(data_dir, tmp_path):
