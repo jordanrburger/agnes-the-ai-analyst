@@ -12,7 +12,7 @@ export function CleanupDialog({
   onClose,
   onDeleted,
 }: {
-  collect: (idleDays: number, dryRun: boolean) => Promise<GcResult>
+  collect: (idleDays: number, dryRun: boolean, slugs?: string[]) => Promise<GcResult>
   onClose: () => void
   onDeleted: (result: GcResult) => void
 }) {
@@ -28,7 +28,12 @@ export function CleanupDialog({
   })
   const deleteRun = useMutation({
     meta: { errorShownInline: true },
-    mutationFn: () => collect(preview?.idle_days ?? idleDays, false),
+    mutationFn: () =>
+      collect(
+        preview?.idle_days ?? idleDays,
+        false,
+        preview?.candidates.map((app) => app.slug),
+      ),
     onSuccess: onDeleted,
   })
 
@@ -94,6 +99,12 @@ export function CleanupDialog({
         )}
       </FormGroup>
       {preview && count === 0 && <p>Nothing to clean up.</p>}
+      {preview && preview.remaining > 0 && (
+        <p>
+          Showing the first {count}. {preview.remaining} more match; run this again after they are
+          removed.
+        </p>
+      )}
       {preview && count > 0 && (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
           {preview.candidates.map((app) => (

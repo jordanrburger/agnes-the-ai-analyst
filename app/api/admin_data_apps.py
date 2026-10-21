@@ -14,6 +14,7 @@ from app.api.data_apps import (
     _get_db,
     _get_row_or_404,
     _revoke_service_token,
+    _runner,
     delete_data_app,
     release_op_lease,
     require_op_lease,
@@ -22,6 +23,7 @@ from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from src.audit_helpers import log_safe
 from src.data_apps.identity import data_identity_of
+from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_collaborators_repo,
@@ -75,10 +77,14 @@ class TransferResponse(BaseModel):
     new_owner_can_deploy: bool
 
 
+MAX_GC_PER_RUN = 25
+
+
 class GcRequest(BaseModel):
     idle_days: int = Field(default=90, ge=7, le=3650)
     dry_run: bool = True
     confirm: bool = False
+    slugs: list[str] | None = Field(default=None, max_length=MAX_GC_PER_RUN)
 
 
 class GcCandidate(BaseModel):
@@ -95,6 +101,8 @@ class GcResponse(BaseModel):
     candidates: list[GcCandidate]
     deleted: list[str]
     failed: list[dict[str, str]]
+    skipped: list[str] = Field(default_factory=list)
+    remaining: int = 0
 
 
 def _aware(value: Any) -> datetime | None:
@@ -152,6 +160,9 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
+    log_safe(
+        user_id=_admin["id"], action="data_app.admin_apps_read", resource="data_app:*", params={"count": len(apps)}
+    )
     return AdminUsageResponse(apps=apps, total=len(apps))
 
 
@@ -203,7 +214,11 @@ def transfer_data_app_ownership(
             pass
         _revoke_service_token(row)
         data_apps_repo().update(row["id"], service_token_id=None)
-        data_apps_repo().set_state(row["id"], row["state"], "Ownership transferred; redeploy to continue.")
+        try:
+            _runner().stop(slug, "recreate")
+        except (RunnerUnavailable, RunnerError):
+            logger.warning("transfer: runner stop failed for %s (continuing)", slug)
+        data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
     finally:
         release_op_lease(slug, holder)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
@@ -235,7 +250,7 @@ async def collect_idle_data_apps(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> GcResponse:
     _feature_gate()
-    if not payload.dry_run and not payload.confirm:
+    if not payload.dry_run and (not payload.confirm or not payload.slugs):
         raise HTTPException(status_code=400, detail="gc_needs_confirmation")
     now = datetime.now(UTC)
     rows = await run_in_threadpool(_list_apps)
@@ -256,8 +271,15 @@ async def collect_idle_data_apps(
     ]
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
+    skipped: list[str] = []
+    remaining = 0
     if not payload.dry_run:
-        for candidate in candidates:
+        confirmed = set(payload.slugs or [])
+        current = {c.slug for c in candidates}
+        skipped = sorted(confirmed - current)
+        to_delete = [c for c in candidates if c.slug in confirmed]
+        remaining = max(0, len(candidates) - len(to_delete))
+        for candidate in to_delete:
             try:
                 await delete_data_app(candidate.slug, admin, conn)
                 deleted.append(candidate.slug)
@@ -276,8 +298,15 @@ async def collect_idle_data_apps(
             "candidates": len(candidates),
             "deleted": deleted,
             "failed": [f["slug"] for f in failed],
+            "skipped": skipped,
         },
     )
     return GcResponse(
-        dry_run=payload.dry_run, idle_days=payload.idle_days, candidates=candidates, deleted=deleted, failed=failed
+        dry_run=payload.dry_run,
+        idle_days=payload.idle_days,
+        candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
+        deleted=deleted,
+        failed=failed,
+        skipped=skipped,
+        remaining=remaining if not payload.dry_run else max(0, len(candidates) - MAX_GC_PER_RUN),
     )

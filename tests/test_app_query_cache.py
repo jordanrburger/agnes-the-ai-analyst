@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 
-from app.api.app_query_cache import AppQueryCache, app_scope
+from app.api.app_query_cache import AppQueryCache, analyse_statement, app_scope, table_versions
 from app.auth.session_principal import DataAppViewerPrincipal
 from tests._wait import wait_until
 
@@ -35,9 +35,7 @@ def test_concurrent_identical_queries_share_one_execution():
         return _Result([(1,)])
 
     results = []
-    threads = [
-        threading.Thread(target=lambda: results.append(cache.run(("k",), 60, True, compute))) for _ in range(4)
-    ]
+    threads = [threading.Thread(target=lambda: results.append(cache.run(("k",), 60, True, compute))) for _ in range(4)]
     threads[0].start()
     wait_until(lambda: len(calls) == 1)
     for t in threads[1:]:
@@ -90,7 +88,6 @@ def test_a_failed_query_is_not_cached():
 
 def test_an_app_table_version_changes_when_a_part_is_appended(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from app.api.app_query_cache import table_versions
     from src.data_apps import tables
     from src.repositories import table_registry_repo
 
@@ -109,10 +106,22 @@ def test_an_app_table_version_changes_when_a_part_is_appended(tmp_path, monkeypa
     table_dir.mkdir(parents=True)
     (table_dir / "part-1.parquet").write_bytes(b"one")
 
-    sql = f"SELECT * FROM {view}"
-    before = table_versions(sql)
+    tables = frozenset({view})
+    before = table_versions(tables)
     assert before is not None and before[0][0] == view
-    assert table_versions(sql) == before
+    assert table_versions(tables) == before
     (table_dir / "part-2.parquet").write_bytes(b"two")
-    assert table_versions(sql) != before
-    assert table_versions("SELECT 1") is None
+    assert table_versions(tables) != before
+    assert table_versions(frozenset({"not_registered"})) is None
+    assert table_versions(frozenset()) is None
+
+
+def test_a_statement_is_only_reused_when_it_is_deterministic_and_reads_plain_tables():
+    assert analyse_statement("SELECT a FROM leads WHERE a > 1") == (True, frozenset({"leads"}))
+    assert analyse_statement("WITH c AS (SELECT * FROM leads) SELECT * FROM c") == (True, frozenset({"leads"}))
+    assert analyse_statement("SELECT now(), a FROM leads")[0] is False
+    assert analyse_statement("SELECT random() FROM leads")[0] is False
+    assert analyse_statement("SELECT current_date, a FROM leads")[0] is False
+    assert analyse_statement("SELECT * FROM read_parquet('x.parquet')")[1] is None
+    assert analyse_statement("SELECT * FROM bq.ds.leads")[1] is None
+    assert analyse_statement("SELECT 1; SELECT 2") == (False, None)

@@ -12575,8 +12575,9 @@ def register_foundation_tools(
         """Preview, or delete, hosted apps nobody has used for a while (admin only).
 
         Without ``delete`` this only lists the apps that match (a dry run).
-        With ``delete=true`` each match is deleted exactly as an owner's delete
-        would: its tables, files and credentials go too. Never pass ``delete``
+        With ``delete=true`` the matches listed in that preview (at most 25 per
+        call, the response says how many remain) are deleted exactly as an
+        owner's delete would: their tables, files and credentials go too. Never pass ``delete``
         without showing the preview to the user and getting their agreement.
 
         Args:
@@ -12590,11 +12591,26 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/data-apps/gc",
                 headers=headers_fn(),
-                json={"idle_days": idle_days, "dry_run": not delete, "confirm": delete},
+                json={"idle_days": idle_days, "dry_run": True},
                 timeout=300,
             )
             if _is_data_apps_disabled_response(r):
                 return _data_apps_disabled_payload()
+            _raise_for_status_with_detail(r)
+            preview = r.json()
+            if not delete or not preview["candidates"]:
+                return preview
+            r = await c.post(
+                f"{base_url}/api/admin/data-apps/gc",
+                headers=headers_fn(),
+                json={
+                    "idle_days": idle_days,
+                    "dry_run": False,
+                    "confirm": True,
+                    "slugs": [item["slug"] for item in preview["candidates"]],
+                },
+                timeout=300,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

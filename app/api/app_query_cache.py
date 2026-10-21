@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import sqlglot
 from fastapi import Request
+from sqlglot import exp
 
 from app.instance_config import get_value
-from src.remote_engines import NameReferences, mask_backticks
 
 logger = logging.getLogger(__name__)
 
@@ -84,19 +85,94 @@ def _synced_table_version(row: dict, states: dict[str, dict]) -> str | None:
     return hashlib.sha256(repr(signature).encode()).hexdigest()[:20]
 
 
-def table_versions(sql: str) -> tuple[tuple[str, str], ...] | None:
-    from src.repositories import sync_state_repo, table_registry_repo
+_NONDETERMINISTIC_NAMES = frozenset(
+    {
+        "now",
+        "random",
+        "uuid",
+        "gen_random_uuid",
+        "uuid_generate_v4",
+        "today",
+        "current_date",
+        "current_time",
+        "current_timestamp",
+        "localtime",
+        "localtimestamp",
+        "getdate",
+        "setseed",
+        "nextval",
+        "currval",
+    }
+)
+_NONDETERMINISTIC_TYPES = (
+    exp.Rand,
+    exp.Randn,
+    exp.Uuid,
+    exp.CurrentDate,
+    exp.CurrentTime,
+    exp.CurrentTimestamp,
+    exp.CurrentDatetime,
+)
+_REGISTRY_TTL_SECONDS = 5.0
+_registry_memo: tuple[float, dict[str, dict]] | None = None
 
+
+def analyse_statement(sql: str) -> tuple[bool, frozenset[str] | None]:
     try:
-        rows = table_registry_repo().list_all()
-        references = NameReferences(mask_backticks(sql.lower()))
-        matched = [
-            row
-            for row in rows
-            if any(name and str(name).lower() in references for name in (row.get("name"), row.get("id")))
-        ]
-        if not matched:
-            return None
+        statements = sqlglot.parse(sql, read="duckdb")
+    except sqlglot.errors.SqlglotError:
+        return False, None
+    if len(statements) != 1 or statements[0] is None:
+        return False, None
+    tree = statements[0]
+    deterministic = True
+    analysable = True
+    cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+    tables: set[str] = set()
+    for node in tree.walk():
+        if isinstance(node, exp.Table):
+            if not isinstance(node.this, exp.Identifier) or node.db or node.catalog:
+                analysable = False
+            elif node.name.lower() not in cte_names:
+                tables.add(node.name.lower())
+        elif isinstance(node, _NONDETERMINISTIC_TYPES):
+            deterministic = False
+        elif isinstance(node, exp.Func):
+            name = node.sql_name().lower() if not isinstance(node, exp.Anonymous) else str(node.name).lower()
+            if name in _NONDETERMINISTIC_NAMES:
+                deterministic = False
+    return deterministic, (frozenset(tables) if analysable else None)
+
+
+def _registry_by_name() -> dict[str, dict]:
+    global _registry_memo
+    from src.repositories import table_registry_repo
+
+    now = time.monotonic()
+    if _registry_memo is not None and now - _registry_memo[0] < _REGISTRY_TTL_SECONDS:
+        return _registry_memo[1]
+    by_name: dict[str, dict] = {}
+    for row in table_registry_repo().list_all():
+        for name in (row.get("name"), row.get("id")):
+            if name:
+                by_name.setdefault(str(name).lower(), row)
+    _registry_memo = (now, by_name)
+    return by_name
+
+
+def table_versions(tables: frozenset[str]) -> tuple[tuple[str, str], ...] | None:
+    from src.repositories import sync_state_repo
+
+    if not tables:
+        return None
+    try:
+        registry = _registry_by_name()
+        matched = []
+        for name in sorted(tables):
+            row = registry.get(name)
+            if row is None:
+                return None
+            matched.append(row)
         states: dict[str, dict] | None = None
         versions: list[tuple[str, str]] = []
         for row in matched:
@@ -113,7 +189,7 @@ def table_versions(sql: str) -> tuple[tuple[str, str], ...] | None:
             if version is None:
                 return None
             versions.append((str(row["id"]), version))
-        return tuple(sorted(versions))
+        return tuple(sorted(set(versions)))
     except Exception:
         logger.warning("app query cache: could not resolve table versions; skipping the cache", exc_info=True)
         return None
@@ -184,6 +260,9 @@ def run_for_app(
     ttl = cache_seconds()
     if ttl <= 0:
         return compute()
-    versions = table_versions(sql)
+    deterministic, tables = analyse_statement(sql)
+    if not deterministic:
+        return compute()
+    versions = table_versions(tables) if tables else None
     key = (scope, sql, limit, versions)
     return app_query_cache.run(key, ttl, versions is not None, compute)

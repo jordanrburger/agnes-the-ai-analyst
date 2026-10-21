@@ -40282,6 +40282,21 @@
             "minimum": 7.0,
             "title": "Idle Days",
             "type": "integer"
+          },
+          "slugs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 25,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slugs"
           }
         },
         "title": "GcRequest",
@@ -40320,6 +40335,18 @@
           "idle_days": {
             "title": "Idle Days",
             "type": "integer"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
           }
         },
         "required": [

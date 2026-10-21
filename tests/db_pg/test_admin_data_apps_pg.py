@@ -83,9 +83,12 @@ def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):
     )
     assert client.post("/api/admin/data-apps/gc", json={"idle_days": 3}, headers=admin).status_code == 422
     done = client.post(
-        "/api/admin/data-apps/gc", json={"idle_days": 90, "dry_run": False, "confirm": True}, headers=admin
+        "/api/admin/data-apps/gc",
+        json={"idle_days": 90, "dry_run": False, "confirm": True, "slugs": ["relic", "board"]},
+        headers=admin,
     )
     assert done.status_code == 200, done.text
     assert done.json()["deleted"] == ["relic"]
+    assert done.json()["skipped"] == ["board"]
     slugs = {a["slug"] for a in client.get("/api/admin/data-apps/usage", headers=admin).json()["apps"]}
     assert slugs == {"board"}

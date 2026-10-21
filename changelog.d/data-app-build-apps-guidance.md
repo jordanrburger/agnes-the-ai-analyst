@@ -1,0 +1,2 @@
+### Added
+- **Admins can find where to let a team build apps.** When data apps are on, the admin overview ends with a step "Let a team build apps" whose "Choose a group" opens Access with one chip per group, and every group in Access has a "Can build apps" switch. The permission item is now called "Build apps", Capabilities come first in the Grant access dialog, and the kind tag no longer overflows over the item name. The admin guide says where to grant it and how it differs from artifact live data.

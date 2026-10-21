@@ -46629,6 +46629,8 @@ export interface components {
              * @default 90
              */
             idle_days: number;
+            /** Slugs */
+            slugs?: string[] | null;
         };
         /** GcResponse */
         GcResponse: {
@@ -46644,6 +46646,13 @@ export interface components {
             }[];
             /** Idle Days */
             idle_days: number;
+            /**
+             * Remaining
+             * @default 0
+             */
+            remaining: number;
+            /** Skipped */
+            skipped?: string[];
         };
         /** GoneExtraction */
         GoneExtraction: {

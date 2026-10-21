@@ -22,10 +22,10 @@ export function adminAppsApi(api: ApiClient) {
           body: { to, confirm_owner_data_access: confirmOwnerDataAccess },
         }),
       ),
-    collect: (idleDays: number, dryRun: boolean) =>
+    collect: (idleDays: number, dryRun: boolean, slugs?: string[]) =>
       unwrap(
         api.POST('/api/admin/data-apps/gc', {
-          body: { idle_days: idleDays, dry_run: dryRun, confirm: !dryRun },
+          body: { idle_days: idleDays, dry_run: dryRun, confirm: !dryRun, slugs: slugs ?? null },
         }),
       ),
     remove: (slug: string) =>

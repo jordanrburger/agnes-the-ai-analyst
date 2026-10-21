@@ -106,14 +106,20 @@ def gc(
         typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'IDLE':>6s}")
         for c in candidates:
             typer.echo(f"{c['slug']:24s} {c['owner_email']:28s} {c['state']:10s} {c['idle_days']:>5d}d")
-        typer.echo(f"{len(candidates)} apps match. Re-run with --delete to remove them.")
+        more = found.get("remaining") or 0
+        typer.echo(
+            f"{len(candidates)} apps match"
+            + (f" (and {more} more)" if more else "")
+            + ". Re-run with --delete to remove them."
+        )
         return
     if not candidates:
         typer.echo(f"No app has been idle for {idle_days} days or more.")
         return
     if not yes:
         typer.confirm(f"Delete {len(candidates)} apps, their tables and files? This cannot be undone.", abort=True)
-    resp = api_post(f"{_API}/gc", json={"idle_days": idle_days, "dry_run": False, "confirm": True})
+    slugs = [c["slug"] for c in candidates]
+    resp = api_post(f"{_API}/gc", json={"idle_days": idle_days, "dry_run": False, "confirm": True, "slugs": slugs})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -121,6 +127,10 @@ def gc(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Deleted {len(body['deleted'])} apps.")
+    if body.get("remaining"):
+        typer.echo(f"{body['remaining']} more match; run the command again to continue.")
+    if body.get("skipped"):
+        typer.echo(f"Skipped (no longer idle): {', '.join(body['skipped'])}")
     for f in body["failed"]:
         typer.echo(f"Failed {f['slug']}: {f['error']}", err=True)
     if body["failed"]:

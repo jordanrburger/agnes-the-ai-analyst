@@ -2625,6 +2625,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
     ),
+    "data_app.admin_apps_read": AuditEvent(
+        "data_app.admin_apps_read",
+        "read",
+        "An Admin listed every data app on the instance with owner, state and usage; params carry the number of apps.",
+    ),
     "data_app.usage_read": AuditEvent(
         "data_app.usage_read",
         "read",

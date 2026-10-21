@@ -193,6 +193,12 @@ function AdminAppsRoute() {
       {cleaned && (
         <ResultDialog title="Unused apps removed" onClose={() => setCleaned(null)}>
           <p>Deleted {plural(cleaned.deleted.length, 'app', 'apps')}.</p>
+          {(cleaned.skipped ?? []).length > 0 && (
+            <p>Skipped because they are no longer unused: {(cleaned.skipped ?? []).join(', ')}.</p>
+          )}
+          {(cleaned.remaining ?? 0) > 0 && (
+            <p>{cleaned.remaining} more match. Run the cleanup again to continue.</p>
+          )}
           {cleaned.failed.length > 0 && (
             <>
               <p>{plural(cleaned.failed.length, 'app', 'apps')} could not be deleted:</p>
