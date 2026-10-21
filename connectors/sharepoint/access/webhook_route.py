@@ -5,6 +5,7 @@ from typing import Any
 
 from connectors.sharepoint.access.gates import content_managed_drives
 from connectors.sharepoint.access.jobs import enqueue_acl_delta, enqueue_content_delta, enqueue_site_groups
+from src.models.sharepoint_access import DIRECTORY_RESOURCES
 from src.repositories import sharepoint_drive_sync_repo
 
 _CONTENT_DEBOUNCE_SECONDS = 60
@@ -52,3 +53,62 @@ def dispatch_generation(connection_id: str, drive_ids: list[str]) -> dict[str, A
             }
         )
     return {"drives": drives}
+
+
+REAUTHORIZATION_REQUIRED = "reauthorizationRequired"
+SUBSCRIPTION_REMOVED = "subscriptionRemoved"
+
+
+def directory_resource(notification: dict[str, Any]) -> str | None:
+    resource = notification.get("resource")
+    if isinstance(resource, str):
+        head = resource.strip("/").split("/", 1)[0].lower()
+        if head in DIRECTORY_RESOURCES:
+            return head
+    data = notification.get("resourceData")
+    kind = str(data.get("@odata.type") or "").lower() if isinstance(data, dict) else ""
+    if kind.endswith(".group"):
+        return "groups"
+    if kind.endswith(".user"):
+        return "users"
+    return None
+
+
+def is_directory_notification(notification: dict[str, Any]) -> bool:
+    return directory_resource(notification) is not None or bool(notification.get("lifecycleEvent"))
+
+
+def route_directory(
+    connection_id: str, verified: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    handled = [n for n in verified if is_directory_notification(n)]
+    rest = [n for n in verified if not is_directory_notification(n)]
+    if not handled:
+        return [], rest, {}
+    from src.sharepoint_access.membership_refresh import document_access_on
+
+    if not document_access_on():
+        return handled, rest, {"requested": [], "ignored": "document_read_model_off"}
+    from app.worker.kinds_sharepoint_access import enqueue_directory_delta
+    from src.repositories import sharepoint_directory_sync_repo
+
+    repo = sharepoint_directory_sync_repo()
+    now = datetime.now(UTC)
+    resources: set[str] = set()
+    events: list[str] = []
+    for notification in handled:
+        resource = directory_resource(notification)
+        event = notification.get("lifecycleEvent")
+        subscription_id = notification.get("subscriptionId")
+        if event and isinstance(subscription_id, str):
+            resource = repo.subscription_resource(connection_id, subscription_id)
+            events.append(str(event))
+            if resource is not None and event == REAUTHORIZATION_REQUIRED:
+                repo.request_renewal(connection_id, subscription_id, now)
+            elif resource is not None and event == SUBSCRIPTION_REMOVED:
+                repo.clear_subscription(connection_id, resource, subscription_id)
+        if resource is not None:
+            resources.add(resource)
+    requested = repo.request_read(connection_id, resources, now)
+    job = enqueue_directory_delta(connection_id) if requested else None
+    return handled, rest, {"requested": requested, "lifecycle_events": events, "job_id": job["id"] if job else None}

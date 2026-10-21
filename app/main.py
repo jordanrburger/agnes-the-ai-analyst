@@ -652,6 +652,8 @@ from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.admin_session_analysis import router as admin_session_analysis_router
+from app.api.admin_session_taxonomy import router as admin_session_taxonomy_router
+from app.api.admin_session_taxonomy_health import router as admin_session_taxonomy_health_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
@@ -680,6 +682,7 @@ from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
+from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
@@ -748,6 +751,9 @@ from app.api.data_apps_collaborators import router as data_apps_collaborators_ro
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
 from app.api.data_apps_git import router as data_apps_git_router
+from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
+from app.api.knowledge_repository import router as knowledge_repository_router
+from app.api.knowledge_repository_git import router as knowledge_repository_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
@@ -788,6 +794,7 @@ from app.api.mcp_streamable import _mcp_oauth_discovery_routes
 from app.api.mcp_streamable import mount_root_route as _mcp_streamable_mount_root_route
 from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.me import router as me_router
+from app.api.me_conversations import router as me_conversations_router
 from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.push_devices import router as push_devices_router
@@ -3424,6 +3431,10 @@ def create_app() -> FastAPI:
 
     app.add_middleware(SecurityHeadersMiddleware)
 
+    from app.middleware.identity_fingerprint import IdentityFingerprintMiddleware
+
+    app.add_middleware(IdentityFingerprintMiddleware)
+
     # Fallback audit safety net (F1 — audit-full-coverage plan, Task 2) —
     # writes a generic `http.request` row for any authenticated mutating
     # request whose handler wrote no audit row of its own. Added BEFORE
@@ -3780,6 +3791,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
+    app.include_router(agent_schedule_proposals_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)
@@ -3814,6 +3826,7 @@ def create_app() -> FastAPI:
     app.include_router(push_devices_router)
     app.include_router(me_preferences_router)
     app.include_router(me_memory_router)
+    app.include_router(me_conversations_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3986,6 +3999,8 @@ def create_app() -> FastAPI:
     app.include_router(otlp_router)
     app.include_router(admin_telemetry_ingest_router)
     app.include_router(admin_session_analysis_router)
+    app.include_router(admin_session_taxonomy_router)
+    app.include_router(admin_session_taxonomy_health_router)
     app.include_router(admin_usage_router)
     app.include_router(admin_usage_summary_router)
     app.include_router(conversations_export_router)
@@ -4021,6 +4036,9 @@ def create_app() -> FastAPI:
     # marketplace_git_router, gated on per-app owner/Admin/grant RBAC
     # instead of a per-caller filtered repo. See app/api/data_apps_git.py.
     app.include_router(data_apps_git_router)
+    app.include_router(knowledge_repository_git_router)
+    app.include_router(knowledge_repository_router)
+    app.include_router(knowledge_repository_admin_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.

@@ -262,7 +262,7 @@ is the detective control.
 
 - `GET /api/me/external-identity` — the caller's own linkage
   (`{linked, provider_type, tenant_id, subject, linked_at, last_login_at}`);
-  also the *Linked identity* line on `/me/profile` and in `agnes whoami`.
+  also the *Linked identity* line on `/settings/profile` and in `agnes whoami`.
 - `agnes admin sso identities [--limit --offset --json]` — all linked
   identities, newest first, paginated.
 - `agnes admin sso unlink <user-id>` — hard-deletes one binding (the

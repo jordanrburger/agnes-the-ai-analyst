@@ -1,0 +1,15 @@
+{
+  "path": "/agents/schedule-proposals/{proposal_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Schedule proposal",
+    "chrome": "app",
+    "guard": "agent_profiles",
+    "admin": false,
+    "entity": "schedule_proposal"
+  }
+}

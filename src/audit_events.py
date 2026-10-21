@@ -235,6 +235,37 @@ CATALOG: dict[str, AuditEvent] = {
         "Cataloged rather than exempt because it spends money — one LLM call per "
         "conversation in the batch — so who started it and when is worth keeping.",
     ),
+    "session_analysis.taxonomy.rename": AuditEvent(
+        "session_analysis.taxonomy.rename",
+        "mutation",
+        "An admin renamed a Conversation Theme, Category or Topic, pinning the name against the naming job.",
+    ),
+    "session_analysis.taxonomy.move": AuditEvent(
+        "session_analysis.taxonomy.move",
+        "mutation",
+        "An admin moved a Conversation Topic to another Category, or a Category to another Theme.",
+    ),
+    "session_analysis.taxonomy.merge": AuditEvent(
+        "session_analysis.taxonomy.merge",
+        "mutation",
+        "An admin merged two Conversation Taxonomy nodes at the same level.",
+    ),
+    "session_analysis.taxonomy.retire": AuditEvent(
+        "session_analysis.taxonomy.retire",
+        "mutation",
+        "An admin retired a Conversation Taxonomy node; its children lost their parent.",
+    ),
+    "session_analysis.taxonomy.rebuild": AuditEvent(
+        "session_analysis.taxonomy.rebuild",
+        "mutation",
+        "An admin queued a rebuild of the Conversation Categories and Themes, one LLM grouping call or more.",
+    ),
+    "session_analysis.taxonomy.node_view": AuditEvent(
+        "session_analysis.taxonomy.node_view",
+        "read",
+        "An admin opened one Conversation Taxonomy node with its member conversations "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "session_topics_refit": AuditEvent(
         "session_topics_refit",
         "mutation",
@@ -1392,6 +1423,13 @@ CATALOG: dict[str, AuditEvent] = {
         "deferred conversion (recorded on a blocked or no-op run too, since "
         "'the conversion still cannot complete' is the trail an operator works from).",
     ),
+    "resource_grant.batch_applied": AuditEvent(
+        "resource_grant.batch_applied",
+        "mutation",
+        "An admin sent a batch of grant creations and revocations; result is success, error.refused "
+        "(nothing written, params.errors items failed their checks) or error.conflict (lost a race, nothing written). "
+        "Each applied item also writes its own resource_grant.created or resource_grant.deleted row.",
+    ),
     "access_policy.compile": AuditEvent(
         "access_policy.compile", "mutation", "An admin compiled a table access policy's SQL from its builder form."
     ),
@@ -1557,6 +1595,17 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin asked for a refresh of membership snapshots now: every linked user of a SharePoint "
         "connection's tenant (params.scope=connection) or one user (params.scope=user).",
     ),
+    "sharepoint.membership_refresh_self": AuditEvent(
+        "sharepoint.membership_refresh_self",
+        "mutation",
+        "A user asked for a refresh of their own SharePoint membership snapshot now (refresh my access).",
+    ),
+    "sharepoint.membership_refresh_sign_in": AuditEvent(
+        "sharepoint.membership_refresh_sign_in",
+        "mutation",
+        "A user signed in with Microsoft Entra ID while their SharePoint membership snapshot was missing or "
+        "stale, so it was marked due for a refresh now.",
+    ),
     "sharepoint.acl_refresh_requested": AuditEvent(
         "sharepoint.acl_refresh_requested",
         "mutation",
@@ -1564,8 +1613,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sharepoint.consent_checked": AuditEvent(
         "sharepoint.consent_checked",
-        "read",
-        "An admin ran the read-only consent check of a SharePoint connection's Graph and SharePoint REST access.",
+        "mutation",
+        "An admin ran the consent check of a SharePoint connection's Graph and SharePoint REST access; a passing directory "
+        "delta probe ends that feed's Membership Change Tracking consent backoff.",
     ),
     "user.identity_relink": AuditEvent(
         "user.identity_relink",
@@ -1629,6 +1679,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
+    ),
+    "agent_schedule_proposals.create": AuditEvent(
+        "agent_schedule_proposals.create",
+        "mutation",
+        "An agent proposed a recurring run in its owner's live chat; nothing is scheduled until the owner confirms it.",
+    ),
+    "agent_schedule_proposals.decline": AuditEvent(
+        "agent_schedule_proposals.decline",
+        "mutation",
+        "An owner declined a recurring run their agent had proposed.",
     ),
     # Inbound agent triggers (autonomous-coding-agents design §C). Params
     # carry ids, verifier kind, event type and delivery id — never the
@@ -1924,7 +1984,8 @@ CATALOG: dict[str, AuditEvent] = {
         "decision_request.decide",
         "mutation",
         "A decision owner answered a decision request by recording a company decision, "
-        "pending when it names another decider.",
+        "pending when it names another decider. Answering a memory conflict request also changes corporate "
+        "memory: choosing the newer statement applies it, keeping the item rejects the proposal.",
     ),
     "decision_request.link": AuditEvent(
         "decision_request.link",
@@ -1973,6 +2034,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "certified_query.update": AuditEvent(
         "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
+    ),
+    "certified_query.refresh_policy_update": AuditEvent(
+        "certified_query.refresh_policy_update",
+        "mutation",
+        "The owner or an admin changed whether reports refresh a certified query's numbers when a reader opens them.",
     ),
     "certified_query.delete": AuditEvent(
         "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
@@ -2242,6 +2308,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
+    "chat.past_conversations.search": AuditEvent(
+        "chat.past_conversations.search",
+        "read",
+        "A person, or the assistant on their behalf, searched the person's own earlier web chat conversations.",
+    ),
     "source_access.refused": AuditEvent(
         "source_access.refused",
         "read",
@@ -2304,6 +2375,45 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.user_erase": AuditEvent(
         "memory.user_erase", "mutation", "An admin erased one person's personal memory."
     ),
+    "knowledge_repository.created": AuditEvent(
+        "knowledge_repository.created",
+        "mutation",
+        "A person created their own Personal Knowledge Repository; params count its Local-Only Paths, never name them.",
+    ),
+    "knowledge_repository.deleted": AuditEvent(
+        "knowledge_repository.deleted", "mutation", "A person deleted their own Personal Knowledge Repository."
+    ),
+    "knowledge_repository.erased": AuditEvent(
+        "knowledge_repository.erased",
+        "mutation",
+        "An admin erased one person's Personal Knowledge Repository without reading it.",
+    ),
+    "knowledge_repository.pushed": AuditEvent(
+        "knowledge_repository.pushed",
+        "mutation",
+        "A person pushed to their own Personal Knowledge Repository; params carry SHAs, counts and sizes, never paths.",
+    ),
+    "knowledge_repository.push_refused": AuditEvent(
+        "knowledge_repository.push_refused",
+        "mutation",
+        "A push to a Personal Knowledge Repository was refused by its checks (Local-Only Path, secret file, ref, size); "
+        "params carry the refusal code, never a path.",
+    ),
+    "knowledge_repository.fetched": AuditEvent(
+        "knowledge_repository.fetched",
+        "read",
+        "A person fetched (cloned or pulled) their own Personal Knowledge Repository over git smart-HTTP.",
+    ),
+    "knowledge_repository.local_only_paths_set": AuditEvent(
+        "knowledge_repository.local_only_paths_set",
+        "mutation",
+        "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
+    ),
+    "knowledge_repository.metadata_read": AuditEvent(
+        "knowledge_repository.metadata_read",
+        "read",
+        "An admin read the counts and sizes of every Personal Knowledge Repository; no content and no paths.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",
@@ -2312,7 +2422,14 @@ CATALOG: dict[str, AuditEvent] = {
     "memory.proposal_decide": AuditEvent(
         "memory.proposal_decide",
         "mutation",
-        "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+        "A memory proposal was approved or rejected, by a reviewer, by a decision owner answering a memory "
+        "conflict request, or automatically by the approval policy for a contradiction its owner resolved; "
+        "an approval changed the item store.",
+    ),
+    "memory.proposal_statement_edited": AuditEvent(
+        "memory.proposal_statement_edited",
+        "mutation",
+        "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
     ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
@@ -2344,6 +2461,26 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.open_question_reopened",
         "mutation",
         "An admin reopened an answered or dismissed open knowledge question.",
+    ),
+    "memory.open_questions_merged": AuditEvent(
+        "memory.open_questions_merged",
+        "mutation",
+        "An admin merged open knowledge questions into one group.",
+    ),
+    "memory.open_question_split": AuditEvent(
+        "memory.open_question_split",
+        "mutation",
+        "An admin split an open knowledge question out of its group.",
+    ),
+    "memory.open_question_unsplit": AuditEvent(
+        "memory.open_question_unsplit",
+        "mutation",
+        "An admin let a split-out open knowledge question group with its paraphrases again.",
+    ),
+    "memory.open_question_domain_set": AuditEvent(
+        "memory.open_question_domain_set",
+        "mutation",
+        "An admin set or cleared the owning domain of an open knowledge question's group.",
     ),
     "memory.item_retire": AuditEvent(
         "memory.item_retire",

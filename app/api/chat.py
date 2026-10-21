@@ -637,7 +637,6 @@ def _live_conversation(rows: list[Any]) -> Any | None:
 
 
 async def _conversation_payload(s: Any, user: dict) -> dict:
-    ticket = _issue_ticket(s.id, user["email"])
     toolset = await asyncio.to_thread(_run_start_toolset, s, user)
     return {
         **(toolset or {}),
@@ -648,8 +647,6 @@ async def _conversation_payload(s: Any, user: dict) -> dict:
         "memory_off": bool(getattr(s, "memory_off", False) or False),
         "attached_upload_ids": [],
         "subject": None,
-        "ws_ticket": ticket,
-        "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
 
 
@@ -685,8 +682,6 @@ class ConversationSession(BaseModel):
     memory_off: bool
     attached_upload_ids: list[str]
     subject: dict[str, Any] | None = None
-    ws_ticket: str
-    ws_url: str
 
 
 class ConversationResponse(BaseModel):
@@ -852,7 +847,7 @@ def _agent_run_cards(
             detailed.add(row["id"])
     first_success: dict[str, list[dict]] = {}
     for row in sorted(rows, key=lambda r: (r["started_at"], r["id"])):
-        if row["status"] == "succeeded" and row.get("trigger_ref"):
+        if row["status"] == "succeeded" and row.get("report_kind") != "question" and row.get("trigger_ref"):
             first_success.setdefault(row["trigger_ref"], []).append(row)
     issue: list[Any] = []
 
@@ -2814,10 +2809,12 @@ async def reissue_ticket(
     even though the co-drive backend (invite/join-ticket/leave/fork) already
     supported them end to end.
     """
-    refuse_driving_another_session(request, user, chat_id)
+    await asyncio.to_thread(refuse_driving_another_session, request, user, chat_id)
     repo = _get_repo(request)
-    s = repo.get_session(chat_id)
-    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
+    s = await asyncio.to_thread(repo.get_session, chat_id)
+    is_participant = (
+        s is not None and s.user_email != user["email"] and await asyncio.to_thread(_is_live_participant, repo, s, user)
+    )
     if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     if is_agent_thread(s) and not await asyncio.to_thread(main_conversation_runnable, s):
@@ -3089,7 +3086,7 @@ async def prepare_session(
     # `create_session` — and an agent-API caller has no composer to focus.
     _reject_restricted_principal(user, "pre-warm a conversation")
     repo = _get_repo(request)
-    s = repo.get_session(chat_id)
+    s = await asyncio.to_thread(repo.get_session, chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     mgr = getattr(request.app.state, "chat_manager", None)
@@ -3566,8 +3563,10 @@ async def list_messages(
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
-    s = repo.get_session(chat_id)
-    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
+    s = await asyncio.to_thread(repo.get_session, chat_id)
+    if s is None or (
+        s.user_email != user["email"] and not await asyncio.to_thread(_is_live_participant, repo, s, user)
+    ):
         raise HTTPException(404)
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
@@ -3591,7 +3590,7 @@ async def list_messages(
             # cursor (see `tool_history_at_or_before`); `_message_rows`
             # below folds each returned row's own activity into the next
             # one's context, in order, same as the plain and live paths.
-            recent = repo.list_recent_messages(chat_id)
+            recent = await asyncio.to_thread(repo.list_recent_messages, chat_id)
             seed_tool_calls, seed_tool_results = tool_history_at_or_before(after_id, recent)
             seed_artifact_uses = artifact_read_uses_at_or_before(after_id, recent)
             # The artifact strip is aggregated over the newest
@@ -3600,7 +3599,7 @@ async def list_messages(
             # oldest-first. Off the event loop: see _message_rows.
             return await asyncio.to_thread(
                 _message_rows,
-                repo.list_messages(chat_id, after_id=after_id),
+                await asyncio.to_thread(repo.list_messages, chat_id, after_id=after_id),
                 user,
                 seed_tool_calls,
                 seed_tool_results,
@@ -3609,12 +3608,12 @@ async def list_messages(
                 subject_ref=_artifact_subject_ref(s),
                 files_by_turn=files_by_turn,
             )
-        rows = repo.list_messages(chat_id)
+        rows = await asyncio.to_thread(repo.list_messages, chat_id)
         return await asyncio.to_thread(
             _message_rows,
             rows,
             user,
-            history_rows=_artifact_history(repo, chat_id, rows),
+            history_rows=await asyncio.to_thread(_artifact_history, repo, chat_id, rows),
             subject_ref=_artifact_subject_ref(s),
             files_by_turn=files_by_turn,
         )
@@ -3635,7 +3634,7 @@ async def list_messages(
         resume_id = decode_id_cursor(cursor, scope=chat_id) if cursor else after_id
     except ValueError:
         raise_invalid_cursor()
-    if cursor and resume_id and not repo.has_message(chat_id, resume_id):
+    if cursor and resume_id and not await asyncio.to_thread(repo.has_message, chat_id, resume_id):
         # A well-formed cursor for this conversation that names a message it
         # no longer has (deleted mid-export) is not a position in it — say so
         # instead of quietly restarting the transcript from the top.
@@ -3643,7 +3642,7 @@ async def list_messages(
     size = limit or MESSAGES_DEFAULT_PAGE_SIZE
     # One row beyond the page is what says whether there IS a next page,
     # without counting (or fetching) the rest of the thread.
-    rows = repo.list_messages(chat_id, after_id=resume_id, limit=size + 1)
+    rows = await asyncio.to_thread(repo.list_messages, chat_id, after_id=resume_id, limit=size + 1)
     more = len(rows) > size
     rows = rows[:size]
     # Project only the page (task-5-review Important 4): `_message_row` runs

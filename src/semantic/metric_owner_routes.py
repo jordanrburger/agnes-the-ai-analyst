@@ -47,7 +47,9 @@ def finding_metric_id(payload: Mapping[str, Any]) -> str | None:
     return str(value) if value else None
 
 
-def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
+def owner_may_see(
+    owned: frozenset[str], proposal: Mapping[str, Any], models: dict[str, Any] | None = None
+) -> bool:
     from src.corporate_memory.source_gaps import GAP_FIX, SOURCE_GAP, gap_kind
     from src.semantic.annotation_review import TARGET_KIND
 
@@ -58,7 +60,7 @@ def owner_may_see(owned: frozenset[str], proposal: Mapping[str, Any]) -> bool:
         return False
     if proposal.get("target_kind") == SOURCE_GAP:
         return gap_kind(payload) == GAP_FIX and finding_metric_id(payload) in owned
-    return metric_id_for_finding(payload) in owned
+    return metric_id_for_finding(payload, models) in owned
 
 
 def metric_id_for_entities(entities: Iterable[Any]) -> str | None:

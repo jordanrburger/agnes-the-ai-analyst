@@ -202,7 +202,9 @@ def delete_config(
 
 @admin_sso_app.command("test")
 def test_config():
-    """Server-side probe: tenant or issuer validation, secret decryptability,
+    """Probe the SSO configuration from the server.
+
+    Checks tenant or issuer validation, secret decryptability,
     and the provider's OIDC discovery document (whose issuer must match the
     configured one for the okta and generic presets)."""
     resp = api_post("/api/admin/sso/test-config")
@@ -250,8 +252,9 @@ def unlink(
     user_id: str = typer.Argument(..., help="Agnes user id whose external identity to unlink"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
 ):
-    """Hard-delete one user's external-identity binding (the mis-attach
-    recovery tool). The user row itself is untouched."""
+    """Delete one user's external-identity binding for good.
+
+    The mis-attach recovery tool. The user row itself is untouched."""
     if not yes:
         typer.confirm(
             f"Unlink the external identity of user {user_id}? Their next SSO sign-in re-attaches by email.",

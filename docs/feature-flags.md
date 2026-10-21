@@ -154,6 +154,9 @@ operator-facing toggle. Each entry declares:
   `chat_bootstrap_marketplace` and `chat_provider` are the current four). `switch_value()` raises `ValueError` for any switch that
   sets this rather than risk returning a value the runtime does not
   actually use — see "How to add a switch" below.
+- `purpose`, `issue`, `introduced`, `default_on_since` — the lifecycle fields,
+  see "Lifecycle of a feature switch" below. `purpose` is required on every
+  entry; the other three are required or forbidden depending on it.
 - `description` — the operator-facing summary shown in the panel and in the
   table below.
 
@@ -172,29 +175,106 @@ from the same registry: any config section holding at least one
 editable switch can no longer leave its section rejecting saves — the gap
 that shipped `mcp.allow_query_param_token` without a write path.
 
+## Lifecycle of a feature switch
+
+**What needs a switch.** A *feature* is a change that a user, an admin or an
+agent can newly see or use, or that changes how an existing capability behaves
+for them: a new page or route, an API endpoint, a CLI command, an MCP tool,
+agent behaviour, an integration or a new outbound destination, a background
+job with a user-visible effect, a changed behaviour of an existing feature.
+*Not a feature*, so no switch: a bug fix that restores intended behaviour, a
+security fix, a copy or text change, a refactor, internal tooling, CI, tests,
+dev skills and agents, documentation, a performance change with no behaviour
+change. When in doubt, it is a feature.
+
+**Every new feature ships behind a rollout switch**: a `Switch` with
+`purpose="rollout"` and `default=False`, whose feature code path is unreachable
+while it is off. One switch gates one feature; a feature split across several
+PRs reuses its switch.
+
+**The three purposes** (the `purpose` field):
+
+- `rollout` — gates a new feature through the lifecycle below. Temporary by
+  design.
+- `kill` — a permanent emergency off switch for a shipped capability, default
+  on.
+- `config` — a permanent setting (mode, limit, integration toggle, security
+  posture) that admins choose per instance. Not part of a feature rollout.
+
+**The lifecycle of a rollout switch:**
+
+1. **New.** The switch exists with `default=False`. The feature is off on every
+   instance until that instance's admin turns it on in `/admin/server-config`.
+2. **Done (shipped).** The feature has run switched on across every instance of
+   the managed fleet for at least 14 days with no regression attributed to it.
+   A PR then flips the switch to `default=True`, records the date in
+   `default_on_since` and states the evidence in its description: which
+   instances, since when, no open regression.
+3. **Removed.** Within 30 days after `default_on_since`, a PR deletes the
+   switch and the switch-off code path. Alternatively that PR deliberately
+   reclassifies the switch as `purpose="kill"` with a one-line reason in its
+   `description`.
+
+A rollout switch with `default=True` whose `default_on_since` is more than 30
+days old is **overdue**.
+
+**The fields:**
+
+| Field | Required | Meaning |
+|---|---|---|
+| `purpose` | every switch | `rollout`, `kill` or `config` |
+| `issue` | a rollout switch added from now on | number of the GitHub issue of the feature; never shown in user-visible text |
+| `introduced` | every rollout switch | ISO date the switch was added |
+| `default_on_since` | a rollout switch with `default=True`; forbidden otherwise | ISO date the default was flipped to on |
+
+Rollout switches that predate the `issue` field are grandfathered in a frozen
+set in `tests/test_switches.py`. That set may only shrink: give a switch its
+`issue` (or remove the switch) and delete its name from the set.
+
+**Flipping a default.** Edit the entry: `default=True` and
+`default_on_since="<today, ISO>"`. Put the 14-day evidence in the PR
+description.
+
+**Removing a switch.** Delete the `Switch` entry, its row in the table below and
+the switch-off code path, keeping the on path at each read site, and drop any
+documentation text that names the switch. To keep it as a permanent kill switch
+instead, set `purpose="kill"`, drop `default_on_since` and say why in
+`description`.
+
+**The weekly check.** `.github/workflows/switch-lifecycle.yml` runs every
+Monday and on demand. It runs
+`python3 scripts/dev/switch_lifecycle.py --overdue-days 30`, which lists every
+rollout switch with its age and state (new, default-on, overdue), writes the
+report to the job summary and fails when a switch is overdue. It never runs on
+a pull request.
+
 ## How to add a switch
 
-1. Pick a name and config key: does the switch own a config section
+1. Choose the purpose. A new feature is `purpose="rollout"` with `default=False`,
+   `issue=<the feature's GitHub issue number>` and `introduced="<today, ISO>"`.
+   A permanent kill switch is `kill`, a permanent per-instance setting is
+   `config`. See "Lifecycle of a feature switch" above.
+2. Pick a name and config key: does the switch own a config section
    (`<section>.enabled`), or is it small enough for `features.<name>`? Also
    decide its `effect` (`live` / `restart` / `deploy`) and whether it's
    `editable` — most switches are; give the others a `lock_reason`.
-2. At the read site, call `switch_value("<name>")` instead of hand-rolling
+3. At the read site, call `switch_value("<name>")` instead of hand-rolling
    `os.environ.get(...)` / `get_value(...)`. **Caveat:** this only works if
    the switch's runtime actually reads the merged config `switch_value()`
    resolves from. If your read site instead boots from its own
    caller-supplied config — as `chat` and `chat_approvals` do, from
    `load_chat_config(DATA_DIR/state/instance.yaml)`, the writable overlay
-   file alone — declare `runtime_view` on the `Switch` entry instead (step 3)
+   file alone — declare `runtime_view` on the `Switch` entry instead (step 4)
    and give the panel its own resolver alongside `_chat_flag_runtime_view`
    in `app/api/admin.py`. `switch_value()` raises `ValueError` for any
    switch that sets `runtime_view`, so this cannot be discovered by a quiet
    wrong answer — only by the exception.
-3. Append a `Switch` entry to `SWITCHES` in `app/switches.py` with a short
+4. Append a `Switch` entry to `SWITCHES` in `app/switches.py` with a short
    operator-facing `description`.
-4. Add a row to this doc's flag list below (or update the section it belongs
+5. Add a row to this doc's flag list below (or update the section it belongs
    to) so operators reading `docs/feature-flags.md` see it without reading
    the registry source.
-5. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
+6. See `CONTRIBUTING.md`'s sync-map — a new user-visible switch is a
    tracked row there too.
 
 ## Current flags
@@ -221,9 +301,9 @@ key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mo
 | `store_moderation` | `features.store_moderation_enabled` | `AGNES_STORE_MODERATION_ENABLED` | `false` | yes | The Moderation & Trust hub (`/admin/store`), its nav row, its palette row and the `g v` shortcut. Off by default: each of its three zones has a nearer door (Submissions' own nav row, `/admin/marketplaces`, and verification's own `store.verification_enabled`), so the hub was a landing page for links the column already carries. Hides UI only — the store APIs and `/api/admin/share-requests*` keep serving, so a queued agent share stays decidable on Agents → Requests (`/admin/agents/requests`). |
 | `issue_reports` | `features.issue_reports_enabled` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | The "Report a problem" rail/user-menu entry, its dialog, `/me/issues` and `/admin/issues` (TCRD-396). Off by default: the feature shipped ahead of an agreed support channel and reached every instance with no way to withhold it. Also requires a Postgres-backed instance (`issue_reports`/`issue_comments` are a PG-only table pair, A3 ratchet) — turning this on does nothing on DuckDB. Hides UI only — `/api/issues/*` keeps serving, so a report already filed stays visible to its author and to admins via the API; the operator webhook notification drops its now-dead `/admin/issues` link the same way, keeping only the CLI command. |
 | `chat_data_overview` | `features.chat_data_overview` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Chat on the `kai-agent` provider gets a per-caller data overview (`.claude/rules/agnes_data.md`) and the semantic-model files in its workspace, and is told to plan from them instead of rediscovering the catalog every conversation. Off: unchanged. See `docs/cloud-chat.md` → *Data overview*. |
-| `chat_user_memory` | `features.chat_user_memory` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Web chat on the `kai-agent` provider remembers its user between conversations: the agent saves a note with the `remember` tool automatically by default (each user can switch to being asked first, or turn memory off, on `/me/memories`), and saved notes ship in the workspace as `.claude/rules/agnes_memory.md`. Requires a Postgres-backed instance and agent profiles. Off: saved notes are kept and unused. See `docs/cloud-chat.md` → *User memory*. |
-| `personal_memory_capture` | `features.personal_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Session analysis proposes a note to a person from what they said about themselves, their work and the people they work with, with the conversation's date. Under the person's **Save automatically** setting a note is saved when a model check of the note alone (`personal_capture_gate`) finds a fact about the person, not an instruction and not a sensitive topic; any other answer, an error or a timeout, and every note under **Ask before saving**, leaves it waiting on the person's notes page (spec §5.4.1). Agent lessons still wait. A person who turned memory about themselves off gets none; only conversations the person typed are read (web chat and Slack direct messages, never uploaded Claude Code sessions, schedules, API keys or shared threads), and only those that arrived in the last 14 days. Requires `corporate_memory_v2`, `session_analysis` and `chat_user_memory`, and a Postgres-backed instance. Off: nothing is proposed; saved notes stay. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.4. |
-| `agent_memory_capture` | `features.agent_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | What session analysis finds people teaching a named agent in its conversation (web chat, the agent API, schedules, delegated runs) also waits as a note in that agent's notebook for its owner, shared to every caller once approved. A note meant for everyone, with no personal data, still goes to the organisation's review, marked with the agent it came from; a narrower one goes only to review. The default agent's and uploaded sessions are unaffected, and an agent set to memory off keeps today's behaviour. Requires `corporate_memory_v2` and `agent_profiles`, and a Postgres-backed instance. Off: what people teach named agents goes only to the organisation's review, as before. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.5. |
+| `chat_user_memory` | `features.chat_user_memory` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Web chat on the `kai-agent` provider remembers its user between conversations: the agent saves a note with the `remember` tool automatically by default (each user can switch to being asked first, or turn memory off, on `/settings/memory`), and saved notes ship in the workspace as `.claude/rules/agnes_memory.md`. Requires a Postgres-backed instance and agent profiles. Off: saved notes are kept and unused. See `docs/cloud-chat.md` → *User memory*. |
+| `personal_memory_capture` | `features.personal_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Session analysis proposes a note to a person from what they said about themselves, their work and the people they work with, with the conversation's date. Under the person's **Save automatically** setting a note is saved when a model check of the note alone (`personal_capture_gate`) finds a fact about the person, not an instruction and not a sensitive topic; any other answer, an error or a timeout, and every note under **Ask before saving**, leaves it waiting on the person's notes page (spec §5.4.1). A person who turned memory about themselves off gets none; only conversations the person typed are read (web chat and Slack direct messages, never uploaded Claude Code sessions, schedules, API keys or shared threads), and only those that arrived in the last 14 days. Requires `corporate_memory_v2`, `session_analysis` and `chat_user_memory`, and a Postgres-backed instance. Off: nothing is proposed; saved notes stay. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.4. |
+| `agent_memory_capture` | `features.agent_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | What session analysis finds people teaching a named agent in its conversation (web chat, the agent API, schedules, delegated runs) also becomes a note in that agent's notebook, shared to every caller once active. Under the agent's `auto` memory mode the note is saved when a model check of the note alone (`agent_capture_gate`) finds a fact about the work, not an instruction, not about a specific person and not sensitive; any other answer, an error or a timeout, and every note under `propose`, leaves it waiting for the owner. A note meant for everyone, with no personal data, still goes to the organisation's review, marked with the agent it came from; a narrower one goes only to review. The default agent's and uploaded sessions are unaffected, and an agent set to memory off keeps today's behaviour. Requires `corporate_memory_v2` and `agent_profiles`, and a Postgres-backed instance. Off: what people teach named agents goes only to the organisation's review, as before. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.5. |
 | `chat_durable_turns` | `features.chat_durable_turns` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Durable web chat turns (V15). Each user message gets a `chat_turns` row (owner, ownership generation, dispatch sandbox, execution lifecycle, transcript outcome, completion evidence) and each conversation a `chat_owner` row, so only one server runs a conversation and a server that loses its claim cannot dispatch. A turn lost to a restart or a lost server ends as `interrupted` with the partial output it had, and the abandoned sandbox is verified stopped (reusing the K1 teardown) before the conversation accepts input again; until then clients get `503 chat_turn_quiescing` and retry. The same switch makes **Stop** work without a socket (`POST /api/chat/sessions/{chat_id}/turns/cancel`): a stop request is recorded per turn, stays `requested` until completion is verified, and is escalated to a sandbox teardown only through the quiesce barrier. **With it on, a deploy ends running answers instead of pausing them**: the sandbox's process memory and any in-flight tool call are lost, files kept by harvest are kept, and nothing is replayed. Applies to conversations started after the save; Postgres only, DuckDB keeps today's behaviour. See `docs/cloud-chat.md` → *Durable turns*. |
 | `chat_pdf_conversion` | `features.chat_pdf_conversion` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `true` | yes | Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or RTF file is rendered to a PDF by a background job next to the original, and its text reaches the agent in a following message. The original is never changed; a document whose markup is over the size limit is refused. Requires a Postgres-backed instance and LibreOffice. Off: the plain note that the document could not be read. |
 | `chat_stream_block_sealing` | `features.chat_stream_block_sealing` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `true` | yes | How the web chat paints a streaming answer. **On by default**: a markdown block that has closed (block structure ends at a blank line outside a code fence) is rendered once and kept, and each render tick re-renders only the open tail — linear parse work for a long answer, and the finished part of the bubble is never rebuilt (#2951). Off restores the pre-existing painter, which handed the whole accumulated answer to the markdown renderer on every tick and replaced every node of the bubble (quadratic in the answer's length); it is a kill switch for a streamed answer that renders wrongly under sealing. Both paths use the same sanitizing renderer (`renderMarkdownSafe`) and the finished bubble is always repainted whole at the end of the turn, so the switch changes *when* a block is painted, never what. Stamped on `<body data-stream-block-sealing>` by the `/chat` route and read by `chat.js` per render, so a flip reaches every chat opened after the save without a restart; a tab that is already open keeps the painter it loaded with until it reloads. Gate: `web/gates/chat-stream.spec.ts`, a ratchet on parse amplification and DOM churn whose bounds only move down. |
@@ -294,6 +374,7 @@ key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mo
 | `acl_sync_interval_hours` | `acl_sync.interval_hours` | `AGNES_ACL_SYNC_INTERVAL_HOURS` | `4` | yes (live — the scheduler re-reads it every minute) | Hours between SharePoint ACL sync runs (scope + zone root permission re-reads). The source-side revocation window is at most this long. |
 | `acl_sweep_interval_days` | `acl_sync.sweep_interval_days` | `AGNES_ACL_SWEEP_INTERVAL_DAYS` | `1` | yes | Days between full `sharepoint-subtree-sweep` passes (broken-inheritance folder detection, spec §3(b)) for one connection's mirrored scopes. The scheduler row itself already fires daily (native cron); this is a per-connection self-guard against a restart-refire, not the primary cadence. Daily by default so a newly broken-inheritance subtree is detected within ~a day (MUST NOT posture); raise it if the Graph probe budget on a very large tenant becomes a problem. |
 | `product_events` | `product_events.enabled` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Product events: Agnes records what people and agents do (which action, when, from which client, how long it took, whether it worked; never a prompt, message, title, comment, query or file name) in a table on the instance and sends it in JSON batches to the receiver set under `product_events.endpoint`. People appear only as hashed ids, and `product_events.include_person` removes even those from what is sent. Off: nothing is recorded, no queued event is sent and nothing else leaves the instance except an admin's *Send test*; events already queued stay until the retention window ends. Postgres only: on the DuckDB app-state backend the switch has no effect and the admin routes answer a typed `501`. Live: the worker re-reads the switch on every flush. The other settings (`endpoint`, `instance_slug`, `crm_account_id`, `domain_accounts`, `include_person`, `batch_size`, `flush_interval_s`, `retention_days`) are the `product_events` section of `/admin/server-config`; the receiver's header and path secret are vault rows set with `agnes admin product-events auth-header|endpoint-secret`. See [`superpowers/specs/2026-10-16-agnes-usage-events-design.md`](superpowers/specs/2026-10-16-agnes-usage-events-design.md). |
+| `knowledge_repository` | `knowledge_repository.enabled` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Personal Knowledge Repositories: Agnes hosts a private git copy of a person's Scout vault at `/knowledge-repository.git`, which only that person fetches and pushes with their own token; admins see counts and sizes (`GET /api/admin/knowledge-repositories`) and can erase one, never read it. Members of `knowledge_repository.include_groups` may create one (empty, so nobody, until set). Off: the git route and `/api/me/knowledge-repository` answer `404`; repositories already created stay on disk, and the admin count and erase keep working. Postgres only: on the DuckDB app-state backend the routes answer a typed `501`. Live: read on every request. The other settings (`max_repository_mb`, `max_blob_mb`, `default_local_only_paths`) are the `knowledge_repository` section of `/admin/server-config`. See [`superpowers/specs/2026-10-20-scout-in-agnes-design.md`](superpowers/specs/2026-10-20-scout-in-agnes-design.md). |
 
 > **Migration note (2026-09-01):** four separate SharePoint flags —
 > `extraction.enabled` (`AGNES_EXTRACTION_ENABLED`),

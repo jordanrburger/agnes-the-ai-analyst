@@ -389,6 +389,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "metric_get",
         "metrics_list",
         "notifications_list",
+        "past_conversations_search",
         "query",
         "schema",
         "semantic_model_get",
@@ -557,6 +558,7 @@ _POSTING_TOOLS = frozenset(
         "agent_task_list",
         "ask_contact",
         "remember_standing_instruction",
+        "agent_schedule_propose",
     )
 )
 

@@ -160,6 +160,46 @@ def test_a_reset_reuses_the_schema_and_puts_the_data_back(at_head):
 
 
 @pytest.mark.parametrize(
+    "held",
+    [
+        pytest.param("UPDATE users SET name = 'Held' WHERE id = 'u-leak'", id="row-lock"),
+        pytest.param("TRUNCATE alembic_version", id="alembic-version-truncated"),
+    ],
+)
+def test_a_transaction_left_open_fails_the_next_reset_instead_of_hanging_it(at_head, monkeypatch, held):
+    engine, _ = at_head
+    monkeypatch.setattr(_schema_replay, "RESET_LOCK_TIMEOUT", "200ms")
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u-leak', 'leak@example.com', 'Leak')"))
+    leaked = engine.connect()
+    try:
+        leaked.execute(sa.text(held))
+        pid = leaked.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+
+        with pytest.raises(_schema_replay.LeakedTransactionError, match=rf"terminated 1: pid {pid},"):
+            _schema_replay.reset_to_head(engine)
+
+        assert _schema_replay.reset_to_head(engine) is True
+        assert _count(engine, "users") == 0
+        assert _count(engine, "alembic_version") == 1
+    finally:
+        leaked.invalidate()
+
+
+def test_a_reset_clears_a_table_whose_name_holds_a_double_quote(pg_engine):
+    name = 'report"archive'
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text('CREATE TABLE public."report""archive" (x int)'))
+        conn.execute(sa.text('INSERT INTO public."report""archive" VALUES (1)'))
+
+    with pg_engine.begin() as conn:
+        assert _schema_replay.truncate_dirty(conn, [name]) == [name]
+
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text('SELECT count(*) FROM public."report""archive"')).scalar() == 0
+
+
+@pytest.mark.parametrize(
     "ddl",
     [
         pytest.param("CREATE TABLE public.left_behind (x int)", id="table"),

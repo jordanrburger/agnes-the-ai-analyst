@@ -4926,18 +4926,18 @@ html[data-ui-layout="rail"] .msg-avatar { display: none; }
   border-radius: 0;
 }
 html[data-ui-layout="rail"] .msg-assistant { position: relative; }
-html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
-  display: block;
-  position: absolute;
-  top: 0;
-  left: -44px;
-}
-@media (max-width: 900px) {
+html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar { display: block; }
+@container chat-thread (min-width: calc(880px + 2 * 44px)) {
   html[data-ui-layout="rail"] .msg-assistant > .msg-agent-avatar {
-    position: static;
+    position: absolute;
+    top: 0;
+    left: -44px;
   }
 }
-html[data-ui-layout="rail"] .cloud-chat-messages { gap: var(--space-5); }
+html[data-ui-layout="rail"] .cloud-chat-messages {
+  container: chat-thread / inline-size;
+  gap: var(--space-5);
+}
 
 html[data-ui-layout="rail"] .msg-assistant .msg-bubble {
   max-width: 100%;
@@ -6769,60 +6769,14 @@ html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-shared-line {
   grid-row: 3;
 }
 
-/* ── Instant tooltips for icon-only controls (TCRD-212) ──────────────────────
-   Driven by `data-tip` and the `Tip` helper in chat.js. Lives on document.body
-   at `position: fixed` because `.cloud-chat-files-list` scrolls, and anything
-   drawn inside a row would be clipped by that scroll container.
-
-   Colour is an INVERSION of the page's own text/surface pair rather than a
-   picked value: `--ds-text-primary` is by definition legible against
-   `--ds-surface`, so using one as the other's background is contrast-correct
-   in the paper, blue, navy and dark themes alike, and cannot repeat the
-   white-on-white failure of DES-134. Compact and arrow-less so it reads as a
-   tooltip rather than a popover — the second half of that finding. */
 .ds-tip {
-  position: fixed;
   z-index: 1000;
-  max-width: 260px;
-  padding: 0.3rem 0.5rem;
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-text-primary);
-  color: var(--ds-surface);
-  font-family: var(--ds-font);
-  font-size: 0.75rem;
-  line-height: 1.35;
-  text-align: center;
-  box-shadow: var(--ds-shadow-md);
-  pointer-events: none;
-  animation: ds-tip-in 90ms var(--ds-ease-enter);
-}
-
-.ds-tip[hidden] {
-  display: none;
 }
 
 /* The enlarged deck pane covers the page at z-index 1100 (deck-preview.css);
    the shared tooltip (components.css, z-index 500) has to clear it, or the
    pane's icon buttons lose their only labels there. */
 body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-index: 1101; }
-
-@keyframes ds-tip-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-.ds-tip.is-below {
-  animation-name: ds-tip-in-below;
-}
-
-@keyframes ds-tip-in-below {
-  from { opacity: 0; transform: translateY(-2px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ds-tip { animation: none; }
-}
 
 /* A saved file says so in the row itself, permanently — a toast expires and a
    swapped icon only explains itself on hover (TCRD-212). */
@@ -7561,4 +7515,26 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread.is-read-only .cloud-cha
   color: var(--ds-primary);
   cursor: pointer;
   text-decoration: underline;
+}
+
+html[data-embedded="pane"] body[data-agent-conversation] .cloud-chat-topic-banner {
+  display: none;
+}
+
+body[data-agent-topic] .cld-greet,
+body[data-agent-topic] #chat-lede,
+body[data-agent-topic] #chat-trust,
+body[data-agent-topic] #chat-agent-reach,
+body[data-agent-topic] #chat-agent-skills {
+  display: none;
+}
+
+#chat-messages.is-revalidating {
+  opacity: var(--ds-provisional-opacity);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #chat-messages.is-revalidating {
+    transition: opacity 120ms ease;
+  }
 }

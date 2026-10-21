@@ -1,6 +1,5 @@
 {
   "issue": 2765,
-  "rules_version": "v3",
   "title": "Git broker for agents: streamed GitHub smart-HTTP with the agent's credential",
   "body": "Spec §D: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md`. Depends on the agent credential vault.\n\n## Problem\nA sandbox can't clone from or push to GitHub without holding a token. The only git broker, `data_apps_git_broker`, serves data apps in-process and returns 403 for scoped agents.\n\n## Scope\n- New route `GET|POST /api/broker/git/{host}/{owner}/{repo}.git/{info/refs|git-upload-pack|git-receive-pack}`.\n  - `host` is resolved through a constant map `GIT_HOSTS`, which starts with `github.com` only.\n  - The route requires the new ticket scope `git` (native) or `kai_git` (kai).\n- Access rules:\n  - The session must belong to an agent that holds a `git/<host>` credential.\n  - `owner/repo` must match that credential's `allowed_repos`.\n  - Co-sessions are refused.\n- Upstream call:\n  - The agent's secret is injected as `x-access-token` Basic auth.\n  - Headers are allowlisted.\n  - The body is streamed both ways, and redirects are not followed.\n- Audit actions `agent.git.fetch` and `agent.git.push`.\n- Native runner:\n  - The relay gets a `/git` prefix, streamed.\n  - The sandbox gets `AGNES_GIT_BASE` and an `insteadOf` rewrite for `https://github.com/`.\n  - The ticket is minted only for agent sessions that have a git credential.\n- Kai: `/api/kai/tickets` also returns `git` under the same condition. The engine side is in the kai engine issue.\n\n## Acceptance\n- A clone and a push through the broker work against a local git smart-HTTP test server.\n- The token never appears in the sandbox env, argv or logs.\n- A repo outside `allowed_repos` gets 403.\n- Tests are included, plus a `changelog.d` fragment and docs.",
   "kind": "sub-issue",
@@ -19,7 +18,8 @@
     "Acceptance criteria",
     "Out of scope",
     "Open questions",
-    "Related"
+    "Related",
+    "Feature switch"
   ],
   "expected": {
     "C1-title-format": "fail",
@@ -41,7 +41,8 @@
     "F1-why": "fail",
     "F2-ears": "fail",
     "F3-no-solution-lockin": "fail",
-    "F4-feature-label": "fail"
+    "F4-feature-label": "fail",
+    "F5-feature-switch": "fail"
   },
   "reasons": {
     "C1-title-format": "Title is 77 characters, over 72 (7 words after the colon).",
@@ -59,6 +60,7 @@
     "F1-why": "No Why section; the Problem states a gap, with no user role and no evidence (report, metric or ask).",
     "F2-ears": "The Acceptance list is prose, not EARS.",
     "F3-no-solution-lockin": "Scope fixes the route, scopes, auth injection and runner wiring in the issue rather than leaving them to the linked spec.",
-    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label."
+    "F4-feature-label": "Belongs to autonomous-coding-agents (epic #2762) but has no feature:autonomous-coding-agents label.",
+    "F5-feature-switch": "No '## Feature switch' section; the issue was filed before the rule."
   }
 }

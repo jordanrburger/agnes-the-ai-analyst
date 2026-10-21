@@ -13,7 +13,7 @@ from cli.client import api_delete, api_get, api_post, api_put, error_detail, err
 from cli.config import get_token, resolve_server_url
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 
-admin_metrics_app = typer.Typer(help="Admin: metric definition management")
+admin_metrics_app = typer.Typer(help="Manage metric definitions.")
 
 
 IMPORT_SCOPES = ("auto", "local", "server")
@@ -65,7 +65,7 @@ def import_metrics(
         ),
     ),
 ):
-    """Import metric definitions from YAML, through the API or straight into the database.
+    """Import metric definitions from YAML, through the API or into the database.
 
     Reads `<dir>/<category>/<name>.yml` (one level deep); a metric with no
     `category:` of its own takes its directory name. Files outside that shape
@@ -323,7 +323,10 @@ def metric_owner(
     owner: str | None = typer.Argument(None, help="Owner email or user id"),
     remove: bool = typer.Option(False, "--remove", help="Remove the owner instead of assigning one"),
 ):
-    """Assign (or with --remove, clear) the owner of a metric. The owner can approve it."""
+    """Assign or clear the owner of a metric.
+
+    Clear it with --remove. The owner can approve the metric.
+    """
     if remove == (owner is not None):
         typer.echo("Error: give an owner email, or --remove without one.", err=True)
         raise typer.Exit(2)
@@ -485,7 +488,10 @@ def metric_policy(
         help="Let readers narrow the time range of a report entry",
     ),
 ):
-    """Set the live execution policy of a metric (metric owner or admin): refresh on open, reader filters, reader time range."""
+    """Set the live execution policy of a metric.
+
+    Metric owner or admin: refresh on open, reader filters, reader time range.
+    """
     body: dict = {}
     if refresh_on_open is not None:
         body["refresh_on_open"] = refresh_on_open

@@ -5,13 +5,13 @@ import time
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.dependencies import require_person_credential, revocable_credential_id
 from src.audit_helpers import log_safe
-from src.push.config import apns_config, apns_enabled, max_devices_per_user, registrations_per_hour
+from src.push.config import apns_config, credentials_ready, max_devices_per_user, registrations_per_hour
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +50,14 @@ class PushDeviceRegistered(BaseModel):
     """A push device registered to the caller. Registering the same token again returns the same id."""
 
     id: str
+    registration_generation: int
 
 
 class PushDeviceItem(BaseModel):
     id: str
     environment: str
     topic: str
+    registration_generation: int
     created_at: datetime
     last_seen_at: datetime
 
@@ -90,7 +92,7 @@ def _registration_allowed(user_id: str) -> bool:
         403: {"description": "user_pat_required"},
         409: {"description": "push_device_limit"},
         429: {"description": "push_registration_rate_limited"},
-        503: {"description": "push_not_enabled"},
+        503: {"description": "push_not_enabled: push is off or not set up for the requested environment"},
     },
 )
 def register_push_device(request: Request, body: PushDeviceRegistration, user: dict = Depends(require_user_pat)):
@@ -99,7 +101,8 @@ def register_push_device(request: Request, body: PushDeviceRegistration, user: d
     Binds the device token to the caller and to the personal access token that registered it. A token already
     bound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.
     """
-    if not apns_enabled():
+    config = apns_config()
+    if not credentials_ready(config, body.environment):
         return _error(503, "push_not_enabled")
     if not _registration_allowed(user["id"]):
         return _error(429, "push_registration_rate_limited", {"Retry-After": "3600"})
@@ -111,7 +114,7 @@ def register_push_device(request: Request, body: PushDeviceRegistration, user: d
         registered = repo.register(
             user_id=user["id"],
             token_jti=revocable_credential_id(request),
-            topic=apns_config().topic,
+            topic=config.topic,
             environment=body.environment,
             device_token=body.device_token,
             max_active=max_devices_per_user(),
@@ -128,7 +131,7 @@ def register_push_device(request: Request, body: PushDeviceRegistration, user: d
             "generation": registered["binding_generation"],
         },
     )
-    return PushDeviceRegistered(id=registered["id"])
+    return PushDeviceRegistered(id=registered["id"], registration_generation=registered["binding_generation"])
 
 
 @router.get("", response_model=PushDeviceList)
@@ -143,6 +146,7 @@ def list_push_devices(user: dict = Depends(require_person_credential)) -> PushDe
                 id=r["id"],
                 environment=r["environment"],
                 topic=r["topic"],
+                registration_generation=r["binding_generation"],
                 created_at=r["created_at"],
                 last_seen_at=r["last_seen_at"],
             )
@@ -152,11 +156,30 @@ def list_push_devices(user: dict = Depends(require_person_credential)) -> PushDe
 
 
 @router.delete("/{device_id}", status_code=204, responses={404: {"description": "push_device_not_found"}})
-def remove_push_device(device_id: str, user: dict = Depends(require_person_credential)):
-    """Remove one of the caller's push devices. Another account's device answers 404."""
+def remove_push_device(
+    request: Request,
+    device_id: str,
+    registration_generation: int | None = Query(
+        default=None,
+        description="The device's current registration_generation, to remove it with a credential other than the one that registered it.",
+    ),
+    user: dict = Depends(require_person_credential),
+):
+    """Remove one of the caller's push devices.
+
+    Allowed for the personal access token that registered the device, or for any of the caller's credentials that
+    names the device's current registration_generation. A token that was replaced by a newer registration removes
+    nothing. Another account's device answers 404.
+    """
     from src.repositories import push_devices_repo
 
-    if not push_devices_repo().delete_for_user(user["id"], device_id):
+    removed = push_devices_repo().delete_for_user(
+        user["id"],
+        device_id,
+        token_jti=revocable_credential_id(request),
+        registration_generation=registration_generation,
+    )
+    if not removed:
         return _error(404, "push_device_not_found")
     log_safe(user_id=user["id"], action="push.device.remove", resource=f"push_device:{device_id}")
     return Response(status_code=204)

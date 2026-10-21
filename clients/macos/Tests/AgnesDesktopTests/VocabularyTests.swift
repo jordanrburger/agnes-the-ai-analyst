@@ -187,6 +187,7 @@ final class VocabularyTests: XCTestCase {
       // surfaces, one correct phrase each.
       ["agents.shared_with_you", "library.filter_shared"],
       ["rail.artifacts", "search.group_artifacts"],
+      ["desktop_only:desktop.menu_settings", "menu.profile"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

@@ -541,7 +541,7 @@ class TestMemoryReviewSmoke:
                 assert r.json()["error"] == "requires_postgres_backend"
                 continue
             assert r.status_code == 200, r.text
-            assert r.json() == {key: []}
+            assert r.json()[key] == []
 
     def test_unknown_ids(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -3010,7 +3010,7 @@ class TestLibraryConnectionsSmoke:
         assert rows[0]["connection"] == {
             "scope": "per_user",
             "state": "sign_in_needed",
-            "connect_path": "/me/connections",
+            "connect_path": "/settings/connections",
             "catalog_slug": None,
             "catalog_name": None,
         }

@@ -17,8 +17,6 @@ GET /api/admin/memory-domains
 GET /api/admin/memory-domains/{domain_id}
 GET /api/admin/metadata/{table_id}
 GET /api/admin/recipes
-GET /api/admin/registry/{table_id}/policy/columns
-GET /api/admin/registry/{table_id}/policy/revisions
 GET /api/admin/reports/marketplace-digest
 GET /api/admin/resource-types
 GET /api/admin/semantic-coverage
@@ -175,9 +173,6 @@ POST /api/admin/recipes
 POST /api/admin/recipes/{recipe_id}/restore
 POST /api/admin/register-table/precheck
 POST /api/admin/registry/rebuild
-POST /api/admin/registry/{table_id}/policy/compile
-POST /api/admin/registry/{table_id}/policy/preview
-POST /api/admin/registry/{table_id}/policy/preview-groups
 POST /api/admin/registry/{table_id}/policy/preview-matrix
 POST /api/admin/run-audit-prune
 POST /api/admin/run-blocked-purge

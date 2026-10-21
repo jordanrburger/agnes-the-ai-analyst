@@ -1,4 +1,4 @@
-import { StateView, type QuietRowActions } from '../../patterns'
+import { StateView } from '../../patterns'
 import { LibraryHome } from './LibraryHome'
 import { HIDDEN_VIEWS, MULTI_KIND_VIEWS, tabOfSection } from './state'
 import { alwaysLede } from './views'
@@ -25,7 +25,7 @@ import {
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
 import { CardAction } from './AgentsUseIt'
-import { addMenu, type Dialog } from './addMenu'
+import { addMenu, newFolderAction, offersUpload, type Dialog } from './addMenu'
 import { KEYS, libraryApi, type CreatedCollection } from './api'
 import {
   ACTIONS_COLUMN,
@@ -110,6 +110,7 @@ export interface UseLibraryArgs {
   search: LibrarySearch
   user: { id: string; isAdmin: boolean }
   brand: string
+  branded?: boolean
   instanceName: string
   onSearch: (next: (previous: LibrarySearch) => LibrarySearch) => void
 }
@@ -136,6 +137,7 @@ export function useLibraryPage({
   search,
   user,
   brand,
+  branded,
   instanceName,
   onSearch,
 }: UseLibraryArgs): LibraryView {
@@ -591,11 +593,13 @@ export function useLibraryPage({
 
   const selected = lookup(search.sel)
 
+  const primaryAction = addMenu(data, setDialog, view)
   const page: IndexPageBase & IndexPageSingle<Entry> = {
     header: narrowedPage
       ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
       : { count: 'auto' },
-    primaryAction: addMenu(data, setDialog, view),
+    primaryAction,
+    secondaryAction: newFolderAction(data, setDialog, narrowedPage ? 'files' : view),
     viewsModel,
     notice: (
       <>
@@ -652,7 +656,13 @@ export function useLibraryPage({
       footer: connectNote,
       messages: {
         loading: 'Loading the library',
-        empty: emptyMessage({ data, isAdmin: user.isAdmin, emptyLibrary, openDialog }),
+        empty: emptyMessage({
+          data,
+          isAdmin: user.isAdmin,
+          emptyLibrary,
+          openDialog,
+          headerUploads: offersUpload(primaryAction),
+        }),
         failed: (
           <>
             The library could not be loaded.{' '}
@@ -735,14 +745,11 @@ export function useLibraryPage({
     ) : (
       <LibraryHome
         entries={allEntries}
-        ctx={columnContext}
         brand={brand}
+        branded={branded}
+        ctx={columnContext}
         q={search.q}
-        picks={3}
         searchRef={homeSearch}
-        cardActions={
-          ('rowActions' in page.body ? page.body.rowActions : undefined) as QuietRowActions<Entry>
-        }
         onSearch={(q) => change({ q: q === '' ? undefined : q })}
         onDetails={(entry) => {
           arriving.current = entry.key

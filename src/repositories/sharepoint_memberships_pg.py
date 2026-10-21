@@ -28,15 +28,30 @@ _LINKED_IDENTITIES = (
     "AND lower(s.tenant_id) = lower(i.tenant_id) AND s.object_id = lower(i.subject) "
     "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid)"
 )
-_REQUESTED = (
-    "(s.refresh_requested_at <= :now "
-    "AND s.refresh_requested_at > COALESCE(s.attempt_started_at, '-infinity'::timestamptz))"
+_UNATTEMPTED = "s.refresh_requested_at > COALESCE(s.attempt_started_at, '-infinity'::timestamptz)"
+_FAILED_UNSATISFIED = (
+    "(:retry_requested AND s.last_attempt_status = 'failed' AND s.last_attempt_at < :retry_req "
+    "AND s.refresh_requested_at > COALESCE(s.completed_at, '-infinity'::timestamptz))"
 )
+_REQUESTED = f"(s.refresh_requested_at <= :now AND ({_UNATTEMPTED} OR {_FAILED_UNSATISFIED}))"
 _SCHEDULED = (
     "((s.completed_at IS NULL OR s.completed_at < :older) "
     "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL "
     "OR (s.last_attempt_status = 'failed' AND s.last_attempt_at < :retry)))"
 )
+
+
+def mark_due_statement(tenant_id: str, user_ids: list[str] | None, at: datetime) -> sa.Update:
+    s = cast(sa.Table, SpMembershipSnapshot.__table__)
+    requested = sa.func.greatest(
+        sa.func.coalesce(s.c.refresh_requested_at, sa.literal_column("'-infinity'::timestamptz")), at
+    )
+    stmt = sa.update(s).where(sa.func.lower(s.c.tenant_id) == tenant_id.lower()).values(refresh_requested_at=requested)
+    return stmt if user_ids is None else stmt.where(s.c.user_id.in_(user_ids))
+
+
+def _retry_requested_params(before: datetime | None) -> dict[str, Any]:
+    return {"retry_requested": before is not None, "retry_req": before or _now()}
 
 
 class SharePointMembershipsPgRepository:
@@ -131,16 +146,69 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
-    def mark_due(self, tenant_id: str, user_ids: Iterable[str] | None = None) -> int:
-        s = self._snapshots
-        stmt = sa.update(s).where(sa.func.lower(s.c.tenant_id) == tenant_id.lower()).values(refresh_requested_at=_now())
-        if user_ids is not None:
-            ids = sorted(set(user_ids))
-            if not ids:
-                return 0
-            stmt = stmt.where(s.c.user_id.in_(ids))
+    def mark_due(self, tenant_id: str, user_ids: Iterable[str] | None = None, *, at: datetime | None = None) -> int:
+        ids = None if user_ids is None else sorted(set(user_ids))
+        if ids == []:
+            return 0
         with self._engine.begin() as conn:
-            return int(conn.execute(stmt).rowcount or 0)
+            return int(conn.execute(mark_due_statement(tenant_id, ids, at or _now())).rowcount or 0)
+
+    def linked_user_ids(self, tenant_id: str, object_ids: Iterable[str], *, provider_type: str) -> set[str]:
+        oids = sorted({o.lower() for o in object_ids})
+        if not oids:
+            return set()
+        sql = sa.text(
+            "SELECT user_id FROM user_external_identities "
+            "WHERE provider_type = :pt AND lower(tenant_id) = lower(:tid) AND lower(subject) IN :oids"
+        ).bindparams(sa.bindparam("oids", expanding=True))
+        with self._engine.connect() as conn:
+            rows = conn.execute(sql, {"pt": provider_type, "tid": tenant_id, "oids": oids}).scalars()
+            return {str(r) for r in rows}
+
+    def users_holding(self, tenant_id: str, principals: Iterable[Principal]) -> set[str]:
+        wanted = sorted(set(principals))
+        if not wanted:
+            return set()
+        s, m = self._snapshots, self._members
+        stmt = (
+            sa.select(m.c.user_id)
+            .distinct()
+            .join(s, sa.and_(s.c.user_id == m.c.user_id, s.c.generation == m.c.generation))
+            .where(
+                sa.func.lower(s.c.tenant_id) == tenant_id.lower(),
+                sa.tuple_(m.c.principal_kind, m.c.principal_ref).in_([(p.kind, p.ref) for p in wanted]),
+            )
+        )
+        with self._engine.connect() as conn:
+            return {str(r) for r in conn.execute(stmt).scalars()}
+
+    def mark_due_if_stale(
+        self,
+        user_id: str,
+        tenant_id: str,
+        older_than: datetime,
+        *,
+        provider_type: str,
+        retry_failed_before: datetime,
+    ) -> bool:
+        sql = sa.text(
+            f"SELECT s.user_id AS snapshot_user {_LINKED_IDENTITIES} AND i.user_id = :uid AND {_SCHEDULED} "
+            "AND NOT (s.last_attempt_status IS NOT DISTINCT FROM 'failed' AND s.last_attempt_at >= :retry)"
+        )
+        params = {
+            "pt": provider_type,
+            "tid": tenant_id,
+            "uid": user_id,
+            "older": older_than,
+            "retry": retry_failed_before,
+        }
+        with self._engine.begin() as conn:
+            row = conn.execute(sql, params).mappings().one_or_none()
+            if row is None:
+                return False
+            if row["snapshot_user"] is not None:
+                conn.execute(mark_due_statement(tenant_id, [user_id], _now()))
+        return True
 
     def drop_user_snapshot(self, user_id: str) -> bool:
         s = self._snapshots
@@ -155,6 +223,7 @@ class SharePointMembershipsPgRepository:
         provider_type: str,
         retry_failed_before: datetime,
         pass_started_at: datetime,
+        retry_requested_before: datetime | None = None,
     ) -> dict[str, Any] | None:
         sql = sa.text(
             "SELECT i.user_id, i.tenant_id, i.subject AS object_id "
@@ -170,10 +239,23 @@ class SharePointMembershipsPgRepository:
             "older": older_than,
             "retry": retry_failed_before,
             "pass": pass_started_at,
+            **_retry_requested_params(retry_requested_before),
         }
         with self._engine.connect() as conn:
             row = conn.execute(sql, params).mappings().one_or_none()
         return dict(row) if row else None
+
+    def next_request_due_at(
+        self, tenant_id: str, *, provider_type: str, retry_requested_before: datetime
+    ) -> datetime | None:
+        sql = sa.text(
+            f"SELECT min(CASE WHEN {_UNATTEMPTED} THEN s.refresh_requested_at "
+            f"WHEN {_FAILED_UNSATISFIED} THEN :now END) {_LINKED_IDENTITIES} AND s.refresh_requested_at IS NOT NULL"
+        )
+        params = {"pt": provider_type, "tid": tenant_id, "now": _now(), **_retry_requested_params(retry_requested_before)}
+        with self._engine.connect() as conn:
+            value = conn.execute(sql, params).scalar_one_or_none()
+        return cast(datetime | None, value)
 
     def a_linked_object_id(self, tenant_id: str, *, provider_type: str) -> str | None:
         sql = sa.text(

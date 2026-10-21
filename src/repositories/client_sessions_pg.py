@@ -49,9 +49,13 @@ _FILLABLE = (
 _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
+_PURGE_LOCK_TIMEOUT_SECONDS = 5
+_PURGE_LOCK_TIMEOUT_MAX_SECONDS = 600
 _LOCK_NOT_AVAILABLE = "55P03"
+_PURGE_DELETE_CHUNK = 500
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
+_PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
 _PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
@@ -107,7 +111,7 @@ class AppendResult:
 class PrivateMark:
     sessions: int
     events: int
-    batches: int
+    batches_since: date | None = None
     legacy_keys: tuple[str, ...] = ()
 
 
@@ -210,6 +214,24 @@ def _resolve_owner(client: str, client_session_id: str, current: Owner, new: Own
     if current_verified and new_verified and new.user_id != current.user_id:
         raise SessionOwnerConflict(client, client_session_id, current.user_id, new.user_id)
     return current
+
+
+def _purge_lock_seconds() -> int:
+    from app.instance_config import get_value
+
+    seconds = get_value("session_telemetry", "purge_lock_timeout_seconds", default=_PURGE_LOCK_TIMEOUT_SECONDS)
+    try:
+        return min(max(int(seconds), 1), _PURGE_LOCK_TIMEOUT_MAX_SECONDS)
+    except (TypeError, ValueError, OverflowError):
+        return _PURGE_LOCK_TIMEOUT_SECONDS
+
+
+def _purge_lock_timeout() -> str:
+    return f"{_purge_lock_seconds()}s"
+
+
+def _purge_statement_timeout() -> str:
+    return f"{2 * _purge_lock_seconds()}s"
 
 
 def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
@@ -383,15 +405,60 @@ class ClientSessionsPgRepository:
         token_id: str | None,
         owner_user_id: str | None,
         body: bytes,
+        session_refs: Sequence[str],
     ) -> None:
         at = _utc(received_at)
         conn.execute(
             sa.text(
-                "insert into telemetry_batches (received_on, received_at, signal, token_id, owner_user_id, body) "
-                "values (:day, :at, :signal, :token, :owner, :body)"
+                "insert into telemetry_batches "
+                "(received_on, received_at, signal, token_id, owner_user_id, body, session_refs) "
+                "values (:day, :at, :signal, :token, :owner, :body, :refs)"
             ),
-            {"day": at.date(), "at": at, "signal": signal, "token": token_id, "owner": owner_user_id, "body": body},
+            {
+                "day": at.date(),
+                "at": at,
+                "signal": signal,
+                "token": token_id,
+                "owner": owner_user_id,
+                "body": body,
+                "refs": sorted(set(session_refs)),
+            },
         )
+
+    def lock_private_marks_in(self, conn: Connection, client_session_ids: Sequence[str]) -> None:
+        keys = conn.execute(
+            sa.text("select distinct hashtext(s) from unnest(cast(:ids as text[])) as s order by 1"),
+            {"ids": list(client_session_ids)},
+        ).scalars()
+        for key in list(keys):
+            conn.execute(
+                sa.text("select pg_advisory_xact_lock(:ns, :key)"), {"ns": _PRIVATE_LOCK_NAMESPACE, "key": key}
+            )
+
+    def session_row_id_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
+        return conn.execute(
+            sa.text("select id from client_sessions where client = :c and client_session_id = :s"),
+            {"c": client, "s": client_session_id},
+        ).scalar()
+
+    def session_owner_in(self, conn: Connection, client: str, client_session_id: str) -> str | None:
+        return conn.execute(
+            sa.text("select owner_user_id from client_sessions where client = :c and client_session_id = :s"),
+            {"c": client, "s": client_session_id},
+        ).scalar()
+
+    def is_private_to_any_in(
+        self,
+        conn: Connection,
+        client: str,
+        client_session_id: str,
+        user_ids: Sequence[str | None],
+    ) -> bool:
+        _lock_private_mark(conn, client_session_id)
+        markers = _private_markers(conn, client_session_id)
+        if not markers:
+            return False
+        return bool(markers & ({*user_ids, self.session_owner_in(conn, client, client_session_id)} - {None}))
 
     def upsert_identity_in(self, conn: Connection, identity: Any, seen_at: datetime) -> tuple[str, str | None]:
         row = conn.execute(
@@ -422,6 +489,7 @@ class ClientSessionsPgRepository:
         groups: dict[tuple[str, str], list[SessionEvent]] = {}
         for event in events:
             groups.setdefault((event.client, event.client_session_id), []).append(event)
+        self.lock_private_marks_in(conn, [key[1] for key in groups])
         return [
             self._append_session(
                 conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage, os_type
@@ -833,7 +901,7 @@ class ClientSessionsPgRepository:
                 {"s": client_session_id, "u": user_id, "at": _utc(at)},
             )
             if not sessions:
-                return PrivateMark(0, 0, 0)
+                return PrivateMark(0, 0)
             stripped = 0
             for row in sessions:
                 events = conn.execute(
@@ -864,12 +932,114 @@ class ClientSessionsPgRepository:
                     )
                     stripped += 1
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
-            batches = conn.execute(
-                sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
-                {"since": since, "needle": client_session_id.encode()},
-            ).rowcount
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
-        return PrivateMark(len(sessions), stripped, batches, keys)
+        return PrivateMark(len(sessions), stripped, since, keys)
+
+    def purge_private_batches(self, client_session_id: str, user_id: str, since: date) -> int | None:
+        with self._engine.connect() as conn:
+            released = False
+            try:
+                claimed = conn.execute(
+                    sa.text("select pg_try_advisory_lock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
+                ).scalar()
+                conn.commit()
+                if not claimed:
+                    released = True
+                    return None
+                try:
+                    return self._purge_private_batches_holding_slot(conn, client_session_id, user_id, since)
+                except sa.exc.DBAPIError as exc:
+                    if not _lock_unavailable(exc):
+                        raise
+                    return None
+                finally:
+                    conn.rollback()
+                    released = bool(
+                        conn.execute(
+                            sa.text("select pg_advisory_unlock(:ns, 0)"), {"ns": _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE}
+                        ).scalar()
+                    )
+                    conn.commit()
+            finally:
+                if not released:
+                    conn.invalidate()
+
+    def _purge_private_batches_holding_slot(
+        self, conn: Connection, client_session_id: str, user_id: str, since: date
+    ) -> int | None:
+        timeout = _purge_lock_timeout()
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            purged, watermark = conn.execute(
+                sa.text(
+                    "select (select batches_purged_at from private_client_sessions "
+                    "where client_session_id = :s and user_id = :u), clock_timestamp()"
+                ),
+                {"s": client_session_id, "u": user_id},
+            ).one()
+        legacy_since = max(since, purged.astimezone(UTC).date()) if purged else since
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            deleted = conn.execute(
+                sa.text(
+                    "delete from telemetry_batches where received_on >= :since "
+                    "and (cast(:after as timestamptz) is null or received_at >= :after) and session_refs is null "
+                    "and owner_user_id = :u and position(:needle in body) > 0"
+                ),
+                {"since": legacy_since, "after": purged, "u": user_id, "needle": client_session_id.encode()},
+            ).rowcount
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            refs = self._owned_session_row_ids(conn, client_session_id, user_id, lock=False)
+            candidates = conn.execute(
+                sa.text(
+                    "select received_on, id from telemetry_batches where received_on >= :since "
+                    "and session_refs && cast(:refs as varchar[])"
+                ),
+                {"since": since, "refs": refs},
+            ).all()
+        by_day: dict[date, list[int]] = {}
+        for row in candidates:
+            by_day.setdefault(row.received_on, []).append(row.id)
+        chunks = [
+            (day, ordered[start : start + _PURGE_DELETE_CHUNK])
+            for day, ordered in ((day, sorted(ids)) for day, ids in sorted(by_day.items()))
+            for start in range(0, len(ordered), _PURGE_DELETE_CHUNK)
+        ]
+        for day, ids in chunks:
+            with conn.begin():
+                conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+                if self._owned_session_row_ids(conn, client_session_id, user_id, lock=True) != refs:
+                    return None
+                conn.execute(sa.text(f"set local statement_timeout = '{_purge_statement_timeout()}'"))
+                deleted += conn.execute(
+                    sa.text(
+                        "delete from telemetry_batches where received_on = :day "
+                        "and id = any(cast(:ids as bigint[])) and session_refs && cast(:refs as varchar[])"
+                    ),
+                    {"day": day, "ids": ids, "refs": refs},
+                ).rowcount
+        with conn.begin():
+            conn.execute(sa.text(f"set local lock_timeout = '{timeout}'"))
+            conn.execute(
+                sa.text(
+                    "update private_client_sessions set batches_purged_at = :watermark "
+                    "where client_session_id = :s and user_id = :u"
+                ),
+                {"s": client_session_id, "u": user_id, "watermark": watermark},
+            )
+        return deleted
+
+    def _owned_session_row_ids(self, conn: Connection, client_session_id: str, user_id: str, *, lock: bool) -> list:
+        return list(
+            conn.execute(
+                sa.text(
+                    "select id from client_sessions where client_session_id = :s and owner_user_id = :u "
+                    "order by client" + (" for share nowait" if lock else "")
+                ),
+                {"s": client_session_id, "u": user_id},
+            ).scalars()
+        )
 
     def claim_projection_in(self, conn: Connection, session_id: str, revision: int) -> bool:
         current = conn.execute(

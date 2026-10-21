@@ -86,6 +86,7 @@ from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
+from src.models.knowledge_repositories import KnowledgeRepository
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -147,7 +148,7 @@ from src.models.memory_items import (
     MemoryItemRevision,
     MemoryItemUsage,
 )
-from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemoryOpenQuestion, MemoryOpenQuestionGroup, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -356,6 +357,7 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "KnowledgeRepository",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",
@@ -423,6 +425,7 @@ __all__ = [
     "MemoryItemRevision",
     "MemoryItemUsage",
     "MemoryOpenQuestion",
+    "MemoryOpenQuestionGroup",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",

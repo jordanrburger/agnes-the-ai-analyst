@@ -89,8 +89,7 @@ class TestWebUISmoke:
         assert resp.status_code == 200
 
     def test_profile_requires_auth(self, web_client):
-        """/me/profile requires auth (was a 302 back-compat redirect before)."""
-        resp = web_client.get("/me/profile", follow_redirects=False)
+        resp = web_client.get("/settings/profile", follow_redirects=False)
         # Auth dep raises 401; some configs may redirect to /login — accept either.
         assert resp.status_code in (401, 302)
 
@@ -104,10 +103,8 @@ class TestProfileSensitiveLeakage:
     test_me_debug.TestNoSensitiveLeakage.test_raw_jwt_not_in_body."""
 
     def test_raw_jwt_not_in_profile_body(self, web_client, analyst_cookie):
-        """The full session JWT must never appear in the rendered /me/profile
-        page — only its decoded claims and a short fingerprint."""
         raw_token = analyst_cookie["access_token"]
-        resp = web_client.get("/me/profile", cookies=analyst_cookie)
+        resp = web_client.get("/api/me/profile", cookies=analyst_cookie)
         assert resp.status_code == 200
         assert raw_token not in resp.text, "raw JWT leaked into page body"
 
@@ -218,13 +215,10 @@ class TestClaudeSetupPreview:
 
 
 class TestAdminRoleGuards:
-    def test_analyst_cannot_access_admin_tables(self, web_client, admin_cookie, analyst_cookie):
-        resp = web_client.get("/admin/tables", cookies=analyst_cookie)
-        assert resp.status_code == 403
-
-    def test_admin_can_access_admin_tables(self, web_client, admin_cookie):
-        resp = web_client.get("/admin/tables", cookies=admin_cookie)
-        assert resp.status_code == 200
+    @pytest.mark.parametrize(("cookie", "status"), [("admin_cookie", 200), ("analyst_cookie", 403)])
+    def test_admin_tables_is_admin_only(self, web_client, request, cookie, status):
+        resp = web_client.get("/admin/tables", cookies=request.getfixturevalue(cookie))
+        assert resp.status_code == status
 
     def test_analyst_cannot_access_admin_groups_page(self, web_client, analyst_cookie):
         """Grants moved onto the group detail page's Access tab; /admin/groups

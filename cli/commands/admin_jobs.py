@@ -73,7 +73,10 @@ def enqueue(
     ),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
-    """Enqueue a job. Fails with a 400 listing registered kinds if `kind` is unknown."""
+    """Enqueue a job.
+
+    Fails with a 400 listing registered kinds if `kind` is unknown.
+    """
     payload_dict: dict = {}
     if payload:
         text = payload

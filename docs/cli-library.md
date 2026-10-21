@@ -11,6 +11,11 @@ templates) or when an agent (via the `library_list`/`library_show`/
 `library_add`/`library_remove` MCP tools) needs to answer "what can I draw
 on" without knowing which of four registries a row lives in.
 
+`build_library_model` is the single derivation behind the `/library` page,
+`GET /api/library*` and `agnes library list|show|add|remove|upload`, so a
+row's name, owner, sharing and access state cannot disagree between surfaces.
+Design: [desktop-web IA parity §5.1–§5.2](superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md).
+
 ## `agnes library list`
 
 ```
@@ -140,7 +145,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 agnes library upload <path> [--as NAME] [--json]
 ```
 
-The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
+The CLI leg of the web's Library "Add → Upload files" dialog — distinct
 from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
 file into one conversation's workspace instead of your own searchable
 Library. Uploads `path` as a file in your Library, where your agents can

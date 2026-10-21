@@ -1,14 +1,24 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { ApiError } from '../../../../api/errors'
 import { toast } from '../../../../patterns/toast'
-import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
+import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
-import { NoteField } from '../../../../features/improvement/NoteField'
+import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
+import { statementEditMessage } from '../../../../features/improvement/edit-statement'
+import {
+  errorCode,
+  PROPOSAL_EVALUATING,
+  PROPOSAL_NOT_OPEN,
+  PROPOSAL_NOT_REEVALUABLE,
+  refreshAfterDecision,
+  STATEMENT_CHANGED,
+} from '../../../../features/improvement/decide'
+import { RejectDialog } from '../../../../features/improvement/RejectDialog'
 import { itemPath, proposalPath } from '../../../../features/improvement/paths'
 import {
+  type ProposalHandlers,
   proposalAside,
   proposalHeader,
   proposalNotes,
@@ -20,21 +30,14 @@ import type {
   DecisionBody,
   PromoteBody,
   RetargetBody,
+  StatementEditBody,
 } from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'retarget' | 'promote' | null
-
-function errorCode(error: Error): string {
-  if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
-    const code = (error.detail as { error?: unknown }).error
-    if (typeof code === 'string') return code
-  }
-  return error.message
-}
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
 
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
@@ -43,7 +46,6 @@ function ProposalRoute() {
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<Dialog>(null)
-  const [rejectNote, setRejectNote] = useState('')
 
   const queryKey = ['improvement', 'proposal', proposal_id]
   const proposal = useQuery({ queryKey, queryFn: () => client.proposal(proposal_id) })
@@ -59,8 +61,28 @@ function ProposalRoute() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
   const failed = (what: string) => (error: Error) => {
-    if (errorCode(error) === 'proposal_not_open') {
+    if (errorCode(error) === PROPOSAL_NOT_OPEN) {
       toast('Someone decided this proposal already. Showing its current state.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === PROPOSAL_NOT_REEVALUABLE) {
+      toast(
+        'The checks are already running or the proposal was decided. Showing its current state.',
+        'error',
+      )
+      void refresh()
+      return
+    }
+    if (errorCode(error) === STATEMENT_CHANGED) {
+      toast('Someone edited this statement meanwhile. Showing the latest.', 'error')
+      setDialog(null)
+      void refresh()
+      return
+    }
+    if (errorCode(error) === PROPOSAL_EVALUATING) {
+      toast('The checks are running. Edit the statement when they finish.', 'error')
       setDialog(null)
       void refresh()
       return
@@ -72,7 +94,6 @@ function ProposalRoute() {
     mutationFn: (body: DecisionBody) => client.decide(proposal_id, body),
     onSuccess: (result) => {
       setDialog(null)
-      setRejectNote('')
       toast(
         result.proposal.status === 'applied'
           ? 'Approved and applied.'
@@ -81,8 +102,7 @@ function ProposalRoute() {
             : 'Rejected.',
         'success',
       )
-      void refresh()
-      void queryClient.invalidateQueries({ queryKey: ['metrics', 'waiting'] })
+      void refreshAfterDecision(queryClient)
       if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
     onError: failed('Could not save the decision'),
@@ -94,6 +114,15 @@ function ProposalRoute() {
       return refresh()
     },
     onError: failed('Could not queue the checks'),
+  })
+  const editStatement = useMutation({
+    mutationFn: (body: StatementEditBody) => client.editStatement(proposal_id, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(statementEditMessage(result.checks), 'success')
+      void refresh()
+    },
+    onError: failed('Could not save the statement'),
   })
   const retarget = useMutation({
     mutationFn: (body: RetargetBody) => client.retarget(proposal_id, body),
@@ -116,21 +145,30 @@ function ProposalRoute() {
     onError: failed('Could not promote it'),
   })
 
+  const handlers: ProposalHandlers = {
+    isAdmin: bootstrap.user.is_admin,
+    approve: () => setDialog('approve'),
+    reject: () => setDialog('reject'),
+    requeue: () => {
+      if (!requeue.isPending) requeue.mutate()
+    },
+    edit: () => setDialog('edit'),
+    retarget: () => setDialog('retarget'),
+    promote: () => setDialog('promote'),
+  }
+
   return (
     <DetailPage
       query={proposal}
-      header={(p) =>
-        proposalHeader(p, {
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [])}
+      notes={(p) => proposalNotes(p, domains.data ?? [], handlers)}
+      sections={(p) =>
+        proposalSections(p, {
+          client,
+          current: current.data ?? null,
           isAdmin: bootstrap.user.is_admin,
-          approve: () => setDialog('approve'),
-          reject: () => setDialog('reject'),
-          requeue: () => requeue.mutate(),
-          retarget: () => setDialog('retarget'),
-          promote: () => setDialog('promote'),
         })
       }
-      notes={(p) => proposalNotes(p, domains.data ?? [])}
-      sections={(p) => proposalSections(p, { client, current: current.data ?? null })}
       aside={(p) => proposalAside(p, domains.data ?? [])}
       loading="Loading proposal"
       failed={<StateView state="failed" message="Failed to load this proposal." />}
@@ -147,6 +185,15 @@ function ProposalRoute() {
             onCancel={() => setDialog(null)}
             onApprove={(body) => decide.mutate(body)}
           />
+          {dialog === 'edit' && (
+            <EditStatementDialog
+              proposal={proposal.data}
+              busy={editStatement.isPending}
+              canDiscardOriginal={bootstrap.user.is_admin}
+              onCancel={() => setDialog(null)}
+              onSave={(body) => editStatement.mutate(body)}
+            />
+          )}
           {proposal.data.target_kind === 'source_gap' && (
             <PromoteDialog
               open={dialog === 'promote'}
@@ -169,29 +216,13 @@ function ProposalRoute() {
           )}
         </>
       )}
-      <ConfirmAction
+      <RejectDialog
         open={dialog === 'reject'}
-        title={gap ? 'Dismiss this source gap?' : 'Reject this proposal?'}
-        body={
-          gap
-            ? 'Nothing reaches Review. The gap and its evidence stay, marked dismissed.'
-            : 'Nothing changes in memory. The proposal and its evidence stay, marked rejected.'
-        }
-        confirmLabel={gap ? 'Dismiss' : 'Reject'}
-        busyLabel={gap ? 'Dismissing…' : 'Rejecting…'}
+        gap={gap}
         busy={decide.isPending}
-        tone="danger"
         onCancel={() => setDialog(null)}
-        onConfirm={() => decide.mutate({ decision: 'reject', note: rejectNote.trim() || null })}
-      >
-        <NoteField
-          id="imp-reject-note"
-          label="Note (optional)"
-          value={rejectNote}
-          onChange={setRejectNote}
-          disabled={decide.isPending}
-        />
-      </ConfirmAction>
+        onConfirm={(note) => decide.mutate({ decision: 'reject', note })}
+      />
     </DetailPage>
   )
 }

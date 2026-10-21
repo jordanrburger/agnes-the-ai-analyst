@@ -109,10 +109,21 @@ class PushDevicesPgRepository:
             ).first()
         return None if row is None else dict(row._mapping)
 
-    def delete_for_user(self, user_id: str, device_id: str) -> bool:
+    def delete_for_user(
+        self,
+        user_id: str,
+        device_id: str,
+        *,
+        token_jti: str | None = None,
+        registration_generation: int | None = None,
+    ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM push_devices WHERE id = :id AND user_id = :u"), {"id": device_id, "u": user_id}
+                sa.text(
+                    "DELETE FROM push_devices WHERE id = :id AND user_id = :u "
+                    "AND (token_jti = CAST(:jti AS text) OR binding_generation = CAST(:g AS integer))"
+                ),
+                {"id": device_id, "u": user_id, "jti": token_jti, "g": registration_generation},
             )
         return result.rowcount == 1
 

@@ -522,7 +522,7 @@ def _attach_admin_flag(user: dict, conn: duckdb.DuckDBPyConnection) -> None:
 
     ``is_admin_paused`` carries the difference — in the Admin group, but
     paused — so chrome can say *why* the admin surfaces are gone and link to
-    the switch (on /me/profile, deliberately outside admin-gated UI, so a
+    the switch (on /settings/profile, deliberately outside admin-gated UI, so a
     paused admin is never stranded). Enforcement paths keep calling
     ``is_user_admin`` / ``require_admin`` directly; this pair is for
     rendering.

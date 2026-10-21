@@ -57,6 +57,8 @@ _FLAGS = (
 # one page's own `?by=` switch. `items` is the property actually being read here,
 # so select on it directly rather than on a proxy for it.
 _ROWS = [(entry["label"], entry["href"]) for section in ADMIN_NAV_SECTIONS for entry in section.get("items", ())]
+_IMPROVEMENT = next(s for s in ADMIN_NAV_SECTIONS if s["key"] == "improvement")
+_ROWS.append((_IMPROVEMENT["label"], _IMPROVEMENT["href"]))
 
 
 def _auth(token: str) -> dict:

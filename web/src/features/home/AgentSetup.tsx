@@ -133,6 +133,7 @@ export function AgentSetup({
   return (
     <section className="tw:flex tw:flex-col tw:gap-4">
       <SectionHead
+        id="agent-setup-header"
         eyebrow="Quick start"
         title="Which agent are you using?"
         lede={
@@ -192,7 +193,7 @@ export function AgentSetup({
             className="tw:grid tw:grid-cols-2 tw:gap-2 tw:lg:grid-cols-4"
           >
             {shownAgents.map((item) => (
-              <RadioGroup.Item key={item.id} value={item.id}>
+              <RadioGroup.Item key={item.id} value={item.id} aria-label={item.label}>
                 <span className="tw:flex tw:items-center tw:gap-2">
                   {item.icon_url ? (
                     <img src={item.icon_url} alt="" className="tw:size-5" />

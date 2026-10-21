@@ -1,7 +1,8 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import { AppLink } from '../../patterns'
-import type { Domain, Item, ProposalSummary } from './types'
+import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { useCanOpenAccess } from './access'
+import type { Domain, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
@@ -122,60 +123,21 @@ export function whyText(
 
 export type SharedWith = ProposalSummary['shared_with']
 
-export function domainName(domains: readonly Domain[], id: string): string {
-  return domains.find((d) => d.id === id)?.name ?? id
+const DOMAIN_CATALOG_LIMIT = 200
+
+export function isUnknownDomain(domains: readonly Domain[], id: string): boolean {
+  const complete = domains.length > 0 && domains.length < DOMAIN_CATALOG_LIMIT
+  return complete && !domains.some((domain) => domain.id === id)
 }
 
-export function sharedWithText(shared: SharedWith, domains: readonly Domain[]): string {
-  if (shared.kind === 'everyone') return 'Everyone'
-  if (shared.kind === 'admins_only') return 'Admins only'
-  const groups = shared.groups.join(', ')
-  if (shared.narrowed_by.length === 0) return groups
-  return `${groups} who also have ${shared.narrowed_by.map((id) => domainName(domains, id)).join(', ')}`
-}
-
-export function sharedWithHint(shared: SharedWith, domains: readonly Domain[]): string | null {
-  if (shared.unshared_domains.length === 0) return null
-  const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
-  return shared.kind === 'admins_only'
-    ? `${names} is not shared with any group, so only admins receive this`
-    : `${names} is not shared with any group`
+export function domainLabel(domains: readonly Domain[], id: string): string {
+  const known = domains.find((d) => d.id === id)
+  if (known) return known.name
+  return isUnknownDomain(domains, id) ? 'Unknown domain' : 'Domain'
 }
 
 export function accessPath(domainId: string): string {
   return `/admin/access?resource=${encodeURIComponent(`memory_domain:${domainId}`)}`
-}
-
-export function SharedWithCell({
-  shared,
-  domainIds,
-  domains,
-  retired = false,
-}: {
-  shared: SharedWith
-  domainIds: readonly string[]
-  domains: readonly Domain[]
-  retired?: boolean
-}) {
-  const hint = retired ? 'A retired item reaches no one' : sharedWithHint(shared, domains)
-  return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={hint ?? undefined}>
-      <span>{retired ? 'No one (retired)' : sharedWithText(shared, domains)}</span>
-      {domainIds.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:gap-1">
-          {domainIds.map((id) => (
-            <Badge
-              key={id}
-              variant="pill"
-              color={shared.unshared_domains.includes(id) ? 'orange-inverse' : 'gray-inverse'}
-            >
-              {domainName(domains, id)}
-            </Badge>
-          ))}
-        </span>
-      )}
-    </span>
-  )
 }
 
 export interface CheckState {
@@ -215,6 +177,17 @@ function ratesText(evaluation: {
   return `Right ${percent(evaluation.candidate_rate)} of the time with it, ${percent(evaluation.baseline_rate)} without`
 }
 
+type CheckWait = NonNullable<ProposalSummary['check_wait']>
+
+export function checkWaitText(wait: CheckWait): string {
+  const place = `this proposal is number ${wait.position} in the queue`
+  if (wait.budget_too_small)
+    return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
+  if (wait.runs_at)
+    return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
+  return `The checks run again on the next check run; ${place}.`
+}
+
 export function checkState(
   proposal: Pick<ProposalSummary, 'status'> & {
     evaluation?: {
@@ -223,6 +196,7 @@ export function checkState(
       baseline_rate?: number | null
       candidate_rate?: number | null
     } | null
+    check_wait?: CheckWait | null
   },
 ): CheckState {
   const evaluation = proposal.evaluation
@@ -233,7 +207,11 @@ export function checkState(
     return {
       label: 'Not checked yet',
       color: 'gray-inverse',
-      detail: proposal.status === 'drafted' ? 'Queued for the next check run' : undefined,
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : proposal.status === 'drafted'
+          ? 'Queued for the next check run'
+          : undefined,
       ...idle,
     }
   if (evaluation.status === 'verified')
@@ -276,6 +254,7 @@ export function checkState(
     label: "Couldn't check",
     reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
     color: 'orange-inverse',
+    detail: proposal.check_wait ? checkWaitText(proposal.check_wait) : undefined,
     failed: false,
     retriable: RETRIABLE_REASONS.has(reason),
     passed: false,
@@ -289,25 +268,34 @@ export function checkText(state: CheckState): string {
 export function CheckBadge({
   proposal,
 }: {
-  proposal: Pick<ProposalSummary, 'status' | 'evaluation'>
+  proposal: Pick<ProposalSummary, 'status' | 'evaluation' | 'check_wait'>
 }) {
   const state = checkState(proposal)
   return (
-    <span className="tw:flex tw:flex-col tw:gap-1" title={state.detail}>
-      <span>
+    <span className="tw:flex tw:flex-col tw:gap-1">
+      <span className="tw:inline-flex tw:items-center tw:gap-1">
         <Badge variant="pill" color={state.color}>
           {state.label}
         </Badge>
+        {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}
     </span>
   )
 }
 
+export type NextStepAction =
+  | { kind: 'link'; label: string; href: string }
+  | { kind: 'requeue' | 'reject' | 'approve' | 'edit'; label: string }
+
+const EDIT_STATEMENT: NextStepAction = { kind: 'edit', label: 'Edit statement' }
+
 export interface NextStep {
   label: string
   detail: string
   href?: string
+  action?: NextStepAction
+  secondaryAction?: NextStepAction
 }
 
 export function nextStep(
@@ -319,18 +307,37 @@ export function nextStep(
     | 'directive_findings'
     | 'retargeted_from'
     | 'target_kind'
+    | 'check_wait'
   >,
   domains: readonly Domain[],
+  canOpenAccess = true,
 ): NextStep | null {
   if (!WAITING_STATUSES.includes(proposal.status)) return null
   const shared = proposal.shared_with
   if (shared.kind === 'admins_only' && shared.unshared_domains.length > 0) {
-    const first = shared.unshared_domains[0]!
-    const names = shared.unshared_domains.map((id) => domainName(domains, id)).join(', ')
+    const known = shared.unshared_domains.filter((id) => !isUnknownDomain(domains, id))
+    const first = known[0]
+    if (first === undefined)
+      return {
+        label: 'Pick an existing domain',
+        detail:
+          'A domain on this proposal no longer exists. Choose another domain when you approve it, or only admins receive this.',
+      }
+    const names = known.map((id) => domainLabel(domains, id)).join(', ')
+    if (!canOpenAccess)
+      return {
+        label: `Ask an admin to share ${domainLabel(domains, first)}`,
+        detail: `Ask an admin to share ${names} with a group on Access, or only admins receive this.`,
+      }
     return {
-      label: `Share ${domainName(domains, first)} first`,
+      label: `Share ${domainLabel(domains, first)} first`,
       detail: `Share ${names} with a group on Access, or only admins receive this.`,
       href: accessPath(first),
+      action: {
+        kind: 'link',
+        label: `Share ${domainLabel(domains, first)}`,
+        href: accessPath(first),
+      },
     }
   }
   if (proposal.directive_findings.length > 0)
@@ -338,6 +345,8 @@ export function nextStep(
       label: 'Rewrite it as a statement',
       detail:
         'It reads as an instruction to an agent. Edit it into a statement of knowledge before approving, or reject it.',
+      action: { kind: 'approve', label: 'Edit and approve' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (proposal.target_kind !== 'memory')
     return { label: 'Read the edit and decide', detail: 'Semantic-layer edits are not checked.' }
@@ -347,17 +356,20 @@ export function nextStep(
       label: 'Reject, or edit and re-check',
       detail:
         'The checks say it does not help: reject it, or edit the statement and run the checks again.',
+      action: { kind: 'reject', label: 'Reject' },
+      secondaryAction: EDIT_STATEMENT,
     }
   if (check.label === "Couldn't check") {
-    if (proposal.evaluation?.reason === 'budget_exhausted')
+    if (proposal.evaluation?.reason === 'budget_exhausted' && proposal.check_wait)
       return {
-        label: 'Decide without checks, or wait',
-        detail: "Today's check budget is spent. Decide without checks, or wait for tomorrow's run.",
+        label: 'Wait for the checks, or decide now',
+        detail: `${checkWaitText(proposal.check_wait)} You can also decide without them.`,
       }
     if (check.retriable)
       return {
         label: 'Run the checks again',
         detail: `${checkText(check)}. Run the checks again from the proposal page, or decide without them.`,
+        action: { kind: 'requeue', label: 'Re-run checks' },
       }
     return {
       label: 'Decide without checks',
@@ -369,13 +381,72 @@ export function nextStep(
       label: 'Confirm it belongs in memory',
       detail:
         'Moved here from the semantic layer. Confirm the statement is organisational knowledge, not a semantic-layer edit.',
+      action: { kind: 'approve', label: 'Approve' },
     }
   if (check.label === 'Checking' || check.label === 'Not checked yet')
-    return { label: 'Wait for the checks', detail: 'The checks have not finished yet.' }
+    return {
+      label: 'Wait for the checks',
+      detail: proposal.check_wait
+        ? checkWaitText(proposal.check_wait)
+        : 'The checks have not finished yet.',
+    }
   return {
     label: 'Ready to approve',
     detail: 'The checks passed. Read the statement and approve it.',
+    action: { kind: 'approve', label: 'Approve' },
   }
+}
+
+export type DecisionWarningCode =
+  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+
+export interface DecisionWarning {
+  code: DecisionWarningCode
+  text: string
+}
+
+export function decisionWarnings(
+  proposal: Pick<
+    ProposalSummary,
+    'status' | 'evaluation' | 'shared_with' | 'directive_findings' | 'target_kind'
+  >,
+): DecisionWarning[] {
+  const warnings: DecisionWarning[] = []
+  if (proposal.target_kind === 'memory') warnings.push(...checkWarnings(proposal))
+  if (proposal.directive_findings.length > 0)
+    warnings.push({ code: 'directive', text: 'It reads as an instruction to an agent.' })
+  const shared = proposal.shared_with
+  if (
+    proposal.target_kind === 'memory' &&
+    shared.kind === 'admins_only' &&
+    shared.unshared_domains.length > 0
+  )
+    warnings.push({ code: 'admins_only', text: 'Only admins will receive it.' })
+  return warnings
+}
+
+function checkWarnings(proposal: Parameters<typeof checkState>[0]): DecisionWarning[] {
+  const check = checkState(proposal)
+  if (check.failed)
+    return [
+      {
+        code: 'check_failed',
+        text: `The checks say it does not help${check.reason ? `: ${check.reason}` : ''}.`,
+      },
+    ]
+  if (check.label === "Couldn't check")
+    return [{ code: 'check_incomplete', text: `${checkText(check)}.` }]
+  if (check.label === 'Checking' || check.label === 'Not checked yet')
+    return [{ code: 'check_pending', text: 'The checks have not finished yet.' }]
+  return []
+}
+
+export const BULK_WARNING_PHRASES: Record<DecisionWarningCode, (count: number) => string> = {
+  check_failed: (n) => `${n} failed their checks`,
+  check_incomplete: (n) => `${n} could not be checked`,
+  check_pending: (n) => `${n} have not finished checking`,
+  directive: (n) => `${n} ${n === 1 ? 'reads' : 'read'} as an instruction to an agent`,
+  admins_only: (n) => `${n} will reach only admins`,
 }
 
 export function NextStepCell({
@@ -385,17 +456,44 @@ export function NextStepCell({
   proposal: Parameters<typeof nextStep>[0]
   domains: readonly Domain[]
 }) {
-  const step = nextStep(proposal, domains)
+  const step = nextStep(proposal, domains, useCanOpenAccess())
   if (!step) return null
-  if (step.href)
-    return (
-      <AppLink href={step.href} title={step.detail}>
-        {step.label}
-      </AppLink>
-    )
-  return <span title={step.detail}>{step.label}</span>
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {step.href ? <AppLink href={step.href}>{step.label}</AppLink> : <span>{step.label}</span>}
+      <InfoTip label={`About: ${step.label}`}>{step.detail}</InfoTip>
+    </span>
+  )
 }
 
-export function itemSharedWith(item: Pick<Item, 'shared_with'>): SharedWith {
-  return item.shared_with
+export const JOB_LABELS: Record<string, string> = {
+  'session-facets': 'Conversation analysis',
+  'corporate-memory-improve': 'Improvement agent',
+  'corporate-memory-check': 'Memory checks',
+  'corporate-memory-recheck': 'Memory re-checks',
+}
+
+export const COST_PURPOSE_LABELS: Record<string, string> = {
+  memory_signal: 'Finding signals in conversations',
+  memory_improvement: 'Improvement agent writing proposals',
+  memory_check_draft: 'Writing memory checks',
+  memory_check_run: 'Running memory checks',
+  memory_check_grade: 'Grading memory check answers',
+  personal_signal_pass: 'Finding personal notes',
+  personal_capture_gate: 'Deciding which personal notes to keep',
+}
+
+export const OTHER_MEMORY_WORK = 'Other memory work'
+
+function spaced(id: string): string {
+  return id.replace(/[_-]+/g, ' ')
+}
+
+export function jobLabel(kind: string): string {
+  return JOB_LABELS[kind] ?? spaced(kind)
+}
+
+export function purposeLabel(purpose: string | null | undefined): string {
+  if (!purpose) return OTHER_MEMORY_WORK
+  return COST_PURPOSE_LABELS[purpose] ?? spaced(purpose)
 }
