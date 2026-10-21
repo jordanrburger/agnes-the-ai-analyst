@@ -136,7 +136,17 @@ def test_a_finding_on_an_owned_metric_reaches_its_owner_who_decides_it(owners):
     assert (detail["evidence"], detail["evidence_withheld"]) == ([], True)
     assert (detail["evidence_summary"]["conversations"], detail["evidence_summary"]["people"]) == (1, 1)
     improvement_proposals_repo().add_evidence(
-        finding, [{"evidence_kind": "reviewer", "user_id": "owner_b", "statement": "Refunds are excluded."}]
+        finding,
+        [
+            {"evidence_kind": "reviewer", "user_id": "owner_b", "statement": "Refunds are excluded."},
+            {
+                "evidence_kind": "signal",
+                "source": "memory_item",
+                "thread_id": "mitem_1",
+                "user_id": "owner_b",
+                "statement": "Refunds are missing.",
+            },
+        ],
     )
     detail = c.get(f"/api/memory/proposals/{finding}", headers=owners["owner_a"]).json()
     summary = detail["evidence_summary"]

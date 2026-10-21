@@ -16,6 +16,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
+from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
 
 TARGET_KIND_MEMORY = "memory"
@@ -639,7 +640,7 @@ class ImprovementProposalsPgRepository:
         )
         conversation = sa.case(
             (
-                sa.and_(evidence.c.thread_id.is_not(None), evidence.c.evidence_kind != EVIDENCE_KIND_RECHECK),
+                sa.and_(evidence.c.thread_id.is_not(None), evidence.c.source.in_(CONVERSATION_SOURCES)),
                 sa.func.concat(evidence.c.source, ":", evidence.c.thread_id),
             ),
         )
