@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0373_users_slack_user_id_unique"
+    "0373_users_slack_user_id_unique",
+    "0374_knowledge_repository_leases"
   ],
-  "stamp": "0374_knowledge_repository_index"
+  "stamp": "0375_knowledge_repository_index"
 }
