@@ -75710,6 +75710,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "hierarchy": {
+            "default": false,
+            "title": "Hierarchy",
+            "type": "boolean"
+          },
           "interval_label": {
             "anyOf": [
               {
@@ -85773,6 +85778,21 @@
             "title": "Status",
             "type": "string"
           },
+          "trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TaxonomyTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.",
+            "title": "Trend"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -86152,6 +86172,43 @@
           "nodes"
         ],
         "title": "TaxonomyTree",
+        "type": "object"
+      },
+      "TaxonomyTrendPoint": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "conversations",
+          "success_rate"
+        ],
+        "title": "TaxonomyTrendPoint",
         "type": "object"
       },
       "TelegramStatusResponse": {
@@ -121779,6 +121836,63 @@
             }
           },
           {
+            "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "theme",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Theme"
+            }
+          },
+          {
+            "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "topic",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Topic"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -122293,6 +122407,18 @@
               "minimum": 1,
               "title": "Days",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+            "in": "query",
+            "name": "trend",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch.",
+              "title": "Trend",
+              "type": "boolean"
             }
           },
           {

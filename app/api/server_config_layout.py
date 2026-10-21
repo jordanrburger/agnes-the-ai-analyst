@@ -1205,6 +1205,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
     },
+    "session_analysis.hierarchy.enabled": {
+        "label": "Show the Conversation Taxonomy on the page",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows every Theme, Category and Topic with its health on Session "
+        "analysis, with what changed, renaming, moving, merging and retiring, and "
+        "Theme, Topic and text search on Conversations. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",

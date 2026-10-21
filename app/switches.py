@@ -619,6 +619,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_hierarchy",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "hierarchy", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Conversation Theme, Category and Topic hierarchy on /admin/session-analysis: "
+            "the taxonomy table with each node's health and 4-week success trend, what changed, "
+            "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
+            "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
+            "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
+            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
+        ),
+    ),
+    Switch(
         name="session_analysis_failure_issues",
         purpose="rollout",
         introduced="2026-10-14",

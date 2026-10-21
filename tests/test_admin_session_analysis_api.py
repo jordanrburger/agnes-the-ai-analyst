@@ -125,6 +125,9 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         # conversation's facets, and nothing else passes it.
         "thread_id": None,
         "agent_id": "agent-sales",
+        "q": None,
+        "theme": None,
+        "topic": None,
     }
     # `days` becomes a concrete window at the route, so every route sharing
     # `_since` agrees on it rather than each computing its own.
@@ -321,6 +324,9 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         self.last_list = {
             "source": source,
@@ -334,6 +340,9 @@ class _FakeRepo:
             "flag": flag,
             "thread_id": thread_id,
             "agent_id": agent_id,
+            "q": q,
+            "theme": theme,
+            "topic": topic,
         }
         return []
 
@@ -349,6 +358,9 @@ class _FakeRepo:
         flag=None,
         thread_id=None,
         agent_id=None,
+        q=None,
+        theme=None,
+        topic=None,
     ):
         return 7
 
