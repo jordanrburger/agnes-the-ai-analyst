@@ -1,40 +1,4 @@
 {
   "default_owner": "jhvlk-keb",
-  "entries": [
-    {
-      "test": "tests/test_ingest_convert_image_disclosure.py::TestDiscloseImagePlaceholdersIsLinear::test_an_unclosed_slide_comment_followed_by_whitespace_stays_linear",
-      "reason": "growth ratio of two sub-millisecond timings fails on loaded runners although the function is linear",
-      "added": "2026-10-16",
-      "expires": "2026-10-30",
-      "issue": "#4547"
-    },
-    {
-      "test": "tests/test_chat_session_status.py::test_approval_request_then_resolved_moves_awaiting_and_back",
-      "reason": "asserts the published frames before the publish has happened",
-      "added": "2026-10-16",
-      "expires": "2026-10-30",
-      "issue": "#4678"
-    },
-    {
-      "test": "tests/test_chat_session_status.py::test_question_request_publishes_awaiting_answer",
-      "reason": "asserts the published frames before the publish has happened",
-      "added": "2026-10-16",
-      "expires": "2026-10-30",
-      "issue": "#4678"
-    },
-    {
-      "test": "tests/test_stress_runner.py::test_abort_file_appearing_mid_run_stops_journeys_at_the_next_step",
-      "reason": "outcome depends on when the abort file is seen relative to the journeys",
-      "added": "2026-10-16",
-      "expires": "2026-10-30",
-      "issue": "#4678"
-    },
-    {
-      "test": "tests/wallet/test_access_network.py::test_purchase_containment_before_token_known",
-      "reason": "log capture sometimes holds only the asyncio selector line",
-      "added": "2026-10-16",
-      "expires": "2026-10-30",
-      "issue": "#4678"
-    }
-  ]
+  "entries": []
 }

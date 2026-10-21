@@ -148,11 +148,11 @@ export function validateSearch(raw: Record<string, unknown>): LibrarySearch {
     const value = text(raw[key])
     if (value !== undefined) out[key] = value
   }
+  if (raw.upload === 1 || raw.upload === '1') out.upload = 1
   const group = text(raw.group)
   if (group !== undefined && SEARCH_GROUPS.includes(group)) out.group = group
   const order = text(raw.order)
   if (order !== undefined && ORDERINGS.some((o) => o.id === order)) out.order = order
-  if (raw.upload === 1 || raw.upload === '1') out.upload = 1
   return out
 }
 

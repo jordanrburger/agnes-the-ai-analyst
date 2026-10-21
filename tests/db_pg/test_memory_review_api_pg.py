@@ -936,6 +936,25 @@ def test_item_usage_lists_conversations_with_their_outcome(api):
     assert outcomes == {"t-1": True, "t-2": None}
 
 
+def test_item_page_names_the_approver_and_links_only_the_viewers_own_chat(api):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, users_repo
+
+    item_id = api["approve"](["md_finance"])
+    curator_email = users_repo().get_by_id("analyst1")["email"]
+    own_chat = chat_session_repo().create_session(user_email=curator_email, surface=Surface.WEB)
+    others_chat = chat_session_repo().create_session(user_email="someone-else@test.com", surface=Surface.WEB)
+    _record_usage(item_id, own_chat.id, "delivered", None)
+    _record_usage(item_id, others_chat.id, "delivered", None)
+    c = api["client"]
+    revision = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["revisions"][0]
+    approver = users_repo().get_by_id(revision["created_by"])
+    assert revision["created_by_name"] == ((approver.get("name") or "").strip() or approver["email"])
+    usage = c.get(f"/api/memory/items/{item_id}/usage", headers=api["curator"]).json()["usage"]
+    links = {row["thread_id"]: row["conversation_url"] for row in usage}
+    assert links == {own_chat.id: f"/chat?session={own_chat.id}", others_chat.id: None}
+
+
 def test_a_curator_of_another_domain_cannot_read_item_usage(api):
     item_id = api["approve"](["md_data"])
     response = api["client"].get(f"/api/memory/items/{item_id}/usage", headers=api["curator"])

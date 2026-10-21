@@ -29,7 +29,7 @@ export function GroupPicker({
     return (
       <StateView
         state="empty"
-        message="No groups yet. Make one in Access, then share this package with it."
+        message={`No groups yet. Make one in Access, then share ${subject} with it.`}
         action={<a href="/admin/groups">Open Access</a>}
       />
     )
