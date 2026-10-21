@@ -248,7 +248,7 @@ class UsageRepository:
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Per-user activity over ``[since, now)``, grouped by ``user_id``
-        (legacy rows with no ``user_id`` are excluded — same rule as
+        (legacy rows with no ``user_id`` are excluded, the same rule as
         ``list_sessions_for_user_self``).
 
         DuckDB has no ``usage_turns``, so a session counts on every day from
