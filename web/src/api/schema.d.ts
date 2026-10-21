@@ -52356,10 +52356,27 @@ export interface components {
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
             /**
+             * Evidence Added By
+             * @description Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.
+             */
+            evidence_added_by?: string[];
+            /**
+             * Evidence Conversations
+             * @description How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.
+             * @default 0
+             */
+            evidence_conversations: number;
+            /**
              * Evidence Count
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Evidence People
+             * @description How many people the live evidence comes from; the same count `evidence_summary.people` gives.
+             * @default 0
+             */
+            evidence_people: number;
             evidence_summary?: components["schemas"]["MemoryEvidenceSummaryOut"] | null;
             /**
              * Evidence Withheld
@@ -52452,10 +52469,27 @@ export interface components {
             domain_ids: string[];
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /**
+             * Evidence Added By
+             * @description Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.
+             */
+            evidence_added_by?: string[];
+            /**
+             * Evidence Conversations
+             * @description How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.
+             * @default 0
+             */
+            evidence_conversations: number;
+            /**
              * Evidence Count
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Evidence People
+             * @description How many people the live evidence comes from; the same count `evidence_summary.people` gives.
+             * @default 0
+             */
+            evidence_people: number;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
