@@ -856,8 +856,9 @@ Related guards:
 A read under a person's delegated credential is allowed outside any chat
 session for a caller who is that person (`/api/query`, `agnes query`, MCP
 `query` outside chat, `/api/v2/sample`), and inside a chat session only when
-the session is **private**: only its starter can read it, drive it or receive
-its results. One `UPDATE … RETURNING` marks the session private
+the session is **private**: no other person can join it, drive it or receive
+its results (an administrator still reads its transcript in the admin session
+viewer, audited; see the table below). One `UPDATE … RETURNING` marks the session private
 (`chat_sessions.private_since`) once the credential's token is in hand and
 before any BigQuery job starts, so before any result exists, and the mark is
 never removed. A read refused before that point (no credential, an expired

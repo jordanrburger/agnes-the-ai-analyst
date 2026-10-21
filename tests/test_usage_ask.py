@@ -87,10 +87,23 @@ _REJECTED_OUTSIDE_USAGE_TABLES = (
     ("scalar_subquery", "SELECT (SELECT password_hash FROM users LIMIT 1) FROM usage_events"),
     ("union", "SELECT * FROM usage_events UNION ALL SELECT * FROM users"),
     ("cte_shadows_table", "WITH users AS (SELECT * FROM users) SELECT * FROM users"),
+    (
+        "recursive_cte_seed",
+        (
+            "WITH RECURSIVE users AS (SELECT * FROM users UNION ALL SELECT * FROM users WHERE false) "
+            "SELECT id, email, password_hash FROM users"
+        ),
+    ),
+    ("deep_nesting", "SELECT " + "(" * 60 + "1" + ")" * 60 + " FROM usage_events"),
     ("select_into", "SELECT * INTO stolen FROM usage_events"),
     ("row_lock", "SELECT * FROM usage_events FOR SHARE"),
     ("regclass_cast", "SELECT tableoid::regclass FROM usage_events"),
     ("current_user", "SELECT current_user"),
+)
+
+_REJECTED_ON_POSTGRES = (
+    ("quoted_cte_case_fold", 'WITH "Agent_Webhooks" AS (SELECT 1 AS a) SELECT url, secret FROM Agent_Webhooks'),
+    ("quoted_cte_case_fold_users", 'WITH "Users" AS (SELECT 1) SELECT email, password_hash FROM Users'),
 )
 
 
@@ -106,13 +119,14 @@ def test_validator_accepts_usage_aggregates():
 
 def test_validator_rejects_outside_usage_tables():
     accepted = []
-    for case, sql in _REJECTED_OUTSIDE_USAGE_TABLES:
-        for dialect in _ASK_DIALECTS:
-            try:
-                validate_select_only(sql, dialect)
-            except ValueError:
-                continue
-            accepted.append((case, dialect))
+    cases = [(c, s, d) for c, s in _REJECTED_OUTSIDE_USAGE_TABLES for d in _ASK_DIALECTS]
+    cases += [(c, s, "postgresql") for c, s in _REJECTED_ON_POSTGRES]
+    for case, sql, dialect in cases:
+        try:
+            validate_select_only(sql, dialect)
+        except ValueError:
+            continue
+        accepted.append((case, dialect))
     assert not accepted, accepted
 
 

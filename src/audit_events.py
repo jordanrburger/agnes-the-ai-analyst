@@ -168,7 +168,8 @@ CATALOG: dict[str, AuditEvent] = {
     "broker_admin_read_replayed": AuditEvent(
         "broker_admin_read_replayed",
         "system",
-        "The secret broker replayed a read-only admin request from an admin's chat sandbox (user_id is that admin).",
+        "The secret broker replayed a read-only admin request from a chat sandbox; user_id names the person "
+        "behind the session and params.status is the route's answer, so a refused replay reads as denied.",
     ),
     "broker_admin_route_rejected": AuditEvent(
         "broker_admin_route_rejected", "system", "The secret broker rejected an admin route request."
@@ -3832,6 +3833,17 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the telemetry filter values, which list the people active in the window "
         "with their event counts.",
+    ),
+    "admin.sessions_facets": AuditEvent(
+        "admin.sessions_facets",
+        "read",
+        "An admin read the session browser's filter values, which list the people with sessions "
+        "in the window and their session counts.",
+    ),
+    "admin.sessions_kpis": AuditEvent(
+        "admin.sessions_kpis",
+        "read",
+        "An admin read one person's session headline numbers, tokens and cost (params.username names them).",
     ),
     "session_analysis.topic_view": AuditEvent(
         "session_analysis.topic_view",

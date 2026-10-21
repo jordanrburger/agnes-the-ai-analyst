@@ -803,26 +803,30 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             client_kind="broker",
         )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
-    if is_admin_route:
-        # Allowed read — keep the same audit trail the deny path has, so an
-        # operator can see exactly which admin surfaces a sandbox session read.
-        log_safe(
-            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
-            action="broker_admin_read_replayed",
-            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-            result="success",
-            client_kind="broker",
-        )
 
     jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
-        return await client.request(
+        resp = await client.request(
             method,
             target,
             headers={"Authorization": f"Bearer {jwt_token}"},
             json=body.get("body"),
         )
+    if is_admin_route:
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_read_replayed",
+            params={
+                "path": match_path,
+                "method": method,
+                "session_id": row.get("session_id"),
+                "status": resp.status_code,
+            },
+            result="success" if resp.status_code < 400 else "denied",
+            client_kind="broker",
+        )
+    return resp
 
 
 def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] = None) -> Response:

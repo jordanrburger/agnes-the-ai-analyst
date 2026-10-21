@@ -232,13 +232,22 @@ ADMIN_ID = "admin1"
 
 def _stack_surface_admin_token(kind: str) -> str:
     import hashlib
+    import time
     import uuid
 
     from app.auth.jwt import create_access_token
-    from src.repositories import access_token_repo
+    from src.repositories import access_token_repo, oauth_clients_repo
 
     if kind == "mcp-oauth":
-        return create_access_token(ADMIN_ID, "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+        token = create_access_token(ADMIN_ID, "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=ADMIN_ID,
+        )
+        return token
     token_id = str(uuid.uuid4())
     token = create_access_token(ADMIN_ID, "admin@test.com", token_id=token_id, typ="pat")
     access_token_repo().create(

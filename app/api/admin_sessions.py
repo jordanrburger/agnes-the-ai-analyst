@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, BeforeValidator, Field
 
+from app.api.activity import _should_audit
 from app.api.admin_sessions_models import (
     SessionAnnotation,
     SessionFacetsResponse,
@@ -1027,7 +1028,7 @@ def kpis(
         default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     since = _window_since(since_minutes)
     filters = {
@@ -1112,6 +1113,15 @@ def kpis(
         for t in repo.sessions_failing_tools(filters, limit=5)
     ]
 
+    actor_id = user.get("id") or "anonymous"
+    if username and _should_audit(
+        actor_id, {"endpoint": "admin.sessions_kpis", "username": username, "window": since_minutes}
+    ):
+        log_safe(
+            user_id=actor_id,
+            action="admin.sessions_kpis",
+            params={"username": username, "window_minutes": since_minutes},
+        )
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],

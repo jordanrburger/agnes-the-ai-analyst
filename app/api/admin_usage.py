@@ -285,7 +285,7 @@ def ask_usage(
             params={
                 "question_chars": len(question),
                 "sql_hash": _sql_hash(sql),
-                "rejected": str(e),
+                "rejected": str(e).split(":", 1)[0],
                 "llm_ms": llm_ms,
             },
             result="error.invalid_sql",

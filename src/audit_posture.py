@@ -1395,8 +1395,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     # -- app.api.admin_sessions --
-    "GET /api/admin/sessions/facets": "exempt:ui_support",
-    "GET /api/admin/sessions/kpis": "exempt:ui_support",
+    "GET /api/admin/sessions/facets": "admin.sessions_facets",
+    "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
     "GET /api/admin/sessions/search": "admin.sessions_search",
     "GET /api/admin/sessions/views": "exempt:ui_support",
@@ -2702,6 +2702,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/ingest",
         "GET /api/admin/telemetry/kpis",
         "GET /api/admin/telemetry/query",
+        "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",

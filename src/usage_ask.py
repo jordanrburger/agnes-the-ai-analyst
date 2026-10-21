@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ErrorLevel, SqlglotError
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from src.sql_safe import SQL_INTROSPECTION_RE
@@ -426,8 +427,17 @@ class AskSelect:
 def validate_select_only(sql: str, dialect: str = "duckdb") -> AskSelect:
     s = _validate_text(sql)
     read = _SQLGLOT_DIALECTS.get(dialect, "duckdb")
+    try:
+        return _validate_tree(s, read)
+    except RecursionError:
+        raise ValueError("SQL is nested too deeply") from None
+
+
+def _validate_tree(s: str, read: str) -> AskSelect:
     tree = _parse_single_query(s, read)
-    tables = _referenced_tables(tree)
+    if any(with_.args.get("recursive") for with_ in tree.find_all(exp.With)):
+        raise ValueError("recursive queries are not allowed")
+    tables = _referenced_tables(normalize_identifiers(tree.copy(), dialect=read))
     _check_functions(tree)
     _check_types(tree)
     try:
