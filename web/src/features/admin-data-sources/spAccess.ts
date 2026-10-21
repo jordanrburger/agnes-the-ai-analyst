@@ -230,7 +230,7 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
     key: 'levels',
     label: 'Custom levels without “Open Items”',
     value: levels.length
-      ? `${levels.map((s) => `${s.web_url}: ${(s.levels_without_open_items ?? []).join(', ')}`).join('; ')} — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the document Read Model.`
+      ? `${levels.map((s) => `${s.web_url}: ${(s.levels_without_open_items ?? []).join(', ')}`).join('; ')} — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the Document model.`
       : 'none',
     tone: levels.length ? 'warn' : undefined,
   })
@@ -262,13 +262,13 @@ export function documentPermissionRows(body: ConnectionAccessStatus): DocPermiss
   const files = body.unbound_sharepoint_files
   rows.push({
     key: 'unbound',
-    label: 'SharePoint documents with no binding',
+    label: 'SharePoint documents with no ACL Binding',
     value: `${files.unbound} (without a source anchor: ${files.unanchored})`,
   })
   const r = body.readiness
   rows.push({
     key: 'readiness',
-    label: 'Ready for the document Read Model',
+    label: 'Ready for the Document model',
     value: `classification pending ${r.origin_classification_pending} · every drive walked ${r.drives_walked ? 'yes' : 'no'} · every drive fresh ${r.drives_fresh ? 'yes' : 'no'} · documents hidden until their drive is ready ${r.files_not_ready}`,
   })
   return rows

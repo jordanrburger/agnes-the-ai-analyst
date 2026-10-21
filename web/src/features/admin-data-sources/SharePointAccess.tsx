@@ -116,8 +116,8 @@ export function SharePointAccess({ source, client, connection }: Props) {
     : snapshot.isError
       ? isPgOnly(snapshot.error)
         ? 'Needs a Postgres backend'
-        : 'Unavailable'
-      : '…'
+        : `Couldn’t load: ${message(snapshot.error, 'unknown error')}`
+      : null
   const facts: Fact[] = [
     {
       label: 'Shared with',
@@ -137,7 +137,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
               <Timestamp value={snapshot.data.capturedAt} />
             </>
           )}
-          {' · '}
+          {snapshotValue !== null && ' · '}
           <ButtonInline onClick={() => setDialog('snapshot')}>View</ButtonInline>
         </>
       ),
@@ -147,7 +147,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
           {
             label: 'Document permissions',
             title:
-              'Per-document permissions read from SharePoint (ACL Sets, ACL Bindings, Membership Snapshots). In the document Read Model a SharePoint document is shown only when its drive is ready and its ACL Set grants the reader.',
+              'Per-document permissions read from SharePoint (ACL Sets, ACL Bindings, Membership Snapshots). In the Document model a SharePoint document is shown only when its drive is ready and its ACL Set grants the reader.',
             value: (
               <>
                 {'Permission Walks, ignored entries, Membership Snapshots and readiness · '}
@@ -332,14 +332,14 @@ function DocumentsDialog({
     queryFn: () => client.spAccessStatus(connectionId),
     retry: false,
   })
+  const [error, setError] = useState<string | null>(null)
   const refreshMemberships = () => {
     setBusy(true)
+    setError(null)
     client
       .spMembershipRefresh(connectionId)
       .then(() => toast.success('Membership refresh queued.'))
-      .catch((e: unknown) =>
-        toast.error(`Membership refresh failed: ${message(e, 'request failed')}`),
-      )
+      .catch((e: unknown) => setError(`Membership refresh failed: ${message(e, 'request failed')}`))
       .finally(() => setBusy(false))
   }
   return (
@@ -348,6 +348,7 @@ function DocumentsDialog({
       size="large"
       title="Document permissions"
       onDismiss={onClose}
+      error={error ?? undefined}
       actions={
         <>
           <CloseActions onClose={onClose} />
