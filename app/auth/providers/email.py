@@ -307,7 +307,8 @@ async def send_magic_link_web(
         # Same trade as the JSON sibling: a configured-but-failing transport
         # must not render the "we sent a link" page. send_error is only set
         # for existing accounts, so unknown addresses keep the generic page.
-        return RedirectResponse(url="/login?error=email_send_failed", status_code=303)
+        suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return RedirectResponse(url=f"/login?error=email_send_failed{suffix}", status_code=303)
     if console_mode:
         logger.warning("=" * 60)
         logger.warning("Magic link for %s (LOCAL_DEV_MODE fallback):", email)

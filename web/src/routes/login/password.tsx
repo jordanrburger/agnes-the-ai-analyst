@@ -10,14 +10,15 @@ export const Route = createFileRoute('/login/password')({
 
 function PasswordLoginRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const { next = '' } = Route.useSearch()
-  const options = useLoginOptions(api, next, '')
+  const { next = '', error = '' } = Route.useSearch()
+  const options = useLoginOptions(api, next, error)
   if (options.isPending) return null
   return (
     <PasswordLoginPage
       instanceName={bootstrap.instance.name}
       next={options.data?.next ?? ''}
       googleUrl={options.data?.google_url ?? null}
+      error={options.data?.error ?? null}
     />
   )
 }
