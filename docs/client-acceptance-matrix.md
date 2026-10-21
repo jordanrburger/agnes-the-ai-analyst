@@ -14,6 +14,8 @@ organisation's own working harness, not to what Agnes installs).
 
 Last updated 2026-10-05, against `main` with #3445 (no session upload on
 update/enable) and #3345 (unknown cost is not zero) merged.
+The Codex CLI on Windows column and the cli_access row were added on
+2026-10-21.
 
 | Capability | Claude Code CLI | Codex CLI | Codex desktop | Codex CLI on Windows |
 |---|---|---|---|---|

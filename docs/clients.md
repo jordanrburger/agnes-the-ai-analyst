@@ -180,8 +180,10 @@ the workspace's clients in `.agnes/workspace.json` and, for Codex, writes:
   `windows.sandbox`: how Codex sandboxes on Windows is the user's or the
   administrator's choice. On Windows, `agnes update` and `agnes global enable`
   take back the proxy and `network_access` values an earlier Agnes version
-  recorded in its grant; values that were there before Agnes stay. The same
-  applies to the user-level block written by `--cli-access`.
+  recorded in its grant; values that were there before Agnes stay. A proxy
+  that is still enabled there (set by hand, or by a build that kept no grant
+  record) is reported as `drifted` with the line to remove, and left as it is.
+  The same applies to the user-level block written by `--cli-access`.
 - No `.codex/hooks.json`: hooks come from the plugin above.
 
 Adding Codex to an existing Claude workspace does not touch Claude's files:

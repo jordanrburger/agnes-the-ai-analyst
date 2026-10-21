@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -311,13 +312,6 @@ def host_of(server_url: str) -> str:
     return f"{host}:{parts.port}" if host and parts.port else host
 
 
-def cli_access_body(host: str) -> tuple[str, str, str]:
-    roots = ", ".join(json.dumps(r) for r in WRITABLE_ROOTS)
-    sandbox = f"writable_roots = [{roots}]\nnetwork_access = true\n"
-    proxy = "enabled = true\ndomains = { " + json.dumps(host) + ' = "allow" }\n'
-    return sandbox, proxy, host
-
-
 def _network_on_this_platform() -> bool:
     return sys.platform != "win32"
 
@@ -354,38 +348,41 @@ def revoke_cli_access(config_path: Path, grant: dict) -> None:
     roots = [r for r in grant.get("roots") or [] if isinstance(r, str)]
     if roots:
         _toml.remove_list_values(config_path, SANDBOX_TABLE, "writable_roots", roots)
-    host = grant.get("host")
-    if grant.get("domain") and isinstance(host, str):
-        _toml.remove_map_keys(config_path, PROXY_TABLE, "domains", [host])
-    if grant.get("proxy_enabled") and "domains" not in (_toml.table(config_path, PROXY_TABLE) or {}):
-        _toml.remove_key(config_path, PROXY_TABLE, "enabled")
-    if grant.get("network_access"):
-        _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
+    _take_back_network(config_path, grant, keep_proxy_for_other_domains=True)
 
 
-def _take_back_network(config_path: Path, grant: dict) -> dict:
-    host = grant.get("host")
-    if grant.get("domain") and isinstance(host, str):
-        _toml.remove_map_keys(config_path, PROXY_TABLE, "domains", [host])
-    if grant.get("proxy_enabled"):
-        _toml.remove_key(config_path, PROXY_TABLE, "enabled")
-    if grant.get("network_access"):
-        _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
+def _take_back_network(config_path: Path, grant: dict, *, keep_proxy_for_other_domains: bool) -> dict:
+    if config_path.exists():
+        host = grant.get("host")
+        if grant.get("domain") and isinstance(host, str):
+            _toml.remove_map_keys(config_path, PROXY_TABLE, "domains", [host])
+        if grant.get("proxy_enabled") and not (
+            keep_proxy_for_other_domains and "domains" in (_toml.table(config_path, PROXY_TABLE) or {})
+        ):
+            _toml.remove_key(config_path, PROXY_TABLE, "enabled")
+        if grant.get("network_access"):
+            _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
     return {**grant, "network_access": False, "proxy_enabled": False, "domain": False}
 
 
-def _regrant(config_path: Path, host: str, previous: dict | None) -> dict:
-    if previous is not None and not _network_on_this_platform():
-        previous = _take_back_network(config_path, previous)
+def _regrant(config_path: Path, host: str, previous: dict | None, store: Callable[[dict | None], None]) -> None:
+    if (
+        previous is not None
+        and not _network_on_this_platform()
+        and any(previous.get(k) for k in ("network_access", "proxy_enabled", "domain"))
+    ):
+        previous = _take_back_network(config_path, previous, keep_proxy_for_other_domains=False)
+        store(previous)
     if (
         previous is not None
         and previous.get("host") == host
-        and cli_access_state(config_path, host).state in ("ok", "degraded")
+        and cli_access_state(config_path, host).state in ("ok", "degraded", "drifted")
     ):
-        return previous
+        return
     if previous is not None:
         revoke_cli_access(config_path, previous)
-    return grant_cli_access(config_path, host)
+        store(None)
+    store(grant_cli_access(config_path, host))
 
 
 def cli_access_state(config_path: Path, host: str) -> ArtifactState:
@@ -395,7 +392,15 @@ def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc}")
     roots_ok = all(r in (sandbox.get("writable_roots") or []) for r in WRITABLE_ROOTS)
-    if roots_ok and not _network_on_this_platform():
+    if roots_ok and host and not _network_on_this_platform():
+        if proxy.get("enabled") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "drifted",
+                f"[{PROXY_TABLE}] is enabled in {config_path}: on Windows Codex can refuse every sandboxed command",
+                f"remove `enabled` from [{PROXY_TABLE}] in {config_path}",
+            )
         return ArtifactState(
             "codex",
             "cli_access",
@@ -449,13 +454,10 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     host = host_of(server_url)
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", f"no host in server URL {server_url!r}")
-    previous = _workspace_grant(workspace)
     try:
-        grant = _regrant(config_path, host, previous)
+        _regrant(config_path, host, _workspace_grant(workspace), lambda g: _store_workspace_grant(workspace, g))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc} — left untouched")
-    if grant != previous:
-        _store_workspace_grant(workspace, grant)
     return cli_access_state(config_path, host)
 
 
@@ -753,13 +755,10 @@ def global_cli_access(user_config: Path) -> ArtifactState:
     host = host_of(get_server_url())
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", "no host in the configured server URL")
-    previous = _stored_grant()
     try:
-        grant = _regrant(user_config, host, previous)
+        _regrant(user_config, host, _stored_grant(), lambda g: save_config({GRANT_KEY: g}))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {user_config}: {exc} — left untouched")
-    if grant != previous:
-        save_config({GRANT_KEY: grant})
     return cli_access_state(user_config, host)
 
 
