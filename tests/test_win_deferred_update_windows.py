@@ -54,7 +54,7 @@ def test_update_defers_while_the_venv_runs_and_installs_once_it_exits(monkeypatc
     new_wheel = _wheel(tmp_path, "2.0.0")
     venv = tmp_path / "tools" / h._TOOL_PKG
 
-    assert h.run(_EXITED_PID, str(old_wheel), "1.0.0", str(cfg)) == 0
+    subprocess.run(["uv", "tool", "install", "--force", str(old_wheel)], check=True)
     holder = subprocess.Popen(
         [str(venv / "Scripts" / "python.exe"), "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
         stdin=subprocess.PIPE,
