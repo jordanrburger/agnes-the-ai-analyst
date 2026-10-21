@@ -54,6 +54,7 @@
     "scripts/ci/frontend_gates_scope.py",
     "scripts/ci/frontend_gates_scope.json"
   ],
+  "generated": ["web/src/routeTree.gen.ts"],
   "web_src": "web/src",
   "routes_dir": "web/src/routes",
   "pages_dir": "web/pages",

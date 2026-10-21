@@ -31,10 +31,10 @@ jobs:
       contents: read
       actions: read
     outputs:
-      mode: ${{ steps.scope.outputs.mode }}
-      total: ${{ steps.scope.outputs.total }}
-      shards: ${{ steps.scope.outputs.shards }}
-      grep: ${{ steps.scope.outputs.grep }}
+      mode: ${{ steps.final.outputs.mode }}
+      total: ${{ steps.final.outputs.total }}
+      shards: ${{ steps.final.outputs.shards }}
+      grep: ${{ steps.final.outputs.grep }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,23 +55,54 @@ jobs:
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
              [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend-gates.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
-            printf 'mode=none\ntotal=0\nshards=[]\ngrep=\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          case "$EVENT" in
-            pull_request) range=("$PR_BASE" "$PR_HEAD") ;;
-            merge_group) range=("$MQ_BASE" "$MQ_HEAD") ;;
-            *) range=() ;;
-          esac
-          if ! python3 -m scripts.ci.frontend_gates_scope --event "$EVENT" "${range[@]}" > "$RUNNER_TEMP/scope.txt"; then
-            echo "::warning title=Frontend gates::could not choose the gates for this diff; running every gate"
-            printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\n' > "$RUNNER_TEMP/scope.txt"
+            printf 'mode=none\ntotal=0\nshards=[]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
+          else
+            case "$EVENT" in
+              pull_request) range=("$PR_BASE" "$PR_HEAD") ;;
+              merge_group) range=("$MQ_BASE" "$MQ_HEAD") ;;
+              *) range=() ;;
+            esac
+            if ! python3 -m scripts.ci.frontend_gates_scope --event "$EVENT" "${range[@]}" > "$RUNNER_TEMP/scope.txt"; then
+              echo "::warning title=Frontend gates::could not choose the gates for this diff; running every gate"
+              printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
+            fi
           fi
           cat "$RUNNER_TEMP/scope.txt"
-          grep -v '^#' "$RUNNER_TEMP/scope.txt" >> "$GITHUB_OUTPUT"
+          grep '^mode=' "$RUNNER_TEMP/scope.txt" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.scope.outputs.mode == 'selected'
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies
+        if: steps.scope.outputs.mode == 'selected'
+        id: install
+        continue-on-error: true
+        working-directory: web
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate && pnpm install --frozen-lockfile
+
+      - name: Every selected page has a per-page test the selection runs
+        id: final
+        env:
+          MODE: ${{ steps.scope.outputs.mode }}
+          INSTALLED: ${{ steps.install.outcome }}
+        run: |
+          scope="$RUNNER_TEMP/scope.txt"
+          if [ "$MODE" = selected ]; then
+            grep_value=$(sed -n 's/^grep=//p' "$scope")
+            pages=$(sed -n 's/^pages=//p' "$scope")
+            if [ "$INSTALLED" != success ] ||
+               ! (cd web && pnpm exec playwright test --list --grep "$grep_value") > "$RUNNER_TEMP/listing.txt" ||
+               ! python3 -m scripts.ci.frontend_gates_scope --event pull_request --verify-listing "$RUNNER_TEMP/listing.txt" --pages "$pages"; then
+              echo "::warning title=Frontend gates::the selection could not be proved to run a test for every selected page; running every gate"
+              printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\npages=[]\n# reason: the selection did not list a per-page test for every selected page\n' > "$scope"
+            fi
+          fi
+          grep -v '^#' "$scope" >> "$GITHUB_OUTPUT"
           {
             echo "### Frontend gates"
-            sed -n 's/^mode=\(.*\)$/- Mode: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# page: \(.*\)$/- Page: \1/p' "$RUNNER_TEMP/scope.txt"
+            sed -n 's/^mode=\(.*\)$/- Mode: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# page: \(.*\)$/- Page: \1/p' "$scope"
           } >> "$GITHUB_STEP_SUMMARY"
 
   gates:

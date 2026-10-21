@@ -50,12 +50,19 @@ diff can affect; the path maps it reads live in
   visit them (`spec_pages`) and the synthetic guard tests, on one shard.
 - **Everything, whenever the answer is not certain.** A path in
   `everything` (the gate harness, `web/src/patterns/`, the theme, the router
-  shell, the Python under `app/web/`, dependencies), a `web/src/` module
-  that no file route, island or test imports, a template no route this scan
-  can see renders, a
-  static file a Python string names, any other gate input (`src/`,
-  `connectors/`, the rest of `app/`), or a selection over
-  `max_selected_share` of the pages runs the full two-shard suite.
+  shell, the Python under `app/web/`, dependencies); any import in `web/src/`
+  that resolves to no file, `tsconfig.json` alias or declared package, or a
+  module name computed at runtime; a `web/src/` module that no file route or
+  island loads (one only tests import included); a deleted module that is not
+  a route; a template rendered outside a route this scan can follow, or by a
+  name Python computes; a static file a Python string names; an endpoint with
+  no caller found by its literal path; any other gate input (`src/`,
+  `connectors/`, the rest of `app/`); a changed gate input that maps to no
+  gated page; or a selection over `max_selected_share` of the pages runs the
+  full two-shard suite. A template that includes another by a variable takes
+  part in every template change. Before a selective run, `decide` lists the
+  selection with `playwright test --list` and falls back to the full suite
+  unless every selected page has a per-page test in it.
 - **Nothing**, when the diff touches no gate input, or only tests, stories
   and the generated `schema.d.ts`.
 - **Merge queue, `main` push, manual dispatch: always the full suite**,
