@@ -86,17 +86,6 @@ def test_news_page_redirects_anon(fresh_db):
 
 
 
-# --------------------------------------------------------------------------- #
-# No first-paint layout jump: both news surfaces style themselves through a
-# body class, and that class must be in the SERVER-RENDERED markup. Adding it
-# from a DOMContentLoaded handler (the shape both pages shipped with) let the
-# browser paint the unstyled layout first and snap to the styled one after —
-# on /admin/news that moved the whole admin column 219px sideways, because the
-# page CSS also re-imposed a `.container` max-width over `base_admin.html`'s
-# `container--full`.
-# --------------------------------------------------------------------------- #
-
-
 def _admin_client(conn):
     from fastapi.testclient import TestClient
     from app.main import app
@@ -116,7 +105,7 @@ def _admin_client(conn):
     return c
 
 
-def test_admin_news_body_class_is_server_rendered(fresh_db):
+def test_admin_news_page_serves_the_shell(fresh_db):
     from src.db import get_system_db, close_system_db
 
     conn = get_system_db()
@@ -125,9 +114,6 @@ def test_admin_news_body_class_is_server_rendered(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/_legacy/admin/news")
+    r = c.get("/admin/news")
     assert r.status_code == 200
-    assert 'class="news-admin"' in r.text, "/admin/news must carry its body class in the markup"
-    assert "classList.add('news-admin')" not in r.text, (
-        "/admin/news adds its styling body class from JS — the page paints unstyled first"
-    )
+    assert 'id="agnes-spa"' in r.text

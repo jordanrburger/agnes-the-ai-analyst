@@ -249,7 +249,6 @@ _JINJA_FILES = {
     "app/web/templates/_app_rail.html",
     "app/web/templates/chat.html",
     "app/web/templates/agents.html",
-    "app/web/templates/activity_center.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
 
@@ -397,10 +396,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     r = client.get("/agents/build", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
-
-    r = client.get("/admin/activity", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/activity_center.html", r.text)
 
     r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
     assert r.status_code == 200, r.text

@@ -7,30 +7,11 @@
     "spa": true,
     "title": "Overview",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_hub.html",
-        "app/web/static/js/admin/admin_dashboard.js",
-        "app/web/static/css/section_card.css"
-      ],
-      "react": [
-        "web/src/routes/admin/index.tsx",
-        "web/src/features/admin-dashboard/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      "#admin-setup"
-    ],
-    "reason": "React adds the 'Admin' eyebrow. The setup chain is a section with a next-step note, gap notes and a step table in React and a step list with inline gap links on the twin; the same steps, links and counts in a different shape."
+    "masks": []
   }
 }

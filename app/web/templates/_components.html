@@ -462,46 +462,6 @@
 
 
 {# ─────────────────────────────────────────────────────────────────────
-   KPI card — clickable observability KPI tile. Closes #419 macro-gap
-   "Clickable KPI cards" (`.obs-kpi`).
-
-   Renders as <button> so it has native keyboard nav + screen-reader
-   semantics. Pages that need an <a> instead can pass `href` (then
-   renders <a> with role=button).
-
-   Args:
-     label    KPI title (required)
-     value    Big-number value (string; pre-formatted)
-     href     optional — renders <a> instead of <button>
-     delta    optional — small delta line below the value
-     klass    additional class tokens
-
-   TODO follow-up sweep adopters:
-     - activity_center.html, admin_sessions.html, admin_usage.html
-   ───────────────────────────────────────────────────────────────────── #}
-{% macro kpi_card(label='', value='', href=None, delta=None, klass='', attrs='') -%}
-  {%- set classes = ['obs-kpi'] -%}
-  {%- if klass %}{%- set _ = classes.append(klass) -%}{%- endif -%}
-  {%- set class_str = classes | join(' ') -%}
-  {%- if href -%}
-<a class="{{ class_str }}" href="{{ href }}" role="button"
-   {%- if attrs %} {{ attrs | safe }}{% endif %}>
-    <span class="obs-kpi-label">{{ label }}</span>
-    <span class="obs-kpi-value">{{ value }}</span>
-    {%- if delta %}<span class="obs-kpi-sub">{{ delta }}</span>{% endif %}
-</a>
-  {%- else -%}
-<button type="button" class="{{ class_str }}"
-        {%- if attrs %} {{ attrs | safe }}{% endif %}>
-    <span class="obs-kpi-label">{{ label }}</span>
-    <span class="obs-kpi-value">{{ value }}</span>
-    {%- if delta %}<span class="obs-kpi-sub">{{ delta }}</span>{% endif %}
-</button>
-  {%- endif -%}
-{%- endmacro %}
-
-
-{# ─────────────────────────────────────────────────────────────────────
    Hero search button — search-row CTA used inside hero search
    compositions. Closes #419 macro-gap "Hero search-row buttons".
 
