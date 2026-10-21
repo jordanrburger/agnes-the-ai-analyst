@@ -61,6 +61,8 @@ def continuation_note(crashed_rows: Sequence[Any]) -> str:
         for part in (getattr(row, "parts", None) or [])
         if isinstance(part, dict) and part.get("type") == "tool" and part.get("tool")
     ]
+    if not calls and not any(str(getattr(row, "content", "") or "").strip() for row in crashed_rows):
+        return ""
     restarts = len(crashed_rows)
     times = "once" if restarts == 1 else f"{restarts} times"
     lines = [

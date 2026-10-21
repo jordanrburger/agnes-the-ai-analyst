@@ -6147,7 +6147,7 @@ class ChatManager:
                 turn_id=last.turn_id,
                 message_id=last.id,
                 sender_email=getattr(last, "sender_email", None),
-                continuation_note=crash_recovery.continuation_note(crashed[::-1]) if crashed else "",
+                continuation_note=crash_recovery.continuation_note(crashed[::-1]),
             )
         except TurnAlreadySettled:
             logger.info("session %s: pending turn %s is already settled, not redelivered", live.chat_id, last.turn_id)
