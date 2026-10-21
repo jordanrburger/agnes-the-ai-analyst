@@ -1475,8 +1475,8 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   signals that are not withdrawn, at the latest complete prompt version.
   "People" for the two signal kinds means the distinct people whose
   conversations carry the signal.
-- **Storage.** One row per finding in `session_topic_findings` (migration
-  `0374`): the node, `kind`, `window_start` (the start of the window it was
+- **Storage.** One row per finding in `session_topic_findings` (Alembic
+  revision `*_session_topic_findings`): the node, `kind`, `window_start` (the start of the window it was
   detected in), `window_end` (the end of the latest window in which the
   condition held), the `metrics` it was judged on and `evidence` (up to ten
   conversation keys, newest first), both as detected, `status`,

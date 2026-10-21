@@ -1,7 +1,7 @@
 """session analysis: Topic Findings over Conversation Topics and Categories
 
-Revision ID: 0374_session_topic_findings
-Revises: 0373_users_slack_user_id_unique
+Revision ID: 0375_session_topic_findings
+Revises: 0374_knowledge_repository_leases
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0374_session_topic_findings"
-down_revision: str | Sequence[str] | None = "0373_users_slack_user_id_unique"
+revision: str = "0375_session_topic_findings"
+down_revision: str | Sequence[str] | None = "0374_knowledge_repository_leases"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
