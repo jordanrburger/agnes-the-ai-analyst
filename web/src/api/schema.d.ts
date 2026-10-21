@@ -23169,7 +23169,8 @@ export interface paths {
          *
          *     Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
          *     those that were delivered or retrieved the item, those session analysis judged successful, and those it has
-         *     analysed at all. Only chat conversations are recorded.
+         *     analysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the
+         *     audited transcript.
          */
         get: operations["get_memory_item_usage_api_memory_items__item_id__usage_get"];
         put?: never;
@@ -26727,7 +26728,9 @@ export interface paths {
         post?: never;
         /**
          * Revoke Setup Token
-         * @description Revoke (delete) a setup token. Only the owner may revoke their own tokens.
+         * @description Revoke (delete) a setup token and the access token baked into the same bundle.
+         *
+         *     Only the owner may revoke their own tokens.
          */
         delete: operations["revoke_setup_token_api_user_setup_tokens__token_id__delete"];
         options?: never;
@@ -52181,6 +52184,11 @@ export interface components {
         };
         /** MemoryItemUsageOut */
         MemoryItemUsageOut: {
+            /**
+             * Conversation Url
+             * @description Where the reviewer can open this chat: its owner opens the chat, an admin the audited transcript; null for anyone else.
+             */
+            conversation_url?: string | null;
             /** First Seen At */
             first_seen_at: string | null;
             /** Kind */
@@ -52348,10 +52356,27 @@ export interface components {
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
             /**
+             * Evidence Added By
+             * @description Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.
+             */
+            evidence_added_by?: string[];
+            /**
+             * Evidence Conversations
+             * @description How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.
+             * @default 0
+             */
+            evidence_conversations: number;
+            /**
              * Evidence Count
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Evidence People
+             * @description How many people the live evidence comes from; the same count `evidence_summary.people` gives.
+             * @default 0
+             */
+            evidence_people: number;
             evidence_summary?: components["schemas"]["MemoryEvidenceSummaryOut"] | null;
             /**
              * Evidence Withheld
@@ -52444,10 +52469,27 @@ export interface components {
             domain_ids: string[];
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /**
+             * Evidence Added By
+             * @description Names of the reviewers who added evidence by hand. Empty for a metric owner, who sees no names from the evidence.
+             */
+            evidence_added_by?: string[];
+            /**
+             * Evidence Conversations
+             * @description How many conversations the live evidence comes from; the same count `evidence_summary.conversations` gives. Evidence a reviewer added by hand names no conversation.
+             * @default 0
+             */
+            evidence_conversations: number;
+            /**
              * Evidence Count
              * @default 0
              */
             evidence_count: number;
+            /**
+             * Evidence People
+             * @description How many people the live evidence comes from; the same count `evidence_summary.people` gives.
+             * @default 0
+             */
+            evidence_people: number;
             /**
              * Gap Kind
              * @description For a source gap: fix when it describes something someone must correct in the data or documents, knowledge when it states lasting knowledge that may be promoted to memory.
@@ -52522,6 +52564,11 @@ export interface components {
             created_at: string | null;
             /** Created By */
             created_by: string | null;
+            /**
+             * Created By Name
+             * @description The display name of `created_by`, or null when no user has that id.
+             */
+            created_by_name?: string | null;
             /** Proposal Id */
             proposal_id: string | null;
             /** Revision */

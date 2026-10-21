@@ -19223,7 +19223,7 @@ def get_data_sources_overview(
 
 
 @router.get("/source-pipelines")
-async def get_source_pipelines(
+def get_source_pipelines(
     user: dict = Depends(require_admin),
 ):
     """The per-source pipeline strip — tables → sync → semantic → feeds.

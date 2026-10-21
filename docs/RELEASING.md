@@ -67,8 +67,9 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
 root: there is exactly one writer of the version number and the rename.
 
-**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
-PR carries the `release-cut` label, because two open cuts would fight over the
+**One cut at a time, but never forever.** `daily-cut.yml` refuses to cut, and
+the run fails, while any open PR carries the `release-cut` label (a run with
+nothing to cut fails too, so a green run always opened a cut PR), because two open cuts would fight over the
 same CHANGELOG rename. That guard used to have no way out: a cut is authored
 by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
 and `main` requires an approving review — so an unnoticed cut waits for a
@@ -311,7 +312,9 @@ The cut is dispatched with the exact version
 in that week). `scripts/release_cut.py` refuses a version that is not
 `YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
 not above the current `pyproject.toml` version. Every pending fragment ships
-in the cut.
+in the cut. The one exception is a hotfix cut on a release branch:
+`scripts/release_cut.py --patch --version YYYY.W.P` on `release/YYYY.W` cuts
+the next patch of the version that branch carries, in its own week.
 
 ### Landing PRs through the merge queue
 
