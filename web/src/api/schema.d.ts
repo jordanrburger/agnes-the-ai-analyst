@@ -52118,9 +52118,8 @@ export interface components {
             /**
              * As New Item
              * @description Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement as a new item; without it such an approval answers `409 target_not_active`.
-             * @default false
              */
-            as_new_item: boolean;
+            as_new_item?: boolean | null;
             /**
              * Audience
              * @description Deprecated: use scope; removed in the next release.

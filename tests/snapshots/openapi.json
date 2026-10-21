@@ -54041,10 +54041,16 @@
         "additionalProperties": false,
         "properties": {
           "as_new_item": {
-            "default": false,
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement as a new item; without it such an approval answers `409 target_not_active`.",
-            "title": "As New Item",
-            "type": "boolean"
+            "title": "As New Item"
           },
           "audience": {
             "anyOf": [

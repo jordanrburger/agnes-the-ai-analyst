@@ -409,8 +409,8 @@ class MemoryProposalDecisionIn(BaseModel):
         max_length=200,
         description="The title the approver was looking at; a different current one is `409 statement_changed`.",
     )
-    as_new_item: bool = Field(
-        False,
+    as_new_item: bool | None = Field(
+        None,
         description="Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement "
         "as a new item; without it such an approval answers `409 target_not_active`.",
     )
@@ -1070,7 +1070,7 @@ def decide_memory_proposal(
             owned_metric_ids=reviewer.owned,
             expected_statement=body.expected_statement,
             expected_title=body.expected_title,
-            as_new_item=body.as_new_item,
+            as_new_item=body.as_new_item is True,
         )
     except ReviewError as exc:
         if exc.code == "volatile_count":
