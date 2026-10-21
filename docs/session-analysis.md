@@ -1429,8 +1429,9 @@ slice built to read it. Design: spec §3.1.
   conversation, so a move or merge carries them along. Probes and
   conversations outside every Topic count toward no node. A conversation in a
   Topic with no Category is Unplaced: at Category and Theme level it is
-  counted under `unplaced`, so every level adds up to the same total as the
-  Topics.
+  counted under `unplaced`, so the Categories plus `unplaced` add up to the
+  Topics. A Category whose Theme was retired counts toward no Theme until it
+  is moved under one.
 - **Outcomes.** Conversations, distinct users, the success rate, failures,
   and the behavioural share of failures: the failures whose
   `is_technical_failure` is false. Also the count of each `failure_type`.

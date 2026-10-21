@@ -8555,8 +8555,9 @@ export interface paths {
          *     in; probes and conversations outside every Topic count toward none.
          *
          *     At `category` and `theme` level, `unplaced` carries the same health for the conversations
-         *     in a Topic that has no Conversation Category, so the level's rows plus `unplaced` add up to
-         *     the Topic rows. It is `null` at `topic` level.
+         *     in a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to
+         *     the Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`
+         *     at `topic` level.
          */
         get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
         put?: never;

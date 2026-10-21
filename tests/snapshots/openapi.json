@@ -96745,7 +96745,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -122819,7 +122819,7 @@
     },
     "/api/admin/session-analysis/taxonomy/health": {
       "get": {
-        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and conversations outside every Topic count toward none.\n\nAt `category` and `theme` level, `unplaced` carries the same health for the conversations\nin a Topic that has no Conversation Category, so the level's rows plus `unplaced` add up to\nthe Topic rows. It is `null` at `topic` level.",
+        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and conversations outside every Topic count toward none.\n\nAt `category` and `theme` level, `unplaced` carries the same health for the conversations\nin a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to\nthe Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`\nat `topic` level.",
         "operationId": "get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get",
         "parameters": [
           {
