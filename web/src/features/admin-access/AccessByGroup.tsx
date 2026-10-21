@@ -54,7 +54,11 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const narrow = useNarrow(SPLIT_QUERY)
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
   const summary = useQuery({ queryKey: ['admin-users-summary'], queryFn: client.summary })
-  const refresh = () => queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY }),
+      queryClient.invalidateQueries({ queryKey: ['admin-access-member-search'] }),
+    ])
   const waiting = useWaitingShares(api, refresh)
   const memberTerm = term.trim()
   const withMember = useQuery({
@@ -83,7 +87,14 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
       <GroupList
         groups={groups}
         accountTotal={accountTotal}
-        withMember={withMember.data ?? new Set<string>()}
+        withMember={
+          new Set([
+            ...(withMember.data?.ids ?? []),
+            ...(withMember.data?.people
+              ? ordered.filter((g) => g.is_everyone).map((g) => g.id)
+              : []),
+          ])
+        }
         grants={(group) => (overview.data ? grantCount(overview.data, group) : 0)}
         waiting={(id) =>
           waiting.forGroup({

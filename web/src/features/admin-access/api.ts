@@ -61,11 +61,14 @@ export function accessApi(api: ApiClient) {
         )
       ).map((person) => ({ id: person.id, email: person.email, name: person.name })),
     summary: (): Promise<UsersSummary> => unwrap(api.GET('/api/users/summary')),
-    groupsWithMember: async (q: string): Promise<Set<string>> => {
+    groupsWithMember: async (q: string): Promise<{ ids: Set<string>; people: number }> => {
       const found = (await unwrap(
         api.GET('/api/admin/groups/member-search', { params: { query: { q } } }),
-      )) as { matches?: { group_id?: string }[] }
-      return new Set((found.matches ?? []).map((m) => String(m.group_id ?? '')))
+      )) as { matches?: { group_id?: string }[]; matched_people?: number }
+      return {
+        ids: new Set((found.matches ?? []).map((m) => String(m.group_id ?? ''))),
+        people: found.matched_people ?? 0,
+      }
     },
     searchResources: async (resource_type: string, q: string) =>
       (await unwrap(
