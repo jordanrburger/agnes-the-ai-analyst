@@ -404,10 +404,6 @@ def create_user_identity(
     if staged is not None:
         staged.append(Identity(idx=idx, slug=slug, account_id=user_id, email=email, token=""))
 
-    password = secrets.token_urlsafe(32)
-    reset_body = api.expect("POST", f"/api/users/{user_id}/reset-password", ok=(200,))
-    reset_token = parse_qs(urlparse(reset_body["reset_url"]).query)["token"][0]
-
     member_status, member_body = api.request(
         "POST", f"/api/admin/groups/{group_id}/members", json_body={"email": email}
     )
@@ -415,6 +411,9 @@ def create_user_identity(
         raise SystemExit(f"add member {email} -> {member_status}: {json.dumps(member_body)[:400]}")
 
     pacer.wait()
+    password = secrets.token_urlsafe(32)
+    reset_body = api.expect("POST", f"/api/users/{user_id}/reset-password", ok=(200,))
+    reset_token = parse_qs(urlparse(reset_body["reset_url"]).query)["token"][0]
     confirm = httpx.post(
         f"{api.base_url}/auth/password/reset/confirm",
         data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
