@@ -261,17 +261,26 @@ class MemoryChecksPgRepository:
 
     def move_authored_checks(self, from_id: str, to_id: str, *, runner: str, conn: Connection) -> int:
         checks = self._checks
-        return int(
+        rows = conn.execute(
+            sa.select(checks.c.id, checks.c.expectations)
+            .where(
+                checks.c.proposal_id == from_id,
+                checks.c.status == CHECK_ACTIVE,
+                checks.c.created_by.is_distinct_from(runner),
+            )
+            .with_for_update()
+        ).all()
+        placeholder = {"memory_item": candidate_item_id(from_id)}
+        for check_id, expectations in rows:
+            moved = dict(expectations or {})
+            if moved.get("expected_source") == placeholder:
+                moved["expected_source"] = {"memory_item": candidate_item_id(to_id)}
             conn.execute(
                 sa.update(checks)
-                .where(
-                    checks.c.proposal_id == from_id,
-                    checks.c.status == CHECK_ACTIVE,
-                    checks.c.created_by.is_distinct_from(runner),
-                )
-                .values(proposal_id=to_id, updated_at=sa.func.now())
-            ).rowcount
-        )
+                .where(checks.c.id == check_id)
+                .values(proposal_id=to_id, expectations=moved, updated_at=sa.func.now())
+            )
+        return len(rows)
 
     def open_evaluation(
         self,

@@ -754,6 +754,8 @@ def _mergeable(row: dict[str, Any]) -> bool:
     return (
         row["target_kind"] == TARGET_KIND_MEMORY
         and not is_conflict(row)
+        and bool((row.get("payload") or {}).get("domain_ids"))
+        and (row.get("payload") or {}).get("admin_only") is not True
         and row["action"] in MERGEABLE_ACTIONS
         and row["status"] in OPEN_STATUSES
         and row["status"] != STATUS_EVALUATING

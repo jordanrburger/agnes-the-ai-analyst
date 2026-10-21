@@ -894,11 +894,13 @@ class ImprovementProposalsPgRepository:
             evidence.c.proposal_id == from_id, evidence.c.withdrawn_at.is_(None)
         )
         conn.execute(
-            sa.delete(evidence).where(
+            sa.update(evidence)
+            .where(
                 evidence.c.proposal_id == to_id,
                 evidence.c.withdrawn_at.is_not(None),
                 evidence.c.evidence_key.in_(live),
             )
+            .values(evidence_key=sa.func.left(sa.func.md5(evidence.c.evidence_key + f":superseded-by:{from_id}"), 32))
         )
         kept = sa.select(evidence.c.evidence_key).where(evidence.c.proposal_id == to_id)
         moved = conn.execute(

@@ -1,3 +1,4 @@
+import type { ImprovementApi } from './api'
 import type { StatementDraft } from './edit-statement'
 import type { MergeBody, MergeResult, ProposalSummary } from './types'
 
@@ -47,4 +48,15 @@ export function mergeMessage(checks: MergeResult['checks']): string {
     return 'Merged. Memory checks are off, so nothing runs until an admin turns them on.'
   if (checks === 'waiting') return 'Merged. The checks run again on the next check run.'
   return 'Merged. The checks run again on the new statement.'
+}
+
+export async function allWaiting(client: ImprovementApi): Promise<ProposalSummary[]> {
+  const waiting: ProposalSummary[] = []
+  let cursor: string | undefined
+  do {
+    const page = await client.proposalPage({ status: 'open', ...(cursor ? { cursor } : {}) })
+    waiting.push(...page.proposals)
+    cursor = page.next_cursor ?? undefined
+  } while (cursor)
+  return waiting
 }

@@ -137,7 +137,10 @@ def parse_combination(reply: Any, candidates: Sequence[Mapping[str, Any]]) -> Co
     target = _shown_id(reply.get("proposal_id"))
     if target not in shown:
         return None
-    statement = redact_contact_details(collapse(reply.get("statement"), MAX_COMBINED_CHARS))
+    collapsed = collapse(reply.get("statement"))
+    if len(collapsed) > MAX_COMBINED_CHARS:
+        return None
+    statement = redact_contact_details(collapsed)
     if not statement or not within_combined_ceiling(statement):
         return None
     existing = (shown[target].get("payload") or {}).get("title") or ""

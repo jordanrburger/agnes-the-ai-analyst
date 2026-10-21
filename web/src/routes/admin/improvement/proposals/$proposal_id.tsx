@@ -7,7 +7,7 @@ import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
 import { MergeDialog } from '../../../../features/improvement/MergeDialog'
-import { mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
+import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
 import { statementEditMessage } from '../../../../features/improvement/edit-statement'
 import {
   errorCode,
@@ -91,7 +91,7 @@ function ProposalRoute() {
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
   const waiting = useQuery({
     queryKey: ['improvement', 'proposals', 'open'],
-    queryFn: () => client.proposals({ status: 'open' }),
+    queryFn: () => allWaiting(client),
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
