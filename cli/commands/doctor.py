@@ -32,7 +32,7 @@ from pathlib import Path
 import typer
 
 from cli.client import RedirectHardStop, api_get
-from cli.config import _config_dir, get_server_url, get_token
+from cli.config import _config_dir, get_server_url, get_token, load_config
 
 doctor_app = typer.Typer(help="Collect a redacted support bundle (one attachable file)")
 
@@ -208,10 +208,22 @@ def _collect_clients() -> list[dict]:
 
     rows: list[dict] = []
     try:
-        enabled = [c for c in client_registry.enabled_clients() if c != "claude-code"]
+        enabled = client_registry.enabled_clients()
+        global_scope = bool(load_config().get("global_scope"))
     except Exception:  # noqa: BLE001 — diagnostics must not abort
         return rows
     for cid in enabled:
+        if cid == "claude-code" and not global_scope:
+            rows.append(
+                {
+                    "client": cid,
+                    "capability": "global",
+                    "state": "disabled",
+                    "detail": "global_scope not enabled",
+                    "hint": "",
+                }
+            )
+            continue
         try:
             states = client_registry.get(cid).status_global()
         except Exception as exc:  # noqa: BLE001
