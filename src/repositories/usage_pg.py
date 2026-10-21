@@ -374,13 +374,19 @@ class UsagePgRepository:
             SELECT
                 o.*,
                 CAST((o.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
-                LEAST(
-                    CAST((GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) AT TIME ZONE 'UTC') AS DATE),
-                    CAST(:today AS DATE)
+                GREATEST(
+                    CAST((o.started_at AT TIME ZONE 'UTC') AS DATE),
+                    LEAST(
+                        CAST((GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) AT TIME ZONE 'UTC') AS DATE),
+                        CAST(:today AS DATE)
+                    )
                 ) AS end_day,
                 o.started_at >= :since AS in_window,
                 EXISTS (
-                    SELECT 1 FROM usage_turns t WHERE t.session_file = o.turn_key AND t.occurred_at IS NOT NULL
+                    SELECT 1 FROM usage_turns t
+                WHERE t.session_file = o.turn_key
+                  AND t.occurred_at IS NOT NULL
+                  AND (t.user_id IS NULL OR t.user_id = o.user_id)
                 ) AS has_turns
             FROM owned o
             WHERE GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) >= :since
@@ -388,12 +394,17 @@ class UsagePgRepository:
         active AS (
             SELECT o.user_id, o.session, t.day, t.tokens
             FROM (
-                SELECT session_file, CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day, SUM({_TOKENS_SUM}) AS tokens
+                SELECT
+                    session_file,
+                    user_id,
+                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                    SUM({_TOKENS_SUM}) AS tokens
                 FROM usage_turns
                 WHERE occurred_at >= :since {{turn_filter}}
-                GROUP BY 1, 2
+                GROUP BY 1, 2, 3
             ) t
-            JOIN owned o ON o.turn_key = t.session_file
+            JOIN (SELECT DISTINCT turn_key, user_id, session FROM owned) o
+              ON o.turn_key = t.session_file AND (t.user_id IS NULL OR t.user_id = o.user_id)
             UNION ALL
             SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END
             FROM summaries s

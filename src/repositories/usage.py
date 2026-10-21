@@ -218,7 +218,10 @@ class UsageRepository:
             SELECT
                 *,
                 CAST(started_at AS DATE) AS start_day,
-                LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE)) AS end_day,
+                GREATEST(
+                    CAST(started_at AS DATE),
+                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE))
+                ) AS end_day,
                 started_at >= $since AS in_window
             FROM owned
             WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
