@@ -54,11 +54,9 @@ GET /api/auth/keboola/projects
 GET /api/broker/data-apps.git/{slug}/{path}
 GET /api/catalog/metrics/{metric_path}
 GET /api/catalog/profile/{table_name}
-GET /api/chat/citation
 GET /api/chat/sessions/{chat_id}/files/download
 GET /api/chat/sessions/{chat_id}/files/raw
 GET /api/chat/sessions/{chat_id}/files/thumb
-GET /api/chat/{session_id}/messages
 GET /api/collections/search
 GET /api/collections/{collection_id}
 GET /api/collections/{collection_id}/files/{file_id}/preview
@@ -221,10 +219,6 @@ POST /api/broker/data-apps
 POST /api/broker/data-apps.git/{slug}/{path}
 POST /api/broker/otlp/v1/{signal}
 POST /api/catalog/profile/{table_name}/refresh
-POST /api/chat/{session_id}/fork
-POST /api/chat/{session_id}/invite
-POST /api/chat/{session_id}/join-ticket
-POST /api/chat/{session_id}/leave
 POST /api/collections
 POST /api/collections/{collection_id}/files
 POST /api/collections/{collection_id}/files/{file_id}/move

@@ -7,5 +7,6 @@ pages/
 gates/config.json
 src/routeTree.gen.ts
 src/api/schema.d.ts
+src/api/chatFrames.d.ts
 pnpm-lock.yaml
 storybook-static/

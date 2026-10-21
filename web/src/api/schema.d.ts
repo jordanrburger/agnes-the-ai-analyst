@@ -149,8 +149,8 @@ export interface paths {
          *     this one.
          *
          *     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-         *     now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-         *     which is how /admin/tables' "Manage access" arrives.
+         *     now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+         *     /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
          */
         get: operations["admin_access_page_admin_access_get"];
         put?: never;
@@ -41179,6 +41179,132 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /**
+         * Citation
+         * @description What the citation panel shows for one ``sources`` claim: ``missing`` and ``ambiguous`` are answers, not errors.
+         */
+        Citation: {
+            /** Blocks */
+            blocks: components["schemas"]["CitationBlock"][];
+            /** Candidates */
+            candidates: components["schemas"]["CitationCandidate"][];
+            /** Columns */
+            columns: components["schemas"]["CitationColumn"][];
+            /** Defined In */
+            defined_in: components["schemas"]["CitationModel"][];
+            /** Defined In Label */
+            defined_in_label?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Eyebrow */
+            eyebrow: string;
+            /** Facts */
+            facts: components["schemas"]["CitationFact"][];
+            /** Href */
+            href?: string | null;
+            /** Href Label */
+            href_label: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "table" | "metric" | "glossary" | "document";
+            /** Lists */
+            lists: components["schemas"]["CitationList"][];
+            preview?: components["schemas"]["CitationPreview"] | null;
+            /** Ref */
+            ref: string;
+            /** Source Url */
+            source_url?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "missing" | "ambiguous";
+            /** Subtitle */
+            subtitle?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Terms */
+            terms: components["schemas"]["CitationTerm"][];
+            /** Title */
+            title: string;
+        };
+        /** CitationBlock */
+        CitationBlock: {
+            /** Code */
+            code: string;
+            /** Label */
+            label: string;
+        };
+        /** CitationCandidate */
+        CitationCandidate: {
+            /** Collection */
+            collection?: string | null;
+            /** Path */
+            path?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** CitationColumn */
+        CitationColumn: {
+            /** Masked */
+            masked?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Nullable */
+            nullable?: boolean | null;
+            /** Type */
+            type?: string | null;
+        };
+        /** CitationFact */
+        CitationFact: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** CitationList */
+        CitationList: {
+            /** Code */
+            code: boolean;
+            /** Items */
+            items: string[];
+            /** Label */
+            label: string;
+        };
+        /** CitationModel */
+        CitationModel: {
+            /** Href */
+            href: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+        };
+        /** CitationPreview */
+        CitationPreview: {
+            /** Collection Id */
+            collection_id?: string | null;
+            /** File Id */
+            file_id?: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * CitationTerm
+         * @description A cross-reference the panel can open in turn; ``kind`` and ``ref`` are null for a label that resolves nowhere.
+         */
+        CitationTerm: {
+            /** Kind */
+            kind?: ("table" | "metric" | "glossary") | null;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref?: string | null;
+        };
         /** ClaudeMdResponse */
         ClaudeMdResponse: {
             /** Content */
@@ -41234,6 +41360,72 @@ export interface components {
             available: boolean;
             /** Reason */
             reason: string | null;
+        };
+        /** CoSessionForked */
+        CoSessionForked: {
+            /** Session Id */
+            session_id: string;
+        };
+        /** CoSessionInvited */
+        CoSessionInvited: {
+            /**
+             * Is Co Session
+             * @constant
+             */
+            is_co_session: true;
+            /** Session Id */
+            session_id: string;
+        };
+        /**
+         * CoSessionJoinTicket
+         * @description A one-shot ticket for the participant join WebSocket at ``ws``.
+         */
+        CoSessionJoinTicket: {
+            /** Ticket */
+            ticket: string;
+            /** Ws */
+            ws: string;
+        };
+        /** CoSessionLeft */
+        CoSessionLeft: {
+            /**
+             * Ok
+             * @constant
+             */
+            ok: true;
+        };
+        /** CoSessionMessage */
+        CoSessionMessage: {
+            /** Content */
+            content?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Role */
+            role: string;
+            /** Sender Email */
+            sender_email?: string | null;
+            /** Tool Calls */
+            tool_calls?: components["schemas"]["CoSessionToolCall"][] | null;
+        };
+        /**
+         * CoSessionToolCall
+         * @description A stored ``{tool, args}`` entry, or the marker an interrupted turn stores in place of one.
+         */
+        CoSessionToolCall: {
+            /** Args */
+            args?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /** Interrupted */
+            interrupted?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Tool */
+            tool?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** CodeReviewAuthor */
         CodeReviewAuthor: {
@@ -97312,7 +97504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["Citation"];
                 };
             };
             /** @description Not authenticated */
@@ -99039,7 +99231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoSessionForked"];
                 };
             };
             /** @description Not authenticated */
@@ -99090,7 +99282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoSessionInvited"];
                 };
             };
             /** @description Not authenticated */
@@ -99137,7 +99329,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoSessionJoinTicket"];
                 };
             };
             /** @description Not authenticated */
@@ -99184,7 +99376,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoSessionLeft"];
                 };
             };
             /** @description Not authenticated */
@@ -99231,7 +99423,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CoSessionMessage"][];
                 };
             };
             /** @description Not authenticated */

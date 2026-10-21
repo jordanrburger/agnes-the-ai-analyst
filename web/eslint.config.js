@@ -209,6 +209,7 @@ export default defineConfig([
       'storybook-static/',
       'src/routeTree.gen.ts',
       'src/api/schema.d.ts',
+      'src/api/chatFrames.d.ts',
     ],
   },
   js.configs.recommended,

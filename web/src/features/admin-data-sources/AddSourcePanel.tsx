@@ -41,6 +41,19 @@ import {
   type Connected,
   type KeboolaForm,
 } from './connect'
+import {
+  bqRegisterBody,
+  bqRowKey,
+  checkBqRows,
+  connectionMode,
+  defaultConnection,
+  planBigQuerySave,
+  refusalText,
+  widenTables,
+  type BqRow,
+  type EnforcementMode,
+} from './bigquery'
+import { BigQueryConnectBody, BigQueryTablesBody } from './BigQuerySteps'
 import { BundleBody, PackagesOutcome, ShareBody, type Seed } from './PackageSteps'
 import {
   QUERY_MODES,
@@ -57,12 +70,12 @@ import {
   type QueryMode,
   type TablePick,
 } from './tablePicks'
-import type { DataSource, RegistryRow } from './types'
+import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
 
-type Family = 'keboola' | 'csv' | 'jira'
+type Family = 'keboola' | 'bigquery' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
 
-const FAMILIES: readonly Family[] = ['keboola', 'csv', 'jira']
+const FAMILIES: readonly Family[] = ['keboola', 'bigquery', 'csv', 'jira']
 
 export function initialChoice(add: string | undefined): Choice {
   return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
@@ -72,10 +85,32 @@ interface Registered {
   ok: string[]
   already: string[]
   failed: { name: string; error: string }[]
+  unqueryable: { name: string; error: string }[]
   syncError: string | null
 }
 
-const NOTHING_REGISTERED: Registered = { ok: [], already: [], failed: [], syncError: null }
+const NOTHING_REGISTERED: Registered = {
+  ok: [],
+  already: [],
+  failed: [],
+  unqueryable: [],
+  syncError: null,
+}
+
+const SHARED_FAILURES = new Set(['<auth>'])
+
+function rebuildError(row: RegisteredTable): string | null {
+  const errors = (row as { errors?: { table?: unknown; error?: unknown }[] }).errors ?? []
+  const own = errors.find(
+    (e) =>
+      typeof e.error === 'string' &&
+      (e.table === row.id ||
+        e.table === row.view_name ||
+        (typeof e.table === 'string' && SHARED_FAILURES.has(e.table))),
+  )
+  if (own && typeof own.error === 'string') return own.error
+  return errors.length === 0 ? (row.message ?? 'The view could not be built.') : null
+}
 
 export interface AddSourcePanelProps {
   open: boolean
@@ -86,6 +121,25 @@ export interface AddSourcePanelProps {
   brand: string
   uploadsShared: boolean
   fromPackageBuilder: boolean
+}
+
+interface RegisterItem {
+  key: string
+  name: string
+  bucket: string
+  body: RegisterTableBody
+  matches: (row: RegistryRow) => boolean
+}
+
+const EMPTY_BQ_ROWS: readonly BqRow[] = [1, 2, 3].map((n) => ({
+  key: `bq-row-${n}`,
+  dataset: '',
+  table: '',
+}))
+
+const takenText = (taken: readonly RegisterItem[], fix: string) => {
+  const one = taken.length === 1
+  return `${taken.map((t) => `“${t.name}”`).join(', ')} ${one ? 'is' : 'are'} already used by another table. ${fix}`
 }
 
 interface Settled {
@@ -276,6 +330,13 @@ export function AddSourcePanel({
   const committed = useRef(new Map<string, { id: string; name: string }>())
   const trayCounter = useRef(0)
   const generation = useRef(0)
+  const [boardVersion, setBoardVersion] = useState(0)
+  const [bqMode, setBqMode] = useState<EnforcementMode | null>(null)
+  const [bqProject, setBqProject] = useState('')
+  const [bqRows, setBqRows] = useState<readonly BqRow[]>(EMPTY_BQ_ROWS)
+  const [bqWiden, setBqWiden] = useState<string[] | null>(null)
+  const [bqConfirmWiden, setBqConfirmWiden] = useState(false)
+  const bqRowCounter = useRef(EMPTY_BQ_ROWS.length)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -291,6 +352,11 @@ export function AddSourcePanel({
       setPicks(new Map())
       setRegistered(null)
       setEarlier(NOTHING_REGISTERED)
+      setBqMode(null)
+      setBqProject('')
+      setBqRows(EMPTY_BQ_ROWS)
+      setBqWiden(null)
+      setBqConfirmWiden(false)
       startOver()
     }
   }
@@ -314,6 +380,18 @@ export function AddSourcePanel({
     queryFn: () => client.connections('keboola'),
     enabled: open,
   })
+  const bqConnections = useQuery({
+    queryKey: ['admin-data-sources', 'bigquery-connections'],
+    queryFn: () => client.connections('bigquery'),
+    enabled: open && choice === 'bigquery',
+  })
+  const bqSecrets = useQuery({
+    queryKey: ['admin-data-sources', 'secrets'],
+    queryFn: client.secrets,
+    enabled: open && choice === 'bigquery',
+  })
+  const bqConnection = defaultConnection(bqConnections.data ?? [])
+  const bqModeShown = bqMode ?? connectionMode(bqConnection)
   const rows = projects.data ?? []
   const browsable = rows.filter((c) => c.has_secret || Boolean(c.token_env?.trim()))
   const tokenless = rows.length - browsable.length
@@ -434,6 +512,7 @@ export function AddSourcePanel({
   const pending = [...picks.values()].filter((p) => !done.has(p.key))
 
   const applyBoard = (next: Board) => {
+    setBoardVersion((v) => v + 1)
     setBoard(next)
     setTrays(next.trays)
     setAssign(next.assign)
@@ -449,49 +528,48 @@ export function AddSourcePanel({
     })
   }
 
-  const register = async (): Promise<string | null> => {
-    if (!connectionId) return 'Connect a project first.'
-    if (pending.length === 0) {
-      if (!hasEarlier) return 'Select at least one table.'
-      setRegistered(earlier)
-      enterBundle(done)
-      return null
-    }
-    const unnamed = pending.find((p) => !passesRegisterCheck(p.name))
-    if (unnamed)
-      return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
+  const nothingNew = (empty: string): string | null => {
+    if (!hasEarlier) return empty
+    setRegistered(earlier)
+    enterBundle(done)
+    return null
+  }
+
+  const registerItems = async (
+    items: readonly RegisterItem[],
+    onTaken: (taken: RegisterItem[]) => string,
+  ): Promise<string | null> => {
     const outcome: Registered = {
       ok: [...earlier.ok],
       already: [...earlier.already],
       failed: [],
+      unqueryable: [...earlier.unqueryable],
       syncError: earlier.syncError,
     }
     const fresh: string[] = []
     const settled = new Map(done)
-    const taken: TablePick[] = []
+    const taken: RegisterItem[] = []
     let registry: RegistryRow[] | null = null
-    const settle = (pick: TablePick, id: string) =>
-      settled.set(pick.key, { table: { id, bucket: pick.bucket }, label: pick.name })
-    for (const pick of pending) {
+    const settle = (item: RegisterItem, id: string) =>
+      settled.set(item.key, { table: { id, bucket: item.bucket }, label: item.name })
+    for (const item of items) {
       try {
-        const row = await client.register(registerBody(pick, connectionId))
+        const row = await client.register(item.body)
+        const unbuilt = row.status === 'rebuild_failed' ? rebuildError(row) : null
+        if (unbuilt) outcome.unqueryable.push({ name: item.name, error: unbuilt })
         fresh.push(row.id)
-        settle(pick, row.id)
+        settle(item, row.id)
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 409)) {
-          outcome.failed.push({ name: pick.name, error: detailOf(error) })
+          outcome.failed.push({ name: item.name, error: detailOf(error) })
           continue
         }
         registry ??= await client.registry().catch(() => [])
-        const existing = registry.find((r) => r.id === registryId(pick.name))
-        const same =
-          existing?.connection_id === connectionId &&
-          existing.bucket === pick.bucket &&
-          existing.source_table === pick.table
-        if (same) {
-          outcome.already.push(pick.name)
-          settle(pick, existing.id)
-        } else taken.push(pick)
+        const existing = registry.find((r) => r.id === registryId(item.name))
+        if (existing && item.matches(existing)) {
+          outcome.already.push(item.name)
+          settle(item, existing.id)
+        } else taken.push(item)
       }
     }
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
@@ -504,20 +582,99 @@ export function AddSourcePanel({
           (error: unknown) => detailOf(error),
         )) ?? outcome.syncError
     setEarlier(outcome)
-    if (taken.length > 0) {
-      setPicks((current) => {
-        const next = new Map<string, TablePick>()
-        for (const [key, pick] of current)
-          next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
-        return next
-      })
-      const names = taken.map((t) => `“${t.name}”`).join(', ')
-      return `${names} ${taken.length === 1 ? 'is' : 'are'} already used by another table. Give ${taken.length === 1 ? 'it' : 'them'} a different name in the list, then register again, or untick ${taken.length === 1 ? 'it' : 'them'} to continue with the tables already registered.`
-    }
+    if (taken.length > 0) return onTaken(taken)
     if (outcome.ok.length === 0 && outcome.already.length === 0)
       return `No table was registered. ${outcome.failed.map((f) => `${f.name}: ${f.error}`).join(' · ')}`
     setRegistered(outcome)
     enterBundle(settled)
+    return null
+  }
+
+  const registerKeboola = async (): Promise<string | null> => {
+    if (!connectionId) return 'Connect a project first.'
+    if (pending.length === 0) return nothingNew('Select at least one table.')
+    const unnamed = pending.find((p) => !passesRegisterCheck(p.name))
+    if (unnamed)
+      return `“${unnamed.name || unnamed.table}” is not a valid table name — use lowercase letters, digits and underscores, starting with a letter.`
+    return registerItems(
+      pending.map((pick) => ({
+        key: pick.key,
+        name: pick.name,
+        bucket: pick.bucket,
+        body: registerBody(pick, connectionId),
+        matches: (row) =>
+          row.connection_id === connectionId &&
+          row.bucket === pick.bucket &&
+          row.source_table === pick.table,
+      })),
+      (taken) => {
+        setPicks((current) => {
+          const next = new Map<string, TablePick>()
+          for (const [key, pick] of current)
+            next.set(key, { ...pick, taken: taken.some((t) => t.key === key) })
+          return next
+        })
+        const one = taken.length === 1
+        return takenText(
+          taken,
+          `Give ${one ? 'it' : 'them'} a different name in the list, then register again, or untick ${one ? 'it' : 'them'} to continue with the tables already registered.`,
+        )
+      },
+    )
+  }
+
+  const bqCheck = checkBqRows(bqRows)
+  const bqPending = bqCheck.ready.filter((r) => !done.has(bqRowKey(r)))
+
+  const registerBigQuery = async (): Promise<string | null> => {
+    if (bqCheck.problem) return bqCheck.problem
+    if (bqPending.length === 0) return nothingNew('Fill in at least one dataset and table.')
+    return registerItems(
+      bqPending.map((r) => ({
+        key: bqRowKey(r),
+        name: r.table.trim(),
+        bucket: r.dataset.trim(),
+        body: bqRegisterBody(r),
+        matches: (row) =>
+          row.source_type === 'bigquery' &&
+          row.bucket === r.dataset.trim() &&
+          row.source_table === r.table.trim(),
+      })),
+      (taken) =>
+        takenText(
+          taken,
+          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+        ),
+    )
+  }
+
+  const register = choice === 'bigquery' ? registerBigQuery : registerKeboola
+  const newCount = choice === 'bigquery' ? bqPending.length : pending.length
+
+  const saveBigQuery = async (): Promise<string | null> => {
+    if (bqConnections.isError)
+      return 'Could not load the BigQuery connection, so the mode cannot be checked or saved. Close the wizard and try again.'
+    if (bqConnections.isPending)
+      return 'Still loading the BigQuery connection — try again in a moment.'
+    const save = planBigQuerySave(bqConnection, bqModeShown, bqProject)
+    if (save.kind === 'refuse') return save.message
+    if (save.kind === 'none') return null
+    try {
+      if (save.kind === 'update')
+        await client.updateConnection(save.id, { enforcement_mode: save.mode }, bqConfirmWiden)
+      else await client.createBigQueryConnection(save.project, save.mode, bqConfirmWiden)
+    } catch (error) {
+      const tables = widenTables(error)
+      if (tables) {
+        setBqWiden(tables)
+        return 'This change widens BigQuery access. Tick “Yes, widen access” to save it, or switch the mode back.'
+      }
+      return refusalText(error, 'Saving the BigQuery connection failed.')
+    }
+    setBqWiden(null)
+    setBqConfirmWiden(false)
+    setBqMode(null)
+    await queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     return null
   }
 
@@ -603,6 +760,12 @@ export function AddSourcePanel({
       leading: <LogoOrMonogram name={c.name} seed="keboola" size={24} />,
       searchText: c.name,
     })),
+    {
+      value: 'bigquery' as Choice,
+      title: 'BigQuery',
+      description: 'Live queries, no copy',
+      leading: <LogoOrMonogram name="BigQuery" seed="bigquery" size={24} />,
+    },
     {
       value: 'csv' as Choice,
       title: 'CSV / files',
@@ -706,45 +869,53 @@ export function AddSourcePanel({
 
   const tablesStep: PanelStep = {
     label: 'Tables',
-    body: (
-      <>
-        {banner}
-        {scopeNote}
-        {connectionId ? (
-          <TreePicker
-            key={connectionId}
-            label="Tables to register"
-            rootLabel="Buckets"
-            noun={{ one: 'table', other: 'tables' }}
-            load={load}
-            search={{
-              modes: [{ value: 'name', label: 'Name' }],
-              minLength: 1,
-              run: async (term, _mode, trail) => ({
-                matches: searchTables(await listing(), term, trail[0]?.id),
-              }),
-            }}
-            selected={selectedKeys(cachedListing, picks)}
-            onToggle={toggle}
-            rowExtra={rowExtra}
-          />
-        ) : (
-          <StateView state="failed" message="Connect a project first." />
-        )}
-      </>
-    ),
+    body:
+      choice === 'bigquery' ? (
+        <BigQueryTablesBody
+          rows={bqRows}
+          registered={new Set(bqCheck.ready.filter((r) => done.has(bqRowKey(r))).map(bqRowKey))}
+          newRowKey={() => `bq-row-${++bqRowCounter.current}`}
+          onRows={setBqRows}
+        />
+      ) : (
+        <>
+          {banner}
+          {scopeNote}
+          {connectionId ? (
+            <TreePicker
+              key={connectionId}
+              label="Tables to register"
+              rootLabel="Buckets"
+              noun={{ one: 'table', other: 'tables' }}
+              load={load}
+              search={{
+                modes: [{ value: 'name', label: 'Name' }],
+                minLength: 1,
+                run: async (term, _mode, trail) => ({
+                  matches: searchTables(await listing(), term, trail[0]?.id),
+                }),
+              }}
+              selected={selectedKeys(cachedListing, picks)}
+              onToggle={toggle}
+              rowExtra={rowExtra}
+            />
+          ) : (
+            <StateView state="failed" message="Connect a project first." />
+          )}
+        </>
+      ),
     ...(fromPackageBuilder
       ? {
-          validate: () => (pending.length > 0 || hasEarlier ? null : 'Select at least one table.'),
+          validate: () => (newCount > 0 || hasEarlier ? null : 'Select at least one table.'),
           alternative: { label: 'Register only', busyLabel: 'Registering…', run: register },
         }
       : {
           submitLabel:
-            pending.length === 0
+            newCount === 0
               ? hasEarlier
                 ? 'Continue'
                 : 'Register & continue'
-              : `Register ${pending.length === 1 ? '1 table' : `${pending.length} tables`} & continue`,
+              : `Register ${newCount === 1 ? '1 table' : `${newCount} tables`} & continue`,
           busyLabel: 'Registering…',
           validate: register,
           alternative: {
@@ -759,7 +930,14 @@ export function AddSourcePanel({
     const tables = board?.tables ?? []
     setExistingChoice('')
     if (kind === 'none') applyBoard(seedNone(tables))
-    else if (kind === 'one') applyBoard(seedOne(tables, projectName, nextTrayKey()))
+    else if (kind === 'one')
+      applyBoard(
+        seedOne(
+          tables,
+          choice === 'bigquery' ? (bqConnection?.name ?? 'BigQuery') : projectName,
+          nextTrayKey(),
+        ),
+      )
     else applyBoard(seedByBucket(tables, nextTrayKey))
   }
 
@@ -768,6 +946,7 @@ export function AddSourcePanel({
     body: board ? (
       <BundleBody
         board={board}
+        version={boardVersion}
         trays={trays}
         assign={assign}
         labels={labels}
@@ -830,21 +1009,47 @@ export function AddSourcePanel({
       : {}),
   }
 
-  const tableFlow = choice === 'keboola' || chosenProject !== null
+  const bqConnectStep: PanelStep = {
+    label: 'Connect',
+    body: (
+      <BigQueryConnectBody
+        brand={brand}
+        secrets={bqSecrets}
+        connection={{ ...bqConnections, data: bqConnection }}
+        mode={bqModeShown}
+        onMode={(mode) => {
+          setBqMode(mode)
+          setBqWiden(null)
+          setBqConfirmWiden(false)
+        }}
+        project={bqProject}
+        onProject={setBqProject}
+        widen={bqWiden}
+        confirmWiden={bqConfirmWiden}
+        onConfirmWiden={setBqConfirmWiden}
+      />
+    ),
+    busyLabel: 'Saving…',
+    validate: saveBigQuery,
+  }
+
+  const tableFlow = choice === 'keboola' || choice === 'bigquery' || chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
   const steps: PanelStep[] =
     choice === 'keboola'
       ? [sourceStep, connectStep, tablesStep, ...packageSteps]
-      : chosenProject
-        ? [
-            {
-              ...sourceStep,
-              validate: () => (projectName ? null : 'Pick a project to add tables from.'),
-            },
-            tablesStep,
-            ...packageSteps,
-          ]
-        : [sourceStep]
+      : choice === 'bigquery'
+        ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
+        : chosenProject
+          ? [
+              {
+                ...sourceStep,
+                validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+              },
+              tablesStep,
+              ...packageSteps,
+            ]
+          : [sourceStep]
 
   const finishLabel = tableFlow
     ? fromPackageBuilder
@@ -891,13 +1096,30 @@ export function AddSourcePanel({
           }))}
         />
       )}
-      {registered.ok.length > 0 && (
-        <Note tone={registered.syncError ? 'warn' : 'neutral'}>
-          {registered.syncError
-            ? `The tables are registered, but starting the sync failed: ${registered.syncError}`
-            : 'Sync started — pulling the newly registered tables.'}
-        </Note>
+      {registered.unqueryable.length > 0 && (
+        <Note
+          heading="Registered, but not queryable yet"
+          items={registered.unqueryable.map((f) => ({
+            id: f.name,
+            tone: 'warn' as const,
+            title: f.name,
+            detail: f.error,
+          }))}
+        />
       )}
+      {choice === 'bigquery'
+        ? registered.ok.length > registered.unqueryable.length && (
+            <Note tone="neutral">
+              Registered as live queries: nothing is copied, each query reads BigQuery directly.
+            </Note>
+          )
+        : registered.ok.length > 0 && (
+            <Note tone={registered.syncError ? 'warn' : 'neutral'}>
+              {registered.syncError
+                ? `The tables are registered, but starting the sync failed: ${registered.syncError}`
+                : 'Sync started — pulling the newly registered tables.'}
+            </Note>
+          )}
       {bundled && (
         <PackagesOutcome
           bundled={bundled}

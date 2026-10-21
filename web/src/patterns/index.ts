@@ -157,10 +157,12 @@ export {
   SHARING_LEVELS,
   SHARING_PENDING,
   SHARING_PENDING_HELP,
+  TIER_LABEL,
   levelOfReach,
   levelOfVisibility,
   sharingLabel,
   sharingTooltip,
+  type GrantTier,
   type SharingGroups,
   type SharingLevel,
 } from './sharing'
@@ -209,6 +211,8 @@ export {
   type QuietRowActions,
   type RowActionsProp,
   type RowSelection,
+  selectColumn,
+  type SelectColumnOptions,
 } from './IndexBody'
 export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
 export {
