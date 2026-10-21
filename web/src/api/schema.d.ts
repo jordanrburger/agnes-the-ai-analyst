@@ -52481,6 +52481,8 @@ export interface components {
             /** Title */
             title: string;
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalSummaryOut */
         MemoryProposalSummaryOut: {
@@ -52586,6 +52588,8 @@ export interface components {
             target_kind: string;
             /** Title */
             title: string;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
@@ -52846,6 +52850,20 @@ export interface components {
              * @description Checks that got more answers wrong with the proposal than without it.
              */
             worse_checks: components["schemas"]["MemoryWorseCheckOut"][];
+        };
+        /** MemoryWhoDecidesOut */
+        MemoryWhoDecidesOut: {
+            /**
+             * Domain Ids
+             * @description The domains whose curation decides it; empty for admins.
+             */
+            domain_ids: string[];
+            /**
+             * Kind
+             * @description admins: only an admin may decide it. domain_curators: an admin, or one person who curates every domain in `domain_ids`. no_shared_curator: only an admin, because no one person curates all of `domain_ids`.
+             * @enum {string}
+             */
+            kind: "admins" | "domain_curators" | "no_shared_curator";
         };
         /** MemoryWorseCheckOut */
         MemoryWorseCheckOut: {
