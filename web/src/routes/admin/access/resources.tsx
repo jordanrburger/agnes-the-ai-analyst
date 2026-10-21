@@ -108,31 +108,36 @@ function AccessResourcesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access/resources')} />}
       notice={
-        files.isError ? (
-          <Note tone="warn">
-            Searching files beyond the preview failed, so files outside it are not listed. Search
-            again to retry.
-          </Note>
-        ) : handoffTable ? (
-          <Note
-            tone="neutral"
-            heading={
-              containing.length > 0
-                ? `${handoffTable} reaches people through ${containing.length === 1 ? 'one data package' : `${containing.length} data packages`}`
-                : `${handoffTable} is in no data package`
-            }
-            actions={[
-              { label: 'Show everything', onClick: () => setSearch({ resource: undefined }) },
-            ]}
-          >
-            {containing.length > 0
-              ? `Grant the package, not the table: ${containing.map((row) => `${row.name} (${reachText(row).toLowerCase()})`).join(', ')}.`
-              : 'No analyst receives it until it is in a data package. Put it in one in Data, then share the package.'}
-          </Note>
-        ) : truncated ? (
-          <Note tone="neutral">
-            Files: showing granted files and a preview of the rest. Search finds a file by name.
-          </Note>
+        files.isError || handoffTable || truncated ? (
+          <>
+            {files.isError && (
+              <Note tone="warn">
+                Searching files beyond the preview failed, so files outside it are not listed.
+                Search again to retry.
+              </Note>
+            )}
+            {handoffTable ? (
+              <Note
+                tone="neutral"
+                heading={
+                  containing.length > 0
+                    ? `${handoffTable} reaches people through ${containing.length === 1 ? 'one data package' : `${containing.length} data packages`}`
+                    : `${handoffTable} is in no data package`
+                }
+                actions={[
+                  { label: 'Show everything', onClick: () => setSearch({ resource: undefined }) },
+                ]}
+              >
+                {containing.length > 0
+                  ? `Grant the package, not the table: ${containing.map((row) => `${row.name} (${reachText(row).toLowerCase()})`).join(', ')}.`
+                  : 'No analyst receives it until it is in a data package. Put it in one in Data, then share the package.'}
+              </Note>
+            ) : truncated ? (
+              <Note tone="neutral">
+                Files: showing granted files and a preview of the rest. Search finds a file by name.
+              </Note>
+            ) : null}
+          </>
         ) : undefined
       }
       sharedToolbar={{
