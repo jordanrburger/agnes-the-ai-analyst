@@ -240,8 +240,13 @@ copy the token anywhere.
   spend, `max_session_tokens`) take effect only after a restart of the
   processes the save response's `restart_targets` names: one
   `POST /api/admin/processes/restart` with `{"target": "<target>"}` per
-  target (chat needs `api` and `gateway`), with the operator's OK, recorded
-  in the report, and nothing tested until `/api/health` answers again.
+  target (chat needs `api` and `gateway`), with the operator's OK and
+  recorded in the report. A request only asks the processes to restart;
+  `GET /api/admin/processes/restarts` lists each request with the answer of
+  every process that took it. Nothing is tested until each request shows an
+  answer `restarting` from a process of its target and `/api/health` answers
+  again after that; `skipped_unsupervised`, or no answer within a few
+  minutes, means the restart did not happen: stop and ask the operator.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
