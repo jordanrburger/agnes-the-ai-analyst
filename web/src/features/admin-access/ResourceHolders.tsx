@@ -256,7 +256,7 @@ function ShareWithGroups({
     setBusy(true)
     setError(undefined)
     try {
-      await client.batch(
+      const result = await client.batch(
         Object.entries(chosen).map(([group_id, requirement]) => ({
           op: 'create',
           group_id,
@@ -267,7 +267,11 @@ function ShareWithGroups({
         })),
       )
       await refresh()
-      toast.success(`Shared ${row.name} with ${count(picked, 'group', 'groups')}`)
+      if (result.follow_up_failed.length > 0)
+        toast.error(
+          `Shared ${row.name}, but ${count(result.follow_up_failed.length, 'follow-up step', 'follow-up steps')} failed. Check the groups below and try again.`,
+        )
+      else toast.success(`Shared ${row.name} with ${count(picked, 'group', 'groups')}`)
       close()
     } catch (failure) {
       setError(errorText(failure))

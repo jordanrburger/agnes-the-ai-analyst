@@ -25,6 +25,12 @@ export function accessApi(api: ApiClient) {
       unwrap(api.DELETE('/api/admin/grants/{grant_id}', { params: { path: { grant_id } } })),
     batch: (items: GrantBatchItem[]) =>
       unwrap(api.POST('/api/admin/grants:batch', { body: { items } })),
+    searchResources: async (resource_type: string, q: string) =>
+      (await unwrap(
+        api.GET('/api/admin/access/resources/{resource_type}/search', {
+          params: { path: { resource_type }, query: { q, limit: 50 } },
+        }),
+      )) as Record<string, unknown>[],
   }
 }
 

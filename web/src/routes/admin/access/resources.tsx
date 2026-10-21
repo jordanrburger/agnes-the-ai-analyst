@@ -21,6 +21,7 @@ import {
   packagesHolding,
   reachText,
   resourceSearchText,
+  withFoundItems,
   type ResourceRow,
 } from '../../../features/admin-access/model'
 import { ResourceHolders, ShareButton } from '../../../features/admin-access/ResourceHolders'
@@ -67,9 +68,24 @@ function AccessResourcesRoute() {
   const setSearch = (next: ResourcesSearch) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...next }), replace: true })
   const selection = useMemo(() => selectionOf(search), [search])
+  const term = (search.q ?? '').trim()
+  const searchesFiles = Boolean(overview.data?.resources.some((r) => r.type_key === 'corpus_file'))
+  const files = useQuery({
+    queryKey: ['admin-access-file-search', term],
+    queryFn: () => client.searchResources('corpus_file', term),
+    enabled: searchesFiles && term.length >= 2,
+  })
   const sections = useMemo(
-    () => (overview.data ? buildSections(overview.data) : []),
-    [overview.data],
+    () =>
+      overview.data
+        ? withFoundItems(
+            overview.data,
+            buildSections(overview.data),
+            'corpus_file',
+            files.data ?? [],
+          )
+        : [],
+    [overview.data, files.data],
   )
   const facets = useMemo(() => resourceFacets(sections), [sections])
   const selected = findRow(sections, search.resource)

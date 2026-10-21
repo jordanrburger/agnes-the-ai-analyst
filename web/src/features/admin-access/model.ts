@@ -148,6 +148,7 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
     held.set(key, list)
   }
   const byFamily = new Map<string, ResourceRow[]>()
+  const seen = new Set<string>()
   for (const resource of overview.resources) {
     for (const block of resource.blocks) {
       const items = Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []
@@ -155,6 +156,7 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
         const id = text(item.resource_id)
         if (!id) continue
         const key = resourceKey(resource.type_key, id)
+        seen.add(key)
         const holders = (held.get(key) ?? []).sort(
           (a, b) => Number(b.everyone) - Number(a.everyone) || a.name.localeCompare(b.name),
         )
@@ -177,6 +179,34 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
       }
     }
   }
+  const kinds = new Map(overview.resources.map((r) => [r.type_key, r]))
+  for (const [key, holders] of held) {
+    const grant = holders[0]?.grant
+    const resource = grant ? kinds.get(grant.resource_type) : undefined
+    if (!grant || !resource || seen.has(key)) continue
+    const dangling = holders.find((h) => h.grant.dangling_status)?.grant.dangling_status
+    const rows = byFamily.get(resource.family) ?? []
+    rows.push({
+      key,
+      type: resource.type_key,
+      typeDisplay: resource.type_display,
+      typeDescription: resource.type_description ?? '',
+      family: resource.family,
+      id: grant.resource_id,
+      name: grant.resource_id,
+      description:
+        dangling === 'missing'
+          ? 'Points at nothing: this id never existed, so no restore brings it back.'
+          : dangling
+            ? 'Points at nothing: deleted. The grant is kept so the delete can be undone.'
+            : '',
+      owner: '',
+      blockName: '',
+      canRequire: true,
+      holders,
+    })
+    byFamily.set(resource.family, rows)
+  }
   return overview.families
     .map((family) => ({
       key: family.key,
@@ -187,6 +217,56 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
       ),
     }))
     .filter((family) => family.rows.length > 0)
+}
+
+export function withFoundItems(
+  overview: AccessOverview,
+  sections: FamilySection[],
+  type: string,
+  items: Record<string, unknown>[],
+): FamilySection[] {
+  const resource = overview.resources.find((r) => r.type_key === type)
+  if (!resource || items.length === 0) return sections
+  const groups = new Map(overview.groups.map((g) => [g.id, g]))
+  const known = new Set(sections.flatMap((s) => s.rows.map((r) => r.key)))
+  const extra: ResourceRow[] = []
+  for (const item of items) {
+    const id = text(item.resource_id)
+    const key = resourceKey(type, id)
+    if (!id || known.has(key)) continue
+    known.add(key)
+    extra.push({
+      key,
+      type,
+      typeDisplay: resource.type_display,
+      typeDescription: resource.type_description ?? '',
+      family: resource.family,
+      id,
+      name: text(item.name) || id,
+      description: text(item.description),
+      owner: text(item.owner_email),
+      blockName: text(item.block_name),
+      canRequire: true,
+      holders: overview.grants
+        .filter((g) => g.resource_type === type && g.resource_id === id)
+        .map((g) => holderOf(g, groups)),
+    })
+  }
+  if (extra.length === 0) return sections
+  const has = sections.some((s) => s.key === resource.family)
+  const family = overview.families.find((f) => f.key === resource.family)
+  const base = has
+    ? sections
+    : [
+        ...sections,
+        {
+          key: resource.family,
+          name: family?.display_name ?? resource.family_display,
+          blurb: family?.blurb ?? '',
+          rows: [],
+        },
+      ]
+  return base.map((s) => (s.key === resource.family ? { ...s, rows: [...s.rows, ...extra] } : s))
 }
 
 export function reachOf(row: ResourceRow): string {

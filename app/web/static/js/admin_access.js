@@ -4170,7 +4170,9 @@
     if (byBtn) {
       const next = _normalizeBy(byBtn.dataset.by) || "group";
       if (next === "resource") {
-        window.location.assign("/admin/access/resources");
+        const carried = new URLSearchParams(window.location.search);
+        carried.set("by", "resource");
+        window.location.assign(`/admin/access?${carried.toString()}`);
         return;
       }
       if (next !== viewMode) {

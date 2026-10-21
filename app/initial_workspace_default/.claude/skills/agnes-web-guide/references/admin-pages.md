@@ -55,7 +55,8 @@ who receives it:
   or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
   The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
-  exactly does this user see?". Switching to the by-resource lens lists every
+  exactly does this user see?". The by-resource view now lives at
+  `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in
   collections* — each naming its owner and, for a collection, its file count,
   so "what files exist here and whose are they" is answerable without opening
