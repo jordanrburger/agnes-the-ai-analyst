@@ -132,6 +132,7 @@ class Citation(BaseModel):
     candidates: list[CitationCandidate]
     href: str | None = None
     href_label: str
+    source_url: str | None = None
     preview: CitationPreview | None = None
 
 

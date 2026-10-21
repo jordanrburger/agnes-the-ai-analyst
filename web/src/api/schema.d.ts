@@ -36641,6 +36641,8 @@ export interface components {
             preview?: components["schemas"]["CitationPreview"] | null;
             /** Ref */
             ref: string;
+            /** Source Url */
+            source_url?: string | null;
             /**
              * Status
              * @enum {string}
