@@ -39,9 +39,7 @@ NAMED_AGENT = "named-agent"
 
 SINCE = datetime(2000, 1, 1, tzinfo=UTC)
 
-EXEMPT_READS = {
-    "MemoryItemsPgRepository.chat_conversations": "reads session facets, not memory rows",
-}
+EXEMPT_READS: dict[str, str] = {}
 
 
 @pytest.fixture

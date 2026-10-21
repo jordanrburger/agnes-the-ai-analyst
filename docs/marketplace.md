@@ -147,6 +147,20 @@ in migration `0098_everyone_becomes_a_scope` — an instance-wide mandatory plug
 `requirement='required'` grant at `scope='everyone'`; the column survives only
 as a legacy read for the DuckDB-side reconcile.
 
+Installing a curated plugin checks the same set the served feed delivers
+(`served_plugin_keys`, the grant plus the instance switch and local-directory
+checks `resolve_allowed_plugins` applies), so an admin's god-mode no longer lets
+them subscribe to a plugin the feed would never serve:
+`POST /api/marketplace/curated/{id}/{name}/install` and `agnes library add`
+answer 409, "grant it to one of your groups first" when no grant reaches the
+plugin, or a "not available on this server" message when it is granted but not
+servable. The detail's `installed` / `installable` follow the same set. A subscription left
+without a grant (made before the check, or whose grant was revoked) is listed in
+`GET /api/my-stack` as `undelivered` with a reason (`no_grant`, or `unavailable`
+when the plugin is disabled, removed or not synced), which `agnes my-stack
+show` and `agnes refresh-marketplace` print. The `marketplace.git_fetch` audit
+row records the `included` plugins and the `dropped` subscriptions.
+
 **Two filtering layers — `admin_disabled` gates above RBAC.** Before the
 grant/group join runs, a plugin an admin disables via the `/admin/marketplaces`
 Details modal (`marketplace_plugins.admin_disabled = TRUE`) is removed

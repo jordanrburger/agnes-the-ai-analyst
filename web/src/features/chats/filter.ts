@@ -1,26 +1,33 @@
-import type { ExclusiveFacet, Facet, FacetSelection } from '../../patterns'
-import type { ChatFacetOption, ChatRow, ChatsList, ChatSort, ChatStatus } from './types'
+import type { Facet, IndexOrdering } from '../../patterns'
+import type { ChatFacetOption, ChatRow, ChatsList, ChatView } from './types'
 
-export const SORT_OPTIONS: { value: ChatSort; label: string }[] = [
-  { value: 'updated_desc', label: 'Recent activity' },
-  { value: 'updated_asc', label: 'Oldest activity' },
-  { value: 'name_asc', label: 'Name A–Z' },
-  { value: 'name_desc', label: 'Name Z–A' },
-  { value: 'agent_asc', label: 'Agent A–Z' },
-  { value: 'agent_desc', label: 'Agent Z–A' },
+export const VIEWS: { id: ChatView; label: string; empty: string }[] = [
+  { id: 'active', label: 'Active', empty: 'No active conversations.' },
+  { id: 'pinned', label: 'Pinned', empty: 'Nothing pinned. Pin a chat you keep coming back to.' },
+  { id: 'shared', label: 'Shared', empty: 'No shared conversations.' },
+  { id: 'archived', label: 'Archived', empty: 'Nothing archived.' },
+  { id: 'all', label: 'All', empty: 'No conversations yet.' },
 ]
 
-export function statusFacet(counts: ChatsList['counts'] | undefined): ExclusiveFacet {
-  return {
-    key: 'status',
-    label: 'Show',
-    defaultValue: 'active',
-    options: [
-      { value: 'active', label: 'Active', count: counts?.active },
-      { value: 'archived', label: 'Archived', count: counts?.archived },
-      { value: 'all', label: 'All', count: counts?.all },
-    ],
+export function inView(row: ChatRow, view: ChatView): boolean {
+  switch (view) {
+    case 'all':
+      return true
+    case 'archived':
+      return row.archived
+    case 'pinned':
+      return row.pinned && !row.archived
+    case 'shared':
+      return row.shared && !row.archived
+    default:
+      return !row.archived
   }
+}
+
+export function viewCounts(rows: ChatRow[]): Record<ChatView, number> {
+  const counts = { active: 0, pinned: 0, shared: 0, archived: 0, all: 0 }
+  for (const row of rows) for (const v of VIEWS) if (inView(row, v.id)) counts[v.id] += 1
+  return counts
 }
 
 function optionFacet(
@@ -50,38 +57,26 @@ export function chatFacets(list: ChatsList | undefined): Facet<ChatRow>[] {
   return facets
 }
 
-export function inStatus(row: ChatRow, status: ChatStatus): boolean {
-  if (status === 'all') return true
-  return status === 'archived' ? row.archived : !row.archived
-}
-
-export function matchesFacets(
-  row: ChatRow,
-  facets: Facet<ChatRow>[],
-  selection: FacetSelection,
-): boolean {
-  return facets.every((f) => {
-    const chosen = selection[f.key] ?? []
-    return chosen.length === 0 || f.values(row).some((v) => chosen.includes(v))
-  })
-}
-
 export const chatSearchText = (row: ChatRow): string => row.search
 
 function compare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' })
 }
 
-export function sortChats(rows: ChatRow[], sort: ChatSort): ChatRow[] {
-  const sorted = [...rows]
-  const byUpdated = (a: ChatRow, b: ChatRow) => compare(a.updated_iso, b.updated_iso)
-  const order: Record<ChatSort, (a: ChatRow, b: ChatRow) => number> = {
-    updated_desc: (a, b) => byUpdated(b, a),
-    updated_asc: byUpdated,
-    name_asc: (a, b) => compare(a.title, b.title),
-    name_desc: (a, b) => compare(b.title, a.title),
-    agent_asc: (a, b) => compare(a.agent_label, b.agent_label) || byUpdated(b, a),
-    agent_desc: (a, b) => compare(b.agent_label, a.agent_label) || byUpdated(b, a),
-  }
-  return sorted.sort((a, b) => Number(b.pinned) - Number(a.pinned) || order[sort](a, b))
-}
+const pinnedFirst =
+  (order: (a: ChatRow, b: ChatRow) => number) =>
+  (a: ChatRow, b: ChatRow): number =>
+    Number(b.pinned) - Number(a.pinned) || order(a, b)
+
+const byUpdated = (a: ChatRow, b: ChatRow) => compare(a.updated_iso, b.updated_iso)
+
+export const ORDERINGS: IndexOrdering<ChatRow>[] = [
+  { id: 'recent', label: 'Recent activity', compare: pinnedFirst((a, b) => byUpdated(b, a)) },
+  { id: 'oldest', label: 'Oldest activity', compare: pinnedFirst(byUpdated) },
+  { id: 'name', label: 'Name', compare: pinnedFirst((a, b) => compare(a.title, b.title)) },
+  {
+    id: 'agent',
+    label: 'Agent',
+    compare: pinnedFirst((a, b) => compare(a.agent_label, b.agent_label) || byUpdated(b, a)),
+  },
+]

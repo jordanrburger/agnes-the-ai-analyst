@@ -9,8 +9,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.api.admin_session_taxonomy_health import TaxonomyNodeHealth
 from app.auth.access import require_admin
-from app.instance_config import get_session_analysis_clustering_config
+from app.instance_config import get_memory_config, get_session_analysis_clustering_config
 from src.audit_helpers import log_safe
+from src.corporate_memory.impact import empty_node_impact, node_impact
 from src.repositories import session_taxonomy_repo, session_topics_repo
 from src.repositories.session_taxonomy_pg import TaxonomyEditRefused
 
@@ -21,6 +22,15 @@ NodeStatus = Literal["active", "dormant", "retired", "merged"]
 EventKind = Literal["created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired"]
 
 _REFUSAL_STATUS = {"not_found": 404, "conflict": 409, "invalid": 422}
+
+
+class TaxonomyNodeImpact(BaseModel):
+    attributed: int
+    attributed_succeeded: int
+    attributed_success_rate: float | None
+    unattributed: int
+    unattributed_succeeded: int
+    unattributed_success_rate: float | None
 
 
 class TaxonomyNode(BaseModel):
@@ -41,6 +51,10 @@ class TaxonomyNode(BaseModel):
     conversations: int = Field(default=0, description="Placed conversations in the active run under this node.")
     health: TaxonomyNodeHealth | None = Field(
         default=None, description="Per-node health over the trailing `days` window; null for a retired or merged node."
+    )
+    impact: TaxonomyNodeImpact | None = Field(
+        default=None,
+        description="Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off.",
     )
 
 
@@ -162,7 +176,21 @@ def _with_health(nodes: list[dict[str, Any]], days: int) -> list[dict[str, Any]]
         for level in sorted(levels)
         for row in repo.node_health(level=level, since=since, until=until)
     }
-    return [{**node, "health": health.get(node["id"])} for node in nodes]
+    impact = _impact(since, until)
+    return [
+        {
+            **node,
+            "health": health.get(node["id"]),
+            "impact": None if impact is None or node["id"] not in health else impact.get(node["id"], empty_node_impact()),
+        }
+        for node in nodes
+    ]
+
+
+def _impact(since: datetime, until: datetime) -> dict[str, dict[str, Any]] | None:
+    if get_memory_config() is None:
+        return None
+    return node_impact(since=since, until=until)
 
 
 def _run_summary() -> dict[str, Any] | None:

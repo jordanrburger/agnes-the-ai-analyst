@@ -46,6 +46,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.pat_resolver import resolve_token_to_user
 from app.marketplace_server import git_backend
+from src import marketplace_filter
 from src.audit_helpers import log_safe
 from src.db import get_system_db
 
@@ -315,6 +316,16 @@ async def _run_git_http_backend(env: dict, body: bytes) -> tuple[int, list[tuple
     return status_code, headers, body_stream()
 
 
+def _delivery_params(conn, user: dict, plugins: list[dict]) -> Optional[dict]:
+    served = {(p["marketplace_id"], p["original_name"]) for p in plugins}
+    try:
+        dropped = marketplace_filter.undelivered_subscriptions(conn, user["id"], served)
+    except Exception:
+        logger.exception("Failed to list undelivered plugins for user %r", user.get("id"))
+        return None
+    return {"included": sorted(p["prefixed_name"] for p in plugins), "dropped": dropped}
+
+
 async def _marketplace_git(path: str, request: Request):
     token = token_from_basic_auth(request.headers.get("authorization"))
     if not token:
@@ -332,6 +343,8 @@ async def _marketplace_git(path: str, request: Request):
         logger.exception("get_system_db() failed")
         return _server_error()
 
+    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
+
     def _resolve_and_build_repo():
         """Sync — auth (DB read) + repo build (DB read + disk hashing, and
         on a cache miss a full dulwich repo build). Run via
@@ -344,7 +357,7 @@ async def _marketplace_git(path: str, request: Request):
         # Git channel doesn't need the reason — just auth yes/no.
         user, _reason = resolve_token_to_user(conn, token)
         if not user:
-            return None, None
+            return None, None, None
         # Restricted principals (co-session / agent-session) have no
         # marketplace-git surface: reject them outright instead of letting
         # ``ensure_repo_for_user`` or the ``user.get(...)`` calls below
@@ -353,19 +366,21 @@ async def _marketplace_git(path: str, request: Request):
         from app.auth.session_principal import PRINCIPAL_TYPES
 
         if isinstance(user, PRINCIPAL_TYPES):
-            return None, None
+            return None, None, None
         try:
-            repo_path = git_backend.ensure_repo_for_user(conn, user)
+            plugins = marketplace_filter.resolve_user_marketplace(conn, user)
+            repo_path = git_backend.ensure_repo_for_user(conn, user, plugins=plugins)
         except Exception:
             # ``user`` may be a restricted principal (frozen dataclass, no
             # ``.get``) — never let the diagnostic label raise inside except.
             label = user.get("email") or user.get("id") if isinstance(user, dict) else type(user).__name__
             logger.exception("Failed to build repo for user %r", label)
-            return user, None
-        return user, repo_path
+            return user, None, None
+        delivery = _delivery_params(conn, user, plugins) if action == "marketplace.git_fetch" else None
+        return user, repo_path, delivery
 
     try:
-        user, repo_path = await run_in_threadpool(_resolve_and_build_repo)
+        user, repo_path, delivery = await run_in_threadpool(_resolve_and_build_repo)
     finally:
         # DB touchpoints (resolve_token_to_user, ensure_repo_for_user) are
         # both done — close before spawning the subprocess, which only reads
@@ -386,11 +401,11 @@ async def _marketplace_git(path: str, request: Request):
     # never before. Classified fetch vs push by the git smart-HTTP endpoint
     # name, not by HTTP method: both info/refs and git-upload-pack
     # negotiation (fetch) can arrive as GET or POST.
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
     log_safe(
         user_id=user.get("id") if isinstance(user, dict) else None,
         action=action,
         resource=f"marketplace.git:{user.get('id') if isinstance(user, dict) else 'unknown'}",
+        params=delivery,
     )
 
     body = await request.body()

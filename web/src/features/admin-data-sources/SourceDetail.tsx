@@ -13,6 +13,9 @@ import { ENFORCEMENT_MODES, connectionMode } from './bigquery'
 import { sourcePipeline } from './model'
 import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
+import type { ApiClient } from '../../api/client'
+import type { AdminDataSourcesClient } from './api'
+import { SharePointOps } from './SharePointOps'
 import type { DataSource, SourceConnection } from './types'
 
 const count = (n: number | undefined) => String(n ?? 0)
@@ -294,7 +297,17 @@ function DerivedSection({ source, actions }: { source: DataSource; actions: Sour
   )
 }
 
-export function SourceDetail({ source, actions }: { source: DataSource; actions: SourceActions }) {
+export function SourceDetail({
+  source,
+  actions,
+  client,
+  api,
+}: {
+  source: DataSource
+  actions: SourceActions
+  client: AdminDataSourcesClient
+  api: ApiClient
+}) {
   const next = source.feeds?.next
   const connection = actions.connection
   return (
@@ -332,6 +345,9 @@ export function SourceDetail({ source, actions }: { source: DataSource; actions:
             Edit sharing
           </AppLink>
         </SidePanelSection>
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointOps source={source} client={client} api={api} />
       )}
       <SidePanelSection title="Pipeline">
         <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />
