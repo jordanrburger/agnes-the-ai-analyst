@@ -1563,9 +1563,9 @@ def revoke_setup_token(
     owned = {r["id"] for r in rows}
     if token_id not in owned:
         raise HTTPException(status_code=404, detail="Setup token not found")
+    bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
     if not repo.mark_used(token_id):
         raise HTTPException(status_code=404, detail="Setup token not found")
-    bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
     repo.delete(token_id)
     log_safe(
         user_id=user["id"],
