@@ -1153,6 +1153,26 @@ def conversation_export_lease() -> Iterator[bool]:
                 conn.commit()
 
 
+_SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
+
+
+@contextlib.contextmanager
+def semantic_model_apply_lease(slug: str) -> Iterator[None]:
+    if not _lease_use_pg():
+        yield
+        return
+    params = {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug}
+    engine = get_engine()
+    with engine.connect() as conn:
+        conn.execute(sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"), params)
+        conn.commit()
+        try:
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(:ns, hashtext(:slug))"), params)
+            conn.commit()
+
+
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
 
 _BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS = 15.0

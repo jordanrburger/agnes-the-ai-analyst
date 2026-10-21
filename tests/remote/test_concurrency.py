@@ -162,20 +162,22 @@ def _burst(base_url: str, token: str, timeout_s: float, count: int, method: str,
 def test_concurrent_identical_semantic_apply_never_500s(admin, remote_config):
     name = f"{remote_config.slug_prefix.replace('-', '_')}concurrent_model"
     document = SEMANTIC_DOCUMENT.format(name=name)
-    results = _burst(
-        remote_config.base_url,
-        remote_config.admin_token,
-        remote_config.http_timeout_s,
-        SEMANTIC_APPLIES,
-        "POST",
-        "/api/semantic-models/apply",
-        {"document": document},
-    )
-    model_ids = {str((b.get("model") or {}).get("id") or b.get("slug")) for status, b in results if status == 200}
-    for model_id in model_ids - {"None"}:
-        admin.delete(f"/api/admin/semantic-models/{model_id}")
+    try:
+        results = _burst(
+            remote_config.base_url,
+            remote_config.admin_token,
+            remote_config.http_timeout_s,
+            SEMANTIC_APPLIES,
+            "POST",
+            "/api/semantic-models/apply",
+            {"document": document},
+        )
+    finally:
+        cleanup = admin.delete(f"/api/admin/semantic-models/{name}")
     statuses = sorted(status for status, _ in results)
-    assert all(status < 500 for status in statuses), (
-        f"C5-005: {SEMANTIC_APPLIES} concurrent applies of one document must create-or-replace (200) or refuse "
-        f"with a typed 409, never 500; statuses={statuses}"
+    assert all(status == 200 for status in statuses), (
+        f"C5-005: {SEMANTIC_APPLIES} concurrent applies of one document must each create-or-replace (200), "
+        f"never 500; statuses={statuses}"
     )
+    assert {b.get("outcome") for _, b in results} == {"applied"}, f"C5-005: every apply must be applied; {results}"
+    assert cleanup.status_code in (200, 204), f"C5-005 cleanup: deleting the probe model failed; {brief(cleanup)}"

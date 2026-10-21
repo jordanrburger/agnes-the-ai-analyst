@@ -52,6 +52,7 @@ from app.services.semantic_object_detail import (
     build_semantic_object_detail,
 )
 from src.audit_helpers import client_kind_from_user
+from src.db_pg import semantic_model_apply_lease
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -503,6 +504,12 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
       guard against here.
     - ``stale_document`` — ``expected_content_hash`` no longer matches.
     """
+    slug, result = _validated_slug(document)
+    _check_write_guards(slug, expected_content_hash)
+    return slug, result
+
+
+def _validated_slug(document: str):
     result = validate_document(document)
     if not result.ok:
         raise SemanticApplyError("invalid_document", "; ".join(str(e) for e in result.errors))
@@ -510,7 +517,10 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
     slug = models[0].get("name") if models else None
     if not slug:
         raise SemanticApplyError("invalid_document", "Document declares no semantic_model entry with a name")
+    return slug, result
 
+
+def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
@@ -526,7 +536,6 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
                 "stale_document",
                 f"model '{slug}' changed since it was read — re-read it and re-apply",
             )
-    return slug, result
 
 
 def apply_manual_model(
@@ -548,7 +557,19 @@ def apply_manual_model(
     or already-``manual`` model is unaffected: same ``upsert`` path as
     before, under ``source='manual'``.
     """
-    slug, result = _check_apply(document, expected_content_hash)
+    slug, result = _validated_slug(document)
+    with semantic_model_apply_lease(slug):
+        return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
+
+
+def _apply_manual_model_locked(
+    slug: str,
+    result,
+    document: str,
+    description: str | None,
+    expected_content_hash: str | None,
+) -> dict:
+    _check_write_guards(slug, expected_content_hash)
     content_hash = hashlib.sha256(document.encode()).hexdigest()
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and existing.get("sync_mode") == "detached":
