@@ -472,11 +472,7 @@ export function useSourceActions(
       <ConfirmAction
         open={dialog?.kind === 'remove-master'}
         title="Remove the semantic-layer token?"
-        body={
-          <>
-            Semantic-layer sync for this project stops working until a new token is set.
-          </>
-        }
+        body={<>Semantic-layer sync for this project stops working until a new token is set.</>}
         confirmLabel="Remove token"
         busyLabel="Removing…"
         busy={busy}
@@ -488,9 +484,7 @@ export function useSourceActions(
         open={dialog?.kind === 'unbind'}
         title="Forget the bound project?"
         body={
-          <>
-            The next token you store binds this connection to whichever project that token opens.
-          </>
+          <>The next token you store binds this connection to whichever project that token opens.</>
         }
         confirmLabel="Forget project"
         busyLabel="Clearing…"
@@ -518,11 +512,7 @@ export function useSourceActions(
       <ConfirmAction
         open={dialog?.kind === 'delete'}
         title="Delete source?"
-        body={
-          <>
-            “{source.name}” will be removed. This cannot be undone.
-          </>
-        }
+        body={<>“{source.name}” will be removed. This cannot be undone.</>}
         confirmLabel="Delete"
         busyLabel="Deleting…"
         busy={busy}

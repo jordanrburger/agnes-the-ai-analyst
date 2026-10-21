@@ -17,7 +17,8 @@ import type { DataSource, SourceConnection } from './types'
 const count = (n: number | undefined) => String(n ?? 0)
 
 const ENFORCEMENT_MEANING = {
-  service: 'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
+  service:
+    'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
 } as const
 
