@@ -88536,7 +88536,8 @@
               {
                 "enum": [
                   "incomplete_draft",
-                  "copies_conversation"
+                  "copies_conversation",
+                  "unusable_output"
                 ],
                 "type": "string"
               },

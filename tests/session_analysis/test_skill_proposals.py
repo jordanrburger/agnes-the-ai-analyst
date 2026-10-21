@@ -105,15 +105,15 @@ def test_an_overlap_with_a_shown_skill_becomes_an_update_of_it():
     assert routing.draft.target["path"] == "plugins/finance/skills/invoice-checks/SKILL.md"
 
 
-def test_a_name_that_matches_an_existing_skill_is_an_update_even_unflagged():
-    routing = parse_draft(_draft(name="Ledger Reconcile"), _inputs(), catalog=[STORE])
+def test_a_name_that_matches_a_shown_skill_is_an_update_even_unflagged():
+    routing = parse_draft(_draft(name="Ledger Reconcile"), _inputs(skills=[REPORTING, STORE]))
 
     assert routing.draft.target == STORE.target()
 
 
-def test_an_unshown_ref_or_a_catalogue_ref_from_the_samples_is_not_a_target():
-    for overlaps in ("s9", REPORTING.ref, "ent1"):
-        routing = parse_draft(_draft(overlaps=overlaps), _inputs(), catalog=[STORE])
+def test_an_unshown_skill_is_never_a_target_by_ref_or_by_name():
+    for overrides in ({"overlaps": "s9"}, {"overlaps": REPORTING.ref}, {"overlaps": "ent1"}, {"name": "ledger-reconcile"}):
+        routing = parse_draft(_draft(**overrides), _inputs())
         assert routing.draft.target == {"kind": "new"}
 
 

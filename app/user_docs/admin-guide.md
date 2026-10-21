@@ -1069,8 +1069,10 @@ and `/api/admin/telemetry/identities`.
   procedure is the cause. When it is, it drafts a skill, or an update to a
   skill your marketplace or the Store already has, and lists it on
   [Improvement](/admin/improvement) with the other proposals, marked
-  **Skill**. The draft never contains conversation text, names or contact
-  details, and it is never applied automatically: for now you can read it
+  **Skill**. The drafter is told to leave out names and personal details; it
+  removes email addresses and phone numbers and refuses a draft that copies
+  conversation text, but read each draft before you keep it. A draft is
+  never applied automatically: for now you can read it
   and **Reject** it, and applying skills comes in a later release. The
   **Skill** column on the Topic Findings tab says what was decided for
   each Topic and why. `agnes admin memory proposals list --target skill`

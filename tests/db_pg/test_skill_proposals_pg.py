@@ -101,7 +101,7 @@ def test_a_low_success_topic_gets_a_skill_proposal_only_an_admin_reviews_and_can
         "drafted": 1,
         "to_memory": 0,
         "held": 0,
-        "failed": 0,
+        "undecided": 0,
         "superseded": 0,
     }
     assert not any(f"inv{i}" in extractor.prompts[0] for i in range(3))

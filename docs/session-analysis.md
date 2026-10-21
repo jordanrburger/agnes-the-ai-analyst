@@ -1537,9 +1537,10 @@ behind the `session_analysis_skill_proposals` rollout switch
 is Postgres-only.
 
 - **When it runs.** Each Topic Findings run that succeeds queues one
-  `skill-draft` job (LIGHT lane). The job reads up to ten open
-  low-success findings on active Conversation Topics that have no routing
-  decision yet, oldest first. A Category finding is never drafted from: it
+  `skill-draft` job (LIGHT lane). The job reads the open low-success
+  findings on active Conversation Topics that have no routing decision yet,
+  oldest first, and makes at most ten LLM calls per run; findings the rule
+  decides cost no call, so they never wait behind ones that need the model. A Category finding is never drafted from: it
   has no single Topic, so it stays on the Topic Findings tab as context.
 - **The procedural-or-not decision.** It is recorded on the finding
   (`routing`: `route`, `reason`, `decided_by`, `decided_at`, `model`,
@@ -1560,23 +1561,32 @@ is Postgres-only.
   sampled failed conversations and of up to five succeeded ones in the
   Topic; up to ten `knowledge_missing` statements from the Topic, of which
   only those about how to do something count toward a skill; up to five
-  organisation-wide active memory items that match the Topic; and up to
-  fifteen existing marketplace and Store skills that match it. Never a
-  transcript, a conversation key, a person or a group-scoped memory item.
+  active memory items that match the Topic and that everyone may read
+  (organisation-wide scope, no memory domain and, while SharePoint access is
+  enforced, no dependency on a SharePoint file); and up to fifteen existing
+  marketplace and Store skills that match it, skipping a marketplace
+  `SKILL.md` that resolves outside its plugin directory. Never a
+  transcript, a conversation key, a person or a group-scoped or
+  domain-restricted memory item.
   Every sample is fenced as data and the rules sit in the `system` channel.
 - **Overlap.** Existing skills are shown to the model under short refs
-  (`s1`…`s15`). A ref it returns that was not shown is ignored, and a draft
-  whose name matches an existing skill's becomes an update of that skill.
+  (`s1`…`s15`). Only a shown skill can become a target: a ref that was not
+  shown is ignored, and a draft named exactly like one shown skill becomes
+  an update of it. A skill that was not shown is never a target, whatever
+  the draft is called.
   An update names its target: a marketplace's id and the repository path
   of its `SKILL.md`, or a Store item id. When the marketplace or the Store
   could not be listed, the proposal says so (`overlap_checked=false`).
 - **What the draft may contain.** No conversation content, personal data or
-  customer names. The model is told so. Contact details are redacted, and a
-  draft that repeats any eight-word run from the conversation summaries,
-  suggestions or questions it read is refused (`route=held`,
-  `problem=copies_conversation`), as is an incomplete one
-  (`problem=incomplete_draft`). A reason that repeats conversation text is
-  replaced by a generic one.
+  customer names. The model is told so, and that instruction is the only
+  guard against a name. Mechanically, email addresses and phone numbers are
+  redacted, and a draft that repeats any eight-word run from the
+  conversation summaries, suggestions or questions it read is refused
+  (`route=held`, `problem=copies_conversation`), as is an incomplete one
+  (`problem=incomplete_draft`) or an answer that does not parse
+  (`problem=unusable_output`). A reason that repeats conversation text is
+  replaced by a generic one. A failed call (timeout, rate limit, no LLM)
+  records nothing, so the finding is tried again on a later run.
 - **The proposal.** `action` is `create` or `update`, `target_id` names the
   existing skill for an update, and the status starts `unverified`, because
   skills are not in `CHECKED_TARGET_KINDS`. The payload carries the skill,

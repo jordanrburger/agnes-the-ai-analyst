@@ -63837,7 +63837,7 @@ export interface components {
             /** Model */
             model?: string | null;
             /** Problem */
-            problem?: ("incomplete_draft" | "copies_conversation") | null;
+            problem?: ("incomplete_draft" | "copies_conversation" | "unusable_output") | null;
             /** Reason */
             reason: string;
             /**

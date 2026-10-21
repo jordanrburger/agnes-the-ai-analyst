@@ -93,6 +93,7 @@ const ROUTE_LABELS: Record<NonNullable<TopicFinding['routing']>['route'], string
 const PROBLEM_TEXT: Record<string, string> = {
   incomplete_draft: 'The draft came back incomplete.',
   copies_conversation: 'The draft repeated text from the conversations, so it was not proposed.',
+  unusable_output: 'The drafting call returned nothing usable.',
 }
 
 function skillCell(row: TopicFinding) {

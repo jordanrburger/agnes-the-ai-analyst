@@ -1866,7 +1866,7 @@ detection,
 it: `{route, reason, decided_by, decided_at, model, problem}`, where `route` is
 `skill` (a skill proposal was drafted, its id in `proposal_id`), `memory` (the
 failures are not procedural) or `held` (a draft was refused, `problem`
-`incomplete_draft` or `copies_conversation`), and `decided_by` is `rule` when
+`incomplete_draft`, `copies_conversation` or `unusable_output`), and `decided_by` is `rule` when
 the sampled failure types alone decided it, with no LLM call. Because
 `evidence` names other people's conversations, the read is audited as
 `session_analysis.finding.list_view`; the MCP tool

@@ -6,8 +6,9 @@
   recorded on the finding. When the failures are procedural, it drafts a
   skill, or an update to an existing marketplace or Store skill, as an
   improvement proposal with `target_kind=skill` that admins review on the
-  Improvement page. Drafts carry no conversation text, conversation keys,
-  personal data or counts of people. They are never applied automatically,
+  Improvement page. Proposals carry no conversation keys or counts of
+  people; drafts that copy conversation text are refused, and contact
+  details are redacted. They are never applied automatically,
   and until skill checks land they can only be rejected (approving answers
   `409 skill_apply_unavailable`). API: `GET
   /api/memory/proposals?target_kind=skill` and `routing` on Topic Findings.

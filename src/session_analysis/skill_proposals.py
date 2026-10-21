@@ -17,6 +17,7 @@ MIN_PROCEDURAL_FAILURES = 3
 MIN_PROCEDURAL_SHARE = 0.5
 
 MAX_DRAFTS_PER_RUN = 10
+MAX_FINDINGS_PER_RUN = 200
 MAX_SUCCEEDED_SAMPLES = 5
 MAX_QUESTIONS = 10
 MAX_MEMORY_ITEMS = 5
@@ -38,11 +39,13 @@ BY_MODEL = "model"
 
 PROBLEM_INCOMPLETE = "incomplete_draft"
 PROBLEM_COPIES = "copies_conversation"
+PROBLEM_UNUSABLE = "unusable_output"
 
 Route = Literal["skill", "memory", "held"]
 
 NOT_PROCEDURAL_REASON = "The failures are about what is true, not about how to do the work."
 PROCEDURAL_REASON = "The failures point at a missing or wrong procedure."
+PROCEDURAL_UNKNOWN_REASON = "The drafting call returned nothing usable."
 
 _DELIMITER = re.compile(r"(BEGIN|END)\s+(FAILED|SUCCEEDED|QUESTIONS|MEMORY|SKILLS|TOPIC)", re.IGNORECASE)
 _SLUG = re.compile(r"[^a-z0-9]+")
@@ -281,18 +284,18 @@ def copies(text: str, sources: Iterable[str]) -> bool:
     return bool(drafted) and any(drafted & _shingles(source) for source in sources)
 
 
-def _target(
-    name: str, overlaps: str, shown: dict[str, ExistingSkill], catalog: Sequence[ExistingSkill]
-) -> dict[str, Any]:
+def _target(name: str, overlaps: str, shown: dict[str, ExistingSkill]) -> dict[str, Any]:
     if overlaps in shown:
         return shown[overlaps].target()
-    for skill in catalog:
-        if slug(skill.name) == name:
-            return skill.target()
-    return {"kind": "new"}
+    named = [skill for skill in shown.values() if slug(skill.name) == name]
+    return named[0].target() if len(named) == 1 else {"kind": "new"}
 
 
-def parse_draft(payload: Any, inputs: DraftInputs, catalog: Sequence[ExistingSkill] = ()) -> Routing | None:
+def unusable_output() -> Routing:
+    return Routing(route=ROUTE_HELD, reason=PROCEDURAL_UNKNOWN_REASON, decided_by=BY_MODEL, problem=PROBLEM_UNUSABLE)
+
+
+def parse_draft(payload: Any, inputs: DraftInputs) -> Routing | None:
     if not isinstance(payload, dict) or not isinstance(payload.get("procedural"), bool):
         return None
     sources = conversation_text(inputs)
@@ -314,7 +317,7 @@ def parse_draft(payload: Any, inputs: DraftInputs, catalog: Sequence[ExistingSki
     if copies(f"{description}\n{body}", sources):
         return Routing(route=ROUTE_HELD, reason=reason, decided_by=BY_MODEL, problem=PROBLEM_COPIES)
     overlaps = payload.get("overlaps")
-    target = _target(name, overlaps.strip() if isinstance(overlaps, str) else "", shown_refs(inputs.skills), [*inputs.skills, *catalog])
+    target = _target(name, overlaps.strip() if isinstance(overlaps, str) else "", shown_refs(inputs.skills))
     return Routing(
         route=ROUTE_SKILL,
         reason=reason,

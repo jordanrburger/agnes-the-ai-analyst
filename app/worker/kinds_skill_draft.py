@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.instance_config import get_session_analysis_findings_config, get_value
-from connectors.llm.exceptions import LLMError
+from connectors.llm.exceptions import LLMError, LLMFormatError
 from src.corporate_memory.retrieval import lexical_score
 from src.corporate_memory.scope import MemoryReader
 from src.observability.llm_context import llm_context
@@ -22,6 +22,7 @@ from src.session_analysis.skill_proposals import (
     DRAFT_SCHEMA,
     DRAFT_SYSTEM,
     MAX_DRAFTS_PER_RUN,
+    MAX_FINDINGS_PER_RUN,
     MAX_MEMORY_ITEMS,
     MAX_QUESTIONS,
     MAX_SUCCEEDED_SAMPLES,
@@ -38,6 +39,7 @@ from src.session_analysis.skill_proposals import (
     proposal_payload,
     shortlist,
     target_ref,
+    unusable_output,
 )
 from src.session_analysis.topic_findings import LOW_SUCCESS
 
@@ -88,8 +90,29 @@ def _facet(row: dict[str, Any]) -> SampleFacet:
     )
 
 
+def _readable_by_everyone(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.sharepoint_access import dependencies
+    from src.sharepoint_access.dependencies import SubjectKind
+    from src.sharepoint_access.manifest import memory_revision_subject_id
+    from src.sharepoint_access.scope import sp_enforced_now
+
+    unrestricted = [item for item in items if not item.get("domain_ids")]
+    if not sp_enforced_now():
+        return unrestricted
+    files = dependencies.file_sets(
+        SubjectKind.MEMORY_REVISION, [memory_revision_subject_id(item) for item in unrestricted]
+    )
+    return [
+        item
+        for item in unrestricted
+        if (found := files.get(memory_revision_subject_id(item))) is not None
+        and not found.unknown
+        and not found.files
+    ]
+
+
 def _memory(query: str) -> list[tuple[str, str]]:
-    items = memory_items_repo().list_active_for_delivery(reader=MemoryReader(everyone=True))
+    items = _readable_by_everyone(memory_items_repo().list_active_for_delivery(reader=MemoryReader(everyone=True)))
     scored = [(lexical_score(query, f"{i.get('title') or ''} {i.get('statement') or ''}"), i) for i in items]
     ranked = sorted((pair for pair in scored if pair[0] > 0), key=lambda pair: (-pair[0], str(pair[1]["id"])))
     return [(str(i.get("title") or ""), str(i.get("statement") or "")) for _, i in ranked[:MAX_MEMORY_ITEMS]]
@@ -115,6 +138,10 @@ class _Drafter:
     given: Any = None
     built: Any = None
     unavailable: str | None = None
+    calls: int = 0
+
+    def can_call(self) -> bool:
+        return self.calls < MAX_DRAFTS_PER_RUN and self.unavailable is None
 
     def extractor(self) -> Any:
         if self.given is not None:
@@ -122,7 +149,7 @@ class _Drafter:
         if self.built is None and self.unavailable is None:
             try:
                 self.built = build_extractor()
-            except (LLMError, ValueError) as exc:
+            except Exception as exc:  # noqa: BLE001
                 self.unavailable = str(exc)
                 logger.warning("skill-draft: no LLM to draft with: %s", exc)
         return self.built
@@ -137,9 +164,12 @@ def _decide(drafter: _Drafter, finding: dict[str, Any], catalog: list[ExistingSk
     gated = failure_gate([f.failure_type for f in failed])
     if gated is not None:
         return gated
+    if not drafter.can_call():
+        return None
     extractor = drafter.extractor()
     if extractor is None:
         return None
+    drafter.calls += 1
     inputs = _inputs(finding, failed, catalog)
     try:
         with llm_context(workload="session_analysis", purpose="skill_draft", subject_id=finding["node_id"]):
@@ -150,10 +180,13 @@ def _decide(drafter: _Drafter, finding: dict[str, Any], catalog: list[ExistingSk
                 schema_name="skill_draft",
                 system=DRAFT_SYSTEM,
             )
+    except LLMFormatError as exc:
+        logger.warning("skill-draft: drafting call for finding %s returned no usable draft: %s", finding["id"], exc)
+        return unusable_output()
     except LLMError as exc:
         logger.warning("skill-draft: drafting call for finding %s failed: %s", finding["id"], exc)
         return None
-    return parse_draft(payload, inputs, catalog)
+    return parse_draft(payload, inputs) or unusable_output()
 
 
 def _record(finding: dict[str, Any], routing: Routing, *, model: str, catalog_complete: bool, now: datetime) -> bool:
@@ -189,7 +222,7 @@ def run(*, now: datetime | None = None, extractor: Any = None) -> dict[str, Any]
     try:
         pending = [
             f
-            for f in session_topic_findings_repo().undrafted(kind=LOW_SUCCESS, limit=MAX_DRAFTS_PER_RUN)
+            for f in session_topic_findings_repo().undrafted(kind=LOW_SUCCESS, limit=MAX_FINDINGS_PER_RUN)
             if draftable(f)
         ]
     except RequiresPostgresBackend:
@@ -200,11 +233,11 @@ def run(*, now: datetime | None = None, extractor: Any = None) -> dict[str, Any]
 
     catalog, catalog_complete = existing_skills()
     drafter = _Drafter(given=extractor)
-    counts = {"findings": len(pending), "drafted": 0, "to_memory": 0, "held": 0, "failed": 0, "superseded": 0}
+    counts = {"findings": len(pending), "drafted": 0, "to_memory": 0, "held": 0, "undecided": 0, "superseded": 0}
     for finding in pending:
         routing = _decide(drafter, finding, catalog)
         if routing is None:
-            counts["failed"] += 1
+            counts["undecided"] += 1
             continue
         recorded = _record(
             finding, routing, model=drafter.model(), catalog_complete=catalog_complete, now=now or datetime.now(UTC)

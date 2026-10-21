@@ -32,7 +32,7 @@ class TopicFindingRouting(BaseModel):
     )
     decided_at: datetime
     model: str | None = None
-    problem: Literal["incomplete_draft", "copies_conversation"] | None = None
+    problem: Literal["incomplete_draft", "copies_conversation", "unusable_output"] | None = None
 
 
 class TopicFinding(BaseModel):
