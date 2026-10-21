@@ -8796,7 +8796,7 @@ reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. Retiring an item also closes its open `retire` proposals as applied, decided by
 the person who retired it. A retired
-item answers `409 target_not_active` on a second retire, and an unknown one
+item answers `409 target_not_active` on a second retire (which still closes a retire proposal left open), and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 

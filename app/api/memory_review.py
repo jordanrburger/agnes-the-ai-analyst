@@ -1241,21 +1241,29 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     """Retire a memory item so it is no longer delivered. Its history is kept.
 
     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
-    close as applied, since what they propose is done; other open proposals stay in Review.
+    close as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that
+    is already retired answers `409 target_not_active` and still closes any retire proposal left open.
     """
     try:
         retired = retire_item(item_id, curated=reviewer.curated)
     except ReviewError as exc:
+        if exc.code == "target_not_active":
+            _close_retire_proposals(item_id, reviewer, body.note)
         raise _review_error(exc) from exc
-    closed = close_retire_proposals(item_id, actor_id=reviewer.id, curated=reviewer.curated)
-    log_safe(
-        user_id=reviewer.id,
-        action="memory.item_retire",
-        resource=f"memory_item:{item_id}",
-        params={"note": body.note, "closed_proposals": closed},
-        result="success",
-    )
+    _close_retire_proposals(item_id, reviewer, body.note, always_audit=True)
     return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]), DomainSharing.load())
+
+
+def _close_retire_proposals(item_id: str, reviewer: _Reviewer, note: str | None, *, always_audit: bool = False) -> None:
+    closed = close_retire_proposals(item_id, actor_id=reviewer.id, curated=reviewer.curated)
+    if closed or always_audit:
+        log_safe(
+            user_id=reviewer.id,
+            action="memory.item_retire",
+            resource=f"memory_item:{item_id}",
+            params={"note": note, "closed_proposals": closed},
+            result="success",
+        )
 
 
 @router.get("/checks", response_model=MemoryCheckListResponse)

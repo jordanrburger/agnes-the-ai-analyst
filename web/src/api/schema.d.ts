@@ -23100,7 +23100,8 @@ export interface paths {
          * @description Retire a memory item so it is no longer delivered. Its history is kept.
          *
          *     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
-         *     close as applied, since what they propose is done; other open proposals stay in Review.
+         *     close as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that
+         *     is already retired answers `409 target_not_active` and still closes any retire proposal left open.
          */
         post: operations["retire_memory_item_api_memory_items__item_id__retire_post"];
         delete?: never;

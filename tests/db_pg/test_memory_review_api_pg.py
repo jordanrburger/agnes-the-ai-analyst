@@ -1451,6 +1451,9 @@ def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
     assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
     assert _proposal_row(retire["id"])["status"] == "applied"
     assert _proposal_row(conflict["id"])["status"] == "drafted"
+    left_open = api["propose"](action="retire", target_id=item_id)
+    assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 409
+    assert _proposal_row(left_open["id"])["status"] == "applied"
     refused = c.patch(f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve"}, headers=api["admin"])
     assert refused.json()["detail"]["error"] == "target_not_active"
     added = c.patch(
