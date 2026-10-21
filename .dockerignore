@@ -6,7 +6,7 @@ __pycache__
 *.pyc
 .env
 .env.*
-gha-creds-*.json
+**/gha-creds-*.json
 data/
 dev_data/
 *.egg-info
