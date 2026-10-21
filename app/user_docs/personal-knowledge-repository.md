@@ -74,7 +74,9 @@ Your own agent can search and read your repository too, but only in a conversati
 
 The same holds for what that conversation passes on: a conversation it hands work to, and a thread your agent posts in from it. Nothing from it is suggested as knowledge for everyone.
 
-Anywhere else, for example in a conversation on someone else's agent, in a shared conversation, in a channel or in a Slack direct message, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
+In a Slack direct message with your own agent, it can read your repository too, but it leaves out every note that is private, because its answer is posted in Slack. That includes your personal notes and inbox, which are private unless you marked them otherwise.
+
+Anywhere else, for example in a conversation on someone else's agent, in a shared conversation or in a channel, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
 
 ## What else to know
 

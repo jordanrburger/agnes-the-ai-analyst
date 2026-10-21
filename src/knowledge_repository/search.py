@@ -79,6 +79,7 @@ def search(
         "query": query,
         "retrieval_mode": retrieval_mode(),
         "confidence": confidence,
+        "private_notes_excluded": reader.normal_notes_only,
         "results": results,
     }
 
@@ -120,6 +121,9 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
     if found is None:
         raise not_found
     head, blob_sha, size = found
+    indexed = _index().file(reader=reader, path=clean)
+    if reader.normal_notes_only and (indexed is None or indexed.get("blob_sha") != blob_sha):
+        raise not_found
     policy_blob = storage.tree_blobs(user_id, head).get(privacy.POLICY_PATH)
     policy = privacy.policy_from_bytes(storage.read_blob(user_id, policy_blob[0]) if policy_blob else None)
     if privacy.classify(clean, None, policy).local_only:
@@ -128,7 +132,8 @@ def read(reader: RepositoryReader, path: str, *, offset: int = 0) -> dict[str, A
     if b"\x00" in data[:8000]:
         raise RepositoryReadError("binary_file", 415, "That file is not text, so it is not read here")
     text = data.decode("utf-8", errors="replace")
-    indexed = _index().file(reader=reader, path=clean)
+    if reader.normal_notes_only and privacy.classify(clean, privacy.decode_head(data), policy).visibility != "normal":
+        raise not_found
     if indexed is not None and indexed.get("blob_sha") == blob_sha:
         label = indexed["label"]
         title = indexed.get("title")

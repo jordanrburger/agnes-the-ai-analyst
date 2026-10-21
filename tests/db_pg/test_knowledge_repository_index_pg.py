@@ -170,6 +170,35 @@ def test_what_a_marked_conversation_hands_on_is_withheld_too(vault):
     assert by_agent_pat.status_code == 404 and CANARY not in by_agent_pat.text
 
 
+@pytest.mark.parametrize("origin", ["slack_dm", "slack"])
+def test_a_slack_direct_message_reads_normal_notes_only(vault, origin):
+    from src.repositories import chat_session_repo
+
+    dm = _session("analyst@test.com", origin=origin, agent_id="helper", surface=Surface.SLACK_DM)
+    headers = _bearer(_session_token("analyst@test.com", dm.id))
+
+    private_hit = _search(vault, headers, q="discount")
+    normal_hit = _search(vault, headers, q="rollout")
+    reads = [
+        vault.client.get(f"/api/me/knowledge-repository/files/{path}", headers=headers)
+        for path in ("knowledge-base/people/sam.md", "knowledge-base/personal/vet.md")
+    ]
+    links = vault.client.get("/api/me/knowledge-repository/links", params={"path": "widget"}, headers=headers)
+
+    assert private_hit.status_code == 200 and private_hit.json()["results"] == []
+    assert private_hit.json()["private_notes_excluded"] is True
+    assert [hit["path"] for hit in normal_hit.json()["results"]] == ["knowledge-base/projects/widget/widget.md"]
+    assert [r.status_code for r in reads] == [404, 404]
+    assert links.status_code == 200 and all(link["path"] is None for link in links.json()["outgoing"])
+    for response in (private_hit, normal_hit, *reads, links):
+        assert CANARY not in response.text and "sam.md" not in response.text and "vet" not in response.text
+    assert (
+        vault.client.get("/api/me/knowledge-repository/links", params={"path": "sam"}, headers=headers).status_code
+        == 404
+    )
+    assert chat_session_repo().get_session(dm.id).knowledge_repository_touched_at is not None
+
+
 def test_knowledge_search_is_unchanged_and_never_claims_the_session(vault):
     from src.repositories import chat_session_repo
 
@@ -197,7 +226,6 @@ def _refusing_callers(world) -> dict[str, dict]:
     on_their_agent = _session("analyst@test.com", agent_id=_other_agent())
     cos_thread = _session("analyst@test.com", origin="cos_thread", agent_id="helper")
     cos_helper = _session("analyst@test.com", origin="cos_helper")
-    slack_dm = _session("analyst@test.com", origin="slack_dm", surface=Surface.SLACK_DM)
     channel = _session("analyst@test.com", origin="channel", surface=Surface.CHANNEL)
     slack_thread = _session("analyst@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
     shared = _session("analyst@test.com")
@@ -206,7 +234,6 @@ def _refusing_callers(world) -> dict[str, dict]:
         "someone else's agent, agent token": _bearer(mint_agent_session_jwt(on_their_agent.id)),
         "cos_thread origin": _bearer(_session_token("analyst@test.com", cos_thread.id)),
         "cos_helper origin": _bearer(_session_token("analyst@test.com", cos_helper.id)),
-        "slack direct message": _bearer(_session_token("analyst@test.com", slack_dm.id)),
         "channel principal": _bearer(mint_channel_session_jwt(channel.id, "turn-1", 1)),
         "slack channel thread": _bearer(_session_token("analyst@test.com", slack_thread.id)),
         "co-session": _bearer(mint_co_session_jwt(shared.id)),

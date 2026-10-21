@@ -219,7 +219,7 @@ This is the reader-level design rulings 3 and the defaults ask for. Admin god-mo
 - `RepositoryReader.owner(user_id)`: the person on their own credential, outside any chat session (REST with a user PAT or a browser session, the CLI, hosted MCP outside chat).
 - `RepositoryReader.session(session)`: inside a chat session. Admitted only when the session is, or can become, a Private Session of the repository's owner. It reuses the six conditions of `docs/source-permissions.md` → *Private sessions*:
   1. the reader is the starter;
-  2. the origin is on the repository's own fixed list: `session`, `user_pat`, `schedule`, `slack_dm`. The list is separate from the passthrough list: an origin added to passthrough later (CS2 handles `cos_thread` "like `schedule`") does not reach the repository unless this list changes too;
+  2. the origin is on the repository's own fixed list: `session`, `user_pat`, `schedule`, `slack_dm`. The list is separate from the passthrough list: an origin added to passthrough later (CS2 handles `cos_thread` "like `schedule`") does not reach the repository unless this list changes too. **Slack DM: non-private notes only (Jordan, 2026-10-21).** A `slack_dm` session reads only notes whose effective visibility is `normal`; private notes are filtered at the reader;
   3. not a co-session, and no other live participant;
   4. no agent, or an agent the starter owns;
   5. not a Slack channel thread;
@@ -308,7 +308,7 @@ Rules for the tools:
   - the owner's Private Sessions and their own CoS conversation;
   - the owner's personal memory.
 
-  Shared surfaces never do: Slack (even a DM to the owner), connector writes, connector or web query text, `drafts/`, Agnes shared conversations, team channels, group, org or agent memory, and other people's agents. The classes are data in Scout's `privacy.yaml → surfaces`, and Scout's own phase rules enforce them in its runs.
+  Shared surfaces never do: Slack (even a DM to the owner), connector writes, connector or web query text, `drafts/`, Agnes shared conversations, team channels, group, org or agent memory, and other people's agents. The classes are data in Scout's `privacy.yaml → surfaces`, and Scout's own phase rules enforce them in its runs. **Slack DM: non-private notes only (Jordan, 2026-10-21):** the owner's agent may read the repository in their own Slack DM, but every read there leaves out notes whose effective visibility is private.
 - **What Agnes enforces itself.**
   - Repository content never reaches a non-private session (§6).
   - The autonomous-agent Slack ping that announces a CoS post carries a fixed title and a link, never text from a session that read the repository.

@@ -19,6 +19,7 @@
   a thread its agent posts into, and its past-chat search results, which only
   another such conversation finds. It cannot suggest an organization memory
   note, and an agent token cannot read it. Anywhere else, including a
-  conversation on someone else's agent, a channel, a Slack direct message and
-  an agent-to-agent origin, the answer is `403 session_not_private`. Admins
+  conversation on someone else's agent, a channel and an agent-to-agent
+  origin, the answer is `403 session_not_private`. In the person's own Slack
+  direct message with their own agent, every read leaves out private notes. Admins
   never read a repository or its index.

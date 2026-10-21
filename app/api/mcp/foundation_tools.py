@@ -2393,7 +2393,8 @@ def register_foundation_tools(
         ``knowledge_search``. Every hit carries ``origin: knowledge_repository`` (label "your
         repository"), the ``path``, ``title``, ``section``, a ``snippet``, the note's ``type`` and
         ``visibility``, and the ``commit`` it was indexed at. Private notes are included; they are the
-        person's own. Matching is whole word, plus meaning when the instance has embeddings
+        person's own. In a Slack direct message they are left out of every read
+        (``private_notes_excluded: true``), because the answer is posted in Slack. Matching is whole word, plus meaning when the instance has embeddings
         (``retrieval_mode``).
 
         The first call in a conversation makes that conversation private to the person: nobody else

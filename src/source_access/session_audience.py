@@ -15,11 +15,13 @@ logger = logging.getLogger(__name__)
 
 SHARED_ORIGIN = "shared"
 
-REPOSITORY_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
+REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
+REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm"}
 AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper"})
 REPOSITORY_HINT = (
     "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "
-    "or with an agent you own. Ask in a conversation of your own."
+    "or with an agent you own (in a Slack direct message, private notes are left out). Ask in a conversation "
+    "of your own."
 )
 
 
@@ -78,7 +80,7 @@ def claim_private_for_repository(session_id: str, user_id: str) -> None:
         user_id,
         allowed_origins=repository_origins(),
         legacy_surfaces=_repository_legacy_surfaces(),
-        legacy_slack="",
+        legacy_slack=_LEGACY_SLACK,
         refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
         mark_repository=True,
     )
@@ -102,10 +104,22 @@ def may_read_repository(session_id: str, user_id: str) -> bool:
             user_id,
             allowed_origins=repository_origins(),
             legacy_surfaces=_repository_legacy_surfaces(),
-            legacy_slack="",
+            legacy_slack=_LEGACY_SLACK,
             refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
         )
     )
+
+
+def repository_reads_private_notes(session_id: str) -> bool:
+    from src.repositories import chat_session_repo
+    from src.source_access.session_origin import effective_origin
+
+    try:
+        session = chat_session_repo().get_session(session_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: session %s unreadable; reading normal notes only", session_id)
+        return False
+    return session is not None and effective_origin(session) in REPOSITORY_FULL_ORIGINS
 
 
 def repository_touched(session_id: str | None) -> bool:

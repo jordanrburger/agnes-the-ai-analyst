@@ -13,6 +13,7 @@ class RepositoryReader:
     kind: str
     user_id: str | None = None
     session_id: str | None = None
+    normal_notes_only: bool = False
 
     @classmethod
     def owner(cls, user_id: str) -> RepositoryReader:
@@ -21,10 +22,12 @@ class RepositoryReader:
         return cls(kind=OWNER, user_id=str(user_id))
 
     @classmethod
-    def private_session(cls, user_id: str, session_id: str) -> RepositoryReader:
+    def private_session(cls, user_id: str, session_id: str, *, normal_notes_only: bool) -> RepositoryReader:
         if not user_id or not session_id:
             raise ValueError("a session reader needs the session's starter and the session")
-        return cls(kind=SESSION, user_id=str(user_id), session_id=str(session_id))
+        return cls(
+            kind=SESSION, user_id=str(user_id), session_id=str(session_id), normal_notes_only=bool(normal_notes_only)
+        )
 
     @classmethod
     def indexer(cls, user_id: str) -> RepositoryReader:

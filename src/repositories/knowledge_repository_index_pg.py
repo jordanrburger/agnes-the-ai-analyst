@@ -24,6 +24,10 @@ def _like_prefix(prefix: str) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def _visible(alias: str, reader: RepositoryReader) -> str:
+    return f" AND {alias}.visibility = 'normal'" if reader.normal_notes_only else ""
+
+
 def _json(value: Any) -> Any:
     return json.loads(value) if isinstance(value, str) else value
 
@@ -161,7 +165,7 @@ class KnowledgeRepositoryIndexPgRepository:
             return []
         tsquery = " || ".join(f"plainto_tsquery('{_FTS_CONFIG}', :t{i})" for i in range(len(terms)))
         params: dict[str, Any] = {"u": user_id, "cap": _CANDIDATE_CAP, **{f"t{i}": t for i, t in enumerate(terms)}}
-        filters = ""
+        filters = _visible("f", reader)
         if path_prefix:
             filters += " AND c.path LIKE :prefix ESCAPE '\\'"
             params["prefix"] = _like_prefix(path_prefix)
@@ -193,8 +197,8 @@ class KnowledgeRepositoryIndexPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT path, blob_sha, commit_sha, kind, type, title, visibility, federation_scope, label, "
-                        "frontmatter, size_bytes, updated_at FROM knowledge_repository_files "
-                        "WHERE user_id = :u AND path = :p"
+                        "frontmatter, size_bytes, updated_at FROM knowledge_repository_files f "
+                        f"WHERE f.user_id = :u AND f.path = :p{_visible('f', reader)}"
                     ),
                     {"u": user_id, "p": path},
                 )
@@ -214,8 +218,10 @@ class KnowledgeRepositoryIndexPgRepository:
             outgoing = (
                 conn.execute(
                     sa.text(
-                        "SELECT to_path AS target, link_text FROM knowledge_repository_links "
-                        "WHERE user_id = :u AND from_path = :p ORDER BY to_path, link_text"
+                        "SELECT l.to_path AS target, l.link_text FROM knowledge_repository_links l "
+                        "JOIN knowledge_repository_files f ON f.user_id = l.user_id AND f.path = l.from_path "
+                        f"WHERE l.user_id = :u AND l.from_path = :p{_visible('f', reader)} "
+                        "ORDER BY l.to_path, l.link_text"
                     ),
                     {"u": user_id, "p": path},
                 )
@@ -226,8 +232,8 @@ class KnowledgeRepositoryIndexPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT l.from_path, l.to_path AS target, l.link_text, f.title FROM knowledge_repository_links l "
-                        "LEFT JOIN knowledge_repository_files f ON f.user_id = l.user_id AND f.path = l.from_path "
-                        "WHERE l.user_id = :u AND l.to_path = ANY(:k) AND l.from_path <> :p "
+                        "JOIN knowledge_repository_files f ON f.user_id = l.user_id AND f.path = l.from_path "
+                        f"WHERE l.user_id = :u AND l.to_path = ANY(:k) AND l.from_path <> :p{_visible('f', reader)} "
                         "ORDER BY l.from_path, l.link_text"
                     ),
                     {"u": user_id, "k": keys, "p": path},
@@ -241,7 +247,11 @@ class KnowledgeRepositoryIndexPgRepository:
         user_id = reader.require_content()
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT path FROM knowledge_repository_files WHERE user_id = :u ORDER BY path"), {"u": user_id}
+                sa.text(
+                    f"SELECT f.path FROM knowledge_repository_files f WHERE f.user_id = :u{_visible('f', reader)} "
+                    "ORDER BY f.path"
+                ),
+                {"u": user_id},
             ).all()
         return [row.path for row in rows]
 

@@ -68467,6 +68467,11 @@
             "title": "Confidence",
             "type": "string"
           },
+          "private_notes_excluded": {
+            "default": false,
+            "title": "Private Notes Excluded",
+            "type": "boolean"
+          },
           "query": {
             "title": "Query",
             "type": "string"
@@ -160931,7 +160936,7 @@
     },
     "/api/me/knowledge-repository/search": {
       "get": {
-        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included: they are yours.\nEvery hit carries `origin: knowledge_repository` (\"your repository\"), the path, title, section,\na snippet and the commit it was indexed at. A repository you have not created answers `404`.",
+        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a\nSlack direct message, whose answer is posted in Slack: there they are left out of every read\n(`private_notes_excluded: true`).\nEvery hit carries `origin: knowledge_repository` (\"your repository\"), the path, title, section,\na snippet and the commit it was indexed at. A repository you have not created answers `404`.",
         "operationId": "search_own_repository_api_me_knowledge_repository_search_get",
         "parameters": [
           {

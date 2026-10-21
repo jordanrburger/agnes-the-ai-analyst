@@ -22232,7 +22232,9 @@ export interface paths {
          *     yours alone, with no agent or with an agent you own. The first search in a conversation makes that
          *     conversation private to you, like a passthrough data read: nobody else can then read, join or
          *     drive it, and admins see that it exists but not its messages. Anywhere else the answer is
-         *     `403 session_not_private` and nothing is marked. Private notes are included: they are yours.
+         *     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
+         *     Slack direct message, whose answer is posted in Slack: there they are left out of every read
+         *     (`private_notes_excluded: true`).
          *     Every hit carries `origin: knowledge_repository` ("your repository"), the path, title, section,
          *     a snippet and the commit it was indexed at. A repository you have not created answers `404`.
          */
@@ -57165,6 +57167,11 @@ export interface components {
         RepositorySearchResponse: {
             /** Confidence */
             confidence: string;
+            /**
+             * Private Notes Excluded
+             * @default false
+             */
+            private_notes_excluded: boolean;
             /** Query */
             query: string;
             /** Results */

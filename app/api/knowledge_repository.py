@@ -20,7 +20,12 @@ from src.knowledge_repository.identity import is_own_person
 from src.knowledge_repository.reader import RepositoryReader
 from src.source_access.principal import is_view_as, resolve_passthrough_human
 from src.source_access.refusals import SourceAccessRefusal
-from src.source_access.session_audience import REPOSITORY_HINT, claim_private_for_repository, may_read_repository
+from src.source_access.session_audience import (
+    REPOSITORY_HINT,
+    claim_private_for_repository,
+    may_read_repository,
+    repository_reads_private_notes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +216,7 @@ class RepositorySearchResponse(BaseModel):
     query: str
     retrieval_mode: str
     confidence: str
+    private_notes_excluded: bool = False
     results: list[RepositorySearchHit]
 
 
@@ -286,7 +292,9 @@ def repository_content_reader(request: Request, user=Depends(get_current_user)) 
     if service.own(person.user_id) is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     claim_private_for_repository(session_id, person.user_id)
-    return RepositoryReader.private_session(person.user_id, session_id)
+    return RepositoryReader.private_session(
+        person.user_id, session_id, normal_notes_only=not repository_reads_private_notes(session_id)
+    )
 
 
 def caller_may_read_repository(token: str) -> bool:
@@ -348,7 +356,9 @@ def search_own_repository(
     yours alone, with no agent or with an agent you own. The first search in a conversation makes that
     conversation private to you, like a passthrough data read: nobody else can then read, join or
     drive it, and admins see that it exists but not its messages. Anywhere else the answer is
-    `403 session_not_private` and nothing is marked. Private notes are included: they are yours.
+    `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
+    Slack direct message, whose answer is posted in Slack: there they are left out of every read
+    (`private_notes_excluded: true`).
     Every hit carries `origin: knowledge_repository` ("your repository"), the path, title, section,
     a snippet and the commit it was indexed at. A repository you have not created answers `404`.
     """
