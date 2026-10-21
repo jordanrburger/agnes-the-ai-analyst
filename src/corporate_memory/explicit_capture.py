@@ -86,14 +86,17 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
     if recent >= cfg.agent_memory_writes_per_hour:
         raise SuggestRefused(429, "memory_rate_limited")
     prepared = prepare_statement(content if content is not None else note["content"])
-    signal = signals.suggest_note(
-        note_id=note["id"],
-        owner_user_id=user_id,
-        content=content,
-        subject=prepared.subject,
-        statement=prepared.statement,
-        pii_findings=prepared.pii_findings,
-    )
+    try:
+        signal = signals.suggest_note(
+            note_id=note["id"],
+            owner_user_id=user_id,
+            content=content,
+            subject=prepared.subject,
+            statement=prepared.statement,
+            pii_findings=prepared.pii_findings,
+        )
+    except ScopeMoveRefused as exc:
+        raise SuggestRefused(exc.status, exc.code) from exc
     if signal is None:
         raise SuggestRefused(409, "memory_not_pending")
     _enqueue()

@@ -592,7 +592,17 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if row is None:
         return None
+    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+
     locked = conn.execute(
-        sa.select(_items.c.id).where(_items.c.id == id, _items.c.status == "pending").with_for_update()
+        sa.select(_items.c.id, _items.c.source_kind, _items.c.private_source_at)
+        .where(_items.c.id == id, _items.c.status == "pending")
+        .with_for_update()
     ).first()
-    return row if locked is not None else None
+    if locked is None:
+        return None
+    refuse_leaving(
+        {"scope": None, "source_kind": locked.source_kind, "private_source_at": locked.private_source_at},
+        ORGANISATION_REVIEW,
+    )
+    return row
