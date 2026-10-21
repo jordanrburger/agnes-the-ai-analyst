@@ -79,8 +79,10 @@ export function checkSpForm(form: SpForm): string | null {
     return 'Tenant ID and Client ID are both required.'
   if (form.credential === 'upload') {
     const check = pemCheck(form.pem)
-    if (check && !check.ok) return check.text
+    if (!check) return 'Paste or upload the certificate and its private key.'
+    if (!check.ok) return check.text
   }
+  if (form.credential === 'secret' && !form.secret.trim()) return 'Paste the client secret.'
   return null
 }
 
@@ -257,7 +259,7 @@ export function scopeBody(
   sourceScopeId: string,
   displayPath: string,
   existing: SpScope | undefined,
-  patch: Partial<Pick<SpScopeBody, 'anonymize' | 'group_ids' | 'min_modified'>> = {},
+  patch: Partial<Pick<SpScopeBody, 'anonymize' | 'group_ids' | 'min_modified' | 'drive_id'>> = {},
 ): SpScopeBody {
   return {
     source_scope_id: sourceScopeId,
@@ -265,7 +267,9 @@ export function scopeBody(
     anonymize: patch.anonymize ?? existing?.anonymize ?? false,
     access_mode: existing?.access_mode === 'mirrored' ? 'mirrored' : 'manual',
     include_excluded_subtrees: existing?.include_excluded_subtrees ?? false,
-    ...(existing?.drive_id ? { drive_id: existing.drive_id } : {}),
+    ...((patch.drive_id ?? existing?.drive_id)
+      ? { drive_id: patch.drive_id ?? existing?.drive_id }
+      : {}),
     ...(patch.group_ids !== undefined ? { group_ids: patch.group_ids } : {}),
     ...('min_modified' in patch
       ? { min_modified: patch.min_modified }

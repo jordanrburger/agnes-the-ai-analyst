@@ -133,10 +133,11 @@ export function adminDataSourcesApi(api: ApiClient) {
       connection_id: string,
       q: string,
       mode: 'prefix' | 'contains' | 'glob',
+      within: { drive_id?: string; item_id?: string } = {},
     ): Promise<SpTreeSearch> =>
       unwrap(
         api.GET('/api/admin/sharepoint/connections/{connection_id}/tree/search', {
-          params: { path: { connection_id }, query: { q, mode } },
+          params: { path: { connection_id }, query: { q, mode, ...within } },
         }),
       ),
     spAddSite: async (connection_id: string, site_url: string): Promise<void> => {

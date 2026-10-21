@@ -1,6 +1,6 @@
 import { Button, FileUpload, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   AppLink,
   EditableRows,
@@ -268,6 +268,9 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const [chosen, setChosen] = useState(NEW_CONNECTION)
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [credentialPending, setCredentialPending] = useState(false)
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const writes = useRef<Promise<unknown>>(Promise.resolve())
+  const drives = useRef(new Map<string, string>())
   const [siteUrl, setSiteUrl] = useState('')
   const [siteError, setSiteError] = useState<string | null>(null)
   const [scopeNote, setScopeNote] = useState<ReactNode>(null)
@@ -286,6 +289,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setChosen(NEW_CONNECTION)
       setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
       setCredentialPending(false)
+      setCreatedId(null)
+      drives.current = new Map()
       setSiteUrl('')
       setSiteError(null)
       setScopeNote(null)
@@ -326,17 +331,22 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setConnectionId(chosen)
       return null
     }
+    if (createdId && !credentialPending) {
+      setConnectionId(createdId)
+      return null
+    }
     const invalid = checkSpForm(form)
     if (invalid) return invalid
-    if (connectionId && !credentialPending) return null
     try {
-      if (connectionId) await storeSpCredential(client, connectionId, form)
-      else setConnectionId(await connectSharePoint(client, form))
+      if (createdId) await storeSpCredential(client, createdId, form)
+      const id = createdId ?? (await connectSharePoint(client, form))
+      setCreatedId(id)
+      setConnectionId(id)
       setCredentialPending(false)
     } catch (error) {
       if (error instanceof ConnectionSaveError) {
         if (error.connectionId) {
-          setConnectionId(error.connectionId)
+          setCreatedId(error.connectionId)
           setCredentialPending(true)
         }
         return error.message
@@ -356,13 +366,21 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         id: s.source_scope_id ?? '',
         name: s.display_path ?? s.source_scope_id ?? '',
       })),
-  ]
+  ].filter((site, index, all) => all.findIndex((other) => other.id === site.id) === index)
+
+  const serially = <T,>(work: () => Promise<T>): Promise<T> => {
+    const next = writes.current.then(work, work)
+    writes.current = next.catch(() => undefined)
+    return next
+  }
   const manualIds = new Set(manualSitesOf(row).map((s) => s.id))
 
   const load = async (trail: readonly TreeNode[]) => {
     if (!connectionId) return []
     try {
       const nodes = await loadSpLevel(client, connectionId, trail, extraSites)
+      const drive = trail[1]
+      if (drive) for (const node of nodes) drives.current.set(node.id, drive.id)
       const unique = nodes.filter(
         (n) => typeof n.meta === 'string' && n.meta.includes('Unique permissions'),
       )
@@ -381,9 +399,15 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     setScopeNote(null)
     try {
       if (on) {
-        await client.spConfirmScope(connectionId, scopeBody(id, pick.path, undefined))
+        const driveId = pick.trail[1]?.id ?? drives.current.get(id)
+        await serially(() =>
+          client.spConfirmScope(
+            connectionId,
+            scopeBody(id, pick.path, undefined, driveId ? { drive_id: driveId } : {}),
+          ),
+        )
       } else {
-        const removed = await client.spRemoveScope(connectionId, id)
+        const removed = await serially(() => client.spRemoveScope(connectionId, id))
         if (removed.collection_kept && removed.collection)
           setScopeNote(
             <Note tone="neutral">
@@ -406,9 +430,12 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     if (!connectionId || !scope.source_scope_id) return
     setScopeBusy(true)
     try {
-      await client.spConfirmScope(
-        connectionId,
-        scopeBody(scope.source_scope_id, scope.display_path ?? '', scope, { anonymize: on }),
+      const id = scope.source_scope_id
+      await serially(() =>
+        client.spConfirmScope(
+          connectionId,
+          scopeBody(id, scope.display_path ?? '', scope, { anonymize: on }),
+        ),
       )
     } catch (error) {
       setScopeNote(<Note tone="danger">{`Could not confirm that scope: ${detailOf(error)}`}</Note>)
@@ -466,23 +493,29 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
 
   const share = async (): Promise<string | null> => {
     if (!connectionId) return 'Connect SharePoint first.'
+    if (scopes.isPending || groups.isPending)
+      return 'Still loading the scopes — try again in a moment.'
+    if (scopes.isError || groups.isError)
+      return 'The scopes could not be loaded, so nothing was shared. Close and try again.'
     if (scopeList.length === 0) return null
-    const results = await Promise.allSettled(
-      scopeList.map((scope) => {
-        const id = scope.source_scope_id ?? ''
-        const edited = id in dates
-        return client.spConfirmScope(
+    let failed = 0
+    for (const scope of scopeList) {
+      const id = scope.source_scope_id ?? ''
+      const edited = id in dates
+      await serially(() =>
+        client.spConfirmScope(
           connectionId,
           scopeBody(id, scope.display_path ?? '', scope, {
             group_ids: [...groupsFor(scope)],
             ...(edited ? { min_modified: dates[id] || null } : {}),
           }),
-        )
-      }),
-    )
+        ),
+      ).catch(() => {
+        failed += 1
+      })
+    }
     await refreshScopes()
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
-    const failed = results.filter((r) => r.status === 'rejected').length
     if (failed > 0)
       return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
     setShared(scopeList.length)
@@ -507,7 +540,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         onChosen={setChosen}
       />
     ),
-    submitLabel: chosen === NEW_CONNECTION ? 'Connect & validate' : 'Continue to scope',
+    submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
     busyLabel: 'Connecting…',
     validate: connect,
   }
@@ -584,9 +617,16 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           search={{
             modes: SP_SEARCH_MODES,
             minLength: 2,
-            run: async (term, mode) => {
+            run: async (term, mode, trail) => {
               try {
-                const result = await client.spSearch(connectionId, term, mode as SpSearchMode)
+                const drive = trail[1]
+                const folder = trail.length > 2 ? trail[trail.length - 1] : undefined
+                const result = await client.spSearch(connectionId, term, mode as SpSearchMode, {
+                  ...(drive ? { drive_id: drive.id } : {}),
+                  ...(folder ? { item_id: folder.id } : {}),
+                })
+                for (const m of result.matches)
+                  if (m.drive_id) drives.current.set(m.item_id, m.drive_id)
                 const notice = searchNotice(result)
                 return {
                   matches: searchMatches(result),
