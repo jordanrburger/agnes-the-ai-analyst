@@ -2528,27 +2528,9 @@ def _run_support_sync(payload: dict) -> dict | None:
 
 
 def _run_report_action_start(payload: dict) -> dict:
-    import asyncio
+    from src.artifacts.action_runs import retire_queued_start
 
-    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
-    from src.artifacts.action_runs import start_run
-
-    from src.artifacts.action_runs import settle_failed_start
-
-    manager = get_current_chat_manager()
-    loop = get_current_chat_loop()
-    try:
-        if manager is None or loop is None:
-            raise RuntimeError("report-action-start: chat is disabled on this worker process")
-        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
-        try:
-            return {"outcome": future.result(timeout=300)}
-        except BaseException:
-            future.cancel()
-            raise
-    except BaseException:
-        settle_failed_start(payload["run_id"])
-        raise
+    return {"outcome": retire_queued_start(payload["run_id"]) or "skipped"}
 
 
 def register_all_kinds() -> None:
@@ -3465,18 +3447,18 @@ def register_all_kinds() -> None:
             retry_in_seconds=3600,
         )
     )
+    register_kind(
+        JobKind(
+            name="report-action-start",
+            handler=_run_report_action_start,
+            lane=AGENT_LANE,
+            lease_seconds=60,
+            retry_in_seconds=None,
+        )
+    )
     from app.chat.manager import get_current_chat_manager
 
     if get_current_chat_manager() is not None:
-        register_kind(
-            JobKind(
-                name="report-action-start",
-                handler=_run_report_action_start,
-                lane=AGENT_LANE,
-                lease_seconds=420,
-                retry_in_seconds=None,
-            )
-        )
         register_kind(
             JobKind(
                 name="agent_response",

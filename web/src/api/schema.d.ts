@@ -14125,8 +14125,9 @@ export interface paths {
         put?: never;
         /**
          * Answer Action Approval
-         * @description Allow or deny the one change a running action asks to make. `delivered` says the decision reached the
-         *     agent's session, not that the agent applied it: poll the run for `resolved` and the final status.
+         * @deprecated
+         * @description Retired: a report action opens a pre-filled chat instead of running an agent. Always `410
+         *     report_action_execution_retired`.
          */
         post: operations["answer_action_approval_api_artifacts__artifact_id__action_runs__run_id__approval_post"];
         delete?: never;
@@ -14146,8 +14147,9 @@ export interface paths {
         put?: never;
         /**
          * Confirm Action
-         * @description Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm
-         *     returns the same run.
+         * @deprecated
+         * @description Retired: a report action opens a pre-filled chat instead of running an agent. Always `410
+         *     report_action_execution_retired`.
          */
         post: operations["confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post"];
         delete?: never;
@@ -14187,9 +14189,33 @@ export interface paths {
         put?: never;
         /**
          * Prepare Action
-         * @description Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.
+         * @description Resolve the action's inputs from your own server-held results and freeze the task, with your numbers in it,
+         *     as a private preview. Nothing is sent: opening the preview in chat pre-fills the composer for you to read,
+         *     edit and send.
          */
         post: operations["prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Action Preview
+         * @description The frozen task of a preview you prepared, exactly as it was prepared. Refused when the preview is not
+         *     yours, belongs to another action, expired, the report was republished, or you lost access to the numbers or
+         *     the agent. Never re-runs a query.
+         */
+        get: operations["read_action_preview_api_artifacts__artifact_id__actions__action_id__previews__preview_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -34701,12 +34727,46 @@ export interface components {
             };
             /** Label */
             label: string;
+            /** Reason */
+            reason?: string | null;
             /** Runnable */
             runnable?: boolean | null;
-            /** Template Current */
-            template_current?: boolean | null;
-            /** Tools */
-            tools?: components["schemas"]["PolicyTool"][] | null;
+        };
+        /** ActionPreview */
+        ActionPreview: {
+            /** Action Id */
+            action_id: string;
+            /** Action Label */
+            action_label?: string | null;
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Inputs */
+            inputs: {
+                [key: string]: unknown;
+            }[];
+            /** Share Id */
+            share_id?: string | null;
+            /** Task */
+            task?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** ActionPreviewRef */
+        ActionPreviewRef: {
+            /** Action */
+            action: string;
+            /** Artifact */
+            artifact: string;
+            /** Preview */
+            preview: string;
         };
         /** ActionRun */
         ActionRun: {
@@ -36845,37 +36905,6 @@ export interface components {
             mode: string;
             /** Template Sha */
             template_sha?: string | null;
-        };
-        /** ApprovalAnswerBody */
-        ApprovalAnswerBody: {
-            /**
-             * Approval Id
-             * @description The approval_id the run's pending approval shows.
-             */
-            approval_id: string;
-            /**
-             * Decision
-             * @enum {string}
-             */
-            decision: "allow" | "deny";
-        };
-        /** ApprovalAnswerOut */
-        ApprovalAnswerOut: {
-            /** Approval Id */
-            approval_id: string;
-            /**
-             * Decision
-             * @enum {string}
-             */
-            decision: "allow" | "deny";
-            /** Delivered */
-            delivered: boolean;
-            /** Outcome */
-            outcome?: string | null;
-            /** Resolved */
-            resolved: boolean;
-            /** State */
-            state: string;
         };
         /** ApprovalBlock */
         ApprovalBlock: {
@@ -41996,23 +42025,6 @@ export interface components {
              */
             status: "ok";
         };
-        /** ConfirmBody */
-        ConfirmBody: {
-            /**
-             * Payload Hash
-             * @description The payload_hash the preview returned, exactly.
-             */
-            payload_hash: string;
-        };
-        /** ConfirmOut */
-        ConfirmOut: {
-            run: components["schemas"]["ActionRun"];
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "started" | "already_started";
-        };
         /** ConfirmScheduleProposalOut */
         ConfirmScheduleProposalOut: {
             /** Created */
@@ -43289,6 +43301,8 @@ export interface components {
         };
         /** CreateSessionBody */
         CreateSessionBody: {
+            /** @description Open an ordinary chat with the agent a report action names, for a preview you prepared. The server revalidates the preview and derives the agent; the task is never sent as a message and is not part of the session's context. Refused together with profile, profile_context, agent_slug or preview_skill. */
+            action_preview?: components["schemas"]["ActionPreviewRef"] | null;
             /** Agent Slug */
             agent_slug?: string | null;
             /** Attach Upload Ids */
@@ -55606,29 +55620,6 @@ export interface components {
             /** Table Id */
             table_id: string;
         };
-        /** PolicyRule */
-        PolicyRule: {
-            /** Argument */
-            argument: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "fixed" | "allowed";
-            /** Values */
-            values: unknown[];
-        };
-        /** PolicyTool */
-        PolicyTool: {
-            /** Constraints */
-            constraints: components["schemas"]["PolicyRule"][];
-            /** Source */
-            source?: string | null;
-            /** Tool */
-            tool: string;
-            /** Tool Id */
-            tool_id: string;
-        };
         /** PolicyTranspiled */
         PolicyTranspiled: {
             /** Dialect */
@@ -55670,15 +55661,6 @@ export interface components {
             results?: {
                 [key: string]: string;
             };
-        };
-        /** PrepareOut */
-        PrepareOut: {
-            run: components["schemas"]["ActionRun"];
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "prepared" | "already_started";
         };
         /** PrepareStarted */
         PrepareStarted: {
@@ -93806,21 +93788,8 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApprovalAnswerBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApprovalAnswerOut"];
-                };
-            };
             /** @description Not authenticated */
             401: {
                 headers: {
@@ -93834,6 +93803,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Successful Response */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -93858,21 +93836,8 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfirmBody"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfirmOut"];
-                };
-            };
             /** @description Not authenticated */
             401: {
                 headers: {
@@ -93886,6 +93851,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Successful Response */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
@@ -93969,7 +93943,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PrepareOut"];
+                    "application/json": components["schemas"]["ActionPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_action_preview_api_artifacts__artifact_id__actions__action_id__previews__preview_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                action_id: string;
+                preview_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionPreview"];
                 };
             };
             /** @description Not authenticated */

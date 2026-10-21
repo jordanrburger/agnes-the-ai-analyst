@@ -25,3 +25,17 @@ export const WithDetail: Story = {
 export const TitleOnly: Story = {
   args: { description: undefined },
 }
+
+export const LongUnbrokenTitle: Story = {
+  args: {
+    title: 'rcqa_gh_39374047592_1_up_northwind_support_model',
+    description: 'Customer support tickets linked to customers and orders.',
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 280 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
