@@ -596,19 +596,14 @@ def test_on_windows_converge_takes_back_the_network_keys_an_earlier_version_gran
     cfg = tmp_path / ".codex" / "config.toml"
     cfg.parent.mkdir()
     cfg.write_text('model = "x"\n\n[features.network_proxy]\ndomains = { "mine.example" = "allow" }\n')
+    original = tomllib.loads(cfg.read_text())
     W.converge_cli_access(tmp_path, "https://agnes.example.com")
     monkeypatch.setattr(W, "_network_on_this_platform", lambda: False)
     assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "degraded"
-    assert tomllib.loads(cfg.read_text()) == {
-        "model": "x",
-        "features": {"network_proxy": {"domains": {"mine.example": "allow"}}},
-        "sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS},
-    }
+    roots = {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    assert tomllib.loads(cfg.read_text()) == {**original, **roots}
     W.remove_files(tmp_path)
-    assert tomllib.loads(cfg.read_text()) == {
-        "model": "x",
-        "features": {"network_proxy": {"domains": {"mine.example": "allow"}}},
-    }
+    assert tomllib.loads(cfg.read_text()) == original
 
 
 def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):
