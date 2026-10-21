@@ -23,8 +23,8 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -79,10 +79,10 @@ _RUN_LIST_COLUMNS = (
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)
 
 
-def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
+def _decode_row(row: Dict[str, Any]) -> Dict[str, Any]:
     row = dict(row)
     for key in _JSON_FIELDS:
         value = row.get(key)
@@ -100,7 +100,7 @@ def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def cap_skips(items: list[dict[str, Any]], *, total: int | None = None) -> dict[str, Any]:
+def cap_skips(items: List[Dict[str, Any]], *, total: Optional[int] = None) -> Dict[str, Any]:
     """``{items: [...≤200], listed: N, total: M, truncated: bool}``.
 
     ``total`` defaults to ``len(items)`` but may be passed explicitly when
@@ -134,12 +134,12 @@ class ExtractionRunsPgRepository:
         self,
         *,
         connection_id: str,
-        job_id: str | None = None,
+        job_id: Optional[str] = None,
         phase: str = "crawl",
-        parent_run_id: str | None = None,
-        shard_key: str | None = None,
-        shard_label: str | None = None,
-        shards_total: int | None = None,
+        parent_run_id: Optional[str] = None,
+        shard_key: Optional[str] = None,
+        shard_label: Optional[str] = None,
+        shards_total: Optional[int] = None,
     ) -> str:
         """Open a ``running`` row for a crawl that is about to begin.
 
@@ -182,11 +182,11 @@ class ExtractionRunsPgRepository:
         self,
         run_id: str,
         *,
-        phase: str | None = None,
+        phase: Optional[str] = None,
         files_seen: int = 0,
         files_done: int = 0,
         enumeration_done: bool = False,
-        progress: dict[str, Any] | None = None,
+        progress: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Record the counters this run has reached, and WHEN it reached
         them (``checkpoint_at`` is what the card's "as of" caption prints).
@@ -248,13 +248,13 @@ class ExtractionRunsPgRepository:
         run_id: str,
         *,
         status: str,
-        report: dict[str, Any] | None = None,
-        usage: dict[str, Any] | None = None,
-        skips: dict[str, Any] | None = None,
-        files_seen: int | None = None,
-        files_done: int | None = None,
-        error: str | None = None,
-        expected_status: str | None = None,
+        report: Optional[Dict[str, Any]] = None,
+        usage: Optional[Dict[str, Any]] = None,
+        skips: Optional[Dict[str, Any]] = None,
+        files_seen: Optional[int] = None,
+        files_done: Optional[int] = None,
+        error: Optional[str] = None,
+        expected_status: Optional[str] = None,
     ) -> bool:
         """Close the row with its outcome and its final report.
 
@@ -322,7 +322,7 @@ class ExtractionRunsPgRepository:
                 {"id": parent_run_id, "now": _now(), "running": RUNNING},
             )
 
-    def finish_shard(self, parent_run_id: str) -> dict[str, int] | None:
+    def finish_shard(self, parent_run_id: str) -> Optional[Dict[str, int]]:
         """Atomically increment a PARENT's ``shards_done`` by one — called
         once by each CHILD as it finishes (success, failure, or stopped).
 
@@ -379,7 +379,7 @@ class ExtractionRunsPgRepository:
 
     # -- read -------------------------------------------------------------
 
-    def children_for(self, parent_run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    def children_for(self, parent_run_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
         """Every shard child row for the given PARENT run ids, in ONE
         query — keyed by ``parent_run_id`` — so the fleet view and the
         finalizer never pay one round trip per parent.
@@ -398,19 +398,19 @@ class ExtractionRunsPgRepository:
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"ids": list(parent_run_ids)}).mappings().all()
-        by_parent: dict[str, list[dict[str, Any]]] = {pid: [] for pid in parent_run_ids}
+        by_parent: Dict[str, List[Dict[str, Any]]] = {pid: [] for pid in parent_run_ids}
         for r in rows:
             by_parent.setdefault(str(r["parent_run_id"]), []).append(_decode_row(dict(r)))
         return by_parent
 
-    def get(self, run_id: str) -> dict[str, Any] | None:
+    def get(self, run_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(sa.text("SELECT * FROM extraction_runs WHERE id = :id"), {"id": run_id}).mappings().first()
             )
         return _decode_row(dict(row)) if row else None
 
-    def get_running(self, connection_id: str) -> dict[str, Any] | None:
+    def get_running(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest still-``running`` TOP-LEVEL row for this connection,
         or None — ``parent_run_id IS NULL`` excludes a shard CHILD's own
         row (2026-09-03 auto-parallel-crawl design §4.3): a child never
@@ -439,8 +439,8 @@ class ExtractionRunsPgRepository:
         return _decode_row(dict(row)) if row else None
 
     def list_latest_for_connections(
-        self, connection_ids: list[str], *, running_only: bool = False
-    ) -> dict[str, dict[str, Any]]:
+        self, connection_ids: List[str], *, running_only: bool = False
+    ) -> Dict[str, Dict[str, Any]]:
         """One row per connection id — its NEWEST run — keyed by
         ``connection_id``. A connection with no run at all (or, when
         ``running_only``, no CURRENTLY running run) is simply absent from
@@ -466,14 +466,14 @@ class ExtractionRunsPgRepository:
             f"WHERE e.connection_id = wanted.cid AND e.parent_run_id IS NULL{status_filter} "
             "ORDER BY e.started_at DESC LIMIT 1) AS latest"
         )
-        params: dict[str, Any] = {"ids": sorted({str(c) for c in connection_ids})}
+        params: Dict[str, Any] = {"ids": sorted({str(c) for c in connection_ids})}
         if running_only:
             params["running"] = RUNNING
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return {str(r["connection_id"]): _decode_row(dict(r)) for r in rows}
 
-    def abandon_stale_running(self, connection_id: str) -> list[str]:
+    def abandon_stale_running(self, connection_id: str) -> List[str]:
         """Close out every ``running`` row for this connection — call this
         right before opening a NEW one (see ``_RunRecorder.start``).
 
@@ -511,7 +511,7 @@ class ExtractionRunsPgRepository:
                 .mappings()
                 .all()
             )
-            abandoned: list[str] = []
+            abandoned: List[str] = []
             for row in rows:
                 report = row["report"]
                 if isinstance(report, str):
@@ -545,7 +545,7 @@ class ExtractionRunsPgRepository:
                 abandoned.append(row["id"])
         return abandoned
 
-    def fail_for_job(self, job_id: str, *, error: str) -> str | None:
+    def fail_for_job(self, job_id: str, *, error: str) -> Optional[str]:
         """Finalize this JOB's own still-``running`` row to ``failed`` —
         called from ``app/worker/runtime.py`` the moment the ``jobs`` row
         itself reaches a terminal ``failed`` state (an unhandled exception
@@ -646,7 +646,7 @@ class ExtractionRunsPgRepository:
                 )
         return len(rows)
 
-    def last_failed(self, connection_id: str) -> dict[str, Any] | None:
+    def last_failed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that ended in ``failed`` (``parent_run_id
         IS NULL`` — a shard child's own failure surfaces through its
         PARENT's aggregated outcome, never as a top-level row of its own,
@@ -677,10 +677,10 @@ class ExtractionRunsPgRepository:
         self,
         connection_id: str,
         *,
-        since: datetime | None = None,
-        until: datetime | None = None,
+        since: Optional[datetime] = None,
+        until: Optional[datetime] = None,
         limit: int = 500,
-    ) -> list[dict[str, Any]]:
+    ) -> List[Dict[str, Any]]:
         """Every run row for this connection whose ``started_at`` falls in
         ``[since, until)`` — PARENT rows AND shard children alike, unlike
         :meth:`list_for_connection`/:meth:`list_latest_for_connections`
@@ -709,7 +709,7 @@ class ExtractionRunsPgRepository:
         """
         limit = max(1, min(int(limit or 500), 2000))
         sql = "SELECT * FROM extraction_runs WHERE connection_id = :cid"
-        params: dict[str, Any] = {"cid": connection_id, "limit": limit}
+        params: Dict[str, Any] = {"cid": connection_id, "limit": limit}
         if since is not None:
             sql += " AND started_at >= :since"
             params["since"] = since
@@ -727,7 +727,7 @@ class ExtractionRunsPgRepository:
         *,
         limit: int = 10,
         include_running: bool = True,
-    ) -> list[dict[str, Any]]:
+    ) -> List[Dict[str, Any]]:
         """Most recent TOP-LEVEL runs first (``parent_run_id IS NULL`` — a
         shard child never appears in the run-history drawer as its own
         row; its parent's row, with its aggregated ``shards_done``/
@@ -740,7 +740,7 @@ class ExtractionRunsPgRepository:
         """
         limit = max(1, min(int(limit or 10), 100))
         sql = f"SELECT {_RUN_LIST_COLUMNS} FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL"
-        params: dict[str, Any] = {"cid": connection_id, "limit": limit}
+        params: Dict[str, Any] = {"cid": connection_id, "limit": limit}
         if not include_running:
             sql += " AND status <> :running"
             params["running"] = RUNNING
@@ -761,7 +761,7 @@ class ExtractionRunsPgRepository:
             ).scalar()
         return int(value or 0)
 
-    def last_finished(self, connection_id: str) -> dict[str, Any] | None:
+    def last_finished(self, connection_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -785,7 +785,7 @@ class ExtractionRunsPgRepository:
                 {"id": run_id, "marker": json.dumps({PARTIAL_SHARD_RERUN_KEY: True})},
             )
 
-    def latest_covering_start(self, connection_id: str, source_scope_id: str) -> datetime | None:
+    def latest_covering_start(self, connection_id: str, source_scope_id: str) -> Optional[datetime]:
         with self._engine.connect() as conn:
             return conn.execute(
                 sa.text(
@@ -803,7 +803,7 @@ class ExtractionRunsPgRepository:
                 {"cid": connection_id, "done": DONE, "partial": PARTIAL_SHARD_RERUN_KEY, "scope": source_scope_id},
             ).scalar_one_or_none()
 
-    def last_completed(self, connection_id: str) -> dict[str, Any] | None:
+    def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that actually ended (``done`` or
         ``interrupted``, ``parent_run_id IS NULL``) — the card's "last run"
         figures come from here, never from a ``failed`` row that has no
