@@ -174453,7 +174453,7 @@
     },
     "/api/user/setup-tokens/{token_id}": {
       "delete": {
-        "description": "Revoke (delete) a setup token. Only the owner may revoke their own tokens.",
+        "description": "Revoke (delete) a setup token and the access token baked into the same bundle.\n\nOnly the owner may revoke their own tokens.",
         "operationId": "revoke_setup_token_api_user_setup_tokens__token_id__delete",
         "parameters": [
           {
