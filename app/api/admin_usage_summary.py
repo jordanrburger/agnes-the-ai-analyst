@@ -20,6 +20,7 @@ from app.auth.access import require_admin
 from app.api.activity import _should_audit
 from app.services import usage_stats
 
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -184,7 +185,7 @@ def usage_kpis(
     event_type: Optional[str] = None,
     only_errors: bool = False,
     q: Optional[str] = None,
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     """Four headline numbers, scoped to the same filters as /query — plus what
     the window cost.
@@ -218,6 +219,13 @@ def usage_kpis(
     )
     total = k["events_total"]
     error_rate = (k["errors"] / total) if total else 0.0
+    actor_id = user.get("id") or "anonymous"
+    if username and _should_audit(actor_id, {"endpoint": "usage.kpis", "username": username, "window": since_minutes}):
+        log_safe(
+            user_id=actor_id,
+            action="usage.kpis",
+            params={"username": username, "window_minutes": since_minutes},
+        )
     return {
         "window_minutes": since_minutes,
         "events_total": total,
@@ -267,7 +275,7 @@ def usage_query(
     sort: str = Query(default="invocations:desc"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0, le=50000),
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     """Filtered + optionally grouped read against usage_events.
 
@@ -285,6 +293,17 @@ def usage_query(
     since = _usage_window_cutoff(since_minutes)
     sort_col, _, sort_dir = sort.partition(":")
     sort_dir = "ASC" if (sort_dir or "desc").lower() == "asc" else "DESC"
+
+    actor_id = user.get("id") or "anonymous"
+    if _should_audit(
+        actor_id,
+        {"endpoint": "usage.events_query", "username": username, "group_by": group_by, "window": since_minutes},
+    ):
+        log_safe(
+            user_id=actor_id,
+            action="usage.events_query",
+            params={"username": username, "group_by": group_by, "window_minutes": since_minutes},
+        )
 
     return usage_repo().usage_query(
         {

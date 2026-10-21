@@ -706,16 +706,22 @@ class _BrokerReplayApp:
             await self.app(scope, receive, send)
 
 
-def _replay_actor_user_id(session: Any) -> Optional[str]:
-    if session is None:
-        return None
-    if getattr(session, "channel_thread_id", None):
-        from app.chat import channel_turns
+def _replay_actor_user_id(session_id: str | None, session: Any = None) -> str | None:
+    try:
+        if session is None and session_id:
+            session = chat_session_repo().get_session(session_id)
+        if session is None:
+            return None
+        if getattr(session, "channel_thread_id", None):
+            from app.chat import channel_turns
 
-        actor = channel_turns.running_turn_actor(session.id)
-        return str(actor["id"]) if actor else None
-    user = users_repo().get_by_email(session.user_email)
-    return str(user["id"]) if user else None
+            actor = channel_turns.running_turn_actor(session.id)
+            return str(actor["id"]) if actor else None
+        user = users_repo().get_by_email(session.user_email)
+        return str(user["id"]) if user else None
+    except Exception:
+        logger.warning("broker audit actor lookup failed for session %s", session_id, exc_info=True)
+        return None
 
 
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
@@ -737,15 +743,13 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     try:
         target = _normalize_broker_path(body.get("path"))
     except HTTPException:
-        try:
-            audit_repo().log(
-                action="broker_path_rejected",
-                params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id")),
+            action="broker_path_rejected",
+            params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise
 
     # The gate decides on the SAME canonical path the dispatch will use
@@ -757,6 +761,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_action_mode_path_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -779,6 +784,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # review on this PR).
     if _route_requires_session_token(request.app, method, match_path):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_session_route_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -789,21 +795,19 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
-        try:
-            audit_repo().log(
-                action="broker_admin_route_rejected",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
     if is_admin_route:
         # Allowed read — keep the same audit trail the deny path has, so an
         # operator can see exactly which admin surfaces a sandbox session read.
         log_safe(
-            user_id=await asyncio.to_thread(_replay_actor_user_id, session_row),
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_admin_read_replayed",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="success",

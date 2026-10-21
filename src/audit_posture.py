@@ -1587,8 +1587,8 @@ READ_POSTURE: dict[str, str] = {
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
-    "GET /api/admin/telemetry/facets": "exempt:ui_support",
-    "GET /api/admin/telemetry/kpis": "exempt:ui_support",
+    "GET /api/admin/telemetry/facets": "usage.facets",
+    "GET /api/admin/telemetry/kpis": "usage.kpis",
     "GET /api/admin/telemetry/query": "usage.events_query",
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
@@ -2698,6 +2698,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/kpis",
+        "GET /api/admin/telemetry/query",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",

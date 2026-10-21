@@ -9,6 +9,8 @@ must name a cataloged action or ``"exempt:<reason>"``, drawn from the closed
 
 from __future__ import annotations
 
+import json
+
 from src.audit_events import is_cataloged
 from src.audit_posture import (
     EXEMPT_REASONS,
@@ -163,6 +165,28 @@ def test_self_auditing_sync_read_route_is_not_duplicated(tmp_path, monkeypatch, 
     rows, _ = audit_repo().query(action="catalog.list", limit=10)
     assert rows, "the route's own audit row is missing"
     assert len(rows) == 1, f"exactly one row expected, got {len(rows)} — middleware duplicated a self-audited read"
+
+
+def test_per_person_telemetry_reads_name_the_person(tmp_path, monkeypatch, seeded_app):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    window = {"since_minutes": 61}
+    assert client.get("/api/admin/telemetry/kpis", params=window, headers=headers).status_code == 200
+    kpis_subject = {**window, "username": "kpis-subject@test.com"}
+    assert client.get("/api/admin/telemetry/kpis", params=kpis_subject, headers=headers).status_code == 200
+    query_subject = {**window, "username": "query-subject@test.com"}
+    assert client.get("/api/admin/telemetry/query", params=query_subject, headers=headers).status_code == 200
+
+    from src.repositories import audit_repo
+
+    kpis, _ = audit_repo().query(action="usage.kpis", limit=50)
+    kpis_rows = [p for p in (json.loads(r["params"]) for r in kpis) if p.get("window_minutes") == 61]
+    assert kpis_rows == [{"username": "kpis-subject@test.com", "window_minutes": 61}]
+    queries, _ = audit_repo().query(action="usage.events_query", limit=50)
+    query_params = [json.loads(r["params"]) for r in queries]
+    query_users = [p.get("username") for p in query_params if p.get("window_minutes") == 61]
+    assert query_users == ["query-subject@test.com"]
 
 
 def test_read_path_adds_no_correlation_id_query(tmp_path, monkeypatch, seeded_app):

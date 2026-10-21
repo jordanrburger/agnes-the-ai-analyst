@@ -3818,7 +3818,19 @@ CATALOG: dict[str, AuditEvent] = {
     "usage.events_query": AuditEvent(
         "usage.events_query",
         "read",
-        "An admin queried telemetry events, which name the person, session and tool behind each event.",
+        "An admin queried telemetry events, which name the person, session and tool behind each event "
+        "(params.username names the person filtered on).",
+    ),
+    "usage.kpis": AuditEvent(
+        "usage.kpis",
+        "read",
+        "An admin read one person's telemetry headline numbers and spend (params.username names them).",
+    ),
+    "usage.facets": AuditEvent(
+        "usage.facets",
+        "read",
+        "An admin read the telemetry filter values, which list the people active in the window "
+        "with their event counts.",
     ),
     "session_analysis.topic_view": AuditEvent(
         "session_analysis.topic_view",
