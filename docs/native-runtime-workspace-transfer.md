@@ -1,9 +1,10 @@
 # Preparing existing Kai workspaces for native chat
 
-The native runtime never calls Kai to recover an old conversation. Before changing
-`chat.provider` from `kai-agent` to `docker`, export every existing Kai workspace
-that must remain usable. A missing or stale prepared snapshot blocks that chat's
-handoff; it does not silently continue with an empty workspace.
+The native runtime never calls Kai to recover an old conversation. A missing or
+stale prepared snapshot blocks that chat's handoff; it does not silently continue
+with an empty workspace. Prepare all workspaces before switching if every old
+chat must be immediately available. On Postgres, operators can instead stage old
+workspaces in the background after switching, while new native chats run.
 
 This is currently an operator-assisted migration. Kai's file-browser API filters
 hidden/internal entries and refuses some downloads. Two identical browser listings
@@ -54,6 +55,49 @@ An already missing source has the separate, explicitly approved procedure below.
    user messages may be appended before the native gateway attaches; they do not
    invalidate the unchanged exported prefix. Changes to files alone cannot be
    detected after Kai is disconnected.
+
+## Background imports after the provider switch
+
+This mode requires Postgres and `chat.provider: docker`. It does not require an
+application outage. Source Kai turns must have drained and all writers inside
+each exported source sandbox must have stopped; keep the sources and recovery
+archives intact. Do not restart Kai chat admission while exporting. A snapshot
+clone made before the last source write is only a rehearsal, not a migration.
+
+After the normal provider deployment, new chats run natively. Existing chats
+without a verified snapshot cannot continue yet. Their messages, uploads and
+artifacts remain in their existing stores. This is temporary unavailability of
+unprepared conversations, not uninterrupted service for every old chat.
+
+Inventory and import one conversation at a time from the instance's application
+environment, using its normal Postgres connection and shared data volume:
+
+```sh
+python scripts/ops/prepare_chat_runtime.py --background --inventory
+python scripts/ops/prepare_chat_runtime.py --background \
+  --chat-id '<Agnes conversation ID>' \
+  --archive '/secure/export/workspace.tar' \
+  --source-quiesced
+```
+
+The inventory includes a `prepared` flag. Resume a batch by skipping prepared
+conversations; ones that already entered native disappear from the migration
+inventory. A live gateway owner makes that conversation's import refuse: defer
+it and retry once the owner releases it. Process other conversations meanwhile.
+
+Background import writes a verified immutable snapshot only. It never replaces
+an active workspace. The native gateway installs the snapshot when that chat
+next starts. Publication is atomic and first-writer-only: a concurrent import,
+a retry or a different archive cannot replace a prepared snapshot. An already
+native conversation and a new native chat are refused. The native runtime makes
+no Kai requests to perform the restoration.
+
+Queued user messages after export remain supported. Any assistant/tool answer
+or modification of the captured history invalidates the snapshot. An invalid
+prepared snapshot needs operator investigation and a fresh quiescent capture;
+background retry deliberately does not overwrite it. The original stopped
+bulk-import procedure remains available, but must not be used to import into a
+running native instance because it installs files immediately.
 
 ## Data contract and recovery
 

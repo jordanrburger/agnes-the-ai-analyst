@@ -230,7 +230,7 @@ flowchart TB
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
   e_appsRunner -->|"Data-app config.json, kai-sandbox state records, live memory reserve and…"| e_stateDisk
   e_nativeRuntimeHost -->|"Reads the admin-selected runtime settings and imports verified conversation…"| e_stateDisk
-  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration before provider…"| e_appState
+  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration [SQL]"| e_appState
   e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
