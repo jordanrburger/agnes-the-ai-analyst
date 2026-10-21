@@ -10,6 +10,7 @@ import type {
   Item,
   ItemDetail,
   ItemListParams,
+  ItemPage,
   Impact,
   OpenQuestion,
   Pipeline,
@@ -81,9 +82,8 @@ export function improvementApi(api: ApiClient) {
       ).checks,
     check: (id: string): Promise<CheckDetail> =>
       unwrap(api.GET('/api/memory/checks/{check_id}', { params: { path: { check_id: id } } })),
-    items: async (params: ItemListParams = {}): Promise<Item[]> =>
-      (await unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })))
-        .items,
+    itemPage: (params: ItemListParams = {}): Promise<ItemPage> =>
+      unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })),
     item: (id: string): Promise<ItemDetail> =>
       unwrap(api.GET('/api/memory/items/{item_id}', { params: { path: { item_id: id } } })),
     itemUsage: (id: string): Promise<UsageResponse> =>

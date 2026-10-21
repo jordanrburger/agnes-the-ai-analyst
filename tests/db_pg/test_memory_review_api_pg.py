@@ -1842,3 +1842,66 @@ def test_an_admin_can_discard_the_original_alone_without_requeuing_the_checks(ap
     assert refused.status_code == 403
     rows, _ = audit_repo().query(action="memory.proposal_statement_edited", limit=10)
     assert NEW_STATEMENT not in json.dumps([str(r["params"]) for r in rows])
+
+
+def _approve_titled(api, title, domains=("md_finance",)):
+    proposal = api["propose"](domains, title=title)
+    decided = api["client"].patch(
+        f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"]
+    )
+    assert decided.status_code == 200, decided.text
+    return decided.json()["item"]["id"]
+
+
+def test_every_item_is_reachable_by_cursor_with_true_totals_and_facet_counts(api):
+    import sqlalchemy as sa
+
+    from src.repositories import memory_items_repo
+
+    finance = [api["approve"](("md_finance",)) for _ in range(3)]
+    data = api["approve"](("md_data",))
+    repo = memory_items_repo()
+    with repo._engine.begin() as conn:
+        conn.execute(sa.update(repo._items).values(verification="unverified"))
+        conn.execute(sa.update(repo._items).where(repo._items.c.id == finance[0]).values(verification="failing"))
+    c = api["client"]
+
+    def page(headers, **params):
+        answer = c.get("/api/memory/items", params={"status": "active", **params}, headers=headers)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    first = page(api["admin"], limit=3)
+    rest = page(api["admin"], limit=3, cursor=first["next_cursor"])
+    assert (len(first["items"]), len(rest["items"]), rest["next_cursor"]) == (3, 1, None)
+    assert {i["id"] for i in first["items"] + rest["items"]} == {*finance, data}
+    assert (first["total"], first["status_counts"]) == (4, {"active": 4})
+    assert first["domain_counts"] == {"md_finance": 3, "md_data": 1}
+    assert first["verification_counts"] == {"unverified": 3, "failing": 1}
+
+    failing = page(api["admin"], verification="failing")
+    assert ([i["id"] for i in failing["items"]], failing["total"]) == ([finance[0]], 1)
+    assert failing["verification_counts"] == {"unverified": 3, "failing": 1}
+    assert failing["domain_counts"] == {"md_finance": 1}
+
+    curated = page(api["curator"])
+    assert ({i["id"] for i in curated["items"]}, curated["total"]) == (set(finance), 3)
+    assert curated["domain_counts"] == {"md_finance": 3}
+    assert page(api["curator"], domain_id="md_data")["total"] == 0
+    assert c.get("/api/memory/items", params={"cursor": "not-a-cursor"}, headers=api["admin"]).status_code == 422
+
+
+def test_item_search_needs_every_word_and_treats_like_wildcards_literally(api):
+    needle = _approve_titled(api, "Quarterly churn_rate 100% rule")
+    decoy = _approve_titled(api, "Quarterly churnXrate 1000 rule")
+    accented = _approve_titled(api, "Café budgets in Poznań")
+    c = api["client"]
+
+    def found(q):
+        body = c.get("/api/memory/items", params={"q": q}, headers=api["admin"]).json()
+        return {i["id"] for i in body["items"]}, body["total"]
+
+    assert found("churn_rate 100%") == ({needle}, 1)
+    assert found("rule quarterly") == ({needle, decoy}, 2)
+    assert found("churn%rate") == (set(), 0)
+    assert found("cafe POZNAN") == ({accented}, 1)

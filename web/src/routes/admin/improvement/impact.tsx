@@ -23,8 +23,10 @@ import {
   EMBEDDINGS_ACTIONS,
   IMPACT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
 } from '../../../features/improvement/paths'
 import type { Impact, LevelImpact, NodeLevel } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const DEFAULT_DAYS = 14
 
@@ -32,7 +34,7 @@ function termSearch(raw: Record<string, unknown>): { q?: string } {
   return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
 }
 const SUBTITLE =
-  'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how conversations that used an item went beside comparable ones that did not.'
+  'What the improvement loop changed: proposals made and approved, memory checks verified, items delivered, and how conversations that used an item went beside comparable ones that did not.'
 
 const LEVELS: { level: NodeLevel; label: string }[] = [
   { level: 'theme', label: 'Conversation Themes' },
@@ -141,7 +143,11 @@ function ImpactRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs

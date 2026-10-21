@@ -38,6 +38,7 @@ Spec: docs/superpowers/specs/2026-05-27-db-backend-state-machine-design.md
 
 from __future__ import annotations
 import fcntl
+import functools
 import logging
 import os
 from enum import StrEnum
@@ -176,16 +177,30 @@ _OVERLAY_PATH: Path | None = None
 _LOCK_PATH: Path | None = None
 
 
+@functools.lru_cache(maxsize=16)
+def _state_dir_for(data_dir: str) -> Path:
+    return Path(data_dir) / "state"
+
+
+@functools.lru_cache(maxsize=16)
+def _state_file_for(data_dir: str, name: str) -> Path:
+    return _state_dir_for(data_dir) / name
+
+
 def _state_dir() -> Path:
-    return Path(os.environ.get("DATA_DIR", "/data")) / "state"
+    return _state_dir_for(os.environ.get("DATA_DIR", "/data"))
 
 
 def _overlay_path() -> Path:
-    return _OVERLAY_PATH if _OVERLAY_PATH is not None else _state_dir() / "instance.yaml"
+    if _OVERLAY_PATH is not None:
+        return _OVERLAY_PATH
+    return _state_file_for(os.environ.get("DATA_DIR", "/data"), "instance.yaml")
 
 
 def _lock_path() -> Path:
-    return _LOCK_PATH if _LOCK_PATH is not None else _state_dir() / "db-migration.lock"
+    if _LOCK_PATH is not None:
+        return _LOCK_PATH
+    return _state_file_for(os.environ.get("DATA_DIR", "/data"), "db-migration.lock")
 
 
 # Process-lifetime memoization of the parsed overlay.
