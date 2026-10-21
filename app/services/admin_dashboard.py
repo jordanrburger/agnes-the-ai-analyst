@@ -42,6 +42,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from src.request_memo import memoized
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +339,10 @@ def _is_distributable(row: dict) -> bool:
 def _data_package_grants() -> list[dict]:
     from src.repositories import resource_grants_repo
 
-    return resource_grants_repo().list_all(resource_type="data_package")
+    return memoized(
+        ("resource_grants_list_all", "data_package"),
+        lambda: resource_grants_repo().list_all(resource_type="data_package"),
+    )
 
 
 def _plural(n: int, one: str, many: str) -> str:
@@ -502,8 +506,6 @@ def _readable_connection_ids_uncached() -> set[str]:
 
 
 def readable_connection_ids() -> set[str]:
-    from src.request_memo import memoized
-
     return set(memoized(("readable_connection_ids",), _readable_connection_ids_uncached))
 
 
@@ -521,9 +523,9 @@ def _area_data() -> dict:
     # would make this signal disagree with /admin/tables. They are not
     # distributable (`query_mode='internal'`), so `_is_distributable` still
     # keeps them out of the `unpackaged` gap count below.
-    tables = table_registry_repo().list_all()
+    tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
     packages_repo = data_packages_repo()
-    member_ids = packages_repo.list_member_ids_bulk()
+    member_ids = memoized(("package_member_ids_bulk",), packages_repo.list_member_ids_bulk)
     packaged: set[str] = set()
     for ids in member_ids.values():
         packaged.update(ids)
@@ -545,7 +547,7 @@ def _area_data() -> dict:
         "sources": len(connections),
         "sources_unhealthy": sum(1 for c in connections if not connection_is_readable(c, secrets)),
         "tables": len(tables),
-        "packages": len(packages_repo.list()),
+        "packages": len(memoized(("data_packages_list", None), packages_repo.list)),
         "packages_with_tables": sum(1 for ids in member_ids.values() if ids),
         "unpackaged": sum(1 for t in tables if _is_distributable(t) and t["id"] not in packaged),
     }
@@ -611,10 +613,13 @@ def _delivery(
     from src.service_accounts import is_person
 
     packages = data_packages_repo()
-    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    member_ids_by_package = memoized(("package_member_ids_bulk",), packages.list_member_ids_bulk)
+    with_tables = {pid for pid, ids in member_ids_by_package.items() if ids}
     deliverable = {
         p["id"]
-        for p in packages.list(limit=100000)
+        for p in memoized(
+            ("stack_registry_rows", str(ResourceType.DATA_PACKAGE)), lambda: packages.list(limit=100000)
+        )
         if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
     }
     people = {u["id"] for u in active_users if is_person(u)} - admin_members
@@ -662,7 +667,7 @@ def _area_access() -> dict:
     """Packages, the ones a group can actually reach, and the grants doing it."""
     from src.repositories import data_packages_repo
 
-    packages = data_packages_repo().list()
+    packages = memoized(("data_packages_list", None), data_packages_repo().list)
     grants = _data_package_grants()
     granted_ids = {g["resource_id"] for g in grants}
     shared = sum(1 for p in packages if p["id"] in granted_ids)
