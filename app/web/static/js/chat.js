@@ -17982,9 +17982,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
-    sentActionNote = _actionNote;
-    _actionNote = null;
-    _syncActionNote();
+    if (typeof _dropActionNote === "function") {
+      sentActionNote = _actionNote;
+      _dropActionNote();
+    }
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
