@@ -1,6 +1,7 @@
 import { ButtonInline } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { Pencil } from '@keboola/design/icons'
+import { ProseInline } from '../../patterns/ProseView'
 import type { DataAppDetail } from './types'
 
 export function DescriptionLine({
@@ -12,10 +13,16 @@ export function DescriptionLine({
   canEdit: boolean
   onEdit: () => void
 }) {
-  if (!canEdit) return <>{app.effective_description || undefined}</>
+  if (!canEdit) {
+    return app.effective_description ? <ProseInline source={app.effective_description} /> : null
+  }
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      {app.effective_description || (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, width: '100%' }}>
+      {app.effective_description ? (
+        <div style={{ flex: '1 1 0', minWidth: 0 }}>
+          <ProseInline source={app.effective_description} />
+        </div>
+      ) : (
         <ButtonInline type="button" onClick={onEdit}>
           Add a description so people and agents can find this app
         </ButtonInline>
@@ -25,6 +32,6 @@ export function DescriptionLine({
           <Pencil aria-hidden size={14} />
         </IconButton>
       )}
-    </span>
+    </div>
   )
 }

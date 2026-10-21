@@ -21,8 +21,10 @@ into it. For a document people read and comment on, an
 
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
+The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and the Apps page cards show the text without formatting.
+
 A good description is how people and agents find an app: search on the Apps page, or
-ask your agent, which searches names and descriptions. An app's card shows a picture drawn from its name; its owner can replace it with a
+ask your agent, which searches names and descriptions. The Apps page has tabs for **Hosted** apps, which {{ brand }} runs, and **Linked** apps, which only point to somewhere else, and each card carries a small Hosted or Linked mark. An app's card shows a picture drawn from its name; its owner can replace it with a
 cover image under **Cover image** on the app's page. Click a card to see a summary
 of the app in a side panel, and its owner can open **Settings** from there for logs,
 deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
