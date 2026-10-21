@@ -84,9 +84,7 @@ describe('/admin/improvement/questions panel', () => {
     const link = await screen.findByRole('link', { name: QUESTION.subject })
     expect(link).toHaveAttribute('href', '/admin/improvement/questions?view=answered&open=q1')
     await user.click(link)
-    expect(
-      await screen.findByRole('heading', { name: QUESTION.subject }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: QUESTION.subject })).toBeInTheDocument()
     expect(screen.getByText('2 wordings of one question')).toBeInTheDocument()
   })
 })
