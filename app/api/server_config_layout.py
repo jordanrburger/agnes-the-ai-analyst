@@ -640,15 +640,6 @@ FIELDS: dict[str, _Field] = {
         "Before enabling, the operator must set persistent memory limits on every active "
         "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
     },
-    "data_apps.internal_url": {
-        "label": "Hosted app internal Agnes address",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "help": "Where a hosted app's container clones its code from and sends its Agnes calls. "
-        "Keep http://app:8000 unless the instance runs split process roles with no app service; "
-        "then use the api service, e.g. http://api:8000. Applies on the next deploy or wake.",
-    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",

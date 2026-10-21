@@ -53,15 +53,6 @@ AGNES_INTERNAL_URL = "http://app:8000"
 #: them finds no route rather than open egress.
 EGRESS_PROXY_URL = "http://agnes-dataapps-egress:3128"
 
-
-def internal_url(defaults: dict) -> str:
-    raw = str(defaults.get("internal_url") or AGNES_INTERNAL_URL).strip().rstrip("/")
-    parsed = urlparse(raw)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.path or parsed.query:
-        raise ValueError(f"data_apps.internal_url must be an http(s) origin such as {AGNES_INTERNAL_URL}, got {raw!r}")
-    return raw
-
-
 #: Anti-fork-bomb ceiling applied to every data-app container unless an
 #: operator overrides ``data_apps.container_pids_limit`` in instance.yaml.
 #: The runtime image's own process tree (nginx + supervisord + the app
@@ -116,7 +107,6 @@ def build_config_json(
     clone_token: str,
     service_token: str,
     viewer_secret: str,
-    agnes_url: str,
 ) -> dict:
     """The runtime `config.json` the apps-runner writes for a container.
 
@@ -159,7 +149,7 @@ def build_config_json(
     out_secrets = {f"#{k}": v for k, v in secrets.items()}
     out_secrets["AGNES_TOKEN"] = service_token
     out_secrets["AGNES_VIEWER_SECRET"] = viewer_secret
-    out_secrets["AGNES_URL"] = agnes_url
+    out_secrets["AGNES_URL"] = AGNES_INTERNAL_URL
     return {"dataApp": {"git": git, "secrets": out_secrets}}
 
 
@@ -177,7 +167,7 @@ def egress_env(defaults: dict) -> dict[str, str]:
     """
     if not defaults.get("egress_proxy_url"):
         return {}
-    host = urlparse(internal_url(defaults)).hostname or ""
+    host = urlparse(AGNES_INTERNAL_URL).hostname or ""
     no_proxy = ",".join(x for x in ("127.0.0.1", "localhost", host) if x)
     proxy = str(defaults["egress_proxy_url"])
     return {
@@ -203,7 +193,7 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     env = {k: str(v) for k, v in env_dict.items()}
     # Platform-owned variables are written AFTER the user's `env` merge so an
     # app-authored value can never override them.
-    env["AGNES_URL"] = internal_url(defaults)
+    env["AGNES_URL"] = AGNES_INTERNAL_URL
     env["AGNES_APP_ID"] = app_row["id"]
     # `aud` of the proxy's `X-Agnes-Viewer` assertion is `data-app:<slug>`;
     # the container needs the slug (not just the id) to check it.

@@ -110,7 +110,6 @@ from src.data_apps.spec import (
     SLUG_RE,
     build_config_json,
     build_container_spec,
-    internal_url,
 )
 from src.repositories import (
     RequiresPostgresBackend,
@@ -216,7 +215,6 @@ _CONFIG_DEFAULTS = {
     # Where a hosted app's outbound traffic goes. The allowlist the proxy
     # applies is static (`docker-compose.yml`); only the address is read here.
     "egress_proxy_url": EGRESS_PROXY_URL,
-    "internal_url": AGNES_INTERNAL_URL,
     # Deploy-time exposure scan (#1946, `src/data_apps/deploy_check.py`) —
     # warn-first: `warn` surfaces findings alongside a deploy that still
     # runs, `block` refuses the deploy on any finding, `off` skips the scan
@@ -1916,9 +1914,6 @@ def redeploy_current(row: dict) -> None:
     if not owner:
         raise OwnerNotFoundError(row["owner_user_id"])
 
-    cfg = _effective_config()
-    agnes_url = internal_url(cfg)
-
     previous_token_id = row.get("service_token_id") or ""
     new_token_id, jwt_token = _mint_service_token(slug, owner)
     repo.update(row["id"], service_token_id=new_token_id)
@@ -1935,7 +1930,7 @@ def redeploy_current(row: dict) -> None:
         parent = repo.get(row["parent_app_id"])
         if parent:
             repo_slug = parent["slug"]
-    clone_url = f"{agnes_url}/data-apps.git/{repo_slug}"
+    clone_url = f"{AGNES_INTERNAL_URL}/data-apps.git/{repo_slug}"
 
     # NOT `jwt_token` (the service token). The git surface admits only the
     # `data-app-git:<slug>` scope, so handing the container its `data-app:`
@@ -1959,9 +1954,8 @@ def redeploy_current(row: dict) -> None:
             # assertion with — derived from the SAME `new_token_id` the row
             # now carries, which is what the proxy derives from per request.
             viewer_secret=derive_viewer_secret(slug, new_token_id),
-            agnes_url=agnes_url,
         )
-        spec = build_container_spec(row, defaults=cfg, data_dir=os.environ.get("DATA_DIR", "/data"))
+        spec = build_container_spec(row, defaults=_effective_config(), data_dir=os.environ.get("DATA_DIR", "/data"))
     except ValueError:
         _rollback_new_service_token(repo, row["id"], new_token_id, previous_token_id)
         # Same reasoning as the service token above: no container ever saw

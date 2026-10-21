@@ -1167,11 +1167,19 @@ Any multi-process topology (role split, or `UVICORN_WORKERS > 1`) must set:
 - `coordination.backend: redis` — shared coordination (see the m-tier profile).
 
 With hosted data apps on, something on the `agnes-dataapps-internal` network
-must answer `data_apps.internal_url` (default `http://app:8000`): app
-containers clone their repository from it and send their Agnes API calls to
-it. A split that retires the `app` service either gives the api service an
-`app` alias on that network or sets `data_apps.internal_url:
-http://api:8000`.
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives the `api` service an `app` alias on that network:
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
 
 The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with

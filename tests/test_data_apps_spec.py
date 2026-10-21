@@ -33,7 +33,6 @@ def test_config_json_internal_repo_embeds_token():
         clone_token="PATPAT",
         service_token="SERVICE",
         viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
     )
     git = cfg["dataApp"]["git"]
     # The token is embedded into the repository URL: the runtime image only
@@ -64,7 +63,6 @@ def test_config_json_draft_uses_pinned_branch():
         clone_token="PAT",
         service_token="SERVICE",
         viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
     )
     assert cfg["dataApp"]["git"]["branch"] == "init"
     assert cfg["dataApp"]["git"]["repository"].endswith("/data-apps.git/d")
@@ -82,7 +80,6 @@ def test_config_json_prod_still_agnes_live():
         clone_token="PAT",
         service_token="SERVICE",
         viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
     )
     assert cfg["dataApp"]["git"]["branch"] == "agnes-live"
 
@@ -168,13 +165,7 @@ def test_config_json_external_repo():
         "env": "{}",
     }
     cfg = build_config_json(
-        app_external,
-        secrets={},
-        clone_url="",
-        clone_token="",
-        service_token="SERVICE",
-        viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
+        app_external, secrets={}, clone_url="", clone_token="", service_token="SERVICE", viewer_secret="VIEWER"
     )
     git = cfg["dataApp"]["git"]
     assert git["repository"] == "https://github.com/user/repo.git"
@@ -218,7 +209,6 @@ def test_config_json_embeds_percent_encoded_token():
         clone_token="a/b@c:d",
         service_token="SERVICE",
         viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
     )
     assert cfg["dataApp"]["git"]["repository"] == "http://agnes:a%2Fb%40c%3Ad@app:8000/data-apps.git/s"
     assert cfg["dataApp"]["git"]["#password"] == "a/b@c:d"  # raw token still in the field
@@ -235,7 +225,6 @@ def test_config_json_does_not_double_embed_credentials():
         clone_token="NEW",
         service_token="SERVICE",
         viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
     )
     assert cfg["dataApp"]["git"]["repository"] == "http://agnes:existing@app:8000/data-apps.git/s"
 
@@ -245,13 +234,7 @@ def test_config_json_external_repo_repository_untouched():
 
     row = {"repo_mode": "external", "repo_url": "https://github.com/org/repo", "repo_branch": "main", "slug": "s"}
     cfg = build_config_json(
-        row,
-        secrets={},
-        clone_url="ignored",
-        clone_token="PAT",
-        service_token="SERVICE",
-        viewer_secret="VIEWER",
-        agnes_url="http://app:8000",
+        row, secrets={}, clone_url="ignored", clone_token="PAT", service_token="SERVICE", viewer_secret="VIEWER"
     )
     # External repos keep their own URL + branch; no token embedding, no username field.
     assert cfg["dataApp"]["git"] == {"repository": "https://github.com/org/repo", "branch": "main"}
@@ -278,7 +261,6 @@ def test_the_runtime_credential_is_the_service_token_not_the_clone_token():
         clone_token="GIT-SCOPED",
         service_token="SERVICE-SCOPED",
         viewer_secret="VIEWER-SECRET",
-        agnes_url="http://app:8000",
     )
     secrets = cfg["dataApp"]["secrets"]
     assert secrets["AGNES_TOKEN"] == "SERVICE-SCOPED", "the app cannot read Agnes data with a clone token"
@@ -298,12 +280,7 @@ def test_viewer_secret_is_required_not_defaulted():
 
     with pytest.raises(TypeError):
         build_config_json(
-            {"repo_mode": "internal", "slug": "s"},
-            secrets={},
-            clone_url="x",
-            clone_token="c",
-            service_token="s",
-            agnes_url="x",
+            {"repo_mode": "internal", "slug": "s"}, secrets={}, clone_url="x", clone_token="c", service_token="s"
         )  # type: ignore[call-arg]
 
 
@@ -333,18 +310,3 @@ def test_the_deploy_path_passes_the_service_token():
     assert "service_token=jwt_token" in call
     # The viewer secret derives from the SAME new token id the row now carries.
     assert "viewer_secret=derive_viewer_secret(slug, new_token_id)" in call
-
-
-def test_a_role_split_instance_points_app_containers_at_its_configured_internal_url():
-    """TEAG-505: with no `app` service on the bridge, every clone failed."""
-    import pytest
-
-    from src.data_apps.spec import internal_url
-
-    defaults = {**DEFAULTS, "internal_url": "http://api:8000/", "egress_proxy_url": "http://proxy:3128"}
-    spec = build_container_spec(APP, defaults=defaults, data_dir="/data")
-    assert spec["env"]["AGNES_URL"] == "http://api:8000"
-    assert "api" in spec["env"]["NO_PROXY"].split(",")
-    assert internal_url({}) == "http://app:8000"
-    with pytest.raises(ValueError):
-        internal_url({"internal_url": "api:8000/data-apps.git"})
