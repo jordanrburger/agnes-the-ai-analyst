@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 import anyio.from_thread
@@ -59,6 +60,7 @@ def _resolve(request: Request, user: Any, agent_ref: str) -> dict | None:
         {
             "agent_ref": agent_ref,
             "ident": fingerprint(user) or "",
+            "generated_at": int(time.time() * 1000),
             "conversation": conversation_view(session),
             "history": history,
         }

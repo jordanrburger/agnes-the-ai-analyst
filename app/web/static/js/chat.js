@@ -5566,12 +5566,16 @@ const _snapshots = (() => {
     const match = document.cookie.match(/(?:^|;\s*)agnes_ident=([^;]*)/);
     return match ? decodeURIComponent(match[1]) : "";
   };
-  const enabled = () => {
+  const identityHolds = () => {
     if (killed) return false;
     if (!ident || cookieIdent() !== ident) {
       api.kill();
       return false;
     }
+    return true;
+  };
+  const enabled = () => {
+    if (!identityHolds()) return false;
     return (
       !!viewer &&
       !!reader &&
@@ -5598,6 +5602,7 @@ const _snapshots = (() => {
 
   const api = {
     enabled,
+    identityHolds,
     epoch: () => epoch,
     get(sessionId) {
       if (!enabled() || !sessionId) return null;
@@ -9263,6 +9268,7 @@ async function _syncAgentConversation(chatId) {
 }
 
 const INLINE_OPEN_MAX_AGE_MS = 30 * 1000;
+const INLINE_OPEN_CLOCK_SKEW_MS = 5 * 1000;
 let _inlineOpen;
 let _inlineHistory = null;
 
@@ -9272,7 +9278,7 @@ function _takeInlineConversation(agentRef) {
     try {
       const node = document.getElementById("chat-inline-open-data");
       const data = node ? JSON.parse(node.textContent) : null;
-      if (data && data.conversation && data.history) _inlineOpen = { ...data, at: Date.now() };
+      if (data && data.conversation && data.history && Number.isFinite(data.generated_at)) _inlineOpen = data;
     } catch (_) {}
   }
   const data = _inlineOpen;
@@ -9280,26 +9286,31 @@ function _takeInlineConversation(agentRef) {
   _inlineOpen = null;
   const body = document.body.dataset;
   const lean = data.conversation;
+  const age = Date.now() - data.generated_at;
   if (
     data.agent_ref !== agentRef ||
-    Date.now() - data.at > INLINE_OPEN_MAX_AGE_MS ||
+    age > INLINE_OPEN_MAX_AGE_MS ||
+    age < -INLINE_OPEN_CLOCK_SKEW_MS ||
     body.viewAs === "1" ||
     !body.ident ||
     data.ident !== body.ident ||
+    !_snapshots.identityHolds() ||
     !_agentConversationsOn() ||
     !lean.session_id ||
     !lean.agent_id
   ) {
     return null;
   }
-  _inlineHistory = { chatId: lean.session_id, envelope: data.history, at: data.at };
+  _inlineHistory = { chatId: lean.session_id, envelope: data.history, generatedAt: data.generated_at };
   return lean;
 }
 
 function _takeInlineHistory(chatId) {
   const held = _inlineHistory;
   _inlineHistory = null;
-  if (!held || held.chatId !== chatId || Date.now() - held.at > INLINE_OPEN_MAX_AGE_MS) return null;
+  if (!held || held.chatId !== chatId || !_snapshots.identityHolds()) return null;
+  const age = Date.now() - held.generatedAt;
+  if (age > INLINE_OPEN_MAX_AGE_MS || age < -INLINE_OPEN_CLOCK_SKEW_MS) return null;
   return held.envelope;
 }
 
