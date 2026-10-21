@@ -1155,43 +1155,72 @@ def conversation_export_lease() -> Iterator[bool]:
 
 _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
 
-_semantic_model_apply_local_lock = threading.Lock()
+_semantic_model_apply_local_locks: dict[str, list] = {}
+
+_semantic_model_apply_local_locks_guard = threading.Lock()
 
 
 class SemanticModelApplyLeaseBusy(TimeoutError):
     pass
 
 
+class SemanticModelApplyLeaseUnavailable(ConnectionError):
+    pass
+
+
 @contextlib.contextmanager
-def semantic_model_apply_lease(slug: str) -> Iterator[None]:
-    wait_seconds = _resolve_pool_settings()[2]
-    if not _lease_use_pg():
-        if not _semantic_model_apply_local_lock.acquire(timeout=wait_seconds):
+def _semantic_model_apply_local_lock(slug: str, wait_seconds: float) -> Iterator[None]:
+    with _semantic_model_apply_local_locks_guard:
+        entry = _semantic_model_apply_local_locks.setdefault(slug, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        if not entry[0].acquire(timeout=max(wait_seconds, 0)):
             raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
         try:
             yield
         finally:
-            _semantic_model_apply_local_lock.release()
-        return
-    lease_engine = sa.create_engine(get_engine().url, poolclass=sa.pool.NullPool)
-    try:
-        with lease_engine.connect() as conn:
-            conn.exec_driver_sql(f"SET lock_timeout = {max(int(wait_seconds * 1000), 1)}")
-            try:
-                conn.execute(
-                    sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
-                    {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
-                )
-            except sa.exc.DBAPIError as exc:
-                if exceeded_statement_bound(exc):
-                    raise SemanticModelApplyLeaseBusy(
-                        f"another apply of semantic model '{slug}' holds the lease"
-                    ) from None
-                raise
-            conn.commit()
-            yield
+            entry[0].release()
     finally:
-        lease_engine.dispose()
+        with _semantic_model_apply_local_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del _semantic_model_apply_local_locks[slug]
+
+
+@contextlib.contextmanager
+def semantic_model_apply_lease(slug: str) -> Iterator[None]:
+    wait_seconds = _resolve_pool_settings()[2]
+    deadline = time.monotonic() + wait_seconds
+    with _semantic_model_apply_local_lock(slug, wait_seconds):
+        if not _lease_use_pg():
+            yield
+            return
+        lease_engine = sa.create_engine(get_engine().url, poolclass=sa.pool.NullPool)
+        try:
+            try:
+                conn = lease_engine.connect()
+            except sa.exc.DBAPIError as exc:
+                raise SemanticModelApplyLeaseUnavailable(
+                    f"could not open a lease connection for semantic model '{slug}'"
+                ) from exc
+            with conn:
+                remaining_ms = max(int((deadline - time.monotonic()) * 1000), 1)
+                conn.exec_driver_sql(f"SET lock_timeout = {remaining_ms}")
+                try:
+                    conn.execute(
+                        sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
+                        {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
+                    )
+                except sa.exc.DBAPIError as exc:
+                    if exceeded_statement_bound(exc):
+                        raise SemanticModelApplyLeaseBusy(
+                            f"another apply of semantic model '{slug}' holds the lease"
+                        ) from None
+                    raise
+                conn.commit()
+                yield
+        finally:
+            lease_engine.dispose()
 
 
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57

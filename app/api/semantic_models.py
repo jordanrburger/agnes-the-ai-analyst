@@ -52,7 +52,7 @@ from app.services.semantic_object_detail import (
     build_semantic_object_detail,
 )
 from src.audit_helpers import client_kind_from_user
-from src.db_pg import SemanticModelApplyLeaseBusy, semantic_model_apply_lease
+from src.db_pg import SemanticModelApplyLeaseBusy, SemanticModelApplyLeaseUnavailable, semantic_model_apply_lease
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -563,6 +563,8 @@ def apply_manual_model(
             return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
     except SemanticModelApplyLeaseBusy as exc:
         raise SemanticApplyError("apply_in_progress", str(exc)) from None
+    except SemanticModelApplyLeaseUnavailable as exc:
+        raise SemanticApplyError("apply_unavailable", str(exc)) from None
 
 
 def _apply_manual_model_locked(
@@ -612,6 +614,8 @@ def _apply_manual_model_locked(
 def _apply_error_to_http(exc: SemanticApplyError) -> HTTPException:
     if exc.code == "invalid_document":
         return HTTPException(status_code=422, detail={"code": exc.code, "errors": str(exc)})
+    if exc.code == "apply_unavailable":
+        return HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)})
     return HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
 
 
