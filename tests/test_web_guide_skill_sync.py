@@ -62,9 +62,45 @@ BUILTIN_COPY = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes
 #: Paths the guide may mention that are neither user-facing template routes
 #: nor admin-nav entries. Each needs a reason; an entry without one is drift.
 ALLOWED_EXTRA_PATHS: dict[str, str] = {
+    "/chat": (
+        "live page rendered by `_chat_page_render`, which the handler-window sweep over app/web/router.py "
+        "does not follow"
+    ),
+    "/chats": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the person's conversations list"
+    ),
+    "/home": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the welcome and agent setup page"
+    ),
+    "/library": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Library of what the person's agents can draw on"
+    ),
+    "/me/activity": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the person's activity center"
+    ),
+    "/semantic-layer": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Definitions list"
+    ),
+    "/semantic-layer/new": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the semantic model builder"
+    ),
+    "/news": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the published news"
+    ),
+    "/whats-new": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the release notes"
+    ),
     "/store/new": (
-        "live SPA page (web/pages route record, flipped) whose Jinja twin moved to "
-        "/_legacy/store/new in app/web/router.py; the upload form linked from the Flea Market"
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the upload form linked from the Flea Market"
     ),
     "/auth/password/change": (
         "live page registered by the password auth provider "
@@ -76,8 +112,8 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "the Jinja builder it replaced lives at /agents/build"
     ),
     "/apps": (
-        "live SPA page with a Jinja twin registered on apps_web_router in "
-        "app/web/router.py, outside the @router sweep; linked from the rail's Apps entry"
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's Apps entry"
     ),
     "/artifacts": (
         "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "

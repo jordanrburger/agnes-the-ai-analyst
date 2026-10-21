@@ -902,7 +902,6 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import apps_web_router as data_apps_web_router
 from app.web.router import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from services.slack_bot.socket_mode_client import (
@@ -4052,15 +4051,6 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
-
-    # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
-    # (detail) — see app/web/router.py's `apps_web_router`. MUST be
-    # registered BEFORE data_apps_proxy_router below: Starlette matches
-    # routes in registration-list order (not by specificity), and the
-    # proxy's catch-all `/apps/{slug}/{path:path}` would otherwise swallow
-    # `/apps/detail/<slug>` as slug="detail", path="<slug>" before these
-    # literal routes ever got a look.
-    app.include_router(data_apps_web_router)
 
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
