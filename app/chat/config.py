@@ -696,7 +696,7 @@ _COMPOSE_EGRESS_PROXY_URL = "http://agnes-egress-proxy:3128"
 def _chat_section(path: Path) -> dict | None:
     try:
         data = yaml.safe_load(path.read_text()) if path.is_file() else None
-    except (OSError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return None
     chat = data.get("chat") if isinstance(data, dict) else None
     return chat if isinstance(chat, dict) else None
