@@ -269,7 +269,7 @@ function ShareWithGroups({
       await refresh()
       if (result.follow_up_failed.length > 0)
         toast.error(
-          `Shared ${row.name}, but ${count(result.follow_up_failed.length, 'follow-up step', 'follow-up steps')} failed. Check the groups below and try again.`,
+          `Shared ${row.name}. The grants are saved, but ${count(result.follow_up_failed.length, 'follow-up step', 'follow-up steps')} did not finish; members pick them up on their next sync.`,
         )
       else toast.success(`Shared ${row.name} with ${count(picked, 'group', 'groups')}`)
       close()

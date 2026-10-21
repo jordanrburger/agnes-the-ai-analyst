@@ -73,7 +73,7 @@ function AccessResourcesRoute() {
   const files = useQuery({
     queryKey: ['admin-access-file-search', term],
     queryFn: () => client.searchResources('corpus_file', term),
-    enabled: searchesFiles && term.length >= 2,
+    enabled: searchesFiles && term.length >= 2 && term.length <= 200,
   })
   const sections = useMemo(
     () =>
@@ -108,7 +108,12 @@ function AccessResourcesRoute() {
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access/resources')} />}
       notice={
-        handoffTable ? (
+        files.isError ? (
+          <Note tone="warn">
+            Searching files beyond the preview failed, so files outside it are not listed. Search
+            again to retry.
+          </Note>
+        ) : handoffTable ? (
           <Note
             tone="neutral"
             heading={
