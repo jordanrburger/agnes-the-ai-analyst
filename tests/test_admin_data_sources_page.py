@@ -1461,7 +1461,6 @@ class TestSharePointSourceCard:
         fetched by the card on expand — same DuckDB-only requirement, since
         that route touches only `file_corpora`/`resource_grants` too.
         """
-        import asyncio
         import uuid
 
         from src.repositories import file_corpora_repo, source_connections_repo
@@ -1494,7 +1493,7 @@ class TestSharePointSourceCard:
 
             from app.api.admin_sharepoint import list_scopes
 
-            body = asyncio.run(list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"}))
+            body = list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"})
             assert len(body["items"]) == 1
             row = body["items"][0]
             assert row["source_scope_id"] == "site1-drive1"
