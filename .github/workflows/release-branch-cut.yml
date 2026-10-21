@@ -117,7 +117,7 @@ jobs:
           if [ -f server.json ]; then git add server.json; fi
           if [ -f uv.lock ]; then git add uv.lock; fi
           if [ -d changelog.d ]; then git add -A changelog.d; fi
-          git commit -m "release: ${VERSION}"
+          git commit -m "release: ${VERSION}" --trailer "Release-Branch-Cut: v${VERSION}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Run the full CI on the cut commit
