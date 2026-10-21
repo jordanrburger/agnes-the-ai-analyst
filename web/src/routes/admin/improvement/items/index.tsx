@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo } from 'react'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AppLink, IndexPage, LoadMore, Note, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { WAITING_STATUSES } from '../../../../features/improvement/format'
@@ -29,7 +29,12 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../../features/improvement/listState'
-import type { Domain, Item, ProposalSummary } from '../../../../features/improvement/types'
+import type {
+  Domain,
+  Item,
+  ItemPage,
+  ProposalSummary,
+} from '../../../../features/improvement/types'
 
 const PROPOSAL_PAGE = 200
 
@@ -128,13 +133,15 @@ function ItemsRoute() {
   const { term, setTerm, selection, setSelection } = useListState(search, update)
 
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
-  const filters = itemFilters(view, selection, domains.data ?? [], search.q)
+  const [shownPage, setShownPage] = useState<ItemPage | undefined>(undefined)
+  const filters = itemFilters(view, selection, domains.data ?? [], shownPage, search.q)
   const awaitsDomainNames = (selection.domain?.length ?? 0) > 0 && !domains.data
   const items = useInfiniteQuery({
     queryKey: ['improvement', 'items', filters],
     queryFn: ({ pageParam }) => fetchItemsPage(client, filters, pageParam),
     initialPageParam: FIRST_ITEM_PAGE,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
     enabled: !awaitsDomainNames,
   })
   const rows = useMemo(
@@ -142,6 +149,10 @@ function ItemsRoute() {
     [items.data],
   )
   const firstPage = items.data?.pages[0]
+  useEffect(() => {
+    if (firstPage && !items.isPlaceholderData) setShownPage(firstPage)
+  }, [firstPage, items.isPlaceholderData])
+  const failedFirstPage = items.isError && !items.data
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const proposals = useQuery({
     queryKey: ['improvement', 'proposals', 'memory'],
@@ -221,10 +232,11 @@ function ItemsRoute() {
       query={{
         data: rows,
         isPending: items.isPending,
-        isError: items.isError,
+        isError: failedFirstPage,
         error: items.error,
         total: firstPage?.total,
         narrowed,
+        stale: items.isPlaceholderData,
       }}
       body={{
         columns: itemColumns(domains.data ?? []),
@@ -234,7 +246,8 @@ function ItemsRoute() {
           loading: 'Loading corporate memory',
           empty: view === 'active' ? emptyActive : 'No item has been retired.',
           nothingFound: view === 'active' && domainNames.length && !term ? emptyActive : undefined,
-          failed: items.error ? 'Failed to load: ' + items.error.message : undefined,
+          failed:
+            failedFirstPage && items.error ? 'Failed to load: ' + items.error.message : undefined,
         },
         footer:
           firstPage && rows ? (
@@ -242,6 +255,7 @@ function ItemsRoute() {
               hasMore={items.hasNextPage}
               busy={items.isFetchingNextPage}
               onLoad={() => void items.fetchNextPage()}
+              label={items.isFetchNextPageError ? 'Could not load more. Try again' : undefined}
               shown={{ count: rows.length, noun: `of ${plural(firstPage.total, 'item')}` }}
             />
           ) : undefined,

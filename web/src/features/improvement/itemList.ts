@@ -17,8 +17,14 @@ export interface ItemFacetCounts {
 
 const verificationLabel = (value: string): string => label(ITEM_VERIFICATION_LABELS, value)
 
-const domainIdsNamed = (domains: readonly Domain[], names: readonly string[]): string[] =>
-  domains.filter((domain) => names.includes(domain.name)).map((domain) => domain.id)
+const domainIdsNamed = (
+  domains: readonly Domain[],
+  countedIds: readonly string[],
+  names: readonly string[],
+): string[] => {
+  const known = new Set([...domains.map((domain) => domain.id), ...countedIds])
+  return [...known].filter((id) => names.includes(domainLabel(domains, id)))
+}
 
 const verificationsLabelled = (labels: readonly string[]): ItemVerification[] =>
   VERIFICATIONS.filter((value) => labels.includes(verificationLabel(value)))
@@ -27,9 +33,12 @@ export const itemFilters = (
   status: NonNullable<ItemListParams['status']>,
   selection: FacetSelection,
   domains: readonly Domain[],
+  shown: ItemPage | undefined,
   query: string | undefined,
 ): ItemFilters => {
-  const domainIds = domainIdsNamed(domains, selection.domain ?? [])
+  const names = selection.domain ?? []
+  const resolved = domainIdsNamed(domains, Object.keys(shown?.domain_counts ?? {}), names)
+  const domainIds = resolved.length > 0 ? resolved : [...names]
   const verifications = verificationsLabelled(selection.verification ?? [])
   const term = query?.trim().slice(0, MAX_QUERY_LENGTH)
   return {

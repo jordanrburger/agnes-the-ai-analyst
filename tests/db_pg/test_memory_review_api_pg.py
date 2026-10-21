@@ -1863,6 +1863,7 @@ def test_every_item_is_reachable_by_cursor_with_true_totals_and_facet_counts(api
 def test_item_search_needs_every_word_and_treats_like_wildcards_literally(api):
     needle = _approve_titled(api, "Quarterly churn_rate 100% rule")
     decoy = _approve_titled(api, "Quarterly churnXrate 1000 rule")
+    accented = _approve_titled(api, "Café budgets in Poznań")
     c = api["client"]
 
     def found(q):
@@ -1872,3 +1873,4 @@ def test_item_search_needs_every_word_and_treats_like_wildcards_literally(api):
     assert found("churn_rate 100%") == ({needle}, 1)
     assert found("rule quarterly") == ({needle, decoy}, 2)
     assert found("churn%rate") == (set(), 0)
+    assert found("cafe POZNAN") == ({accented}, 1)

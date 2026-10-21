@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -76,6 +77,19 @@ class ItemFacetCounts:
     status: dict[str, int]
     domain: dict[str, int]
     verification: dict[str, int]
+
+
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch))
+
+
+def _accent_map() -> tuple[str, str]:
+    letters = [(ch, _fold(ch)) for ch in map(chr, range(0xC0, 0x250))]
+    folded = [(ch, base) for ch, base in letters if len(base) == 1 and base != ch]
+    return "".join(ch for ch, _ in folded), "".join(base for _, base in folded)
+
+
+_ACCENTED, _UNACCENTED = _accent_map()
 
 
 def _contains_pattern(term: str) -> str:
@@ -366,9 +380,14 @@ class MemoryItemsPgRepository:
         return self._items.c.id.in_(sa.select(domains.c.item_id).where(domains.c.domain_id.in_(list(domain_ids))))
 
     def _matches_term(self, term: str) -> sa.ColumnElement[bool]:
-        pattern = _contains_pattern(term)
+        pattern = _contains_pattern(_fold(term))
         revisions = self._revisions
-        return sa.or_(revisions.c.title.ilike(pattern, escape="\\"), revisions.c.statement.ilike(pattern, escape="\\"))
+        return sa.or_(
+            *(
+                sa.func.translate(column, _ACCENTED, _UNACCENTED).ilike(pattern, escape="\\")
+                for column in (revisions.c.title, revisions.c.statement)
+            )
+        )
 
     def _filtered(self, stmt: sa.Select, filters: ItemFilter, reader: MemoryReader) -> sa.Select:
         items = self._items
