@@ -4155,6 +4155,8 @@ def register_foundation_tools(
         Errors: 422 ``invalid_document`` (schema errors — fix and retry),
         409 ``source_owned`` (the slug belongs to an imported model — it is
         edited at its source, not here), 409 ``stale_document``, 409
+        ``apply_in_progress`` and 503 ``apply_unavailable`` (another apply of
+        the same model is running or the database is busy — retry), 409
         ``duplicate_pending`` (an earlier proposal for this slug awaits
         review), 403 ``studio_disabled`` (non-admin queue closed on this
         instance).
