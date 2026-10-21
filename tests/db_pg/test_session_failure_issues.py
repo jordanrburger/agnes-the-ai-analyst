@@ -116,6 +116,24 @@ def test_later_failures_append_to_the_open_issue_and_recur_after_close(pg_app):
     assert "thread=t0" not in fresh["body"]
 
 
+def test_capability_gaps_cluster_by_conversation_topic_and_name_no_model_text(pg_app):
+    from tests.db_pg._conversation_paths import place
+
+    for i, user in enumerate(["u1", "u2", "u3"]):
+        _failure(f"gap{i}", user, ended=NOW - timedelta(days=1), failure_type="capability_gap")
+        _failure(f"loose{i}", user, ended=NOW - timedelta(days=1), failure_type="capability_gap")
+    topic = place(pg_app, {**{("chat", f"gap{i}"): "Forecasting" for i in range(3)}, ("chat", "loose0"): None})[
+        "topics"
+    ]["Forecasting"]
+
+    assert job.run(now=NOW)["filed"] == 2
+
+    clusters = {issue["context_json"]["session_analysis_cluster"]: issue for issue in _issues()}
+    assert set(clusters) == {f"capability_gap:{topic}", "capability_gap:unplaced"}
+    assert all(issue["kind"] == "request" for issue in clusters.values())
+    assert "Forecasting" not in json.dumps(list(clusters.values()), default=str)
+
+
 def test_a_tool_name_that_is_not_an_identifier_is_never_filed(pg_app):
     for i, user in enumerate(["u1", "u2", "u3"]):
         _failure(f"t{i}", user, ended=NOW - timedelta(days=1), tool="acme customer list\n# hello")

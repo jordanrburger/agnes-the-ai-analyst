@@ -16,3 +16,13 @@ export interface PackageOption {
 }
 export type SecretsStatus = components['schemas']['DatasourceSecretsResponse']
 export type SourceTablesListing = components['schemas']['SourceTablesListing']
+export type SpTreeLevel = components['schemas']['SharePointTreeLevel']
+export type SpTreeItem = components['schemas']['SharePointTreeItem']
+export type SpTreeSearch = components['schemas']['SharePointTreeSearch']
+export type SpScope = components['schemas']['SharePointScope']
+export type SpScopes = components['schemas']['SharePointScopes']
+export type SpScopeBody = components['schemas']['ConfirmScopeBody']
+export type SpScopeRemoval = components['schemas']['ScopeRemovalOut']
+export type ImportedConnection = SourceConnection & { token_seeded?: boolean }
+export type ChatToolsGrant = components['schemas']['MCPSourceGrantResult']
+export type SemanticCoverage = components['schemas']['SemanticCoverage']

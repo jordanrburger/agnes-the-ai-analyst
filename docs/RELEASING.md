@@ -1119,17 +1119,26 @@ red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
 
-### `ci-cost-report.yml` — weekly Actions cost and quality report
+### `ci-cost-report.yml` — daily and weekly Actions cost and quality report
 
-Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
-`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+Two crons + `workflow_dispatch`: `30 4 * * *` (every day 04:30 UTC) reports a
+1-day window, `0 5 * * 1` (Mondays 05:00 UTC) a 7-day window; a manual run takes
+the window length as the `days` input (default 7). Both post to the same Slack
+channel, headed "CI daily" or "CI weekly". It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the N
 whole UTC days that ended at the start of yesterday (so every run in the window
-has finished, and consecutive weekly windows meet exactly), and the 7 before
-for the change, fetches each run's jobs (reruns included,
+has finished, and consecutive windows of the same length meet exactly), and the
+N before for the change, fetches each run's jobs (reruns included,
 `/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
 (skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
 $0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
-reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+counts a job on a self-hosted runner (the ARC scale sets on GKE behind
+`AGNES_CI_SELF_HOSTED`: runner group other than `GitHub Actions`, or, for a
+job that never got a runner, labels that are not an `ubuntu-`/`macos-`/`windows-`
+image) as $0 GitHub spend, listing its minutes separately because they are paid
+on the cloud bill; then it
+reports total minutes and dollars, the monthly run-rate (N-day spend / N x 30;
+a daily run-rate swings with weekends, so read the trend from the weekly one),
 the split by workflow, event and job (matrix legs grouped), runs per merged PR
 and the change against the previous window. Quality comes from the same API
 data: merge-queue pass rate, median and p90 queue wall time, nightly green
@@ -1144,13 +1153,15 @@ is limited to about 1,000 API requests an hour, and the repository runs
 thousands of workflow runs a week, so the script spends a request budget
 (`--max-requests`): when fetching every run would exceed it, runs are sampled
 per (workflow, event, conclusion), extrapolated by stratum, and the report says
-so. Job results are cached per run id (`actions/cache`), so the previous
-window is free after the first week.
+so. Job results are cached per run id (`actions/cache`, shared by the daily and
+weekly runs), so the previous window is free after the first run and the weekly
+report mostly reads jobs the daily runs already fetched. Each window length
+keeps its own stored previous window (`report-latest-<N>d.json`).
 
 One job (`contents: read`, `actions: read`) writes the step summary, uploads the
-full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+full markdown report and JSON as the `ci-cost-report-<N>d` artifact, and posts one
 Slack message through the same incoming webhook as the nightly report (secret
-`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+`CI_NIGHTLY_SLACK_WEBHOOK`): N-day spend, monthly run-rate against the budget
 (red when above, green otherwise), change against the previous window, the top
 five cost drivers, the quality figures and whether the numbers were sampled.
 The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
@@ -1160,7 +1171,7 @@ The setting is a repository variable, not an `instance.yaml` key, because it
 configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
 Change it under Settings, Secrets and variables, Actions, Variables; the next
 run reads it. Run it now with
-`gh workflow run ci-cost-report.yml`; run the script locally with
+`gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning

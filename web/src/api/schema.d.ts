@@ -39684,12 +39684,18 @@ export interface components {
         };
         /** CategoryRow */
         CategoryRow: {
+            /** Category Id */
+            category_id: string | null;
+            /** Category Name */
+            category_name: string | null;
             /** Cost */
             cost: number;
             /** Succeeded */
             succeeded: number;
-            /** Task Category */
-            task_category: string | null;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Theme Name */
+            theme_name: string | null;
             /** Tokens */
             tokens: number;
             /** Tool Errors */
@@ -44292,6 +44298,7 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            keboola_import?: components["schemas"]["KeboolaImport"] | null;
             /** Name */
             name: string;
             semantic?: components["schemas"]["SourceSemanticCell"] | null;
@@ -46384,6 +46391,10 @@ export interface components {
              * @default true
              */
             assistant_responded_after_last_tool: boolean;
+            /** Category Id */
+            category_id?: string | null;
+            /** Category Name */
+            category_name?: string | null;
             /**
              * Contains Code
              * @default false
@@ -46423,7 +46434,7 @@ export interface components {
              * Flags
              * @default []
              */
-            flags: ("low_confidence" | "contradiction" | "uncategorised" | "unlabelled")[];
+            flags: ("low_confidence" | "contradiction" | "unplaced" | "unlabelled")[];
             /**
              * Follow Up Question
              * @default false
@@ -46465,14 +46476,14 @@ export interface components {
             model?: string | null;
             /** Outcome Type */
             outcome_type?: string | null;
+            /** Placement */
+            placement?: string | null;
             /** Prompt Version */
             prompt_version?: number | null;
             /** Source */
             source: string;
             /** Success Signal Source */
             success_signal_source?: string | null;
-            /** Task Category */
-            task_category?: string | null;
             /**
              * Task Completed
              * @default false
@@ -46489,6 +46500,10 @@ export interface components {
             task_success_confidence?: number | null;
             /** Task Summary */
             task_summary?: string | null;
+            /** Theme Id */
+            theme_id?: string | null;
+            /** Theme Name */
+            theme_name?: string | null;
             /** Thread Id */
             thread_id: string;
             /** Tool Call Count */
@@ -46504,6 +46519,10 @@ export interface components {
             tool_error_count: number;
             /** Tools Used */
             tools_used?: string[] | null;
+            /** Topic Id */
+            topic_id?: string | null;
+            /** Topic Name */
+            topic_name?: string | null;
             /** Total Cost */
             total_cost?: number | null;
             /** Total Tokens */
@@ -49215,6 +49234,13 @@ export interface components {
             expires_at: number;
             /** Token */
             token: string;
+        };
+        /** KeboolaImport */
+        KeboolaImport: {
+            /** Stack Url */
+            stack_url: string;
+            /** Token Env */
+            token_env?: string | null;
         };
         /** KeboolaTestConnectionResponse */
         KeboolaTestConnectionResponse: {
@@ -53146,6 +53172,11 @@ export interface components {
             curated: components["schemas"]["CuratedPlugin"][];
             /** Store */
             store: components["schemas"]["StoreInstallEntry"][];
+            /**
+             * Undelivered
+             * @default []
+             */
+            undelivered: components["schemas"]["UndeliveredPlugin"][];
         };
         /** MyWatchesResponse */
         MyWatchesResponse: {
@@ -57813,6 +57844,15 @@ export interface components {
             /** Item Type */
             item_type: string;
         };
+        /** ScopeMinModified */
+        ScopeMinModified: {
+            /** Own Value */
+            own_value?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Value */
+            value?: string | null;
+        };
         /**
          * ScopeRemovalOut
          * @description What untick did to the scope's collection (see :func:`remove_scope`):
@@ -58023,6 +58063,39 @@ export interface components {
             rule: string;
             /** Severity */
             severity: string;
+        };
+        /** SemanticCoverage */
+        SemanticCoverage: {
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SemanticCoverageSource"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageSource */
+        SemanticCoverageSource: {
+            /** Connection Id */
+            connection_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["SemanticCoverageWarning"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageWarning */
+        SemanticCoverageWarning: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
         };
         /** SemanticDatasetDetail */
         SemanticDatasetDetail: {
@@ -59261,12 +59334,13 @@ export interface components {
             low_confidence: number;
             /** Low Confidence Below */
             low_confidence_below: number;
+            taxonomy: components["schemas"]["TaxonomyAvailability"];
             /** Total */
             total: number;
-            /** Uncategorised */
-            uncategorised: number;
             /** Unlabelled */
             unlabelled: number;
+            /** Unplaced */
+            unplaced: number;
             /** Verdict Only */
             verdict_only: number;
         };
@@ -59307,6 +59381,8 @@ export interface components {
             by_sentiment: components["schemas"]["SentimentRow"][];
             /** By Source */
             by_source: components["schemas"]["SourceRow"][];
+            /** By Theme */
+            by_theme: components["schemas"]["ThemeRow"][];
             /** Days */
             days: number;
             /** Enabled */
@@ -59315,6 +59391,7 @@ export interface components {
             probes: number;
             /** Succeeded */
             succeeded: number;
+            taxonomy: components["schemas"]["TaxonomyAvailability"];
             /** Technical Failures */
             technical_failures: number;
             /** Total */
@@ -59561,6 +59638,8 @@ export interface components {
         SessionOutcome: {
             /** Category */
             category?: string | null;
+            /** Category Id */
+            category_id?: string | null;
             /** Confidence */
             confidence?: number | null;
             /** Decided By */
@@ -60183,6 +60262,146 @@ export interface components {
         SharePointAccessRefreshStarted: {
             /** Jobs */
             jobs: components["schemas"]["SharePointAccessRefreshJob"][];
+        };
+        /** SharePointFolderMatch */
+        SharePointFolderMatch: {
+            /** Display Path */
+            display_path?: string | null;
+            /** Drive Id */
+            drive_id?: string | null;
+            /** Item Id */
+            item_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointScope */
+        SharePointScope: {
+            /** Access Mode */
+            access_mode?: string | null;
+            /**
+             * Anonymization Declared
+             * @default false
+             */
+            anonymization_declared: boolean;
+            /**
+             * Anonymize
+             * @default false
+             */
+            anonymize: boolean;
+            collection?: components["schemas"]["ScopeCollectionRef"] | null;
+            /** Collection Id */
+            collection_id?: string | null;
+            /** Display Path */
+            display_path?: string | null;
+            /** Drive Id */
+            drive_id?: string | null;
+            /**
+             * Group Ids
+             * @default []
+             */
+            group_ids: string[];
+            /**
+             * Include Excluded Subtrees
+             * @default false
+             */
+            include_excluded_subtrees: boolean;
+            min_modified?: components["schemas"]["ScopeMinModified"] | null;
+            /**
+             * No Group Warning
+             * @default false
+             */
+            no_group_warning: boolean;
+            /** Source Scope Id */
+            source_scope_id?: string | null;
+            /**
+             * Tiered
+             * @default false
+             */
+            tiered: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointScopes */
+        SharePointScopes: {
+            /** Items */
+            items: components["schemas"]["SharePointScope"][];
+            /**
+             * Zones
+             * @default []
+             */
+            zones: {
+                [key: string]: unknown;
+            }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointSearchSkip */
+        SharePointSearchSkip: {
+            /** Display Path */
+            display_path?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Scope */
+            scope: string;
+            /** Site Name */
+            site_name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeItem */
+        SharePointTreeItem: {
+            /** Child Count */
+            child_count?: number | null;
+            /** Drive Type */
+            drive_type?: string | null;
+            /** Id */
+            id: string;
+            /** Is Folder */
+            is_folder?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /** Unique Permissions */
+            unique_permissions?: boolean | null;
+            /** Web Url */
+            web_url?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeLevel */
+        SharePointTreeLevel: {
+            /** Drive Id */
+            drive_id?: string | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Items */
+            items: components["schemas"]["SharePointTreeItem"][];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "sites" | "drives" | "items";
+            /** Site Id */
+            site_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SharePointTreeSearch */
+        SharePointTreeSearch: {
+            /** Hint */
+            hint?: string | null;
+            /** Matches */
+            matches: components["schemas"]["SharePointFolderMatch"][];
+            /**
+             * Skipped
+             * @default []
+             */
+            skipped: components["schemas"]["SharePointSearchSkip"][];
+            /** Truncated */
+            truncated: boolean;
+            /** Visited */
+            visited: number;
+        } & {
+            [key: string]: unknown;
         };
         /** SharePreview */
         SharePreview: {
@@ -62262,6 +62481,13 @@ export interface components {
             /** Tried */
             tried: string;
         };
+        /** TaxonomyAvailability */
+        TaxonomyAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** TaxonomyConversation */
         TaxonomyConversation: {
             /** Conversation Start */
@@ -62569,6 +62795,23 @@ export interface components {
             ok: boolean;
             /** Tool Count */
             tool_count?: number | null;
+        };
+        /** ThemeRow */
+        ThemeRow: {
+            /** Cost */
+            cost: number;
+            /** Succeeded */
+            succeeded: number;
+            /** Theme Id */
+            theme_id: string | null;
+            /** Theme Name */
+            theme_name: string | null;
+            /** Tokens */
+            tokens: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Total */
+            total: number;
         };
         /** ThreadListOut */
         ThreadListOut: {
@@ -63036,8 +63279,6 @@ export interface components {
             distance?: number | null;
             /** Source */
             source: string;
-            /** Task Category */
-            task_category?: string | null;
             /** Task Label */
             task_label?: string | null;
             /** Task Succeeded */
@@ -63618,6 +63859,18 @@ export interface components {
             status: string;
             /** Subject */
             subject: string;
+        };
+        /** UndeliveredPlugin */
+        UndeliveredPlugin: {
+            /** Marketplace Id */
+            marketplace_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_grant" | "unavailable";
         };
         /** UndoOut */
         UndoOut: {
@@ -81336,7 +81589,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticCoverage"];
                 };
             };
             /** @description Not authenticated */
@@ -83229,6 +83482,7 @@ export interface operations {
         parameters: {
             query?: {
                 source?: string | null;
+                /** @description Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none. */
                 category?: string | null;
                 succeeded?: boolean | null;
                 /** @description One of the SENTIMENTS vocabulary. */
@@ -84267,7 +84521,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
                 tag?: string | null;
@@ -84331,7 +84585,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only. */
                 tag?: string | null;
@@ -84398,7 +84652,7 @@ export interface operations {
                 source?: string | null;
                 /** @description Filter by the session-analysis verdict before searching. Postgres-only. */
                 outcome?: string | null;
-                /** @description Filter by the analyzed task category before searching. Postgres-only. */
+                /** @description Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only. */
                 category?: string | null;
                 /** @description Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
                 tag?: string | null;
@@ -86336,7 +86590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointScopes"];
                 };
             };
             /** @description Not authenticated */
@@ -86387,7 +86641,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointScope"];
                 };
             };
             /** @description Not authenticated */
@@ -86937,7 +87191,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointTreeLevel"];
                 };
             };
             /** @description Not authenticated */
@@ -86991,7 +87245,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SharePointTreeSearch"];
                 };
             };
             /** @description Not authenticated */
