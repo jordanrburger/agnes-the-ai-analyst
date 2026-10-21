@@ -577,6 +577,37 @@ def test_a_config_agnes_never_granted_is_left_alone_on_removal(tmp_path, monkeyp
     assert (ws / ".codex" / "config.toml").read_text() == mine
 
 
+def test_on_windows_cli_access_writes_only_the_writable_roots_and_reports_degraded(tmp_path, monkeypatch):
+    monkeypatch.setattr(W.sys, "platform", "win32")
+    cfg = tmp_path / ".codex" / "config.toml"
+    for _ in range(2):
+        row = W.converge_cli_access(tmp_path, "https://agnes.example.com")
+        assert row.state == "degraded" and "approval" in row.hint
+        assert tomllib.loads(cfg.read_text()) == {"sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS}}
+    assert W.cli_access_state(cfg, "agnes.example.com").state == "degraded"
+    W.remove_files(tmp_path)
+    assert not cfg.exists()
+
+
+def test_on_windows_converge_takes_back_the_network_keys_an_earlier_version_granted(tmp_path, monkeypatch):
+    cfg = tmp_path / ".codex" / "config.toml"
+    cfg.parent.mkdir()
+    cfg.write_text('model = "x"\n\n[features.network_proxy]\ndomains = { "mine.example" = "allow" }\n')
+    W.converge_cli_access(tmp_path, "https://agnes.example.com")
+    monkeypatch.setattr(W.sys, "platform", "win32")
+    assert W.converge_cli_access(tmp_path, "https://agnes.example.com").state == "degraded"
+    assert tomllib.loads(cfg.read_text()) == {
+        "model": "x",
+        "features": {"network_proxy": {"domains": {"mine.example": "allow"}}},
+        "sandbox_workspace_write": {"writable_roots": W.WRITABLE_ROOTS},
+    }
+    W.remove_files(tmp_path)
+    assert tomllib.loads(cfg.read_text()) == {
+        "model": "x",
+        "features": {"network_proxy": {"domains": {"mine.example": "allow"}}},
+    }
+
+
 def test_adding_a_client_to_an_unsafe_directory_is_refused_before_any_write(tmp_path, monkeypatch):
     from cli.commands.init import init_app
 
