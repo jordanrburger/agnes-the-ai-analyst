@@ -1056,7 +1056,7 @@ Loop health shows **Memory search: Keywords only** when embeddings are unavailab
 
 ### Browsing and curating the Conversation Taxonomy on the page
 
-Turn on **hierarchy** under session analysis in
+Turn on **Show the Conversation Taxonomy on the page** under Session analysis in
 [Instance settings](/admin/server-config) to see the whole Conversation
 Taxonomy on [Session analysis](/admin/session-analysis):
 
