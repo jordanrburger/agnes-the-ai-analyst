@@ -7,6 +7,7 @@ import { toast } from '../../patterns/toast'
 import { GroupPicker } from '../data-package-builder/GroupPicker'
 import type { AdminDataSourcesClient } from './api'
 import { ENFORCEMENT_MODES, refusalText, type EnforcementMode } from './bigquery'
+import { testSharePoint } from './sharepoint'
 import { connectionRefusal, type Confirmations, type SfRefusal } from './snowflake'
 import { kindLabel } from './model'
 import type { DataSource, SourceConnection } from './types'
@@ -195,6 +196,14 @@ export function useSourceActions(
   const test = () =>
     void run(
       async () => {
+        if (source?.source_type === 'sharepoint') {
+          const manual = configOf(connection).manual_sites
+          const result = await testSharePoint(client, id, Array.isArray(manual) ? manual : [])
+          if (result.tone === 'ok') toast.success(result.text)
+          else if (result.tone === 'warn') toast.warning(result.text)
+          else toast.error(`Connection failed: ${result.text}`)
+          return
+        }
         const result = await client.testConnection(id)
         if (result.ok) {
           const head = result.project_name ? `Connected — ${result.project_name}` : 'Connected'
@@ -405,6 +414,9 @@ export function useSourceActions(
             },
           },
           { label: 'Test connection', onSelect: test, disabled: busy },
+          ...(source.source_type === 'sharepoint'
+            ? [{ label: 'Open fleet view', href: '/admin/extraction' }]
+            : []),
           ...(isKeboola && !source.is_default
             ? [{ label: 'Make default project', onSelect: makeDefault, disabled: busy }]
             : []),

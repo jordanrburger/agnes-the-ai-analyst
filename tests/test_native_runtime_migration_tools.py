@@ -462,3 +462,74 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
     ):
         with pytest.raises(ValueError):
             configuration(release, "native-runtime-123-1", "native", **{**resources, **changed})
+
+
+def test_unavailable_source_requires_scoped_acceptance_and_retains_local_archive(tmp_path):
+    import copy
+
+    workspace = tmp_path / "retained"
+    workspace.mkdir()
+    (workspace / ".analysis.csv").write_bytes(b"retained-data")
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    candidate = {"chat_id": "chat-1", "engine_chat_id": "engine-3", "history_sha256": "history-2"}
+    directory = exports / "chat-1"
+    archive_manifest = export_workspace(workspace, directory, source_quiesced=True)
+    receipt = {
+        **candidate,
+        "source_kind": "retained_local",
+        "source_quiesced": True,
+        "recovery_reference": "retained-local-backup",
+    }
+    atomic_json(directory / "source.json", receipt)
+    approval = {
+        **candidate,
+        "instance": "example-instance",
+        "capture_id": "capture-2",
+        "accepted": True,
+        "accepted_by": "operator@example.com",
+        "acceptance_reference": "operator-decision-12",
+        "evidence_reference": "source-unavailable-12",
+        "reason": "source_not_found",
+    }
+    with pytest.raises(ValueError):
+        assemble([candidate], exports, "capture-2", "example-instance")
+    sealed = assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval])
+    assert sealed["format"] == 2
+    assert sealed["sessions"][0]["unavailable_source"] == approval
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed | {"format": 1}, exports, "example-instance", "capture-2")
+    assert validate_exports([candidate], sealed, exports, "example-instance", "capture-2") == {
+        "chat-1": directory / "workspace.tar"
+    }
+    verify_archive(directory / "workspace.tar", archive_manifest["entries"])
+    import tarfile
+
+    with tarfile.open(directory / "workspace.tar") as archive:
+        assert archive.extractfile(".analysis.csv").read() == b"retained-data"
+    for change in (
+        {"accepted": False},
+        {"capture_id": "capture-3"},
+        {"instance": "another-instance"},
+        {"engine_chat_id": "engine-4"},
+        {"history_sha256": "changed"},
+        {"chat_id": "another-chat"},
+        {"acceptance_reference": ""},
+        {"evidence_reference": ""},
+        {"reason": "timeout"},
+    ):
+        with pytest.raises(ValueError):
+            assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval | change])
+        tampered = copy.deepcopy(sealed)
+        tampered["sessions"][0]["unavailable_source"].update(change)
+        with pytest.raises(ValueError):
+            validate_exports([candidate], tampered, exports, "example-instance", "capture-2")
+    with pytest.raises(ValueError):
+        assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval, approval])
+    atomic_json(directory / "source.json", receipt | {"source_kind": "sandbox"})
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+    atomic_json(directory / "source.json", receipt)
+    (directory / "workspace.tar").unlink()
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")

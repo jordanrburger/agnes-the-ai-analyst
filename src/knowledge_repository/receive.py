@@ -16,6 +16,9 @@ LOCAL_ONLY_PATH_PUSHED = "local_only_path_pushed"
 SECRET_FILE_PUSHED = "secret_file_pushed"
 TOO_LARGE = "repository_too_large"
 MALFORMED = "repository_push_malformed"
+LEASE_NOT_HELD = "repository_lease_not_held"
+LEASE_LOST = "repository_lease_lost"
+BUSY = "repository_busy"
 
 STATUS_BY_CODE = {
     REF_REFUSED: 422,
@@ -23,6 +26,9 @@ STATUS_BY_CODE = {
     SECRET_FILE_PUSHED: 422,
     TOO_LARGE: 413,
     MALFORMED: 400,
+    LEASE_NOT_HELD: 409,
+    LEASE_LOST: 409,
+    BUSY: 409,
 }
 
 _HUMAN = {
@@ -31,6 +37,9 @@ _HUMAN = {
     SECRET_FILE_PUSHED: "the push carries a file that holds secrets (.env, .mcp.json, keys)",
     TOO_LARGE: "the push makes a file or the repository larger than this instance allows",
     MALFORMED: "the push request could not be read",
+    LEASE_NOT_HELD: "this repository takes writes only from the holder of its writer lease; acquire the lease first",
+    LEASE_LOST: "the writer lease this push carries is no longer the current one; acquire it again and fetch first",
+    BUSY: "another write to this repository is running; try again",
 }
 
 
