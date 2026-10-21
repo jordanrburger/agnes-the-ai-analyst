@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -59,6 +60,26 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+
+
+@dataclass(frozen=True)
+class ItemFilter:
+    status: str | None = None
+    domain_ids: tuple[str, ...] = ()
+    verifications: tuple[str, ...] = ()
+    query: str | None = None
+    visible_domain_ids: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ItemFacetCounts:
+    status: dict[str, int]
+    domain: dict[str, int]
+    verification: dict[str, int]
+
+
+def _contains_pattern(term: str) -> str:
+    return "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def new_item_id() -> str:
@@ -332,6 +353,80 @@ class MemoryItemsPgRepository:
             )
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
+
+    def _current_join(self) -> sa.Join:
+        items, revisions = self._items, self._revisions
+        return items.join(
+            revisions,
+            sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision),
+        )
+
+    def _in_domains(self, domain_ids: Sequence[str]) -> sa.ColumnElement[bool]:
+        domains = self._domains
+        return self._items.c.id.in_(sa.select(domains.c.item_id).where(domains.c.domain_id.in_(list(domain_ids))))
+
+    def _matches_term(self, term: str) -> sa.ColumnElement[bool]:
+        pattern = _contains_pattern(term)
+        revisions = self._revisions
+        return sa.or_(revisions.c.title.ilike(pattern, escape="\\"), revisions.c.statement.ilike(pattern, escape="\\"))
+
+    def _filtered(self, stmt: sa.Select, filters: ItemFilter, reader: MemoryReader) -> sa.Select:
+        items = self._items
+        stmt = stmt.where(reader.item_clause(items))
+        if filters.visible_domain_ids is not None:
+            stmt = stmt.where(self._in_domains(filters.visible_domain_ids))
+        if filters.status is not None:
+            stmt = stmt.where(items.c.status == filters.status)
+        if filters.domain_ids:
+            stmt = stmt.where(self._in_domains(filters.domain_ids))
+        if filters.verifications:
+            stmt = stmt.where(items.c.verification.in_(list(filters.verifications)))
+        for term in (filters.query or "").split():
+            stmt = stmt.where(self._matches_term(term))
+        return stmt
+
+    def page_items(
+        self, filters: ItemFilter, *, limit: int, after: tuple[datetime, str] | None = None, reader: MemoryReader
+    ) -> list[dict]:
+        items = self._items
+        stmt = self._filtered(self._select_current(), filters, reader)
+        if after is not None:
+            updated, last_id = after
+            stmt = stmt.where(
+                sa.or_(items.c.updated_at < updated, sa.and_(items.c.updated_at == updated, items.c.id > last_id))
+            )
+        stmt = stmt.order_by(items.c.updated_at.desc(), items.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def _counts(
+        self,
+        conn: Connection,
+        key: sa.ColumnElement[str],
+        source: sa.FromClause,
+        filters: ItemFilter,
+        reader: MemoryReader,
+    ) -> dict[str, int]:
+        stmt = self._filtered(sa.select(key, sa.func.count()).select_from(source), filters, reader).group_by(key)
+        return {str(value): int(count) for value, count in conn.execute(stmt)}
+
+    def item_facet_counts(self, filters: ItemFilter, *, reader: MemoryReader) -> ItemFacetCounts:
+        items, domains = self._items, self._domains
+        current = self._current_join()
+        with self._engine.connect() as conn:
+            return ItemFacetCounts(
+                status=self._counts(conn, items.c.status, current, replace(filters, status=None), reader),
+                domain=self._counts(
+                    conn,
+                    domains.c.domain_id,
+                    current.join(domains, domains.c.item_id == items.c.id),
+                    replace(filters, domain_ids=()),
+                    reader,
+                ),
+                verification=self._counts(
+                    conn, items.c.verification, current, replace(filters, verifications=()), reader
+                ),
+            )
 
     def existing_ids(self, item_ids: Sequence[str], *, reader: MemoryReader) -> set[str]:
         wanted = list(dict.fromkeys(item_ids))
