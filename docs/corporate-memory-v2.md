@@ -628,6 +628,28 @@ that proposal, whether the same-statement attach or the model's own `attach`
 decision made it. The payload is unchanged, so the proposal carries no
 `approved_upstream` mark and trust never applies to an attached proposal.
 
+## Moving a note between scopes (M13)
+
+One module, `src/corporate_memory/scope_moves.py`, is the only code that moves a
+note: `move(note_id, "share" | "unshare", *, reader)` shares an agent's note with
+every caller or takes it back. The repository's `rescope` takes a
+`ScopeMovePermit` that only `scope_moves` can issue, so no caller changes a
+note's scope without its checks. The refusals:
+
+- `409 memory_not_shareable`: the note is not in one of an agent's two scopes (a
+  person's own note never moves);
+- `422 repository_derived_note`: `memory_items.source_kind = 'personal_repo'`,
+  a note from the person's Personal Knowledge Repository, which stays in the
+  person's own scope;
+- `422 private_source_note`: `memory_items.private_source_at` is set (its source
+  was private when captured, or became private later, through `pin_private`), or
+  its repository source cannot be confirmed as not private.
+
+`write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
+note written with `replaces` keeps the provenance of the note it replaces. The
+agent-capture router shares its lessons through `move`. `private_source_at` is
+set once and never cleared.
+
 ## What is out of scope here
 
 - **M6** — the admin page for review (check results, run detail, loop
