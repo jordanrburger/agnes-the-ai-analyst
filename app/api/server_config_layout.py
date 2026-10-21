@@ -1205,6 +1205,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
     },
+    "session_analysis.hierarchy.enabled": {
+        "label": "Show the Conversation Taxonomy on the page",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows every Theme, Category and Topic with its health on Session "
+        "analysis, with what changed, renaming, moving, merging and retiring, and "
+        "Theme, Topic and text search on Conversations. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
@@ -1928,6 +1937,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Accepts an MCP access token in the web address as well as the "
         "header. Off by default because addresses leak into logs and "
         "browser history.",
+    },
+    "mcp.passthrough_max_chars": {
+        "label": "Largest MCP tool result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest tool result, in characters, that a registered MCP source may hand "
+        "to the chat model when the cap above is on. A bigger result is cut to this size and "
+        "says so. Default 100,000, minimum 1,000.",
     },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
@@ -3032,6 +3050,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
+    },
+    "features.mcp_passthrough_cap": {
+        "label": "Shorten oversized MCP tool results",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "A tool result from a connected MCP source that is larger than the size below is "
+        "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",

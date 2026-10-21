@@ -296,6 +296,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
+  A tool that returns a very large result can fill a chat's context. In
+  [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
+  tool results** and set **Largest MCP tool result** (default 100,000
+  characters, at least 1,000). A bigger result from a connected MCP source is
+  then shortened before the chat model sees it, and a note says so: a list
+  keeps whole items with a count, any other text is cut. It is off until you
+  switch it on, and a change applies to the next tool call.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from. Its
   **Repository** tab links a Git repository (HTTPS URL, optional branch,
@@ -1053,6 +1060,36 @@ and `/api/admin/telemetry/identities`.
 ### Memory search without embeddings
 
 Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
+
+### Browsing and curating the Conversation Taxonomy on the page
+
+Turn on **Show the Conversation Taxonomy on the page** under Session analysis in
+[Instance settings](/admin/server-config) to see the whole Conversation
+Taxonomy on [Session analysis](/admin/session-analysis):
+
+- **Themes** lists each Theme with its conversations, share and success,
+  plus **Unplaced** on its own line. Select a Theme for its detail, or
+  **Unplaced** for those conversations. Probe and test conversations are
+  counted under **Analyzed** and never placed.
+- **Conversation Taxonomy** groups every Category under its Theme. Open a Category to see
+  its Topics. Each row shows conversations, share, success, how success moved
+  over the last four weeks, the share of failures where the assistant
+  answered badly rather than something breaking, and memory signals per
+  conversation. Type in the search box to find a Category or Topic by name.
+  The ⋯ menu rebuilds the Categories and Themes, or regroups the
+  conversations into Topics from scratch. Above the table, the counts of
+  placed, Unplaced and probe and test conversations cover every analyzed
+  conversation, not just the chosen window.
+- **What changed** lists Topics that appeared, split, merged, went quiet or
+  were retired, and every admin edit, since the date you pick (a week ago by
+  default).
+- Selecting a Theme, Category or Topic opens its detail: health, failure
+  types, memory signals and, with corporate memory on, its Impact, what it contains, the conversations nearest its
+  centre with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
+  moves, merges or retires it. Each asks you to confirm and is recorded with
+  your name.
+- On **Conversations**, filter by Theme, Category or Topic, and search the
+  labels and summaries. Every word you type must appear.
 
 ### Curating the Conversation Taxonomy (technical)
 

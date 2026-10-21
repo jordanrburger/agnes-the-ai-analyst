@@ -241,6 +241,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_passthrough_cap",
+        purpose="rollout",
+        issue=4458,
+        introduced="2026-10-21",
+        config_keys=("features", "mcp_passthrough_cap"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A tool result from a registered MCP source larger than mcp.passthrough_max_chars "
+            "is shortened, with a note saying so, before it reaches the chat model: a list "
+            "keeps whole items with a count, anything else is cut as text. Off: results "
+            "reach the model exactly as the source returned them."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -616,6 +635,28 @@ SWITCHES: tuple[Switch, ...] = (
             "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
             "embedding model and scikit-learn; without it every job skips and the page says so. "
             "It makes no LLM calls of its own."
+        ),
+    ),
+    Switch(
+        name="session_analysis_hierarchy",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "hierarchy", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Conversation Theme, Category and Topic hierarchy on /admin/session-analysis: "
+            "the taxonomy table with each node's health and 4-week success trend, what changed, "
+            "a drill-through panel with rename, move, merge and retire, and the Theme, Topic and "
+            "text search filters on the Conversations tab (the `q`, `theme`, `topic` parameters "
+            "of /facets and `trend` of /taxonomy). Off: the page keeps its Themes, Categories and "
+            "Topics tables and those parameters answer 404. Needs `session_analysis` on. "
+            "Postgres-only. Read on every request."
         ),
     ),
     Switch(

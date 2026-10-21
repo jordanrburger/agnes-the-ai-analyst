@@ -1480,6 +1480,46 @@ keeps every number.
   miscellaneous bucket is never a comparison group.
 - **Probes** count toward nothing, as in node health.
 
+### The hierarchy page
+
+The `session_analysis_hierarchy` rollout switch (`session_analysis.hierarchy.enabled`,
+off by default) puts the taxonomy on the React page
+(`web/src/features/admin-session-analysis/taxonomy.tsx`). `GET /status`
+reports it as `hierarchy`, so the page reads one flag. While it is off the
+page keeps its Themes, Categories and Topics tables, and the
+parameters below answer `404 session_analysis_hierarchy_disabled`.
+
+- **Overview.** Themes (with an Unplaced line), the Conversation Taxonomy
+  table and What changed replace the Categories and Topics sections. The
+  placed, Unplaced and probe counts above the table are the tree's
+  `placement`, over every analysed conversation, and are labelled "all time"
+  so they are not read as the window's. The
+  table groups Categories by Theme and nests Topics under an opened Category;
+  Categories with no live Theme and Topics with no live Category get their
+  own groups. It reads the tree with `trend=true`: four weekly windows ending
+  now, one `node_health()` call per level per week, so each node carries
+  `trend: [{since, until, conversations, success_rate}]`, oldest first. The
+  health columns cover the page's 7/30/90-day window across both corpora,
+  since `node_health()` has no corpus filter. The fit facts come from the
+  tree's own `run`, plus drift and pending embeddings from `/topics` when
+  clustering is available.
+- **What changed** reads `/taxonomy/events` from the chosen date, a week ago
+  by default, as an `ActivityList` feed grouped by period.
+- **Drill-through.** `?node=<id>` opens a node in a side panel: health,
+  failure types, memory signals and the node's `impact` (while
+  `corporate_memory_v2` is on), its child nodes, up to ten member
+  conversations nearest the centre with a link to the Conversations tab
+  filtered to the node, and its own events. Rename, Move, Merge and Retire
+  sit in the panel's ⋯ menu; Rebuild and the cold refit
+  (`POST /topics/refit?cold=true`) sit in the taxonomy section's ⋯ menu.
+- **Conversations.** `/facets` takes `q`, `theme` and `topic`. `q` searches
+  `task_label` and `task_summary` case-insensitively; every
+  whitespace-separated word must appear in one of the two, only the first 8
+  words count, and `%` and `_` match themselves. Accents are not folded.
+  `theme` and `topic` take node ids and filter through
+  `session_conversation_paths`. Both paged lists use the shared `Pager`
+  through `?page=`.
+
 ### Availability
 
 Reading or acting on topics can report one of five distinct reasons rather

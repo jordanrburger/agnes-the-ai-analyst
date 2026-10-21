@@ -48825,6 +48825,11 @@ export interface components {
             arguments: {
                 [key: string]: unknown;
             };
+            /**
+             * For Model
+             * @default false
+             */
+            for_model: boolean;
         };
         /** InvokeResponse */
         InvokeResponse: {
@@ -59762,6 +59767,11 @@ export interface components {
             corpora: string[];
             /** Enabled */
             enabled: boolean;
+            /**
+             * Hierarchy
+             * @default false
+             */
+            hierarchy: boolean;
             /** Interval Label */
             interval_label: string | null;
             /** Interval Minutes */
@@ -63059,6 +63069,11 @@ export interface components {
              */
             status: "active" | "dormant" | "retired" | "merged";
             /**
+             * Trend
+             * @description Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.
+             */
+            trend?: components["schemas"]["TaxonomyTrendPoint"][] | null;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -63166,6 +63181,23 @@ export interface components {
             nodes: components["schemas"]["TaxonomyNode"][];
             placement: components["schemas"]["TaxonomyPlacement"];
             run: components["schemas"]["TaxonomyRun"] | null;
+        };
+        /** TaxonomyTrendPoint */
+        TaxonomyTrendPoint: {
+            /** Conversations */
+            conversations: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Success Rate */
+            success_rate: number | null;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -83944,6 +83976,12 @@ export interface operations {
                 agent_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
+                /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
+                q?: string | null;
+                /** @description Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch. */
+                theme?: string | null;
+                /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
+                topic?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -84276,6 +84314,8 @@ export interface operations {
             query?: {
                 /** @description Window, in days, for each node's health. */
                 days?: number;
+                /** @description Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch. */
+                trend?: boolean;
             };
             header?: {
                 authorization?: string | null;

@@ -95,6 +95,24 @@ def _server_error() -> Response:
     )
 
 
+def _push_refused() -> Response:
+    return Response(
+        content=b"the marketplace repository is read-only\n",
+        status_code=403,
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+def is_push_request(request: Request, path: str) -> bool:
+    services = request.query_params.getlist("service")
+    return any("git-receive-pack" in service for service in services) or path.rstrip("/").endswith("git-receive-pack")
+
+
+def _read_only(env: dict) -> dict:
+    inherited = env.get("GIT_CONFIG_PARAMETERS", "").strip()
+    return {**env, "GIT_CONFIG_PARAMETERS": f"{inherited} 'http.receivepack'='false'".strip()}
+
+
 def _build_cgi_env(request: Request, path: str, repo_path: Path, remote_user: Optional[str], body_length: int) -> dict:
     """Build the CGI/1.1 environment `git http-backend` expects.
 
@@ -330,6 +348,7 @@ async def _marketplace_git(path: str, request: Request):
     token = token_from_basic_auth(request.headers.get("authorization"))
     if not token:
         return _unauthorized()
+    is_push = is_push_request(request, path)
 
     # resolve_token_to_user / ensure_repo_for_user route through the
     # repository factory and ignore ``conn``; on Postgres pass None so the
@@ -342,8 +361,6 @@ async def _marketplace_git(path: str, request: Request):
     except Exception:
         logger.exception("get_system_db() failed")
         return _server_error()
-
-    action = "marketplace.git_push" if path.rstrip("/").endswith("git-receive-pack") else "marketplace.git_fetch"
 
     def _resolve_and_build_repo():
         """Sync — auth (DB read) + repo build (DB read + disk hashing, and
@@ -367,6 +384,8 @@ async def _marketplace_git(path: str, request: Request):
 
         if isinstance(user, PRINCIPAL_TYPES):
             return None, None, None
+        if is_push:
+            return user, None, None
         try:
             plugins = marketplace_filter.resolve_user_marketplace(conn, user)
             repo_path = git_backend.ensure_repo_for_user(conn, user, plugins=plugins)
@@ -376,7 +395,7 @@ async def _marketplace_git(path: str, request: Request):
             label = user.get("email") or user.get("id") if isinstance(user, dict) else type(user).__name__
             logger.exception("Failed to build repo for user %r", label)
             return user, None, None
-        delivery = _delivery_params(conn, user, plugins) if action == "marketplace.git_fetch" else None
+        delivery = _delivery_params(conn, user, plugins)
         return user, repo_path, delivery
 
     try:
@@ -394,23 +413,29 @@ async def _marketplace_git(path: str, request: Request):
 
     if user is None:
         return _unauthorized()
+
+    user_id = user.get("id") if isinstance(user, dict) else None
+    if is_push:
+        log_safe(
+            user_id=user_id,
+            action="marketplace.git_push",
+            resource=f"marketplace.git:{user_id or 'unknown'}",
+            result="denied",
+        )
+        return _push_refused()
     if repo_path is None:
         return _server_error()
 
-    # Log AFTER the PAT Basic-auth resolution above so user_id is real —
-    # never before. Classified fetch vs push by the git smart-HTTP endpoint
-    # name, not by HTTP method: both info/refs and git-upload-pack
-    # negotiation (fetch) can arrive as GET or POST.
     log_safe(
-        user_id=user.get("id") if isinstance(user, dict) else None,
-        action=action,
-        resource=f"marketplace.git:{user.get('id') if isinstance(user, dict) else 'unknown'}",
+        user_id=user_id,
+        action="marketplace.git_fetch",
+        resource=f"marketplace.git:{user_id or 'unknown'}",
         params=delivery,
     )
 
     body = await request.body()
     remote_user = user.get("email") or user.get("id")
-    env = _build_cgi_env(request, path, repo_path, remote_user, len(body))
+    env = _read_only(_build_cgi_env(request, path, repo_path, remote_user, len(body)))
 
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)

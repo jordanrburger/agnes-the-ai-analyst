@@ -52,7 +52,7 @@ from src.artifacts.action_dispatch import (
     prepare_guard,
 )
 from src.mcp_tool_shape import passthrough_schema_problem
-from src.mcp_tooling import passthrough_tool_result, tool_result_is_error
+from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -331,6 +331,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
     return passthrough_tool_result(text, data)
 
 
@@ -681,9 +682,7 @@ def install_passthrough(
             caller_graph_disabled_fn,
             caller_may_search_fn,
             caller_may_read_repository_fn,
-        ) + (
-            _passthrough_tools()
-        )
+        ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
