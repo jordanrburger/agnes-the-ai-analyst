@@ -38671,6 +38671,16 @@ export interface components {
             active?: boolean | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /**
+             * Auth Header Name
+             * @description The configured request header's name, if any.
+             */
+            auth_header_name?: string | null;
+            /**
+             * Auth Header Set
+             * @description Whether an auth header is configured.
+             */
+            auth_header_set?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By */
@@ -38906,6 +38916,19 @@ export interface components {
         AuditEventsUploadRequest: {
             /** Events */
             events: components["schemas"]["AuditEventIn"][];
+        };
+        /** AuthHeaderIn */
+        AuthHeaderIn: {
+            /**
+             * Name
+             * @description Authorization, or an X-<Name> header; reserved Agnes and proxy names are refused.
+             */
+            name: string;
+            /**
+             * Value
+             * @description The header value, e.g. 'Bearer <key>'. Stored encrypted, never returned.
+             */
+            value: string;
         };
         /**
          * AuthoringSuggestion
@@ -65732,6 +65755,16 @@ export interface components {
             agent_id?: string | null;
             /** Agent Slug */
             agent_slug?: string | null;
+            /**
+             * Auth Header Name
+             * @description The configured request header's name, if any.
+             */
+            auth_header_name?: string | null;
+            /**
+             * Auth Header Set
+             * @description Whether an auth header is configured.
+             */
+            auth_header_set?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Deliver To */
@@ -65778,6 +65811,8 @@ export interface components {
              * @description agent channels: your agent's slug, or the id of an agent shared with you.
              */
             agent?: string | null;
+            /** @description url channels: one request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /**
              * Deliver To
              * @description agent channels: where the agent's answer reaches you.
@@ -65839,6 +65874,8 @@ export interface components {
         WatchChannelUpdate: {
             /** Active */
             active?: boolean | null;
+            /** @description url channels: omit to keep the header, an object to replace it, null to remove it. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /** Deliver To */
             deliver_to?: ("agnes" | "telegram" | "slack") | null;
             /** Digest Minutes */
@@ -65920,6 +65957,8 @@ export interface components {
         };
         /** WebhookCreate */
         WebhookCreate: {
+            /** @description One request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /** Events */
             events?: string[] | null;
             /** Url */
@@ -65934,6 +65973,8 @@ export interface components {
         };
         /** WebhookTestUrl */
         WebhookTestUrl: {
+            /** @description One request header added to the test send. Nothing is stored. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /**
              * Url
              * @description The receiver to try — it need not be a saved webhook yet.
