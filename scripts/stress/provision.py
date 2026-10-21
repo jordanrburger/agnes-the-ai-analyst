@@ -51,7 +51,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -149,15 +149,18 @@ class LoginPacer:
 
     stamps: deque = field(default_factory=deque)
 
-    def wait(self) -> None:
+    def _drop_expired(self) -> None:
         now = time.monotonic()
         while self.stamps and now - self.stamps[0] > _LOGIN_WINDOW_S:
             self.stamps.popleft()
-        if len(self.stamps) >= _LOGIN_PER_WINDOW:
-            sleep_for = _LOGIN_WINDOW_S - (now - self.stamps[0]) + 0.5
+
+    def wait(self) -> None:
+        self._drop_expired()
+        while len(self.stamps) >= _LOGIN_PER_WINDOW:
+            sleep_for = max(0.0, _LOGIN_WINDOW_S - (time.monotonic() - self.stamps[0]) + 0.5)
             print(f"[pace] {sleep_for:.0f}s to stay under the login rate limit", file=sys.stderr)
             time.sleep(sleep_for)
-            self.stamps.clear()
+            self._drop_expired()
         self.stamps.append(time.monotonic())
 
 
@@ -372,19 +375,6 @@ def create_user_identity(
     pacer: LoginPacer,
     staged: Optional[list] = None,
 ) -> Identity:
-    """Fallback for a build with no service-account route: an ordinary user.
-
-    Four calls, because a PAT can only be minted from an interactive
-    session and only the account itself can hold one: create the user, set
-    a password, exchange it for a session JWT, mint the PAT. The password
-    exists only inside this function — it is generated, used twice and
-    dropped, never written to the state file, so the durable credential
-    left behind is the PAT alone (revoked by deactivating the account).
-
-    ``POST /api/users/{id}/set-password`` sets ``must_change_password``,
-    which ``/auth/password/login`` refuses but ``/auth/token`` does not
-    check — that asymmetry is what makes this path work without a browser.
-    """
     slug = f"{prefix}-{idx:02d}"
     email = f"{slug}@{email_domain}"
 
@@ -414,11 +404,6 @@ def create_user_identity(
     if staged is not None:
         staged.append(Identity(idx=idx, slug=slug, account_id=user_id, email=email, token=""))
 
-    password = secrets.token_urlsafe(32)
-    pw_status, pw_body = api.request("POST", f"/api/users/{user_id}/set-password", json_body={"password": password})
-    if pw_status not in (200, 204):
-        raise SystemExit(f"set-password {email} -> {pw_status}: {json.dumps(pw_body)[:300]}")
-
     member_status, member_body = api.request(
         "POST", f"/api/admin/groups/{group_id}/members", json_body={"email": email}
     )
@@ -426,6 +411,30 @@ def create_user_identity(
         raise SystemExit(f"add member {email} -> {member_status}: {json.dumps(member_body)[:400]}")
 
     pacer.wait()
+    admin_set = secrets.token_urlsafe(32)
+    api.expect("POST", f"/api/users/{user_id}/set-password", json_body={"password": admin_set}, ok=(204,))
+    signed_in = httpx.post(
+        f"{api.base_url}/auth/password/login/web",
+        data={"email": email, "password": admin_set},
+        timeout=30.0,
+        follow_redirects=False,
+    )
+    if signed_in.status_code == 429:
+        raise SystemExit(f"web sign-in for {email} rate-limited (429) despite pacing — retry the run")
+    reset_token = (parse_qs(urlparse(signed_in.headers.get("location", "")).query).get("token") or [""])[0]
+    if signed_in.status_code != 303 or not reset_token:
+        raise SystemExit(f"web sign-in {email} -> {signed_in.status_code} without a reset link")
+    password = secrets.token_urlsafe(32)
+    confirm = httpx.post(
+        f"{api.base_url}/auth/password/reset/confirm",
+        data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        timeout=30.0,
+        follow_redirects=False,
+    )
+    if confirm.status_code == 429:
+        raise SystemExit(f"reset confirm for {email} rate-limited (429) despite pacing — retry the run")
+    if confirm.status_code != 302:
+        raise SystemExit(f"reset confirm {email} -> {confirm.status_code}: {confirm.text[:300]}")
     login_status, login_body = api.request("POST", "/auth/token", json_body={"email": email, "password": password})
     if login_status == 429:
         raise SystemExit(f"login for {email} rate-limited (429) despite pacing — retry the run")
