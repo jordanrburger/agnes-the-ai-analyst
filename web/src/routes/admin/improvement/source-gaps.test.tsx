@@ -12,21 +12,6 @@ import {
 
 stubFetch()
 
-const semanticFinding = proposal({
-  target_kind: 'semantic_model',
-  semantic: {
-    model_id: 'sm_1',
-    address: 'orders.status',
-    op: 'replace_text',
-    base_text: '',
-    current_text: '',
-    new_text: 'N/A means unknown',
-    probe_verdict: 'confirmed',
-    probe_reason: null,
-    supersedes_memory_item_ids: [],
-  },
-})
-
 const conversationGap = proposal({
   id: 'prop_gap',
   target_kind: 'source_gap',
@@ -38,19 +23,28 @@ function routes() {
   return {
     'GET /api/memory/proposals': (req: Request) => {
       const query = new URL(req.url).searchParams
-      if (query.get('target_kind') !== 'source_gap') return json({ proposals: [semanticFinding] })
+      if (query.get('target_kind') === 'semantic_model')
+        return json({ proposals: [], status_counts: { unverified: 3, verified: 1, applied: 1 } })
       return json({ proposals: query.get('status') === 'unverified' ? [conversationGap] : [] })
     },
-    'GET /api/admin/semantic-annotations': () => json({ annotations: [] }),
     'POST /api/memory/proposals/prop_gap/promotion': () =>
       json({ ...conversationGap, target_kind: 'memory', evidence: [], verification: null }),
   }
 }
 
 describe('/admin/improvement/source-gaps', () => {
-  it('lists an open semantic-layer finding, linking to its proposal', async () => {
-    const router = renderAt('/admin/improvement/source-gaps', routes())
-    expect(await followLink(router, 'orders.status')).toBe('/admin/improvement/proposals/prop_1')
+  it('links to the semantic-layer edits in Review instead of listing them', async () => {
+    renderAt('/admin/improvement/source-gaps', routes())
+    const waiting = await screen.findByRole('link', {
+      name: '4 semantic-layer edits wait in Review →',
+    })
+    const applied = screen.getByRole('link', { name: '1 semantic-layer edit was applied →' })
+    expect(waiting.getAttribute('href')).toBe(
+      '/admin/improvement?f=%7B%22target%22%3A%5B%22Semantic+layer%22%5D%7D',
+    )
+    expect(applied.getAttribute('href')).toBe(
+      '/admin/improvement?f=%7B%22target%22%3A%5B%22Semantic+layer%22%5D%7D&view=applied',
+    )
   })
 
   it('lists a source gap found in conversation, linking to it', async () => {
