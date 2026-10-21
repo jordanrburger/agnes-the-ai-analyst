@@ -28,6 +28,38 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Phone text fields | `web/gates/phone-inputs.spec.ts` | At 375px, every visible text field on a `spa: true` page is at least 16px, so iOS Safari does not zoom on focus. The Jinja pages are held to the same floor by `tests/test_phone_width_layout.py`. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
+## Which gates CI runs
+
+`frontend-gates.yml` asks `scripts/ci/frontend_gates_scope.py` which gates a
+diff can affect; the path maps it reads live in
+`scripts/ci/frontend_gates_scope.json`.
+
+- **Pull request: selective.** A changed file under `web/src/` is followed up
+  the import graph to the file routes that load it, and each route to its
+  gated pages (a layout route takes its children with it). A
+  `web/pages/<page>.json` record selects its own page. A change to
+  `tests/snapshots/openapi.json` selects the pages that call an operation
+  whose definition changed, directly or through a schema it references; a
+  router under `app/api/` selects the pages that call the routes it declares.
+  The selected pages run every gate (selftest, a11y, structure, layout,
+  phone) plus the specs that visit them (`spec_pages`) and the synthetic
+  guard tests, on one shard.
+- **Everything, whenever the answer is not certain.** A path in
+  `everything` (the gate harness, `web/src/patterns/`, the theme, the router
+  shell, `app/web/`, dependencies), a module that no file route imports (an
+  island), an endpoint called from a static script or a template more than
+  one page shares, any other gate input (`src/`, `connectors/`, the rest of
+  `app/`), or a selection over `max_selected_share` of the pages runs the
+  full two-shard suite.
+- **Nothing**, when the diff touches no gate input, or only tests, stories
+  and the generated `schema.d.ts`.
+- **Merge queue, `main` push, manual dispatch: always the full suite**,
+  except a queue entry that touches no gate input.
+
+The `frontend-gates` job is the one check name that answers for the
+workflow: it passes when the gates that had to run passed, or when none had
+to, so a pull request that selects nothing still reports success.
+
 ## Running locally
 
 ```bash
@@ -130,7 +162,7 @@ the written one separately.
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
-`frontend-gates-output-<shard>` artifacts (CI runs two shards, `1` and `2`).
+`frontend-gates-output-<shard>` artifacts (a full run has two shards, `1` and `2`; a selective pull-request run has one).
 
 ## Every page must land on itself
 

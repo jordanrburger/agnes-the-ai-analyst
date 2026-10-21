@@ -31,7 +31,10 @@ jobs:
       contents: read
       actions: read
     outputs:
-      run: ${{ steps.paths.outputs.run }}
+      mode: ${{ steps.scope.outputs.mode }}
+      total: ${{ steps.scope.outputs.total }}
+      shards: ${{ steps.scope.outputs.shards }}
+      grep: ${{ steps.scope.outputs.grep }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,8 +42,8 @@ jobs:
           filter: blob:none
           persist-credentials: false
 
-      - name: Does the diff touch the gates' inputs
-        id: paths
+      - name: Choose the gates the diff can affect
+        id: scope
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -52,36 +55,35 @@ jobs:
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
              [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend-gates.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.total_count > 0')" = true ]; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
-            echo run=false >> "$GITHUB_OUTPUT"
+            printf 'mode=none\ntotal=0\nshards=[]\ngrep=\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           case "$EVENT" in
-            pull_request) base="$PR_BASE"; head="$PR_HEAD" ;;
-            merge_group) base="$MQ_BASE"; head="$MQ_HEAD" ;;
-            *) echo "event '$EVENT' always runs the gates"; echo run=true >> "$GITHUB_OUTPUT"; exit 0 ;;
+            pull_request) range=("$PR_BASE" "$PR_HEAD") ;;
+            merge_group) range=("$MQ_BASE" "$MQ_HEAD") ;;
+            *) range=() ;;
           esac
-          if ! changed=$(git diff --no-renames --name-only "$base...$head" --); then
-            echo "could not diff $base...$head; running the gates"
-            echo run=true >> "$GITHUB_OUTPUT"
-            exit 0
+          if ! python3 -m scripts.ci.frontend_gates_scope --event "$EVENT" "${range[@]}" > "$RUNNER_TEMP/scope.txt"; then
+            echo "::warning title=Frontend gates::could not choose the gates for this diff; running every gate"
+            printf 'mode=all\ntotal=2\nshards=[1, 2]\ngrep=\n' > "$RUNNER_TEMP/scope.txt"
           fi
-          if printf '%s\n' "$changed" | grep -Eq '^(web/|app/|src/|connectors/|config/|static/|pyproject\.toml$|uv\.lock$|tests/snapshots/openapi\.json$|scripts/list_web_routes\.py$|\.github/workflows/frontend-gates\.yml$)'; then
-            echo run=true >> "$GITHUB_OUTPUT"
-          else
-            echo "no gate input changed"
-            echo run=false >> "$GITHUB_OUTPUT"
-          fi
+          cat "$RUNNER_TEMP/scope.txt"
+          grep -v '^#' "$RUNNER_TEMP/scope.txt" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Frontend gates"
+            sed -n 's/^mode=\(.*\)$/- Mode: \1/p; s/^# reason: \(.*\)$/- \1/p; s/^# page: \(.*\)$/- Page: \1/p' "$RUNNER_TEMP/scope.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-  frontend-gates:
+  gates:
     needs: decide
-    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
-        shard: [1, 2]
-    name: frontend-gates (${{ matrix.shard }}/2)
+        shard: ${{ fromJSON(needs.decide.outputs.shards) }}
+    name: frontend-gates (${{ matrix.shard }}/${{ needs.decide.outputs.total }})
     defaults:
       run:
         shell: bash
@@ -154,7 +156,14 @@ jobs:
         working-directory: web
         env:
           CI: "1"
-        run: pnpm gates --shard=${{ matrix.shard }}/2
+          GATES_GREP: ${{ needs.decide.outputs.grep }}
+          SHARD: ${{ matrix.shard }}/${{ needs.decide.outputs.total }}
+        run: |
+          if [ -n "$GATES_GREP" ]; then
+            pnpm gates --shard="$SHARD" --grep "$GATES_GREP"
+          else
+            pnpm gates --shard="$SHARD"
+          fi
 
       - name: Stop Agnes
         if: always()
@@ -187,3 +196,29 @@ jobs:
             web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  frontend-gates:
+    needs: [decide, gates]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: The gates the diff can affect passed
+        env:
+          DECIDE: ${{ needs.decide.result }}
+          MODE: ${{ needs.decide.outputs.mode }}
+          GATES: ${{ needs.gates.result }}
+        run: |
+          if [ "$DECIDE" != success ]; then
+            echo "::error::decide result was '$DECIDE'; the gates could not be chosen"
+            exit 1
+          fi
+          case "$MODE" in
+            none) want=skipped ;;
+            all|selected) want=success ;;
+            *) echo "::error::decide returned the unknown mode '$MODE'"; exit 1 ;;
+          esac
+          if [ "$GATES" != "$want" ]; then
+            echo "::error::gates result was '$GATES', expected '$want' for mode '$MODE'"
+            exit 1
+          fi
+          echo "mode $MODE: gates $GATES"
