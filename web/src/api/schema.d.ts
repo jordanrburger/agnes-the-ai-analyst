@@ -16703,11 +16703,13 @@ export interface paths {
          *     most of the wait before a first answer, and none of it depends on what the
          *     user is about to type. Doing it while they type is the whole feature.
          *
-         *     Always 202, never a failure the composer has to handle: a provider that
-         *     cannot pre-warm, an engine build without the route and a pre-warm that
-         *     simply errors all answer ``{"started": false}`` and leave the next message
-         *     to pay what it would have paid anyway. The only refusals are the ones that
-         *     are really about access — an unknown session, or someone else's.
+         *     A pre-warm that cannot happen is still 202: a provider that cannot
+         *     pre-warm, an engine build without the route and a pre-warm that simply
+         *     errors all answer ``{"started": false}`` and leave the next message to pay
+         *     what it would have paid anyway. The refusals are 404 for an unknown
+         *     session or someone else's, and 409 when the conversation's runtime can no
+         *     longer start at all (``session_plugins_changed`` when its plugin access
+         *     changed since it began) — the composer then offers a new conversation.
          */
         post: operations["prepare_session_api_chat_sessions__chat_id__prepare_post"];
         delete?: never;
