@@ -23031,7 +23031,7 @@ export interface paths {
         };
         /**
          * Memory Impact
-         * @description Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.
+         * @description Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.
          */
         get: operations["memory_impact_api_memory_impact_get"];
         put?: never;
@@ -42639,6 +42639,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CorpusImpactOut */
+        CorpusImpactOut: {
+            /**
+             * Attributable
+             * @description Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed.
+             */
+            attributable: boolean;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Conversations Attributed */
+            conversations_attributed: number;
+            /**
+             * Corpus
+             * @enum {string}
+             */
+            corpus: "chat" | "analyst";
+        };
         /** CostRowOut */
         CostRowOut: {
             /** Calls */
@@ -44298,6 +44317,7 @@ export interface components {
             id: string;
             /** Is Default */
             is_default: boolean;
+            keboola_import?: components["schemas"]["KeboolaImport"] | null;
             /** Name */
             name: string;
             semantic?: components["schemas"]["SourceSemanticCell"] | null;
@@ -48234,14 +48254,16 @@ export interface components {
         ImpactOut: {
             /** Attributed Success Rate */
             attributed_success_rate: number | null;
+            /**
+             * Categories
+             * @description The same comparison rolled up to Conversation Categories.
+             */
+            categories: components["schemas"]["NodeImpactOut"][];
             comparison: components["schemas"]["ImpactComparisonOut"];
             /** Conversations Attributed */
             conversations_attributed: number;
-            /**
-             * Corpus
-             * @constant
-             */
-            corpus: "chat";
+            /** Corpora */
+            corpora: components["schemas"]["CorpusImpactOut"][];
             /** Days */
             days: number;
             /** Items Delivered */
@@ -48274,8 +48296,16 @@ export interface components {
             share_approved: number | null;
             /** Share Verified */
             share_verified: number | null;
-            /** Topics */
-            topics: components["schemas"]["TopicImpactOut"][];
+            /**
+             * Themes
+             * @description The same comparison rolled up to Conversation Themes.
+             */
+            themes: components["schemas"]["NodeImpactOut"][];
+            /**
+             * Topics
+             * @description Conversation Topics with an attributed conversation, most first.
+             */
+            topics: components["schemas"]["NodeImpactOut"][];
         };
         /** ImportBody */
         ImportBody: {
@@ -49233,6 +49263,13 @@ export interface components {
             expires_at: number;
             /** Token */
             token: string;
+        };
+        /** KeboolaImport */
+        KeboolaImport: {
+            /** Stack Url */
+            stack_url: string;
+            /** Token Env */
+            token_env?: string | null;
         };
         /** KeboolaTestConnectionResponse */
         KeboolaTestConnectionResponse: {
@@ -53164,6 +53201,11 @@ export interface components {
             curated: components["schemas"]["CuratedPlugin"][];
             /** Store */
             store: components["schemas"]["StoreInstallEntry"][];
+            /**
+             * Undelivered
+             * @default []
+             */
+            undelivered: components["schemas"]["UndeliveredPlugin"][];
         };
         /** MyWatchesResponse */
         MyWatchesResponse: {
@@ -53283,6 +53325,30 @@ export interface components {
         NextActionRecorded: {
             /** Recorded */
             recorded: boolean;
+        };
+        /** NodeImpactOut */
+        NodeImpactOut: {
+            /** Attributed */
+            attributed: number;
+            /** Attributed Succeeded */
+            attributed_succeeded: number;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Name */
+            name: string | null;
+            /** Node Id */
+            node_id: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Unattributed
+             * @description Conversations under this node that used no item, in Conversation Topics where some conversation did.
+             */
+            unattributed: number;
+            /** Unattributed Succeeded */
+            unattributed_succeeded: number;
+            /** Unattributed Success Rate */
+            unattributed_success_rate: number | null;
         };
         /** NoteCreateRequest */
         NoteCreateRequest: {
@@ -58051,6 +58117,39 @@ export interface components {
             /** Severity */
             severity: string;
         };
+        /** SemanticCoverage */
+        SemanticCoverage: {
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SemanticCoverageSource"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageSource */
+        SemanticCoverageSource: {
+            /** Connection Id */
+            connection_id: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["SemanticCoverageWarning"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticCoverageWarning */
+        SemanticCoverageWarning: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** SemanticDatasetDetail */
         SemanticDatasetDetail: {
             /** Fields */
@@ -60894,6 +60993,22 @@ export interface components {
             collections_no_group: number;
             /** Crawl Status */
             crawl_status: string | null;
+            /**
+             * Extraction Ready
+             * @default false
+             */
+            extraction_ready: boolean;
+            /** Extraction Unready Reason */
+            extraction_unready_reason?: string | null;
+            /**
+             * Facts Extraction Ready
+             * @default false
+             */
+            facts_extraction_ready: boolean;
+            /** Facts Extraction Unready Switch */
+            facts_extraction_unready_switch?: string | null;
+            /** Next Run At */
+            next_run_at?: string | null;
         };
         /** SourceGapRouteOut */
         SourceGapRouteOut: {
@@ -62548,6 +62663,8 @@ export interface components {
             health?: components["schemas"]["TaxonomyNodeHealth"] | null;
             /** Id */
             id: string;
+            /** @description Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off. */
+            impact?: components["schemas"]["TaxonomyNodeImpact"] | null;
             /** Last Run Id */
             last_run_id: string | null;
             /**
@@ -62637,6 +62754,21 @@ export interface components {
             success_rate: number | null;
             /** Users */
             users: number;
+        };
+        /** TaxonomyNodeImpact */
+        TaxonomyNodeImpact: {
+            /** Attributed */
+            attributed: number;
+            /** Attributed Succeeded */
+            attributed_succeeded: number;
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            /** Unattributed */
+            unattributed: number;
+            /** Unattributed Succeeded */
+            unattributed_succeeded: number;
+            /** Unattributed Success Rate */
+            unattributed_success_rate: number | null;
         };
         /** TaxonomyPlacement */
         TaxonomyPlacement: {
@@ -63285,21 +63417,6 @@ export interface components {
             /** Total */
             total: number;
         };
-        /** TopicImpactOut */
-        TopicImpactOut: {
-            /** Attributed */
-            attributed: number;
-            /** Attributed Succeeded */
-            attributed_succeeded: number;
-            /** Name */
-            name: string;
-            /** Topic Id */
-            topic_id: number;
-            /** Unattributed */
-            unattributed: number;
-            /** Unattributed Succeeded */
-            unattributed_succeeded: number;
-        };
         /** TopicRun */
         TopicRun: {
             /** Algorithm */
@@ -63840,6 +63957,18 @@ export interface components {
             status: string;
             /** Subject */
             subject: string;
+        };
+        /** UndeliveredPlugin */
+        UndeliveredPlugin: {
+            /** Marketplace Id */
+            marketplace_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "no_grant" | "unavailable";
         };
         /** UndoOut */
         UndoOut: {
@@ -81558,7 +81687,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SemanticCoverage"];
                 };
             };
             /** @description Not authenticated */

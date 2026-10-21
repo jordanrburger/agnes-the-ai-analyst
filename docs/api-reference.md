@@ -1789,7 +1789,13 @@ have none (`unplaced`, which includes a Topic with no Category yet) or are
 every active or dormant node with `level`, `parent_id`, `name`,
 `description`, `name_pinned`, `status`, `conversations` and `health`: the
 node's row from `GET taxonomy/health` below over the trailing `days`
-(1–365, default 30), `null` for a retired or merged node. `GET
+(1–365, default 30), `null` for a retired or merged node, and `impact`:
+corporate memory's impact under the node over the same window, the
+`attributed` conversations that used a memory item and the `unattributed`
+ones in the same Conversation Topics that used none, each with its
+`_succeeded` count and `_success_rate` (`null` for a retired or merged node
+and while `corporate_memory_v2` is off; the same shape as a row of
+`GET /api/memory/impact`'s `topics`). `GET
 taxonomy/nodes/{node_id}?limit=&days=` returns one node (any status, so a merged
 or retired node stays readable) with its `path`, live `children` and up to
 `limit` member `conversations` nearest the Topic centre first; it is
@@ -8674,15 +8680,25 @@ the buckets that add up to it: `stored`, `questions`, `dropped` by reason,
 stored signal backs, and the oldest hundred as `proposals` with `id`,
 `subject` and `status`).
 `GET /api/memory/impact` (`days`, 1-90, default 14) is the improvement loop's
-impact, admin only, over chat conversations only (`corpus: "chat"`):
+impact, admin only, over chat and analyst conversations:
 `proposals_created`, `proposals_open`, `share_approved` (applied ÷ decided
 among the window's proposals), `share_verified` (verified ÷ checked by their
 memory checks), `items_delivered`, `conversations_attributed` and
 `attributed_success_rate`, a `comparison` with conversations that used no
 item (`basis` is `same_topics` when topic clustering has an active run, else
-`all_conversations`) and every `topic` with an attributed conversation, with both counts. A share is `null`
-when there is nothing to divide. Both are Postgres-only: the typed `501` on
-the DuckDB app-state backend.
+`all_conversations`), and `topics`, `categories` and `themes`: every
+Conversation Topic with an attributed conversation, by its durable taxonomy
+`node_id` with `name` and `parent_id`, and the same comparison rolled up to
+Conversation Categories and Themes. A node's `unattributed` conversations
+are those under it in a Topic that has an attributed conversation, so a
+Category compares only the Topics where memory was used. `corpora` lists
+`chat` and `analyst` with `conversations`, `conversations_attributed` and
+`attributable`: an `analyst` corpus with no attributed conversation in the
+window is not attributable yet (its clients may not report usage), and its
+conversations are left out of every comparison rather than counted as
+unattributed. Probe conversations are never counted. A share is `null` when
+there is nothing to divide. Both are Postgres-only: the typed `501` on the
+DuckDB app-state backend.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

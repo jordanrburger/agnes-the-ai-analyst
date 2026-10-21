@@ -26980,6 +26980,51 @@
         "title": "ConversationSession",
         "type": "object"
       },
+      "CorpusImpactOut": {
+        "properties": {
+          "attributable": {
+            "description": "Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed.",
+            "title": "Attributable",
+            "type": "boolean"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "conversations_attributed": {
+            "title": "Conversations Attributed",
+            "type": "integer"
+          },
+          "corpus": {
+            "enum": [
+              "chat",
+              "analyst"
+            ],
+            "title": "Corpus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "corpus",
+          "attributable",
+          "conversations",
+          "conversations_attributed",
+          "attributed_success_rate"
+        ],
+        "title": "CorpusImpactOut",
+        "type": "object"
+      },
       "CostRowOut": {
         "properties": {
           "calls": {
@@ -32255,6 +32300,16 @@
           "is_default": {
             "title": "Is Default",
             "type": "boolean"
+          },
+          "keboola_import": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeboolaImport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "title": "Name",
@@ -43859,6 +43914,14 @@
             ],
             "title": "Attributed Success Rate"
           },
+          "categories": {
+            "description": "The same comparison rolled up to Conversation Categories.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
           "comparison": {
             "$ref": "#/components/schemas/ImpactComparisonOut"
           },
@@ -43866,10 +43929,12 @@
             "title": "Conversations Attributed",
             "type": "integer"
           },
-          "corpus": {
-            "const": "chat",
-            "title": "Corpus",
-            "type": "string"
+          "corpora": {
+            "items": {
+              "$ref": "#/components/schemas/CorpusImpactOut"
+            },
+            "title": "Corpora",
+            "type": "array"
           },
           "days": {
             "title": "Days",
@@ -43929,9 +43994,18 @@
             ],
             "title": "Share Verified"
           },
-          "topics": {
+          "themes": {
+            "description": "The same comparison rolled up to Conversation Themes.",
             "items": {
-              "$ref": "#/components/schemas/TopicImpactOut"
+              "$ref": "#/components/schemas/NodeImpactOut"
+            },
+            "title": "Themes",
+            "type": "array"
+          },
+          "topics": {
+            "description": "Conversation Topics with an attributed conversation, most first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeImpactOut"
             },
             "title": "Topics",
             "type": "array"
@@ -43939,7 +44013,7 @@
         },
         "required": [
           "days",
-          "corpus",
+          "corpora",
           "proposals_created",
           "proposals_open",
           "proposals_decided",
@@ -43952,7 +44026,9 @@
           "conversations_attributed",
           "attributed_success_rate",
           "comparison",
-          "topics"
+          "topics",
+          "categories",
+          "themes"
         ],
         "title": "ImpactOut",
         "type": "object"
@@ -46464,6 +46540,30 @@
           "expires_at"
         ],
         "title": "KaiSessionResponse",
+        "type": "object"
+      },
+      "KeboolaImport": {
+        "properties": {
+          "stack_url": {
+            "title": "Stack Url",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "stack_url"
+        ],
+        "title": "KeboolaImport",
         "type": "object"
       },
       "KeboolaTestConnectionResponse": {
@@ -57395,6 +57495,14 @@
             },
             "title": "Store",
             "type": "array"
+          },
+          "undelivered": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredPlugin"
+            },
+            "title": "Undelivered",
+            "type": "array"
           }
         },
         "required": [
@@ -57790,6 +57898,88 @@
           "recorded"
         ],
         "title": "NextActionRecorded",
+        "type": "object"
+      },
+      "NodeImpactOut": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "unattributed": {
+            "description": "Conversations under this node that used no item, in Conversation Topics where some conversation did.",
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "node_id",
+          "name",
+          "parent_id",
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "NodeImpactOut",
         "type": "object"
       },
       "NoteCreateRequest": {
@@ -71618,6 +71808,73 @@
         "title": "SemanticConstraintDetail",
         "type": "object"
       },
+      "SemanticCoverage": {
+        "additionalProperties": true,
+        "properties": {
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "SemanticCoverage",
+        "type": "object"
+      },
+      "SemanticCoverageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "SemanticCoverageSource",
+        "type": "object"
+      },
+      "SemanticCoverageWarning": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SemanticCoverageWarning",
+        "type": "object"
+      },
       "SemanticDatasetDetail": {
         "properties": {
           "fields": {
@@ -80162,6 +80419,49 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "extraction_ready": {
+            "default": false,
+            "title": "Extraction Ready",
+            "type": "boolean"
+          },
+          "extraction_unready_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Unready Reason"
+          },
+          "facts_extraction_ready": {
+            "default": false,
+            "title": "Facts Extraction Ready",
+            "type": "boolean"
+          },
+          "facts_extraction_unready_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Extraction Unready Switch"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
           }
         },
         "required": [
@@ -85116,6 +85416,17 @@
             "title": "Id",
             "type": "string"
           },
+          "impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyNodeImpact"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Corporate memory's impact under this node over the same window: conversations that used an item beside those in the same Conversation Topics that did not. Null while corporate memory is off."
+          },
           "last_run_id": {
             "anyOf": [
               {
@@ -85423,6 +85734,58 @@
           "attributed_share"
         ],
         "title": "TaxonomyNodeHealth",
+        "type": "object"
+      },
+      "TaxonomyNodeImpact": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "unattributed": {
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "attributed",
+          "attributed_succeeded",
+          "attributed_success_rate",
+          "unattributed",
+          "unattributed_succeeded",
+          "unattributed_success_rate"
+        ],
+        "title": "TaxonomyNodeImpact",
         "type": "object"
       },
       "TaxonomyPlacement": {
@@ -87392,44 +87755,6 @@
         "title": "TopicDrift",
         "type": "object"
       },
-      "TopicImpactOut": {
-        "properties": {
-          "attributed": {
-            "title": "Attributed",
-            "type": "integer"
-          },
-          "attributed_succeeded": {
-            "title": "Attributed Succeeded",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "topic_id": {
-            "title": "Topic Id",
-            "type": "integer"
-          },
-          "unattributed": {
-            "title": "Unattributed",
-            "type": "integer"
-          },
-          "unattributed_succeeded": {
-            "title": "Unattributed Succeeded",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "topic_id",
-          "name",
-          "attributed",
-          "attributed_succeeded",
-          "unattributed",
-          "unattributed_succeeded"
-        ],
-        "title": "TopicImpactOut",
-        "type": "object"
-      },
       "TopicRun": {
         "properties": {
           "algorithm": {
@@ -89378,6 +89703,33 @@
           "status"
         ],
         "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndeliveredPlugin": {
+        "properties": {
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_grant",
+              "unavailable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "reason"
+        ],
+        "title": "UndeliveredPlugin",
         "type": "object"
       },
       "UndoOut": {
@@ -118465,7 +118817,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCoverage"
+                }
               }
             },
             "description": "Successful Response"
@@ -163569,7 +163923,7 @@
     },
     "/api/memory/impact": {
       "get": {
-        "description": "Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.",
+        "description": "Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only.",
         "operationId": "memory_impact_api_memory_impact_get",
         "parameters": [
           {

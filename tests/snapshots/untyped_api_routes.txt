@@ -19,7 +19,6 @@ GET /api/admin/recipes
 GET /api/admin/reports/marketplace-digest
 GET /api/admin/resource-types
 GET /api/admin/semantic-coverage
-GET /api/admin/semantic-layer/coverage
 GET /api/admin/semantic-models
 GET /api/admin/semantic-models/{model_id}
 GET /api/admin/server-config
