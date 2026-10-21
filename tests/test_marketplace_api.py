@@ -461,6 +461,35 @@ class TestCuratedDetail:
         )
         assert r.status_code == 403
 
+    def test_admin_without_a_grant_is_refused_and_told_what_is_undelivered(self, web_client):
+        from src.db import get_system_db
+        from src.repositories.user_curated_subscriptions import UserCuratedSubscriptionsRepository
+        from tests.helpers.auth import grant_admin
+
+        user_id, cookies = _create_user(web_client, "admin@x.com")
+        other_id, _ = _create_user(web_client, "other@x.com")
+        _seed_curated_grant(user_id=other_id, marketplace="mkt-x", plugin="alpha")
+        conn = get_system_db()
+        try:
+            grant_admin(conn, user_id)
+        finally:
+            conn.close()
+
+        r = web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies)
+        assert r.status_code == 409, r.text
+        assert "grant it to one of your groups first" in r.json()["detail"]
+        d = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
+        assert (d["installed"], d["installable"]) == (False, False)
+
+        conn = get_system_db()
+        try:
+            UserCuratedSubscriptionsRepository(conn).subscribe(user_id, "mkt-x", "alpha")
+        finally:
+            conn.close()
+        assert web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()["installed"] is False
+        stack = web_client.get("/api/my-stack", cookies=cookies).json()
+        assert stack["undelivered"] == [{"marketplace_id": "mkt-x", "plugin_name": "alpha", "reason": "no_grant"}]
+
     def test_install_uninstall_round_trip(self, web_client):
         user_id, cookies = _create_user(web_client, "alice@x.com")
         _seed_curated_grant(user_id=user_id, marketplace="mkt-x", plugin="alpha")

@@ -57395,6 +57395,14 @@
             },
             "title": "Store",
             "type": "array"
+          },
+          "undelivered": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredPlugin"
+            },
+            "title": "Undelivered",
+            "type": "array"
           }
         },
         "required": [
@@ -89321,6 +89329,33 @@
           "status"
         ],
         "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndeliveredPlugin": {
+        "properties": {
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_grant",
+              "unavailable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "reason"
+        ],
+        "title": "UndeliveredPlugin",
         "type": "object"
       },
       "UndoOut": {

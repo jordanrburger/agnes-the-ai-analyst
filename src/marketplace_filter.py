@@ -389,6 +389,30 @@ def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
     return name
 
 
+def granted_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> set[tuple[str, str]]:
+    group_ids = _user_group_ids(user_id, conn) if user_id else set()
+    return {(r["marketplace_id"], r["name"]) for r in marketplace_plugins_repo().list_granted_for_groups(group_ids)}
+
+
+def undelivered_subscriptions(
+    conn: duckdb.DuckDBPyConnection | None,
+    user_id: str,
+    served_keys: set[tuple[str, str]],
+) -> List[dict]:
+    dropped = user_curated_subscriptions_repo().subscribed_set(user_id) - served_keys
+    if not dropped:
+        return []
+    granted = granted_plugin_keys(conn, user_id)
+    return [
+        {
+            "marketplace_id": marketplace_id,
+            "plugin_name": plugin_name,
+            "reason": "unavailable" if (marketplace_id, plugin_name) in granted else "no_grant",
+        }
+        for marketplace_id, plugin_name in sorted(dropped)
+    ]
+
+
 def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List[dict]:
     """Return the distinct, prefixed plugin list this user is allowed to install.
 

@@ -59,6 +59,7 @@ from src.marketplace_filter import (
     _resolve_raw,
     curated_prefixed_name,
     everyone_required_plugin_keys,
+    granted_plugin_keys,
     is_unserved_path,
     required_plugin_keys,
     resolve_allowed_plugins,
@@ -581,10 +582,8 @@ def _flea_detail_url(entity_id: str) -> str:
 def _curated_stack_sets(conn: Optional[duckdb.DuckDBPyConnection], user_id: str) -> Tuple[set, set]:
     """``(in_stack, required)`` curated plugin key sets for a user.
 
-    ``in_stack`` is the union ``resolve_user_marketplace`` actually serves:
-    explicit subscriptions ∪ required-tier grant keys
-    (``resource_grants.requirement='required'`` for any of the user's
-    groups, or ``scope='everyone'``). ``required`` is surfaced separately
+    ``in_stack`` is the union ``resolve_user_marketplace`` actually serves.
+    ``required`` is surfaced separately
     so cards / detail pages can render the locked "Required" state.
 
     ``conn`` is optional — it is only a DuckDB-backend fast path for the
@@ -597,8 +596,21 @@ def _curated_stack_sets(conn: Optional[duckdb.DuckDBPyConnection], user_id: str)
     the drift this is the single source of truth for.
     """
     required = required_plugin_keys(conn, user_id)
-    subs = user_curated_subscriptions_repo().subscribed_set(user_id)
+    subs = user_curated_subscriptions_repo().subscribed_set(user_id) & granted_plugin_keys(conn, user_id)
     return subs | required, required
+
+
+PLUGIN_NOT_GRANTED_DETAIL = (
+    "No grant for any of your groups reaches this plugin, so it would never be delivered: "
+    "grant it to one of your groups first."
+)
+
+
+def require_plugin_grant(
+    conn: Optional[duckdb.DuckDBPyConnection], user_id: str, marketplace_id: str, plugin_name: str
+) -> None:
+    if (marketplace_id, plugin_name) not in granted_plugin_keys(conn, user_id):
+        raise HTTPException(status_code=409, detail=PLUGIN_NOT_GRANTED_DETAIL)
 
 
 def _resolve_marketplace_meta(conn: duckdb.DuckDBPyConnection, marketplace_id: str) -> Dict[str, Optional[str]]:
@@ -1947,6 +1959,7 @@ def curated_detail_payload(
         released_at=_to_iso(plugin_row.get("created_at")),
         updated_at=_to_iso(plugin_row.get("updated_at")),
         installed=(marketplace_id, plugin_name) in subs,
+        installable=(marketplace_id, plugin_name) in granted_plugin_keys(conn, user["id"]),
         skills=skills,
         agents=agents,
         commands=commands,
@@ -2199,6 +2212,7 @@ def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) ->
     # Admin-disabled plugins are uninstallable for everyone — the RBAC guard
     # can pass (grants survive a disable) but the plugin must act nonexistent.
     _require_visible_plugin(marketplace_id, plugin_name)
+    require_plugin_grant(None, user["id"], marketplace_id, plugin_name)
     inserted = user_curated_subscriptions_repo().subscribe(
         user["id"],
         marketplace_id,

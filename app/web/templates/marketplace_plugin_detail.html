@@ -1448,7 +1448,11 @@
 
   installBtn.addEventListener('click', async () => {
     const r = await fetch(installURL, { method: 'POST' });
-    if (!r.ok) { await alertModal('Add failed (' + r.status + ')'); return; }
+    if (!r.ok) {
+      const body = r.status === 409 ? await r.json().catch(() => ({})) : {};
+      await alertModal(typeof body.detail === 'string' ? body.detail : 'Add failed (' + r.status + ')');
+      return;
+    }
     renderInstallState(true);
     refreshCowork();
     setHintTitle('added');

@@ -48,7 +48,9 @@ from cli.lib.marketplace import (
     configured_marketplace_host,
     configured_marketplace_origin,
     marketplace_name,
+    undelivered_lines,
 )
+from cli.v2_client import api_get_json
 
 refresh_marketplace_app = typer.Typer(help="Reconcile the workspace plugins with the user's current Agnes stack.")
 
@@ -417,7 +419,12 @@ def refresh_marketplace(
 
         _claude_marketplace_update()
 
-        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target)
+        undelivered = _undelivered_subscriptions()
+        _reconcile_with_manifest(events=events, installed_pre=installed_pre, target=target, undelivered=undelivered)
+        if undelivered:
+            typer.echo(f"{len(undelivered)} subscribed plugin(s) not delivered:")
+            for line in undelivered_lines(undelivered):
+                typer.echo(line)
 
         if events["installed"] or events["updated"] or events["enabled"] or events["removed"]:
             typer.echo(
@@ -997,11 +1004,19 @@ def _claude_marketplace_update() -> None:
         typer.echo(result.stdout.rstrip())
 
 
+def _undelivered_subscriptions() -> list[dict]:
+    try:
+        return api_get_json("/api/my-stack", timeout=10).get("undelivered") or []
+    except Exception:
+        return []
+
+
 def _reconcile_with_manifest(
     *,
     events: dict[str, list[str]],
     installed_pre: Optional[dict[str, str]] = None,
     target: str = "project",
+    undelivered: Optional[list[dict]] = None,
 ) -> None:
     """Make installed plugins match the served manifest.
 
@@ -1162,7 +1177,10 @@ def _reconcile_with_manifest(
         and not events["enabled"]
         and not events.get("settings_pruned")
     ):
-        typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
+        if undelivered:
+            typer.echo(f"{len(manifest)} delivered Agnes-stack plugin(s) up to date.")
+        else:
+            typer.echo(f"All {len(manifest)} Agnes-stack plugin(s) up to date.")
 
 
 def _emit_check_hook_message() -> None:
