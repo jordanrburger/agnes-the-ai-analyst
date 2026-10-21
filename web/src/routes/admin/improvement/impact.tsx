@@ -23,9 +23,10 @@ import {
   EMBEDDINGS_ACTIONS,
   IMPACT_PATH,
   improvementTabs,
+  REVIEW_GUIDE_MENU,
 } from '../../../features/improvement/paths'
 import type { Impact, LevelImpact, NodeLevel } from '../../../features/improvement/types'
-import { TabIntro } from '../../../features/improvement/TabIntro'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const DEFAULT_DAYS = 14
 
@@ -142,7 +143,11 @@ function ImpactRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: <TabIntro text={SUBTITLE} /> }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs

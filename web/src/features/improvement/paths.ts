@@ -1,6 +1,6 @@
 import type { Bootstrap } from '../../bootstrap'
 import { sectionTabsFor } from '../../bootstrap'
-import type { NoteAction, SectionTab } from '../../patterns'
+import type { NoteAction, OverflowMenuItem, SectionTab } from '../../patterns'
 import { settingAnchor } from '../../patterns/settingsParts'
 
 export const IMPROVEMENT_PATH = '/admin/improvement'
@@ -10,7 +10,6 @@ export const SOURCE_GAPS_PATH = `${IMPROVEMENT_PATH}/source-gaps`
 export const QUESTIONS_PATH = `${IMPROVEMENT_PATH}/questions`
 export const HEALTH_PATH = `${IMPROVEMENT_PATH}/health`
 export const IMPACT_PATH = `${IMPROVEMENT_PATH}/impact`
-export const REVIEW_GUIDE_PATH = '/documentation/corporate-memory#how-knowledge-gets-added'
 
 const ADMIN_ONLY_TABS = new Set([SOURCE_GAPS_PATH, QUESTIONS_PATH, HEALTH_PATH, IMPACT_PATH])
 
@@ -65,4 +64,8 @@ export const EMBEDDINGS_ACTIONS: NoteAction[] = [
     label: 'Topic grouping setting',
     href: `/admin/server-config/knowledge#${settingAnchor('session_analysis.clustering.enabled')}`,
   },
+]
+
+export const REVIEW_GUIDE_MENU: OverflowMenuItem[] = [
+  { label: 'How review works', href: '/documentation/corporate-memory#how-knowledge-gets-added' },
 ]
