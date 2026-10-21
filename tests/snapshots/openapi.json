@@ -18210,15 +18210,7 @@
       },
       "CategoryRow": {
         "properties": {
-          "cost": {
-            "title": "Cost",
-            "type": "number"
-          },
-          "succeeded": {
-            "title": "Succeeded",
-            "type": "integer"
-          },
-          "task_category": {
+          "category_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -18227,7 +18219,48 @@
                 "type": "null"
               }
             ],
-            "title": "Task Category"
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "tokens": {
             "title": "Tokens",
@@ -18243,12 +18276,15 @@
           }
         },
         "required": [
-          "task_category",
           "total",
           "succeeded",
           "tokens",
           "cost",
-          "tool_errors"
+          "tool_errors",
+          "theme_id",
+          "theme_name",
+          "category_id",
+          "category_name"
         ],
         "title": "CategoryRow",
         "type": "object"
@@ -32220,6 +32256,16 @@
             "title": "Is Default",
             "type": "boolean"
           },
+          "keboola_import": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeboolaImport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -38465,6 +38511,28 @@
             "title": "Assistant Responded After Last Tool",
             "type": "boolean"
           },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
           "contains_code": {
             "default": false,
             "title": "Contains Code",
@@ -38600,7 +38668,7 @@
               "enum": [
                 "low_confidence",
                 "contradiction",
-                "uncategorised",
+                "unplaced",
                 "unlabelled"
               ],
               "type": "string"
@@ -38722,6 +38790,17 @@
             ],
             "title": "Outcome Type"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
           "prompt_version": {
             "anyOf": [
               {
@@ -38747,17 +38826,6 @@
               }
             ],
             "title": "Success Signal Source"
-          },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
           },
           "task_completed": {
             "default": false,
@@ -38801,6 +38869,28 @@
               }
             ],
             "title": "Task Summary"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
           },
           "thread_id": {
             "title": "Thread Id",
@@ -38849,6 +38939,28 @@
               }
             ],
             "title": "Tools Used"
+          },
+          "topic_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Id"
+          },
+          "topic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic Name"
           },
           "total_cost": {
             "anyOf": [
@@ -46362,6 +46474,30 @@
           "expires_at"
         ],
         "title": "KaiSessionResponse",
+        "type": "object"
+      },
+      "KeboolaImport": {
+        "properties": {
+          "stack_url": {
+            "title": "Stack Url",
+            "type": "string"
+          },
+          "token_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Env"
+          }
+        },
+        "required": [
+          "stack_url"
+        ],
+        "title": "KeboolaImport",
         "type": "object"
       },
       "KeboolaTestConnectionResponse": {
@@ -57292,6 +57428,14 @@
               "$ref": "#/components/schemas/StoreInstallEntry"
             },
             "title": "Store",
+            "type": "array"
+          },
+          "undelivered": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UndeliveredPlugin"
+            },
+            "title": "Undelivered",
             "type": "array"
           }
         },
@@ -70809,6 +70953,45 @@
         "title": "ScopeItem",
         "type": "object"
       },
+      "ScopeMinModified": {
+        "properties": {
+          "own_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "ScopeMinModified",
+        "type": "object"
+      },
       "ScopeRemovalOut": {
         "description": "What untick did to the scope's collection (see :func:`remove_scope`):\n``collection_kept=True`` carries the kept collection's ref so the wizard\ncan point the admin at the Library for the deliberate delete; ``False``\nmeans it was empty and tidied away (or already gone).",
         "properties": {
@@ -71475,6 +71658,73 @@
           "metrics"
         ],
         "title": "SemanticConstraintDetail",
+        "type": "object"
+      },
+      "SemanticCoverage": {
+        "additionalProperties": true,
+        "properties": {
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "title": "SemanticCoverage",
+        "type": "object"
+      },
+      "SemanticCoverageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SemanticCoverageWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_id"
+        ],
+        "title": "SemanticCoverageSource",
+        "type": "object"
+      },
+      "SemanticCoverageWarning": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SemanticCoverageWarning",
         "type": "object"
       },
       "SemanticDatasetDetail": {
@@ -75007,16 +75257,19 @@
             "title": "Low Confidence Below",
             "type": "number"
           },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
           },
-          "uncategorised": {
-            "title": "Uncategorised",
-            "type": "integer"
-          },
           "unlabelled": {
             "title": "Unlabelled",
+            "type": "integer"
+          },
+          "unplaced": {
+            "title": "Unplaced",
             "type": "integer"
           },
           "verdict_only": {
@@ -75030,11 +75283,12 @@
           "total",
           "low_confidence",
           "contradictions",
-          "uncategorised",
+          "unplaced",
           "unlabelled",
           "verdict_only",
           "flagged",
-          "low_confidence_below"
+          "low_confidence_below",
+          "taxonomy"
         ],
         "title": "SessionAnalysisAudit",
         "type": "object"
@@ -75186,6 +75440,13 @@
             "title": "By Source",
             "type": "array"
           },
+          "by_theme": {
+            "items": {
+              "$ref": "#/components/schemas/ThemeRow"
+            },
+            "title": "By Theme",
+            "type": "array"
+          },
           "days": {
             "title": "Days",
             "type": "integer"
@@ -75201,6 +75462,9 @@
           "succeeded": {
             "title": "Succeeded",
             "type": "integer"
+          },
+          "taxonomy": {
+            "$ref": "#/components/schemas/TaxonomyAvailability"
           },
           "technical_failures": {
             "title": "Technical Failures",
@@ -75220,6 +75484,8 @@
           "technical_failures",
           "behavioral_failures",
           "probes",
+          "taxonomy",
+          "by_theme",
           "by_category",
           "by_failure_type",
           "by_sentiment",
@@ -75985,6 +76251,17 @@
               }
             ],
             "title": "Category"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
           },
           "confidence": {
             "anyOf": [
@@ -78037,6 +78314,416 @@
         "title": "SharePointAccessRefreshStarted",
         "type": "object"
       },
+      "SharePointFolderMatch": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "SharePointFolderMatch",
+        "type": "object"
+      },
+      "SharePointScope": {
+        "additionalProperties": true,
+        "properties": {
+          "access_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Mode"
+          },
+          "anonymization_declared": {
+            "default": false,
+            "title": "Anonymization Declared",
+            "type": "boolean"
+          },
+          "anonymize": {
+            "default": false,
+            "title": "Anonymize",
+            "type": "boolean"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeCollectionRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "group_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "include_excluded_subtrees": {
+            "default": false,
+            "title": "Include Excluded Subtrees",
+            "type": "boolean"
+          },
+          "min_modified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScopeMinModified"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_group_warning": {
+            "default": false,
+            "title": "No Group Warning",
+            "type": "boolean"
+          },
+          "source_scope_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Scope Id"
+          },
+          "tiered": {
+            "default": false,
+            "title": "Tiered",
+            "type": "boolean"
+          }
+        },
+        "title": "SharePointScope",
+        "type": "object"
+      },
+      "SharePointScopes": {
+        "additionalProperties": true,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointScope"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "zones": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SharePointScopes",
+        "type": "object"
+      },
+      "SharePointSearchSkip": {
+        "additionalProperties": true,
+        "properties": {
+          "display_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "site_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Name"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "SharePointSearchSkip",
+        "type": "object"
+      },
+      "SharePointTreeItem": {
+        "additionalProperties": true,
+        "properties": {
+          "child_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Child Count"
+          },
+          "drive_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Type"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Folder"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "unique_permissions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unique Permissions"
+          },
+          "web_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Url"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SharePointTreeItem",
+        "type": "object"
+      },
+      "SharePointTreeLevel": {
+        "additionalProperties": true,
+        "properties": {
+          "drive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drive Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointTreeItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "sites",
+              "drives",
+              "items"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          }
+        },
+        "required": [
+          "level",
+          "items"
+        ],
+        "title": "SharePointTreeLevel",
+        "type": "object"
+      },
+      "SharePointTreeSearch": {
+        "additionalProperties": true,
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SharePointFolderMatch"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "skipped": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SharePointSearchSkip"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "visited": {
+            "title": "Visited",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "matches",
+          "visited",
+          "truncated"
+        ],
+        "title": "SharePointTreeSearch",
+        "type": "object"
+      },
       "SharePreview": {
         "properties": {
           "agent_id": {
@@ -79579,6 +80266,49 @@
               }
             ],
             "title": "Crawl Status"
+          },
+          "extraction_ready": {
+            "default": false,
+            "title": "Extraction Ready",
+            "type": "boolean"
+          },
+          "extraction_unready_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extraction Unready Reason"
+          },
+          "facts_extraction_ready": {
+            "default": false,
+            "title": "Facts Extraction Ready",
+            "type": "boolean"
+          },
+          "facts_extraction_unready_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Extraction Unready Switch"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
           }
         },
         "required": [
@@ -84208,6 +84938,31 @@
         "title": "TaskQuestion",
         "type": "object"
       },
+      "TaxonomyAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "TaxonomyAvailability",
+        "type": "object"
+      },
       "TaxonomyConversation": {
         "properties": {
           "conversation_start": {
@@ -85202,6 +85957,63 @@
           "message"
         ],
         "title": "TestResult",
+        "type": "object"
+      },
+      "ThemeRow": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "theme_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Id"
+          },
+          "theme_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme Name"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "succeeded",
+          "tokens",
+          "cost",
+          "tool_errors",
+          "theme_id",
+          "theme_name"
+        ],
+        "title": "ThemeRow",
         "type": "object"
       },
       "ThreadListOut": {
@@ -86578,17 +87390,6 @@
           "source": {
             "title": "Source",
             "type": "string"
-          },
-          "task_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task Category"
           },
           "task_label": {
             "anyOf": [
@@ -88672,6 +89473,33 @@
           "status"
         ],
         "title": "UnbackedProposalOut",
+        "type": "object"
+      },
+      "UndeliveredPlugin": {
+        "properties": {
+          "marketplace_id": {
+            "title": "Marketplace Id",
+            "type": "string"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "no_grant",
+              "unavailable"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "marketplace_id",
+          "plugin_name",
+          "reason"
+        ],
+        "title": "UndeliveredPlugin",
         "type": "object"
       },
       "UndoOut": {
@@ -117759,7 +118587,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticCoverage"
+                }
               }
             },
             "description": "Successful Response"
@@ -120357,6 +121187,7 @@
             }
           },
           {
+            "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -120369,6 +121200,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Conversation Category, matched by id or name; `__unplaced__` selects analysed conversations with none.",
               "title": "Category"
             }
           },
@@ -120490,7 +121322,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+                  "pattern": "^(any|low_confidence|contradiction|unplaced|unlabelled)$",
                   "type": "string"
                 },
                 {
@@ -122232,7 +123064,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -122245,7 +123077,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -122480,7 +123312,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -122493,7 +123325,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -122758,7 +123590,7 @@
             }
           },
           {
-            "description": "Filter by the analyzed task category before searching. Postgres-only.",
+            "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -122771,7 +123603,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by the analyzed task category before searching. Postgres-only.",
+              "description": "Filter by Conversation Category (see /admin/session-analysis), matched by id or name; `__unplaced__` selects analysed conversations with none. Postgres-only.",
               "title": "Category"
             }
           },
@@ -125832,7 +126664,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScopes"
+                }
               }
             },
             "description": "Successful Response"
@@ -125903,7 +126737,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointScope"
+                }
               }
             },
             "description": "Successful Response"
@@ -126748,7 +127584,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeLevel"
+                }
               }
             },
             "description": "Successful Response"
@@ -126888,7 +127726,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SharePointTreeSearch"
+                }
               }
             },
             "description": "Successful Response"

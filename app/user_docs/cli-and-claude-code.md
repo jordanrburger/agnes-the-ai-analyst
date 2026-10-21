@@ -310,7 +310,14 @@ check is refused, and the message says why. What to do instead:
   [Instance settings](/admin/server-config) without restarting. Remote
   sources may apply a shorter limit. Preparing the query is outside this
   execution limit. Narrow the data or split the work
-  before retrying.
+  before retrying. The CLI also stops waiting for an answer: after 300
+  seconds for `agnes query`, and after 600 seconds for `agnes snapshot
+  create` and the other commands that scan a remote table. To wait longer,
+  set the `AGNES_QUERY_TIMEOUT` environment variable to a number of
+  seconds, for example `AGNES_QUERY_TIMEOUT=1800 agnes snapshot create …`.
+  Waiting longer doesn't lift the server's own limit. The size estimate
+  `agnes snapshot create` runs before the fetch keeps its own 120-second
+  limit; `--no-estimate` skips it.
 - **Very long statements** (over the inspection limit, 256 KiB unless an
   admin changed it) are refused. Split the work into several smaller
   queries.

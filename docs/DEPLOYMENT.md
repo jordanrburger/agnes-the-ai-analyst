@@ -1171,6 +1171,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
 
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
+
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
 light (`marketplaces-sync`, `session-collector`, `corporate-memory-improve`) and

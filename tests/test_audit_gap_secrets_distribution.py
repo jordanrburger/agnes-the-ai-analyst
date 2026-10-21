@@ -411,7 +411,9 @@ class TestMarketplaceDistributionAudit:
         )
         assert resp.status_code == 200
         rows, _ = audit_repo().query(action="marketplace.git_fetch", limit=5)
-        assert any(r["user_id"] == "admin1" for r in rows)
+        row = next(r for r in rows if r["user_id"] == "admin1")
+        params = row["params"] if isinstance(row["params"], dict) else json.loads(row["params"])
+        assert set(params) == {"included", "dropped"}
 
     def test_marketplace_git_push_path_classified_as_push(self, git_env):  # noqa: F811
         """POST .../git-receive-pack is classified `marketplace.git_push` —

@@ -34,6 +34,8 @@ import {
 import { fmtN, plural } from './format'
 import {
   CategoriesTable,
+  CategoriesUnavailable,
+  ThemesTable,
   categoryActions,
   FailureTable,
   headlineTiles,
@@ -253,19 +255,31 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
   }
 }
 
-function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
-  const { resolved, client } = ctx
+function taxonomySections(summary: Summary, ctx: PageContext): DetailSection[] {
+  if (!summary.taxonomy.available)
+    return [
+      {
+        id: 'categories',
+        title: 'Themes and categories',
+        body: (
+          <CategoriesUnavailable
+            taxonomy={summary.taxonomy}
+            analysisOn={summary.enabled}
+            clusteringOn={ctx.status?.clustering.available ?? false}
+          />
+        ),
+      },
+    ]
   return [
     {
-      id: 'trends',
-      title: 'Daily trends',
-      frame: false,
-      meta: `Last ${resolved.days} days · per day`,
-      body: <TrendTiles summary={summary} />,
+      id: 'themes',
+      title: 'Themes',
+      meta: "The broadest grouping of what the work is, discovered from this instance's conversations.",
+      body: <ThemesTable rows={summary.by_theme} />,
     },
     {
       id: 'categories',
-      title: 'Task categories',
+      title: 'Categories',
       meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
       actions: categoryActions({
         rows: summary.by_category,
@@ -295,6 +309,20 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       ),
       footer: toolErrorFooter(summary.by_category),
     },
+  ]
+}
+
+function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
+  const { resolved, client } = ctx
+  return [
+    {
+      id: 'trends',
+      title: 'Daily trends',
+      frame: false,
+      meta: `Last ${resolved.days} days · per day`,
+      body: <TrendTiles summary={summary} />,
+    },
+    ...taxonomySections(summary, ctx),
     {
       id: 'failures',
       title: 'Why conversations failed',

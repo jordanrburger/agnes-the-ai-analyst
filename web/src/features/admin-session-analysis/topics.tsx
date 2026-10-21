@@ -13,7 +13,7 @@ import {
 import { toast } from '../../patterns/toast'
 import type { SessionAnalysisApi, Topic, TopicConversation, TopicsOverview } from './api'
 import { OutcomeChip } from './conversations'
-import { fmtDistance, fmtN, humanize, pct } from './format'
+import { fmtDistance, fmtN, pct } from './format'
 
 export function useTopics(client: SessionAnalysisApi) {
   return useQuery({
@@ -175,7 +175,6 @@ const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
       </span>
     ),
   },
-  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
   {
     id: 'succeeded',
     header: 'Outcome',

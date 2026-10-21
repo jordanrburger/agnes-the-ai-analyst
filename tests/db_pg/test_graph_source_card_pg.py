@@ -512,7 +512,6 @@ def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and
     now served exclusively by `GET .../scopes`
     (`admin_sharepoint.list_scopes`), fetched by the card on expand.
     """
-    import asyncio
 
     pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
@@ -533,7 +532,7 @@ def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and
 
     from app.api.admin_sharepoint import list_scopes
 
-    body = asyncio.run(list_scopes(conn_id, user=_admin_user()))
+    body = list_scopes(conn_id, user=_admin_user())
     by_id = {s["source_scope_id"]: s for s in body["items"]}
     assert set(by_id) == {"s-a", "s-b"}
     # CORPUS_A is granted a group in `_fixture` -> no warning, group present.

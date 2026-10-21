@@ -58,7 +58,7 @@ import { BundleBody, PackagesOutcome, ShareBody, type Seed } from './PackageStep
 import {
   EMPTY_SF_FORM,
   SF_MODES,
-  SnowflakeSaveError,
+  ConnectionSaveError,
   checkSfForm,
   checkSfRows,
   connectSemantic,
@@ -83,6 +83,19 @@ import {
 } from './snowflake'
 import { SnowflakeConnectBody, SnowflakeTablesBody } from './SnowflakeSteps'
 import {
+  EMPTY_DBX_FORM,
+  checkDbxForm,
+  checkDbxRows,
+  dbxFormFrom,
+  dbxRegisterBody,
+  dbxRowKey,
+  dbxTableName,
+  saveDatabricks,
+  type DbxForm,
+  type DbxRow,
+} from './databricks'
+import { DatabricksConnectBody, DatabricksTablesBody } from './DatabricksSteps'
+import {
   QUERY_MODES,
   bucketNodes,
   isBucketKey,
@@ -99,12 +112,21 @@ import {
 } from './tablePicks'
 import type { DataSource, RegisterTableBody, RegisteredTable, RegistryRow } from './types'
 
-type Family = 'keboola' | 'bigquery' | 'snowflake' | 'csv' | 'jira'
+type Family = 'keboola' | 'bigquery' | 'snowflake' | 'databricks' | 'sharepoint' | 'csv' | 'jira'
 type Choice = Family | `project:${string}`
 
-const FAMILIES: readonly Family[] = ['keboola', 'bigquery', 'snowflake', 'csv', 'jira']
+const FAMILIES: readonly Family[] = [
+  'keboola',
+  'bigquery',
+  'snowflake',
+  'databricks',
+  'sharepoint',
+  'csv',
+  'jira',
+]
 
 export function initialChoice(add: string | undefined): Choice {
+  if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
   return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
 }
 
@@ -148,6 +170,7 @@ export interface AddSourcePanelProps {
   brand: string
   uploadsShared: boolean
   fromPackageBuilder: boolean
+  onSharePoint: () => void
 }
 
 interface RegisterItem {
@@ -164,6 +187,11 @@ const EMPTY_BQ_ROWS: readonly BqRow[] = [1, 2, 3].map((n) => ({
   table: '',
 }))
 
+const EMPTY_DBX_ROWS: readonly DbxRow[] = [1, 2, 3].map((n) => ({
+  key: `dbx-row-${n}`,
+  schema: '',
+  table: '',
+}))
 const EMPTY_SF_ROWS: readonly SfRow[] = [{ key: 'sf-row-1', schema: '', table: '', mode: 'remote' }]
 const NO_CONFIRMATIONS: Confirmations = { repoint: false, widen: false }
 
@@ -336,6 +364,7 @@ export function AddSourcePanel({
   brand,
   uploadsShared,
   fromPackageBuilder,
+  onSharePoint,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -376,6 +405,15 @@ export function AddSourcePanel({
   const [sfRows, setSfRows] = useState<readonly SfRow[]>(EMPTY_SF_ROWS)
   const [sfSemanticNote, setSfSemanticNote] = useState<SemanticNote | null>(null)
   const sfRowCounter = useRef(EMPTY_SF_ROWS.length)
+  const [dbxForm, setDbxForm] = useState<DbxForm>(EMPTY_DBX_FORM)
+  const [dbxSeeded, setDbxSeeded] = useState(false)
+  const [dbxConnId, setDbxConnId] = useState<string | null>(null)
+  const [dbxWait, setDbxWait] = useState<string | null>(null)
+  const [dbxRefusal, setDbxRefusal] = useState<SfRefusal | null>(null)
+  const [dbxConfirm, setDbxConfirm] = useState<Confirmations>(NO_CONFIRMATIONS)
+  const [dbxRows, setDbxRows] = useState<readonly DbxRow[]>(EMPTY_DBX_ROWS)
+  const [dbxSemanticNote, setDbxSemanticNote] = useState<SemanticNote | null>(null)
+  const dbxRowCounter = useRef(EMPTY_DBX_ROWS.length)
 
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -404,6 +442,14 @@ export function AddSourcePanel({
       setSfPicks(new Map())
       setSfRows(EMPTY_SF_ROWS)
       setSfSemanticNote(null)
+      setDbxForm(EMPTY_DBX_FORM)
+      setDbxSeeded(false)
+      setDbxConnId(null)
+      setDbxWait(null)
+      setDbxRefusal(null)
+      setDbxConfirm(NO_CONFIRMATIONS)
+      setDbxRows(EMPTY_DBX_ROWS)
+      setDbxSemanticNote(null)
       startOver()
     }
   }
@@ -443,7 +489,17 @@ export function AddSourcePanel({
     enabled: open && choice === 'snowflake',
   })
   const sfConnection = defaultConnection(sfConnections.data ?? [])
-  if (sfConnections.data && !sfSeeded) {
+  const dbxConnections = useQuery({
+    queryKey: ['admin-data-sources', 'databricks-connections'],
+    queryFn: () => client.connections('databricks'),
+    enabled: open && choice === 'databricks',
+  })
+  const dbxConnection = defaultConnection(dbxConnections.data ?? [])
+  if (!dbxConnections.isFetching && dbxConnections.data !== undefined && !dbxSeeded) {
+    setDbxSeeded(true)
+    setDbxForm(dbxFormFrom(dbxConnection))
+  }
+  if (!sfConnections.isFetching && sfConnections.data !== undefined && !sfSeeded) {
     setSfSeeded(true)
     setSfForm(sfFormFrom(sfConnection))
   }
@@ -620,7 +676,13 @@ export function AddSourcePanel({
     for (const item of items) {
       try {
         const row = await client.register(item.body)
-        const unbuilt = row.status === 'rebuild_failed' ? rebuildError(row) : null
+        const unbuilt =
+          row.status === 'rebuild_failed'
+            ? rebuildError(row)
+            : row.status === 'registered_unverified'
+              ? (row.message ??
+                'No working connection is configured for this source yet. Set one up before anything syncs.')
+              : null
         if (unbuilt) outcome.unqueryable.push({ name: item.name, error: unbuilt })
         fresh.push(row.id)
         settle(item, row.id)
@@ -739,21 +801,94 @@ export function AddSourcePanel({
     )
   }
 
+  const dbxCheck = checkDbxRows(dbxRows)
+  const dbxPending = dbxCheck.ready.filter((r) => !done.has(dbxRowKey(r)))
+
+  const registerDatabricks = async (): Promise<string | null> => {
+    if (dbxCheck.problem) return dbxCheck.problem
+    if (dbxPending.length === 0) return nothingNew('Fill in at least one schema and table row.')
+    const connId = dbxConnId ?? dbxConnection?.id ?? null
+    return registerItems(
+      dbxPending.map((r) => ({
+        key: dbxRowKey(r),
+        name: dbxTableName(r.schema.trim(), r.table.trim()),
+        bucket: r.schema.trim(),
+        body: dbxRegisterBody(r, connId),
+        matches: (row) =>
+          row.source_type === 'databricks' &&
+          row.bucket === r.schema.trim() &&
+          row.source_table === r.table.trim() &&
+          (!connId || row.connection_id === connId),
+      })),
+      (taken) =>
+        takenText(
+          taken,
+          `Register ${taken.length === 1 ? 'it' : 'them'} from Tables with another name, or remove the row.`,
+        ),
+    )
+  }
+
   const register =
     choice === 'bigquery'
       ? registerBigQuery
       : choice === 'snowflake'
         ? registerSnowflake
-        : registerKeboola
+        : choice === 'databricks'
+          ? registerDatabricks
+          : registerKeboola
   const newCount =
     choice === 'bigquery'
       ? bqPending.length
       : choice === 'snowflake'
         ? sfPending.length
-        : pending.length
+        : choice === 'databricks'
+          ? dbxPending.length
+          : pending.length
+
+  const saveDatabricksStep = async (): Promise<string | null> => {
+    if (!dbxSeeded && !dbxConnections.isError)
+      return 'Still loading the Databricks connection — try again in a moment.'
+    const invalid = checkDbxForm(dbxForm, dbxConnection)
+    if (invalid) return invalid
+    const run = generation.current
+    let saved
+    try {
+      saved = await saveDatabricks(client, dbxForm, dbxConnection, dbxConfirm, dbxConnId)
+    } catch (error) {
+      await queryClient.invalidateQueries({
+        queryKey: ['admin-data-sources', 'databricks-connections'],
+      })
+      if (error instanceof ConnectionSaveError) {
+        setDbxRefusal(error.refusal)
+        if (error.connectionId) setDbxConnId(error.connectionId)
+        return error.refusal
+          ? `${error.refusal.kind === 'repoint' ? 'This change repoints registered tables' : 'This change widens access'}. Tick the confirmation to save it, or change the settings back.`
+          : error.message
+      }
+      return detailOf(error)
+    }
+    if (run !== generation.current) return null
+    setDbxRefusal(null)
+    setDbxConfirm(NO_CONFIRMATIONS)
+    setDbxForm((current) => ({ ...current, token: '' }))
+    setDbxConnId(saved.id)
+    setDbxWait(saved.waitNote)
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    setDbxSemanticNote(null)
+    if (dbxForm.semantic)
+      void connectSemantic(
+        client.semantic,
+        'databricks_metric_views',
+        'Databricks semantics',
+        saved.id,
+      ).then((note) => {
+        if (run === generation.current) setDbxSemanticNote(note)
+      })
+    return null
+  }
 
   const saveSnowflakeStep = async (): Promise<string | null> => {
-    if (sfConnections.isPending)
+    if (!sfSeeded && !sfConnections.isError)
       return 'Still loading the Snowflake connection — try again in a moment.'
     const invalid = checkSfForm(sfForm, sfConnection)
     if (invalid) return invalid
@@ -765,7 +900,7 @@ export function AddSourcePanel({
       await queryClient.invalidateQueries({
         queryKey: ['admin-data-sources', 'snowflake-connections'],
       })
-      if (error instanceof SnowflakeSaveError) {
+      if (error instanceof ConnectionSaveError) {
         setSfRefusal(error.refusal)
         return error.refusal
           ? `${error.refusal.kind === 'repoint' ? 'This change repoints registered tables' : 'This change widens access'}. Tick the confirmation to save it, or change the settings back.`
@@ -960,6 +1095,24 @@ export function AddSourcePanel({
       leading: <LogoOrMonogram name="Snowflake" seed="snowflake" size={24} />,
     },
     {
+      value: 'databricks' as Choice,
+      title: 'Databricks',
+      description: 'Saved queries · Unity Catalog',
+      leading: <LogoOrMonogram name="Databricks" seed="databricks" size={24} />,
+    },
+    {
+      value: 'sharepoint' as Choice,
+      title: 'SharePoint',
+      description: 'Files → collections, per-folder scope',
+      leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
+      detail: (
+        <p>
+          SharePoint files are indexed into collections, one per site, library or folder you pick.
+          Continue to connect a tenant, choose what's in scope and share it.
+        </p>
+      ),
+    },
+    {
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
@@ -1008,6 +1161,7 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
+    ...(choice === 'sharepoint' ? { submitLabel: 'Continue' } : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1063,7 +1217,15 @@ export function AddSourcePanel({
   const tablesStep: PanelStep = {
     label: 'Tables',
     body:
-      choice === 'snowflake' ? (
+      choice === 'databricks' ? (
+        <DatabricksTablesBody
+          rows={dbxRows}
+          waitNote={dbxWait}
+          semanticNote={dbxSemanticNote}
+          newRowKey={() => `dbx-row-${++dbxRowCounter.current}`}
+          onRows={setDbxRows}
+        />
+      ) : choice === 'snowflake' ? (
         <SnowflakeTablesBody
           listing={sfListing}
           semanticNote={sfSemanticNote}
@@ -1144,7 +1306,9 @@ export function AddSourcePanel({
             ? (bqConnection?.name ?? 'BigQuery')
             : choice === 'snowflake'
               ? 'Snowflake'
-              : projectName,
+              : choice === 'databricks'
+                ? 'Databricks'
+                : projectName,
           nextTrayKey(),
         ),
       )
@@ -1255,7 +1419,11 @@ export function AddSourcePanel({
             setSfConfirm(NO_CONFIRMATIONS)
           }
         }}
-        connection={{ ...sfConnections, data: sfConnection }}
+        connection={{
+          ...sfConnections,
+          isPending: !sfSeeded && !sfConnections.isError,
+          data: sfConnection,
+        }}
         refusal={sfRefusal}
         confirm={sfConfirm}
         onConfirm={setSfConfirm}
@@ -1266,10 +1434,38 @@ export function AddSourcePanel({
     validate: saveSnowflakeStep,
   }
 
+  const dbxConnectStep: PanelStep = {
+    label: 'Connect',
+    body: (
+      <DatabricksConnectBody
+        form={dbxForm}
+        onForm={(next) => {
+          setDbxForm(next)
+          if (dbxRefusal) {
+            setDbxRefusal(null)
+            setDbxConfirm(NO_CONFIRMATIONS)
+          }
+        }}
+        connection={{
+          ...dbxConnections,
+          isPending: !dbxSeeded && !dbxConnections.isError,
+          data: dbxConnection,
+        }}
+        refusal={dbxRefusal}
+        confirm={dbxConfirm}
+        onConfirm={setDbxConfirm}
+      />
+    ),
+    submitLabel: 'Save & continue',
+    busyLabel: 'Saving and testing…',
+    validate: saveDatabricksStep,
+  }
+
   const tableFlow =
     choice === 'keboola' ||
     choice === 'bigquery' ||
     choice === 'snowflake' ||
+    choice === 'databricks' ||
     chosenProject !== null
   const packageSteps = fromPackageBuilder ? [] : [bundleStep, shareStep]
   const steps: PanelStep[] =
@@ -1279,16 +1475,18 @@ export function AddSourcePanel({
         ? [sourceStep, bqConnectStep, tablesStep, ...packageSteps]
         : choice === 'snowflake'
           ? [sourceStep, sfConnectStep, tablesStep, ...packageSteps]
-          : chosenProject
-            ? [
-                {
-                  ...sourceStep,
-                  validate: () => (projectName ? null : 'Pick a project to add tables from.'),
-                },
-                tablesStep,
-                ...packageSteps,
-              ]
-            : [sourceStep]
+          : choice === 'databricks'
+            ? [sourceStep, dbxConnectStep, tablesStep, ...packageSteps]
+            : chosenProject
+              ? [
+                  {
+                    ...sourceStep,
+                    validate: () => (projectName ? null : 'Pick a project to add tables from.'),
+                  },
+                  tablesStep,
+                  ...packageSteps,
+                ]
+              : [sourceStep]
 
   const finishLabel = tableFlow
     ? fromPackageBuilder
@@ -1298,7 +1496,9 @@ export function AddSourcePanel({
         : 'Finish'
     : choice === 'csv'
       ? 'Upload a file'
-      : 'Close'
+      : choice === 'sharepoint'
+        ? 'Continue'
+        : 'Close'
 
   const onFinish = (): Promise<string | null> | null => {
     if (tableFlow && fromPackageBuilder)
@@ -1308,6 +1508,7 @@ export function AddSourcePanel({
       })
     if (tableFlow) return share()
     if (choice === 'csv') window.location.assign('/library?upload=1')
+    if (choice === 'sharepoint') onSharePoint()
     return null
   }
 
@@ -1358,7 +1559,9 @@ export function AddSourcePanel({
                 ? `The tables are registered, but starting the sync failed: ${registered.syncError}`
                 : choice === 'snowflake'
                   ? 'Sync started — saved queries copy on this run; live queries read Snowflake directly.'
-                  : 'Sync started — pulling the newly registered tables.'}
+                  : choice === 'databricks'
+                    ? 'Sync started — the warehouse runs the saved queries and copies the results.'
+                    : 'Sync started — pulling the newly registered tables.'}
             </Note>
           )}
       {bundled && (
