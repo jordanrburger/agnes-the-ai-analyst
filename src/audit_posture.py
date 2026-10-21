@@ -619,6 +619,8 @@ POSTURE: dict[str, str] = {
     # one action per route, not one per branch.
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
+    "POST /api/admin/data-apps/{slug}/transfer-ownership": "data_app.transfer_ownership",
+    "POST /api/admin/data-apps/gc": "data_app.gc_run",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
     # that emits whichever of the three container-lifecycle actions the
     # runner reports (up/stop/resume) — see app/api/data_apps.py's
@@ -1805,6 +1807,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}/deployments": "exempt:ui_support",
     "GET /api/data-apps/{slug}/deployments/{deployment_id}": "data_app.deployment_read",
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
+    "GET /api/admin/data-apps/usage": "exempt:ui_support",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -3297,6 +3300,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "content_system_check": "exempt:ui_support",
     "content_system_import_examples": "content_system.import_examples",
     "admin_artifacts_gc": "artifact.gc",
+    "admin_data_apps_usage": "exempt:ui_support",
+    "admin_data_app_transfer": "data_app.transfer_ownership",
+    "admin_data_apps_gc": "data_app.gc_run",
     # wave 2: live data, readership, webhooks, audience
     "artifact_data": "artifact.read",
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27) -- same posture as

@@ -483,3 +483,13 @@ def test_data_package_ids_default_and_set(repo, backend):
         with pytest.raises(RequiresPostgresBackend) as exc:
             repo.set_data_package_ids("pkgs", ["pkg_aaa"])
         assert exc.value.feature == "data_app.data_package_ids"
+
+
+def test_transfer_owner_moves_the_app_and_its_drafts(repo):
+    parent = repo.create(slug="tp", name="TP", owner_user_id="u1")
+    draft = repo.create_draft(parent_app_id=parent, slug="tp--i", branch="i", owner_user_id="u1")
+    other = repo.create(slug="other", name="Other", owner_user_id="u1")
+    assert repo.transfer_owner(parent, "u2") == 2
+    assert repo.get(parent)["owner_user_id"] == "u2"
+    assert repo.get(draft)["owner_user_id"] == "u2"
+    assert repo.get(other)["owner_user_id"] == "u1"

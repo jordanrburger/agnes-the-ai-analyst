@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+import yaml
+
+from app.auth.jwt import create_access_token
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("admin data apps need the Postgres backend")
+
+    from app import instance_config
+
+    state_dir = seeded_app_both["data_dir"] / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+    instance_config._instance_config = None
+
+    from src.repositories import data_apps_repo, users_repo
+
+    for uid in ("owner1", "heir1", "viewer1"):
+        users_repo().create(id=uid, email=f"{uid}@test.local", name=uid)
+    apps = data_apps_repo()
+    apps.create(slug="board", name="Board", owner_user_id="owner1")
+    old_id = apps.create(slug="relic", name="Relic", owner_user_id="owner1")
+    with apps._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE data_apps SET last_request_at = now() - interval '200 days' WHERE id = :id"),
+            {"id": old_id},
+        )
+    tokens = {uid: create_access_token(uid, f"{uid}@test.local") for uid in ("owner1", "heir1", "viewer1")}
+    tokens["admin"] = seeded_app_both["admin_token"]
+    return {"client": seeded_app_both["client"], "tokens": tokens}
+
+
+def test_admin_sees_every_app_and_a_person_does_not(env):
+    client, tokens = env["client"], env["tokens"]
+    rows = client.get("/api/admin/data-apps/usage", headers=_auth(tokens["admin"]))
+    assert rows.status_code == 200, rows.text
+    body = rows.json()
+    assert {a["slug"] for a in body["apps"]} == {"board", "relic"}
+    assert body["apps"][0]["slug"] == "relic" and body["apps"][0]["idle_days"] >= 199
+    assert client.get("/api/admin/data-apps/usage", headers=_auth(tokens["viewer1"])).status_code == 403
+    assert client.get("/api/data-apps?view=instance", headers=_auth(tokens["viewer1"])).status_code == 403
+
+
+def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
+    client, tokens = env["client"], env["tokens"]
+    url = "/api/admin/data-apps/board/transfer-ownership"
+    refused = client.post(url, json={"to": "heir1@test.local"}, headers=_auth(tokens["admin"]))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "transfer_needs_confirmation"
+    done = client.post(
+        url, json={"to": "heir1@test.local", "confirm_owner_data_access": True}, headers=_auth(tokens["admin"])
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["new_owner_email"] == "heir1@test.local" and done.json()["redeploy_required"] is True
+    mine = client.get("/api/data-apps?view=mine", headers=_auth(tokens["heir1"])).json()
+    assert [a["slug"] for a in mine] == ["board"]
+    again = client.post(
+        url, json={"to": "heir1@test.local", "confirm_owner_data_access": True}, headers=_auth(tokens["admin"])
+    )
+    assert again.status_code == 409 and again.json()["detail"] == "already_owner"
+
+
+def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):
+    client, tokens = env["client"], env["tokens"]
+    admin = _auth(tokens["admin"])
+    preview = client.post("/api/admin/data-apps/gc", json={"idle_days": 90}, headers=admin)
+    assert preview.status_code == 200
+    assert [c["slug"] for c in preview.json()["candidates"]] == ["relic"]
+    assert preview.json()["deleted"] == []
+    assert (
+        client.post("/api/admin/data-apps/gc", json={"idle_days": 90, "dry_run": False}, headers=admin).status_code
+        == 400
+    )
+    assert client.post("/api/admin/data-apps/gc", json={"idle_days": 3}, headers=admin).status_code == 422
+    done = client.post(
+        "/api/admin/data-apps/gc", json={"idle_days": 90, "dry_run": False, "confirm": True}, headers=admin
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["deleted"] == ["relic"]
+    slugs = {a["slug"] for a in client.get("/api/admin/data-apps/usage", headers=admin).json()["apps"]}
+    assert slugs == {"board"}

@@ -338,6 +338,20 @@ each reader needs its publisher to be in the system group **Artifact live-data
 authors**, which is also managed in Access. Apps are turned on for the whole
 instance in the instance's configuration, not in the settings page.
 
+### See and tidy every app
+
+[Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
+owns it, with its state, when it was last used, how often it was opened (when its
+owner switched on usage tracking) and whose data it reads. A row's menu has
+**Transfer ownership…**, which moves the app and its drafts to another person,
+and **Delete…**. Transferring revokes the app's credentials, so it must be
+redeployed, and an app that reads data as its owner needs your confirmation
+because afterwards it reads what the new owner can reach. **Clean up idle apps…**
+previews the apps nobody has used for a number of days (90 by default) and
+deletes them only after you confirm. The same is available as
+`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+admins only; the "Can build apps" permission does not include them.
+
 ## 8. Instance settings
 
 [Instance settings](/admin/server-config) holds the instance's settings: feature

@@ -1224,6 +1224,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "content_system_import_examples",
     "admin_artifacts_gc",
     "admin_artifacts_audience",
+    "admin_data_apps_usage",
+    "admin_data_app_transfer",
+    "admin_data_apps_gc",
     # The viewer-data security review: status/re-run, and the admin override.
     "artifact_code_review",
     "admin_artifacts_code_review",
@@ -1602,7 +1605,14 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (
+        frozenset(DATA_APP_TOOL_NAMES)
+        | {"data_app_link", "admin_data_apps_usage", "admin_data_app_transfer", "admin_data_apps_gc"},
+        "data_apps",
+        "enabled",
+        "AGNES_DATA_APPS_ENABLED",
+        False,
+    ),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
     (
@@ -12506,6 +12516,85 @@ def register_foundation_tools(
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/design-systems/{_path_segment(ref)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Every App With Usage")
+    async def admin_data_apps_usage() -> dict:
+        """List every data app on the instance with owner, state and idle time (admin only).
+
+        Returns ``{"apps": [...], "total": N}``; each app carries ``slug``,
+        ``name``, ``kind``, ``state``, ``owner_email``, ``data_identity``,
+        ``last_request_at``, ``idle_days`` and, for apps with usage tracking
+        on, ``opens_total`` and ``opens_unique``. Oldest-idle first. Mirrors
+        ``GET /api/admin/data-apps/usage`` and ``agnes admin apps usage``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/admin/data-apps/usage", headers=headers_fn(), timeout=30)
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Update App Owner")
+    async def admin_data_app_transfer(slug: str, to: str, confirm_owner_data_access: bool = False) -> dict:
+        """Move a hosted data app, and its drafts, to another owner (admin only).
+
+        The app's service token and git credentials are revoked, so it needs a
+        redeploy before it works again. While the app runs with its owner's
+        data access (``data_identity='owner'``) the call answers ``409
+        transfer_needs_confirmation`` until ``confirm_owner_data_access`` is
+        true: afterwards the app reads whatever the new owner can reach.
+        Never set it without asking the user first.
+
+        Args:
+            slug: The app's slug.
+            to: Email address of the new owner (an active person).
+            confirm_owner_data_access: Acknowledge that an owner-identity app now reads the new owner's data.
+
+        Returns ``{"slug", "previous_owner_email", "new_owner_email",
+        "drafts_moved", "redeploy_required", "new_owner_can_deploy"}``. Mirrors
+        ``POST /api/admin/data-apps/{slug}/transfer-ownership`` and
+        ``agnes admin apps transfer``.
+        """
+        segment = _app_segment(slug, "slug")
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/data-apps/{segment}/transfer-ownership",
+                headers=headers_fn(),
+                json={"to": to, "confirm_owner_data_access": confirm_owner_data_access},
+                timeout=60,
+            )
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="List Or Delete Idle Apps")
+    async def admin_data_apps_gc(idle_days: int = 90, delete: bool = False) -> dict:
+        """Preview, or delete, hosted apps nobody has used for a while (admin only).
+
+        Without ``delete`` this only lists the apps that match (a dry run).
+        With ``delete=true`` each match is deleted exactly as an owner's delete
+        would: its tables, files and credentials go too. Never pass ``delete``
+        without showing the preview to the user and getting their agreement.
+
+        Args:
+            idle_days: Apps not used for at least this many days (7 to 3650, default 90).
+            delete: Delete the matches instead of listing them.
+
+        Returns ``{"dry_run", "idle_days", "candidates", "deleted", "failed"}``.
+        Mirrors ``POST /api/admin/data-apps/gc`` and ``agnes admin apps gc``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/data-apps/gc",
+                headers=headers_fn(),
+                json={"idle_days": idle_days, "dry_run": not delete, "confirm": delete},
+                timeout=300,
+            )
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
             _raise_for_status_with_detail(r)
             return r.json()
 
