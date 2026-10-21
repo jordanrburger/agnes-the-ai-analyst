@@ -32,6 +32,10 @@ def _json_param(v: Optional[Any]) -> Optional[str]:
     return None if v is None else json.dumps(v)
 
 
+def _upsert_lock_key(source: str, source_ref: Optional[str], slug: str) -> str:
+    return json.dumps(["semantic_models", source, source_ref, slug])
+
+
 class SemanticModelsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -66,6 +70,10 @@ class SemanticModelsPgRepository:
         validated_at,
     ) -> Dict[str, Any]:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": _upsert_lock_key(source, source_ref, slug)},
+            )
             conn.execute(
                 sa.text(
                     "DELETE FROM semantic_models WHERE source = :source "
