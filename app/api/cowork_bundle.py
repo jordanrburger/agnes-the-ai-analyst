@@ -1578,11 +1578,13 @@ def revoke_setup_token(
 def _revoke_bundle_pat(setup_token_id: str, user_id: str) -> bool:
     tokens = access_token_repo()
     pat = tokens.get_by_id(setup_token_id)
-    if not pat or pat["user_id"] != user_id or pat.get("revoked_at") is not None:
+    if not pat or pat["user_id"] != user_id:
         return False
-    tokens.revoke(setup_token_id)
+    newly_revoked = pat.get("revoked_at") is None
+    if newly_revoked:
+        tokens.revoke(setup_token_id)
     disable_push_devices(setup_token_id, "token_revoked")
-    return True
+    return newly_revoked
 
 
 @auth_router.post("/exchange-setup-token", response_model=ExchangeResponse)
