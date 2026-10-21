@@ -154,8 +154,8 @@ def working_tree_name_status(merge_base: str) -> str:
         if index.is_file():
             shutil.copyfile(index, scratch_index)
         env = {**os.environ, "GIT_INDEX_FILE": str(scratch_index)}
-        git("add", "--all", env=env)
-        return git("diff", "--cached", "-M", "--name-status", merge_base, env=env)
+        git("add", "--all", "--intent-to-add", env=env)
+        return git("diff", "-M", "--name-status", merge_base, env=env)
 
 
 def changed_files(merge_base: str, head: str | None) -> list[ChangedFile]:
