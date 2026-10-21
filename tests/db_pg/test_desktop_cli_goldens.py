@@ -155,6 +155,33 @@ def _seed(client, admin: dict, tmp_path: Path, monkeypatch, capsys) -> dict[str,
     _run_desktop_form(
         monkeypatch, capsys, "artifact", "comment", "--file", str(comment), "--json", "--", artifact.json()["id"]
     )
+    watch_channel = client.post(
+        "/api/me/artifact-watch-channels",
+        json={
+            "name": "Digest",
+            "digest_minutes": 15,
+            "target_kind": "agent",
+            "agent": "support-bot",
+            "instruction": "Summarise the changes.",
+            "deliver_to": "agnes",
+        },
+        headers=admin,
+    )
+    assert watch_channel.status_code == 201, watch_channel.text
+    _run_desktop_form(
+        monkeypatch,
+        capsys,
+        "artifact",
+        "watch",
+        "add",
+        "--channel",
+        watch_channel.json()["id"],
+        "--events",
+        "version,comment",
+        "--json",
+        "--",
+        artifact.json()["id"],
+    )
     notifications_inbox_repo().add(user_id="admin1", kind="artifact_mention", title="Plan", event_key="golden-1")
     session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.API, title="Q3")
     chat_message_repo().append_message(session_id=session.id, role="user", content="How did Q3 go?")

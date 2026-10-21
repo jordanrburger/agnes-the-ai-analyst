@@ -27,17 +27,17 @@
         },
         {
           "path": "[].card.counts.knowledge",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "[].card.counts.surfaces",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "[].card.counts.tools",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
@@ -244,7 +244,7 @@
         },
         {
           "path": "data[].message_count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -275,12 +275,12 @@
         },
         {
           "path": "budget_limit",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "budget_remaining",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
@@ -356,7 +356,7 @@
         },
         {
           "path": "data[].version_number",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -408,13 +408,13 @@
         },
         {
           "path": "data[].head_version",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "data[].i_watch",
-          "type": "boolean|null",
-          "required": false
+          "type": "boolean",
+          "required": true
         },
         {
           "path": "data[].id",
@@ -428,7 +428,7 @@
         },
         {
           "path": "data[].open_comments",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -458,12 +458,12 @@
         },
         {
           "path": "offset",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "total",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         }
       ]
@@ -479,7 +479,7 @@
         },
         {
           "path": "head_version",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -520,7 +520,7 @@
         },
         {
           "path": "version",
-          "type": "number",
+          "type": "integer",
           "required": true
         }
       ]
@@ -546,7 +546,7 @@
         },
         {
           "path": "data[].number",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -560,6 +560,11 @@
       "parser": "parseValue",
       "rows": "data",
       "fields": [
+        {
+          "path": "data",
+          "type": "array",
+          "required": true
+        },
         {
           "path": "data[].id",
           "type": "string",
@@ -696,7 +701,7 @@
         },
         {
           "path": "data[].seq",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -711,12 +716,12 @@
         },
         {
           "path": "last_seq",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "read_seq",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -777,7 +782,7 @@
         },
         {
           "path": "data[].channels[].unread",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         }
       ]
@@ -859,12 +864,12 @@
         },
         {
           "path": "data[].message_count",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "data[].read_seq",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
@@ -874,7 +879,7 @@
         },
         {
           "path": "data[].unread",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         }
       ]
@@ -977,12 +982,12 @@
         },
         {
           "path": "message_count",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "read_seq",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
@@ -992,7 +997,7 @@
         },
         {
           "path": "unread",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         }
       ]
@@ -1018,7 +1023,7 @@
         },
         {
           "path": "message_count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1049,17 +1054,17 @@
         },
         {
           "path": "counts.capabilities",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "counts.in_stack",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "counts.knowledge",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1074,17 +1079,17 @@
         },
         {
           "path": "definitions.glossary_terms",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "definitions.metrics",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "definitions.semantic_models",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
@@ -1304,7 +1309,7 @@
         },
         {
           "path": "tabs[].sections[].total",
-          "type": "number",
+          "type": "integer",
           "required": true
         }
       ]
@@ -1618,7 +1623,7 @@
         },
         {
           "path": "[].message_count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1664,7 +1669,7 @@
         },
         {
           "path": "[].message_count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1690,12 +1695,12 @@
       "fields": [
         {
           "path": "read_seq",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "unread",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         }
       ]
@@ -1706,22 +1711,22 @@
       "fields": [
         {
           "path": "count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "needs_you",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "needs_you_new",
-          "type": "number|null",
+          "type": "integer|null",
           "required": false
         },
         {
           "path": "updates_unread",
-          "type": "number",
+          "type": "integer",
           "required": true
         }
       ]
@@ -1848,7 +1853,7 @@
         },
         {
           "path": "message.seq",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1899,7 +1904,7 @@
         },
         {
           "path": "results[].ordinal",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -1965,12 +1970,12 @@
         },
         {
           "path": "limits.count",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
           "path": "limits.max_count",
-          "type": "number",
+          "type": "integer",
           "required": true
         }
       ]
@@ -2157,7 +2162,7 @@
         },
         {
           "path": "journey.completed_steps",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -2167,7 +2172,7 @@
         },
         {
           "path": "journey.total_steps",
-          "type": "number",
+          "type": "integer",
           "required": true
         },
         {
@@ -2525,7 +2530,7 @@
         "--json"
       ],
       "call": "chatTranscriptMessages",
-      "min_items": 0
+      "min_items": 2
     },
     {
       "name": "chat_conversations",
@@ -2692,7 +2697,7 @@
         "{artifact_id}"
       ],
       "call": "artifactComments",
-      "min_items": 0
+      "min_items": 1
     },
     {
       "name": "artifact_read",
@@ -2723,7 +2728,7 @@
         "{artifact_id}"
       ],
       "call": "artifactWatchIDs",
-      "min_items": 0
+      "min_items": 1
     },
     {
       "name": "channel_rail",

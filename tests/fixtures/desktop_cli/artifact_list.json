@@ -65,7 +65,7 @@
       "opens_total": null,
       "opens_unique": null,
       "my_tags": [],
-      "i_watch": false,
+      "i_watch": true,
       "search_snippet": null,
       "webhook_count": 0,
       "shared_directly": false,
