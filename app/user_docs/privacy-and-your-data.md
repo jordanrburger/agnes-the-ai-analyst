@@ -168,9 +168,9 @@ Otherwise, other people can't open your conversations.
 If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by the tokens their
 sessions used in the selected period, then by their prompt count, then by
-their active days. Each person's team there is their team or tribe from your
-organization's directory when an admin has imported it, otherwise their groups.
-It never shows anyone's prompt text.
+their active days. Each person's team there is either their groups or, when
+your admin chose it, their unit from the directory your admin imported. It
+never shows anyone's prompt text.
 
 ## Your conversations and shared knowledge
 

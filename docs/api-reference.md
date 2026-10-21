@@ -4154,36 +4154,42 @@ within 15 minutes whichever door the person used. Admin only; Postgres app-state
 - /api/admin/group-sources/entra/bindings
 - /api/admin/group-sources/entra/bindings/{user_id}
 
-### `/api/admin/org-snapshot` — Org snapshot import
+### `/api/admin/directory` — Directory import
 
-An admin pushes the company's reporting structure from an outside directory: per person an
-email plus optional `manager_email`, `manager_name`, `tribe`, `team`, `leader` (the STeam leader)
-and `title`. `POST` replaces every row an earlier push from the same `source` stored; each row is
-matched to an Agnes user by email, case-insensitively, and rows that match nobody are counted and
-returned in `unmatched_emails`, never stored. A person holds one row across all sources, so the
-latest push that contains them wins, and an earlier source's counts stay as they were imported.
-`GET` lists the stored snapshots (source, generated
-and imported times, row, matched and unmatched counts). Both are audited (`org_snapshot.push`,
-`org_snapshot.read`). Admin only; Postgres app-state only (`501 requires_postgres_backend`
-otherwise). CLI: `agnes admin org-snapshot push <file.json|file.csv> --source <name>` and
-`agnes admin org-snapshot status`.
+An admin imports where people sit in the company: per person an email plus optional `unit`,
+`unit_path` (the units from the top of the company down to the person's own, so `["Engineering",
+"Platform", "Data Platform"]`), `manager_email` and `title`. `PUT /sources/{source}` replaces every
+row an earlier import from the same source stored. Every row is kept, keyed by the normalized email,
+whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
+today so the admin can tell how much of the import is visible. A person appears once across all
+sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
+imported times, row, matched and unmatched counts). Both are audited (`directory.import`,
+`directory.sources_read`), counts only. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). CLI: `agnes admin directory import <file.json|file.csv>
+--source <name>` (CSV `unit_path` is `/`-separated) and `agnes admin directory sources`.
 
-While any snapshot is stored, the Activity center leaderboard (switch `activity_leaderboard`)
-labels each person and builds the Teams panel from their org unit instead of their groups: the
-team, else the tribe, else `<Source> org team empty` named after the snapshot's source (`Brain org
-team empty` for source `brain`). A snapshot that matched nobody still counts as stored.
+Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
+`instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
+label and the Teams panel come from their `unit` and people the directory does not know are
+"Not in the directory". The directory describes the organization and never grants access; the
+mapping from a customer's own export to these fields is done before the import, outside Agnes.
 
-Agnes does not call any directory itself. Example with Brain as the source, where the export is
-extended with an `emailWork` column before the push (the CLI fills `manager_name` and
-`manager_email` from the rows' `workerId`/`managerWorkerId`, and maps `jobTitle` and
-`steamLeader`):
+- /api/admin/directory/sources
+- /api/admin/directory/sources/{source}
 
-```bash
-brain org export --format csv > org.csv   # then add an emailWork column
-agnes admin org-snapshot push org.csv --source brain
-```
+### `/api/directory` — Where people sit
 
-- /api/admin/org-snapshot
+Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
+working for one, can read the imported directory. `GET /person?email=` answers one person's card:
+unit, `unit_path`, manager (as a card), title, direct reports, and `in_directory: false` with empty
+fields for an account the directory does not know; without `email` it is the caller's own card.
+`GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
+or below it, and the people whose own unit it is. 404 for an unknown email or unit name. Audited as
+`directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
+`agnes directory unit <name>`.
+
+- /api/directory/person
+- /api/directory/unit
 
 ### `/api/admin/db` — Database state and migration
 

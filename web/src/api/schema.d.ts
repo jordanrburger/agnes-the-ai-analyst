@@ -3413,6 +3413,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Directory Sources
+         * @description The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many there are and how many belong to a person with an account.
+         */
+        get: operations["list_directory_sources_api_admin_directory_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Directory Source
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it, their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists.
+         */
+        put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/discover-and-register": {
         parameters: {
             query?: never;
@@ -5769,30 +5809,6 @@ export interface paths {
          *     of authoring: what got captured, and what didn't.
          */
         post: operations["ontology_dry_run_api_admin_ontology_dry_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/org-snapshot": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Org Snapshot
-         * @description The stored org snapshots, one per source: when each was generated and imported, and how many rows matched an Agnes user.
-         */
-        get: operations["get_org_snapshot_api_admin_org_snapshot_get"];
-        put?: never;
-        /**
-         * Push Org Snapshot
-         * @description Replace the org snapshot of `source` with `rows`. Each row is matched to an Agnes user by email; rows that match nobody are counted and listed in `unmatched_emails`, never stored. When a person appears twice, the last row wins and both rows count as matched. A person holds one row across all sources: a push from another source takes them over, and the earlier source's counts stay as they were imported. While any snapshot is stored, even one that matched nobody, the Activity center leaderboard groups people by team, else tribe, else `<Source> org team empty`, instead of by group.
-         */
-        post: operations["push_org_snapshot_api_admin_org_snapshot_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18747,6 +18763,46 @@ export interface paths {
          *     is off; `available: false` with a reason when this image carries no app.
          */
         get: operations["macos_latest_api_desktop_macos_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Directory Person
+         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access.
+         */
+        get: operations["get_directory_person_api_directory_person_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/unit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Directory Unit
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. A name no imported row carries answers 404. It describes the organization; it grants nothing.
+         */
+        get: operations["get_directory_unit_api_directory_unit_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -43596,6 +43652,175 @@ export interface components {
             unavailable_count: number;
         };
         /**
+         * DirectoryImport
+         * @description Every person one source knows. It replaces what an earlier import from the same source stored.
+         */
+        DirectoryImport: {
+            /**
+             * Generated At
+             * Format: date-time
+             * @description When the source produced the rows.
+             */
+            generated_at: string;
+            /** Rows */
+            rows: components["schemas"]["DirectoryRowIn"][];
+        };
+        /** DirectoryImportResult */
+        DirectoryImportResult: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+            /** Unmatched Emails */
+            unmatched_emails: string[];
+        };
+        /** DirectoryPerson */
+        DirectoryPerson: {
+            /** Email */
+            email: string;
+            /**
+             * In Directory
+             * @description Whether an imported source knows this person.
+             */
+            in_directory: boolean;
+            manager?: components["schemas"]["DirectoryPersonCard"] | null;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Reports
+             * @description The people whose manager this person is.
+             */
+            reports?: components["schemas"]["DirectoryPersonCard"][];
+            /** Source */
+            source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Unit Path
+             * @description The units from the top of the company down to the person's own.
+             */
+            unit_path?: string[] | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** DirectoryPersonCard */
+        DirectoryPersonCard: {
+            /** Email */
+            email: string;
+            /**
+             * In Directory
+             * @description Whether an imported source knows this person.
+             */
+            in_directory: boolean;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Unit Path
+             * @description The units from the top of the company down to the person's own.
+             */
+            unit_path?: string[] | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /**
+         * DirectoryRowIn
+         * @description One person as the directory has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit.
+         */
+        DirectoryRowIn: {
+            /** Email */
+            email: string;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+        };
+        /** DirectorySource */
+        DirectorySource: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+        };
+        /** DirectorySources */
+        DirectorySources: {
+            /** Sources */
+            sources: components["schemas"]["DirectorySource"][];
+        };
+        /** DirectoryUnit */
+        DirectoryUnit: {
+            /**
+             * Member Count
+             * @description Everyone in this unit or below it.
+             */
+            member_count: number;
+            /**
+             * Members
+             * @description The people whose own unit this is.
+             */
+            members: components["schemas"]["DirectoryPersonCard"][];
+            /**
+             * Sub Units
+             * @description The units directly below this one, from the paths of its members.
+             */
+            sub_units: string[];
+            /** Unit */
+            unit: string;
+            /** Unit Path */
+            unit_path: string[];
+        };
+        /**
          * DisablePluginRequest
          * @description Optional body of the disable endpoint.
          *
@@ -51727,101 +51952,6 @@ export interface components {
             topic_id: string;
             /** Topic Name */
             topic_name: string | null;
-        };
-        /** OrgSnapshotHeader */
-        OrgSnapshotHeader: {
-            /**
-             * Generated At
-             * Format: date-time
-             */
-            generated_at: string;
-            /**
-             * Imported At
-             * Format: date-time
-             */
-            imported_at: string;
-            /** Imported By */
-            imported_by: string | null;
-            /** Matched Count */
-            matched_count: number;
-            /** Row Count */
-            row_count: number;
-            /** Source */
-            source: string;
-            /** Unmatched Count */
-            unmatched_count: number;
-        };
-        /**
-         * OrgSnapshotPush
-         * @description A full org snapshot from one source. It replaces every row an earlier push from the same source stored.
-         */
-        OrgSnapshotPush: {
-            /**
-             * Generated At
-             * Format: date-time
-             * @description When the source produced the snapshot.
-             */
-            generated_at: string;
-            /** Rows */
-            rows: components["schemas"]["OrgSnapshotRowIn"][];
-            /**
-             * Source
-             * @description Free-text name of the directory, e.g. `brain`.
-             */
-            source: string;
-        };
-        /** OrgSnapshotPushResult */
-        OrgSnapshotPushResult: {
-            /**
-             * Generated At
-             * Format: date-time
-             */
-            generated_at: string;
-            /**
-             * Imported At
-             * Format: date-time
-             */
-            imported_at: string;
-            /** Imported By */
-            imported_by: string | null;
-            /** Matched Count */
-            matched_count: number;
-            /** Row Count */
-            row_count: number;
-            /** Source */
-            source: string;
-            /** Unmatched Count */
-            unmatched_count: number;
-            /** Unmatched Emails */
-            unmatched_emails: string[];
-        };
-        /**
-         * OrgSnapshotRowIn
-         * @description One person in the snapshot, matched to an Agnes user by email (case-insensitive).
-         */
-        OrgSnapshotRowIn: {
-            /** Email */
-            email: string;
-            /**
-             * Leader
-             * @description The STeam leader the person rolls up to.
-             */
-            leader?: string | null;
-            /** Manager Email */
-            manager_email?: string | null;
-            /** Manager Name */
-            manager_name?: string | null;
-            /** Team */
-            team?: string | null;
-            /** Title */
-            title?: string | null;
-            /** Tribe */
-            tribe?: string | null;
-        };
-        /** OrgSnapshotStatus */
-        OrgSnapshotStatus: {
-            /** Snapshots */
-            snapshots: components["schemas"]["OrgSnapshotHeader"][];
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -68474,6 +68604,103 @@ export interface operations {
             };
         };
     };
+    list_directory_sources_api_admin_directory_sources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_directory_source_api_admin_directory_sources__source__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the directory the rows come from, such as `hr` or `workspace`. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryImportResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discover_and_register_api_admin_discover_and_register_post: {
         parameters: {
             query?: {
@@ -74746,100 +74973,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OntologyDryRunOut"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_org_snapshot_api_admin_org_snapshot_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OrgSnapshotStatus"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    push_org_snapshot_api_admin_org_snapshot_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OrgSnapshotPush"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OrgSnapshotPushResult"];
                 };
             };
             /** @description Not authenticated */
@@ -99443,6 +99576,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MacosAppRelease"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_person_api_directory_person_get: {
+        parameters: {
+            query?: {
+                /** @description Whose card; your own when left out. */
+                email?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPerson"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_unit_api_directory_unit_get: {
+        parameters: {
+            query: {
+                /** @description The unit's name as the directory spells it. */
+                name: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUnit"];
                 };
             };
             /** @description Not authenticated */

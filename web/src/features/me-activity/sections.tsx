@@ -494,8 +494,8 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
       body:
         teams.length === 0 ? (
           <Note tone="neutral" heading="No teams to compare yet">
-            Teams come from the org snapshot an admin imports, or from groups when there is none;
-            participation shows here once people in them are active.
+            Teams come from the groups an admin sets up, or from the directory when an admin chooses
+            it; participation shows here once people in them are active.
           </Note>
         ) : (
           <IndexBody

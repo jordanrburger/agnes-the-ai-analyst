@@ -91,9 +91,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
         "body validation"
     ),
-    "POST /api/admin/org-snapshot": (
-        "an org snapshot push writes `org_snapshots` and `org_snapshot_members`, PG-only tables "
-        "(0360_org_snapshot, A3 ratchet); the gate resolves before body validation"
+    "PUT /api/admin/directory/sources/{source}": (
+        "a directory import writes `org_sources` and `user_org_attributes`, PG-only tables "
+        "(0361_directory_attributes, A3 ratchet); the gate resolves before body validation"
     ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "

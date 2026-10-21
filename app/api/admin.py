@@ -6460,6 +6460,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "period. Off by default: it names colleagues and their teams."
             ),
         },
+        "activity_leaderboard_teams": {
+            "kind": "select",
+            "options": ["groups", "directory"],
+            "default": "groups",
+            "hint": (
+                "Where the leaderboard's team labels and Teams panel come from: "
+                "`groups` (the instance's groups, the default) or `directory` (each "
+                "person's unit from the directory an admin imported with "
+                "`agnes admin directory import`; people the directory does not know "
+                "are shown as 'Not in the directory'). Read on every render."
+            ),
+        },
     },
     "data_source": {
         "type": {

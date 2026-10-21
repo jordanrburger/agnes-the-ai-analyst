@@ -3,13 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
 
 
-class OrgSnapshot(Base):
-    __tablename__ = "org_snapshots"
+class OrgSource(Base):
+    __tablename__ = "org_sources"
 
     source: Mapped[str] = mapped_column(String, primary_key=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -20,17 +21,15 @@ class OrgSnapshot(Base):
     unmatched_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
-class OrgSnapshotMember(Base):
-    __tablename__ = "org_snapshot_members"
+class UserOrgAttributes(Base):
+    __tablename__ = "user_org_attributes"
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    email: Mapped[str] = mapped_column(String, primary_key=True)
     source: Mapped[str] = mapped_column(
-        String, ForeignKey("org_snapshots.source", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("org_sources.source", ondelete="CASCADE"), nullable=False, index=True
     )
+    unit: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    unit_path: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     manager_email: Mapped[str | None] = mapped_column(String, nullable=True)
-    manager_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    tribe: Mapped[str | None] = mapped_column(String, nullable=True)
-    team: Mapped[str | None] = mapped_column(String, nullable=True)
-    leader: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
-    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

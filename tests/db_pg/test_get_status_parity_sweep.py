@@ -109,9 +109,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
         "answers 422 for the sweep's parameter-less call"
     ),
-    "GET /api/admin/org-snapshot": (
-        "org_snapshot_repo() is PG-only (0360_org_snapshot, A3 ratchet); the gate dependency answers the "
-        "typed 501 on DuckDB, see app/api/admin_org_snapshot.py"
+    "GET /api/admin/directory/sources": (
+        "directory_repo() is PG-only (0361_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/directory/person": (
+        "directory_repo() is PG-only (0361_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
+    ),
+    "GET /api/directory/unit": (
+        "directory_repo() is PG-only (0361_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the required `name` query parameter is validated (422 on Postgres), "
+        "see app/api/directory.py"
     ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "

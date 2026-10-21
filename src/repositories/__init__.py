@@ -264,7 +264,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
-    "org_snapshot_repo",
+    "directory_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -1037,8 +1037,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
-    "org_snapshot": {
-        PG: ("src.repositories.org_snapshot_pg", "OrgSnapshotPgRepository"),
+    "directory": {
+        PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
     },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
@@ -1970,8 +1970,8 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
-def org_snapshot_repo() -> Any:
-    return _build("org_snapshot")
+def directory_repo() -> Any:
+    return _build("directory")
 
 
 def source_user_credentials_repo() -> Any:
