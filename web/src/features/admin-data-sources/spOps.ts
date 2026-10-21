@@ -12,7 +12,9 @@ export interface SpStatus {
   last_failed: SpRun | null
   runs_total: number
   files_per_min: number | null
+  crawl_job: { id?: string; status?: string } | null
   facts_job: { job_id?: string; status?: string; created_at?: string } | null
+  facts_jobs: { status?: string }[]
   facts_pending_documents: number | null
   facts_passes_running: number | null
   facts_passes_total: number | null
@@ -40,7 +42,9 @@ export function spStatusFrom(raw: unknown): SpStatus {
     last_failed: obj<SpRun>(r.last_failed),
     runs_total: num(r.runs_total) ?? 0,
     files_per_min: num(r.files_per_min),
+    crawl_job: obj(r.crawl_job),
     facts_job: obj(r.facts_job),
+    facts_jobs: Array.isArray(r.facts_jobs) ? (r.facts_jobs as { status?: string }[]) : [],
     facts_pending_documents: num(r.facts_pending_documents),
     facts_passes_running: num(r.facts_passes_running),
     facts_passes_total: num(r.facts_passes_total),
@@ -178,7 +182,10 @@ export interface NotIndexedRow {
 }
 
 export function notIndexedRows(status: SpStatus): NotIndexedRow[] {
-  const last = (status.last_completed ?? {}) as Record<string, unknown>
+  const last = (status.running ?? status.last_failed ?? status.last_completed ?? {}) as Record<
+    string,
+    unknown
+  >
   const rows: NotIndexedRow[] = [
     {
       key: 'failed',
@@ -260,8 +267,6 @@ export function runNowBody(
 export function runSummary(run: SpRun): string {
   const r = run as SpRun & Record<string, unknown>
   const parts: string[] = []
-  const trigger = triggerText(r.trigger)
-  if (trigger) parts.push(trigger)
   const done = num(r.files_done)
   if (done !== null) parts.push(`${count(done)} documents`)
   const changes = [
@@ -300,4 +305,27 @@ export function runTone(run: SpRun | null): { tone: StatusTone; label?: string }
         ? { tone: 'nothing-new' }
         : { tone: 'ready', label: FINISHED_WORD }
   }
+}
+
+export function crawlQueued(status: SpStatus): boolean {
+  return !status.running && status.crawl_job !== null
+}
+
+export function claimExtractionBusy(status: SpStatus): boolean {
+  return (
+    status.facts_job !== null ||
+    status.facts_jobs.some((job) => job.status === 'queued' || job.status === 'running')
+  )
+}
+
+export function statusVersion(status: SpStatus | undefined): string {
+  if (!status) return ''
+  const id = (run: SpRun | null) => (run ? `${String(run.id ?? '')}:${run.outcome ?? ''}` : '-')
+  return [
+    id(status.running),
+    id(status.last_completed),
+    id(status.last_failed),
+    status.crawl_job?.id ?? '-',
+    claimExtractionBusy(status) ? 'facts' : '-',
+  ].join('|')
 }

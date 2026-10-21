@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
@@ -32,6 +32,10 @@ import {
   EMPTY_RUN_NOW,
   STATUS_POLL_IDLE_MS,
   STATUS_POLL_RUNNING_MS,
+  claimExtractionBusy,
+  crawlQueued,
+  statusVersion,
+  triggerText,
   extractionUnreadyText,
   factsUnreadyText,
   isFactsPhase,
@@ -129,14 +133,25 @@ export function SharePointOps({ source, client, api }: Props) {
 
   const data = status.data
   const running = data?.running ?? null
+  const queued = data ? crawlQueued(data) : false
+  const crawlBusy = running !== null || queued
   useEffect(() => {
-    if (!running) setStopping(false)
-  }, [running])
+    if (!crawlBusy) setStopping(false)
+  }, [crawlBusy])
+  const version = statusVersion(data)
+  const seenVersion = useRef(version)
+  useEffect(() => {
+    if (seenVersion.current === version) return
+    seenVersion.current = version
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-runs', id] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-facts-counts', id] })
+  }, [version, id, queryClient])
 
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: statusKey }),
       queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-runs', id] }),
+      queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-facts-counts', id] }),
       queryClient.invalidateQueries({ queryKey: ['admin-data-sources'], exact: true }),
     ])
 
@@ -227,7 +242,7 @@ export function SharePointOps({ source, client, api }: Props) {
       .finally(() => setBusy(false))
   }
 
-  const head = running ? (
+  const head = crawlBusy ? (
     <>
       {data?.can_stop !== false && (
         <Button
@@ -240,7 +255,7 @@ export function SharePointOps({ source, client, api }: Props) {
           {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
-      {running.outcome === 'stalled' && (
+      {running?.outcome === 'stalled' && (
         <Button
           type="button"
           variant="secondary"
@@ -300,7 +315,8 @@ export function SharePointOps({ source, client, api }: Props) {
     lastFailed && (!last || String(lastFailed.started_at) > String(last.started_at))
       ? lastFailed
       : last
-  const live = liveLine(data)
+  const live =
+    liveLine(data) ?? (queued ? 'Queued — waiting for a worker to start the crawl.' : null)
   const indexingFacts: Fact[] = [
     {
       label: 'Indexed',
@@ -319,6 +335,9 @@ export function SharePointOps({ source, client, api }: Props) {
       value: (
         <>
           <StatusMark {...runTone(shownLast)} />
+          {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
+            ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
+            : ''}
           {shownLast && (
             <>
               {' · '}
@@ -335,7 +354,7 @@ export function SharePointOps({ source, client, api }: Props) {
     },
   ]
   const rows = notIndexedRows(data)
-  const factsBusy = data.facts_job !== null
+  const factsBusy = claimExtractionBusy(data)
 
   return (
     <>
@@ -365,7 +384,7 @@ export function SharePointOps({ source, client, api }: Props) {
                 <>
                   {row.count.toLocaleString()} ·{' '}
                   <ButtonInline
-                    disabled={busy || running !== null}
+                    disabled={busy || crawlBusy}
                     onClick={() => row.action && retry(row.action.kind)}
                   >
                     {row.action.label}

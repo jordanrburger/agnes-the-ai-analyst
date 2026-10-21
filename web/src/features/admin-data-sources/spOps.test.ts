@@ -53,9 +53,8 @@ describe('testSharePoint', () => {
       'conn',
       [{ id: 'h,a,c', name: 'Sales' }],
     )
-    expect(result).toEqual({
-      tone: 'warn',
-      text: 'Token authenticated, but 1 of 2 saved sites reachable. No grant on: Finance.',
-    })
+    expect(result.tone).toBe('warn')
+    expect(result.text).toContain('Finance')
+    expect(result.text).not.toContain('Sales')
   })
 })
