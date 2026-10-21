@@ -104,12 +104,21 @@ def plugin_disabled_on_this_instance(marketplace_id: str, plugin_name: str) -> b
     return not switch_value(switch_name)
 
 
-def _folder_marketplaces_while_switched_off() -> frozenset[str]:
+def _folder_marketplaces_while_switched_off() -> dict[str, str]:
     from app.switches import switch_value
 
     if switch_value(MANIFEST_DIR_SWITCH):
-        return frozenset()
-    return frozenset(r["id"] for r in marketplace_registry_repo().list_non_builtin() if r.get("manifest_dir"))
+        return {}
+    return {r["id"]: r["manifest_dir"] for r in marketplace_registry_repo().list_non_builtin() if r.get("manifest_dir")}
+
+
+def _synced_from_switched_off_folder(switched_off: dict[str, str], marketplace_id: str, raw: dict) -> bool:
+    manifest_dir = switched_off.get(marketplace_id)
+    source = raw.get("source")
+    if not manifest_dir or not isinstance(source, str):
+        return False
+    prefix = f"./{manifest_dir.strip().strip('/')}"
+    return source == prefix or source.startswith(prefix + "/")
 
 
 def _contained_plugin_dir(root: Path, slug: str, name: str, source: Any = None) -> Optional[Path]:
@@ -410,9 +419,11 @@ def _served_granted(conn: duckdb.DuckDBPyConnection | None, user_id: str | None)
     for row in _granted_rows(conn, user_id):
         marketplace_id = row["marketplace_id"]
         name = row["name"]
-        if marketplace_id in switched_off or plugin_disabled_on_this_instance(marketplace_id, name):
+        if plugin_disabled_on_this_instance(marketplace_id, name):
             continue
         raw = _resolve_raw(row.get("raw"))
+        if _synced_from_switched_off_folder(switched_off, marketplace_id, raw):
+            continue
         plugin_dir = _contained_plugin_dir(root, marketplace_id, name, source=raw.get("source"))
         if plugin_dir is None:
             logger.warning(
@@ -729,11 +740,13 @@ def _entries_for_grant_keys(keys: frozenset[str]) -> List[dict]:
     for row in marketplace_plugins_repo().list_all():
         slug = row["marketplace_id"]
         name = row["name"]
-        if f"{slug}/{name}" not in keys or row.get("admin_disabled") or slug in switched_off:
+        if f"{slug}/{name}" not in keys or row.get("admin_disabled"):
             continue
         if plugin_disabled_on_this_instance(slug, name):
             continue
         raw = _resolve_raw(row.get("raw"))
+        if _synced_from_switched_off_folder(switched_off, slug, raw):
+            continue
         plugin_dir = _contained_plugin_dir(root, slug, name, source=raw.get("source"))
         if plugin_dir is None:
             logger.warning(

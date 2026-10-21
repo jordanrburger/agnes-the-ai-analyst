@@ -114,8 +114,10 @@ one. An empty string, or `--clear`, goes back to the root.
   `plugins/<name>` copy Agnes serves for an entry whose source is external.
 - Behind the `marketplace_manifest_dir` rollout switch, off by default
   ([`feature-flags.md`](feature-flags.md)): while it is off the API refuses a
-  non-empty value, a marketplace with a stored value serves none of its
-  plugins, and every sync reads the root manifest, which serves them again. Stored on the Postgres app-state backend only; the frozen DuckDB
+  non-empty value, plugins synced from a stored folder are not served, and
+  every sync reads the root manifest, whose plugins are served. A root-manifest
+  plugin whose source lies inside the stored folder stays unserved until the
+  folder is cleared or the switch is turned back on. Stored on the Postgres app-state backend only; the frozen DuckDB
   backend answers a typed `501`.
 
 ### Durable credentials

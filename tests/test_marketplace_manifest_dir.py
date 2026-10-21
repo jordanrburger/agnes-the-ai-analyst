@@ -165,6 +165,12 @@ def test_switched_off_folder_marketplaces_are_not_served(monkeypatch):
 
     monkeypatch.setattr(marketplace_filter, "marketplace_registry_repo", lambda: _Registry())
     monkeypatch.setattr(switches, "switch_value", lambda name: False)
-    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset({"scoutmkt"})
+    off = marketplace_filter._folder_marketplaces_while_switched_off()
+    assert off == {"scoutmkt": "plugin"}
+    assert marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin"})
+    assert marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin/x"})
+    assert not marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugins/rooted"})
+    assert not marketplace_filter._synced_from_switched_off_folder(off, "scoutmkt", {"source": "./plugin-other"})
+    assert not marketplace_filter._synced_from_switched_off_folder(off, "plain", {"source": "./plugin"})
     monkeypatch.setattr(switches, "switch_value", lambda name: True)
-    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset()
+    assert marketplace_filter._folder_marketplaces_while_switched_off() == {}
