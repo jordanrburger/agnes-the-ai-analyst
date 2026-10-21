@@ -279,9 +279,13 @@ ran it and when you last touched it. It is where you find old work and tidy
 up.
 
 - **Search** by title, agent name or where the conversation happened.
-- **Show** active conversations (the default), archived ones, or all of
-  them, and narrow to **Pinned only** or **Shared only**.
-- **Sort** the list, for example by most recent.
+- **Tabs** pick which conversations you see: **Active** (the default),
+  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  Search looks inside the open tab and offers to show matches from All.
+- **Filter** narrows by agent or by where the conversation happened, when
+  there is more than one.
+- **Display** orders the list: most recent first, oldest first, by name, or
+  by agent. Pinned conversations stay at the top.
 - **Row menu** (the "⋮" on each row): **Pin** / **Unpin**, **Rename**,
   **Archive** / **Restore** and **Delete**.
 - **Several at once.** Tick the checkboxes that appear when you hover over

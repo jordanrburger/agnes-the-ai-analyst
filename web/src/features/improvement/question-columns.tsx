@@ -1,6 +1,13 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { AppLink, RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import {
+  AppLink,
+  RowActions,
+  Timestamp,
+  TitleCell,
+  type Column,
+  type RowAction,
+} from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -19,13 +26,13 @@ export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
-const BASE_QUESTION_COLUMNS: Column<OpenQuestion>[] = [
+const baseQuestionColumns = (openHref: (questionId: string) => string): Column<OpenQuestion>[] => [
   {
     id: 'question',
     header: 'Question',
     cell: (row) => (
       <>
-        {row.subject}{' '}
+        <TitleCell href={openHref(row.question_id)} title={row.subject} />
         {row.wordings.length > 1 && (
           <Badge variant="pill" color="gray-inverse">
             {row.wordings.length} wordings
@@ -98,9 +105,13 @@ const TOPIC_COLUMN: Column<OpenQuestion> = {
   },
 }
 
-export function questionColumns(showTopic: boolean): Column<OpenQuestion>[] {
-  if (!showTopic) return BASE_QUESTION_COLUMNS
-  const [question, ...rest] = BASE_QUESTION_COLUMNS
+export function questionColumns(
+  openHref: (questionId: string) => string,
+  showTopic = false,
+): Column<OpenQuestion>[] {
+  const columns = baseQuestionColumns(openHref)
+  if (!showTopic) return columns
+  const [question, ...rest] = columns
   return question ? [question, TOPIC_COLUMN, ...rest] : [TOPIC_COLUMN]
 }
 

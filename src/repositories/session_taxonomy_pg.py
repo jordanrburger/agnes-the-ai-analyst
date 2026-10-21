@@ -39,15 +39,28 @@ CURRENT_SIGNAL_SQL = (
 _HEALTH_SIGNAL_KINDS = tuple(sorted(ORGANISATION_KINDS))
 
 
+_WINDOW_CONVERSATIONS = (
+    "SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
+    "nullif(btrim(f.failure_type), '') AS failure_type, p.run_id, p.cluster_id, p.topic_id, p.category_id, "
+    "p.theme_id, "
+    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+    "AS attributed FROM session_conversation_paths p "
+    "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
+    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until"
+)
+_CONVERSATION_OUTCOMES = sa.text(
+    "SELECT c.source, c.thread_id, c.task_succeeded, c.attributed, c.cluster_id, "
+    "coalesce(t.is_misc, false) AS cluster_is_misc, c.topic_id, c.category_id, c.theme_id "
+    f"FROM ({_WINDOW_CONVERSATIONS}) c "
+    "LEFT JOIN session_topics t ON t.run_id = c.run_id AND t.topic_id = c.cluster_id "
+    "ORDER BY c.source, c.thread_id"
+)
+
+
 def _health_sql(path_column: str) -> sa.TextClause:
     return sa.text(
-        "WITH conv AS (SELECT f.source, f.thread_id, f.user_id, f.task_succeeded, f.is_technical_failure, "
-        f"nullif(btrim(f.failure_type), '') AS failure_type, p.{path_column} AS node_id, "
-        "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
-        "AS attributed FROM session_conversation_paths p "
-        "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-        f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
-        "AND f.conversation_end >= :since AND f.conversation_end < :until), "
+        "WITH conv AS (SELECT source, thread_id, user_id, task_succeeded, is_technical_failure, failure_type, "
+        f"{path_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {path_column} IS NOT NULL), "
         "health AS (SELECT node_id, count(*) AS conversations, count(DISTINCT user_id) AS users, "
         "count(*) FILTER (WHERE task_succeeded) AS succeeded, "
         "count(*) FILTER (WHERE NOT task_succeeded) AS failures, "
@@ -438,6 +451,11 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_health_sql(path_column), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
+
+    def conversation_outcomes(self, *, since: datetime, until: datetime) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_CONVERSATION_OUTCOMES, {"since": since, "until": until}).mappings().all()
+        return [dict(row) for row in rows]
 
     def run_topics(self, run_id: str) -> list[dict[str, Any]]:
         n = SessionTaxonomyNode

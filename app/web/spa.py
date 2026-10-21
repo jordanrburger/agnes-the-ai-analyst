@@ -1312,6 +1312,8 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if get_news_enabled():
+        bootstrap["news"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:

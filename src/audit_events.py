@@ -2425,6 +2425,23 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the counts and sizes of every Personal Knowledge Repository; no content and no paths.",
     ),
+    "knowledge_repository.lease_acquired": AuditEvent(
+        "knowledge_repository.lease_acquired",
+        "mutation",
+        "A person took or renewed the writer lease of their own repository; params carry the holder kind, the "
+        "generation and whether an expired lease was taken over, never the token or the holder's label.",
+    ),
+    "knowledge_repository.lease_renewed": AuditEvent(
+        "knowledge_repository.lease_renewed",
+        "mutation",
+        "A person extended the writer lease they hold on their own repository; params carry the generation.",
+    ),
+    "knowledge_repository.lease_released": AuditEvent(
+        "knowledge_repository.lease_released",
+        "mutation",
+        "A person gave back, or force-released, the writer lease of their own repository; params carry the "
+        "generation and whether it was forced.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",

@@ -23,3 +23,6 @@ export type SpScope = components['schemas']['SharePointScope']
 export type SpScopes = components['schemas']['SharePointScopes']
 export type SpScopeBody = components['schemas']['ConfirmScopeBody']
 export type SpScopeRemoval = components['schemas']['ScopeRemovalOut']
+export type ImportedConnection = SourceConnection & { token_seeded?: boolean }
+export type ChatToolsGrant = components['schemas']['MCPSourceGrantResult']
+export type SemanticCoverage = components['schemas']['SemanticCoverage']

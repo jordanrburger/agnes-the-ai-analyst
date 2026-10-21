@@ -126,6 +126,7 @@ const FAMILIES: readonly Family[] = [
 ]
 
 export function initialChoice(add: string | undefined): Choice {
+  if (add?.startsWith('project:') && add.length > 'project:'.length) return add as Choice
   return FAMILIES.find((f) => f === add) ?? (add === 'local' ? 'csv' : 'keboola')
 }
 

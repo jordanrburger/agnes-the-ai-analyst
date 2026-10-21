@@ -3457,14 +3457,15 @@ class ChatManager:
         so it is included here while a local PAUSED one is not — both uses err
         toward safety for sessions we cannot see the state of.
         """
+        live = dict(self._live)
         open_ids = {
             chat_id
-            for chat_id, s in self._live.items()
+            for chat_id, s in live.items()
             if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
             and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
         }
         try:
-            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=self._live)
+            open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
         except Exception:
             logger.warning(
                 "cross-gateway session lookup for %s failed — falling back to the local sessions",
