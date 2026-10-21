@@ -33,18 +33,33 @@ function routes() {
 }
 
 describe('/admin/improvement/source-gaps', () => {
-  it('links to the semantic-layer edits in Review instead of listing them', async () => {
-    renderAt('/admin/improvement/source-gaps', routes())
-    const waiting = await screen.findByRole('link', {
-      name: '4 semantic-layer edits wait in Review →',
+  it('links to the semantic-layer edits waiting in Review instead of listing them', async () => {
+    const router = renderAt('/admin/improvement/source-gaps', routes())
+    await userEvent.setup().click(await screen.findByRole('link', { name: /^4 .*wait in Review/ }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement'))
+    expect(router.state.location.search).toMatchObject({ f: { target: ['Semantic layer'] } })
+  })
+
+  it('links to the applied semantic-layer edits', async () => {
+    const router = renderAt('/admin/improvement/source-gaps', routes())
+    await userEvent.setup().click(await screen.findByRole('link', { name: /^1 .*applied/ }))
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        view: 'applied',
+        f: { target: ['Semantic layer'] },
+      }),
+    )
+  })
+
+  it('still links to Review when the semantic-layer counts fail to load', async () => {
+    renderAt('/admin/improvement/source-gaps', {
+      ...routes(),
+      'GET /api/memory/proposals': (req: Request) =>
+        new URL(req.url).searchParams.get('target_kind') === 'semantic_model'
+          ? json({ detail: 'down' }, 503)
+          : json({ proposals: [] }),
     })
-    const applied = screen.getByRole('link', { name: '1 semantic-layer edit was applied →' })
-    expect(waiting.getAttribute('href')).toBe(
-      '/admin/improvement?f=%7B%22target%22%3A%5B%22Semantic+layer%22%5D%7D',
-    )
-    expect(applied.getAttribute('href')).toBe(
-      '/admin/improvement?f=%7B%22target%22%3A%5B%22Semantic+layer%22%5D%7D&view=applied',
-    )
+    expect(await screen.findByRole('link', { name: /Open them in Review/ })).toBeTruthy()
   })
 
   it('lists a source gap found in conversation, linking to it', async () => {

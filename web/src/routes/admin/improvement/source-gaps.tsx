@@ -7,7 +7,10 @@ import { PromoteDialog } from '../../../features/improvement/PromoteDialog'
 import { improvementApi } from '../../../features/improvement/api'
 import { CONVERSATION_GAP_COLUMNS, openGaps } from '../../../features/improvement/gap-columns'
 import { SemanticEditsNote } from '../../../features/improvement/SemanticEditsNote'
-import { semanticEditLinks } from '../../../features/improvement/semanticEdits'
+import {
+  semanticEditLinks,
+  semanticEditsFallbackLinks,
+} from '../../../features/improvement/semanticEdits'
 import {
   improvementTabs,
   proposalPath,
@@ -66,6 +69,8 @@ function SourceGapsRoute() {
       notice={
         semanticCounts.data ? (
           <SemanticEditsNote links={semanticEditLinks(semanticCounts.data)} />
+        ) : semanticCounts.isError ? (
+          <SemanticEditsNote links={semanticEditsFallbackLinks} />
         ) : undefined
       }
       sections={

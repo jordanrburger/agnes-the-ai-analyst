@@ -37,3 +37,10 @@ export const semanticEditLinks = (counts: StatusCounts): SemanticEditLink[] => {
       : []),
   ]
 }
+
+export const semanticEditsFallbackLinks: SemanticEditLink[] = [
+  {
+    label: 'Could not count the semantic-layer edits. Open them in Review →',
+    href: semanticReviewHref(),
+  },
+]
