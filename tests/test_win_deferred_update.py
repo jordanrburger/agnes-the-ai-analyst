@@ -13,7 +13,9 @@ from cli.commands import _win_deferred_update as h
 
 @pytest.fixture(autouse=True)
 def _tool_dir(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_venv_dir", lambda: str(tmp_path / "tools" / h._TOOL_PKG))
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "tools"))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tmp_path / "tools" / "bin"))
+    (tmp_path / "tools" / h._TOOL_PKG / "Scripts").mkdir(parents=True)
 
 
 def test_run_success_writes_status_and_lkg(monkeypatch, tmp_path):
@@ -135,10 +137,10 @@ def test_write_status_failure_preserves_warned_at_failures(tmp_path):
 
 
 def test_run_verify_fails_rolls_back(monkeypatch, tmp_path):
-    installed = []
+    installs = []
     monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
-    monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: installed.append(wheel) or (0, ""))
-    monkeypatch.setattr(h, "_installed_version_ok", lambda v: (False, "version mismatch"))  # smoke fails
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tmp_path / "tools", "0.72.1", installs, partial=True))
+    monkeypatch.setattr(h.shutil, "rmtree", lambda path, **k: None)
 
     staged = tmp_path / "0.72.2.whl"
     staged.write_bytes(b"new")
@@ -149,7 +151,7 @@ def test_run_verify_fails_rolls_back(monkeypatch, tmp_path):
 
     rc = h.run(1, str(staged), "0.72.2", str(cfg), str(rollback))
     assert rc == 1
-    assert installed == [str(staged), str(rollback)]  # installed new, then rolled back
+    assert [cmd[-1] for cmd in installs] == [str(staged), str(rollback)]
 
     status = json.loads((cfg / "upgrade_status.json").read_text())
     assert status["last_outcome"] == "failure"
@@ -336,11 +338,11 @@ def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
 def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
     def run(cmd, **k):
         if cmd[:3] == ["uv", "tool", "dir"]:
-            return _FakeProc(0, stdout=str(tool_dir / "bin"))
+            return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
         if cmd[:3] == ["uv", "tool", "install"]:
             installs.append(cmd)
             if partial:
-                (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True)
+                (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True, exist_ok=True)
             return _FakeProc(install_rc, stderr="" if install_rc == 0 else "error: invalid wheel")
         return _FakeProc(0, stdout=f"agnes {version}\n")
 
@@ -349,7 +351,6 @@ def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
 
 def _tool_venv(tmp_path):
     tools = tmp_path / "tools"
-    (tools / h._TOOL_PKG / "Scripts").mkdir(parents=True)
     (tools / h._TOOL_PKG / "Scripts" / "python.exe").write_bytes(b"old")
     wheel = tmp_path / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl"
     wheel.write_bytes(b"new")
@@ -408,3 +409,28 @@ def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_pat
     assert status["last_outcome"] == "failure"
     assert status["consecutive_failures"] == 2
     assert "rc=2" in status["last_failure_reason"]
+
+
+def test_run_defers_while_another_helper_holds_the_swap(monkeypatch, tmp_path):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    installs = []
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
+    held = h._acquire_swap_lock(str(cfg))
+    try:
+        assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == h._DEFERRED_RC
+    finally:
+        held.close()
+
+    assert installs == []
+    assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == 0
+
+
+def test_write_deferred_drops_the_hint_staged_for_the_deferred_version(tmp_path):
+    (tmp_path / "upgrade_status.json").write_text(
+        json.dumps({"last_upgrade_from": "1.2.0", "last_upgrade_to": "1.3.0", "changelog_hint_shown": False})
+    )
+    h._write_deferred(str(tmp_path), "1.3.0")
+    status = json.loads((tmp_path / "upgrade_status.json").read_text())
+    assert "last_upgrade_to" not in status
+    assert status["last_outcome"] == "deferred"

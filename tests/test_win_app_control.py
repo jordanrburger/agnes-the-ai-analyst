@@ -269,9 +269,8 @@ def test_deferred_run_records_app_control_reason(monkeypatch, tmp_path):
         "_uv_install",
         lambda wheel, **k: (2, h._app_control_reason("python.exe")),
     )
-    venv = tmp_path / "tools" / h._TOOL_PKG
-    venv.mkdir(parents=True)
-    monkeypatch.setattr(h, "_venv_dir", lambda: str(venv))
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "tools"))
+    (tmp_path / "tools" / h._TOOL_PKG).mkdir(parents=True)
     cfg = tmp_path / "cfg"
     cfg.mkdir()
 

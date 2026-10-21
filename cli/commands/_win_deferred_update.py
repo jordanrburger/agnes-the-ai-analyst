@@ -42,6 +42,7 @@ Invocation (all args positional; rollback_wheel optional / may be empty):
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -143,9 +144,10 @@ def _venv_base_python(venv: str) -> str | None:
 def _images_in_use(venv: str) -> bool:
     for dirpath, _, files in os.walk(venv):
         for name in files:
-            if name.lower().endswith(_IMAGE_SUFFIXES):
+            path = os.path.join(dirpath, name)
+            if name.lower().endswith(_IMAGE_SUFFIXES) and os.access(path, os.W_OK):
                 try:
-                    with open(os.path.join(dirpath, name), "r+b"):
+                    with open(path, "r+b"):
                         pass
                 except OSError:
                     return True
@@ -406,12 +408,35 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     _save_status(p, entry)
 
 
-def _write_deferred(config_dir: str) -> None:
+def _write_deferred(config_dir: str, expected_version: str) -> None:
     p = _status_path(config_dir)
     entry = _read_status(p)
     entry["last_attempt_ts"] = time.time()
     entry["last_outcome"] = "deferred"
+    if entry.get("last_upgrade_to") == expected_version and not entry.get("changelog_hint_shown"):
+        for key in ("last_upgrade_from", "last_upgrade_to", "changelog_hint_shown"):
+            entry.pop(key, None)
     _save_status(p, entry)
+
+
+def _acquire_swap_lock(state_dir: str) -> io.BufferedWriter | None:
+    try:
+        fh = open(os.path.join(state_dir, "deferred-update.lock"), "wb")  # noqa: SIM115
+    except OSError:
+        return None
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
 
 
 def _record_last_known_good(config_dir: str, wheel: str, version: str) -> None:
@@ -461,30 +486,33 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
     # Ask short agnes commands (the statusline) to step aside for the swap, so
     # they aren't re-locking the venv `uv` is replacing on every render. Cleared
     # in `finally` — a crash leaves only a stale sentinel, ignored past its TTL.
+    lock = _acquire_swap_lock(state_dir)
+    if lock is None:
+        _log(config_dir, "deferred: another deferred update holds the swap lock; staged wheel kept")
+        _write_deferred(config_dir, expected_version)
+        return _DEFERRED_RC
     _set_updating(state_dir)
     try:
         return _swap(staged_wheel, expected_version, config_dir, state_dir, rollback_wheel)
     finally:
         _clear_updating(state_dir)
+        lock.close()
 
 
 def _swap(staged_wheel: str, expected_version: str, config_dir: str,
           state_dir: str, rollback_wheel: str | None) -> int:
     venv = _venv_dir()
-    if venv is None:
-        _log(config_dir, "deferred: cannot locate the agnes tool venv; staged wheel kept")
-        _write_deferred(config_dir)
+    if venv is None or not os.path.isdir(venv):
+        _log(config_dir, f"deferred: no agnes tool venv at {venv}; staged wheel kept")
+        _write_deferred(config_dir, expected_version)
         return _DEFERRED_RC
     aside = f"{venv}.old-{os.getpid()}"
     python = _venv_base_python(venv)
-    moved = False
-    if os.path.isdir(venv):
-        if not _move_aside(venv, aside):
-            _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s; "
-                             "left it untouched, staged wheel kept for the next session")
-            _write_deferred(config_dir)
-            return _DEFERRED_RC
-        moved = True
+    if not _move_aside(venv, aside):
+        _log(config_dir, f"deferred: venv in use after ~{int(_MOVE_BUDGET_S)}s; "
+                         "left it untouched, staged wheel kept for the next session")
+        _write_deferred(config_dir, expected_version)
+        return _DEFERRED_RC
 
     rc, detail = _uv_install(staged_wheel, python=python, config_dir=config_dir)
     if rc == 0:
@@ -501,7 +529,7 @@ def _swap(staged_wheel: str, expected_version: str, config_dir: str,
         _log(config_dir, f"install failed rc={rc} (see reason above)")
         detail = detail or f"windows deferred install failed rc={rc}"
 
-    if moved and _restore(venv, aside):
+    if _restore(venv, aside):
         _log(config_dir, "restored the previous venv")
     elif (rollback_wheel and os.path.exists(rollback_wheel)
           and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
