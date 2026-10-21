@@ -15,6 +15,7 @@ import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
 import type { ApiClient } from '../../api/client'
 import type { AdminDataSourcesClient } from './api'
+import { SharePointAccess } from './SharePointAccess'
 import { SharePointOps } from './SharePointOps'
 import type { DataSource, SourceConnection } from './types'
 
@@ -348,6 +349,9 @@ export function SourceDetail({
       )}
       {source.source_type === 'sharepoint' && !source.derived && (
         <SharePointOps source={source} client={client} api={api} />
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointAccess source={source} client={client} connection={actions.connection} />
       )}
       <SidePanelSection title="Pipeline">
         <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />

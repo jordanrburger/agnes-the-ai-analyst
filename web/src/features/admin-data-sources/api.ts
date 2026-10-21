@@ -26,6 +26,15 @@ import type {
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { Confirmations } from './snowflake'
 import {
+  aclSnapshotFrom,
+  type AclSnapshot,
+  type ConnectionAccessStatus,
+  type ConsentCheckReport,
+  type MembershipRefreshStarted,
+  type PermissionRefreshStarted,
+  type PermissionWalkStarted,
+} from './spAccess'
+import {
   spStatusFrom,
   type SpRunDetail,
   type SpRunOptions,
@@ -397,6 +406,59 @@ export function adminDataSourcesApi(api: ApiClient) {
       )) as { certificate?: unknown; reason?: unknown } | null
       const reason = typeof raw?.reason === 'string' ? raw.reason : null
       return { ok: raw?.certificate != null || reason === 'client_secret_auth', reason }
+    },
+    spAclSnapshot: async (id: string, scopes: boolean): Promise<AclSnapshot> =>
+      aclSnapshotFrom(
+        await unwrap(
+          api.GET('/api/admin/sharepoint/connections/{connection_id}/acl-snapshot', {
+            params: { path: { connection_id: id }, query: scopes ? { scopes: true } : {} },
+          }),
+        ),
+      ),
+    spAclSync: async (id: string): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/acl-sync', {
+          params: { path: { connection_id: id } },
+        }),
+      )
+    },
+    spPermissionWalk: (id: string): Promise<PermissionWalkStarted> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/access/walk', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spPermissionRefresh: (id: string): Promise<PermissionRefreshStarted> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spMembershipRefresh: (id: string): Promise<MembershipRefreshStarted> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spPermissionCheck: (id: string): Promise<ConsentCheckReport> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/access/consent-check', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spAccessStatus: (id: string): Promise<ConnectionAccessStatus> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/access', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spSetSiteGroupMap: async (id: string, mapping: Record<string, string[]>): Promise<void> => {
+      await unwrap(
+        api.PATCH('/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map', {
+          params: { path: { connection_id: id } },
+          body: { mapping },
+        }),
+      )
     },
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>

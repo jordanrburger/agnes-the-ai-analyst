@@ -5756,8 +5756,11 @@ never touches `semantic_models` before approval. Shared guards for both
 roles: schema-invalid 422; a slug owned by an imported source 409
 `source_owned` (stronger than the raw admin POST — apply refuses to shadow
 an imported model even for admins); a stale `expected_content_hash` 409
-`stale_document` (the optimistic lock for read → modify → re-apply). The
-non-admin branch also 409s `duplicate_pending` while an earlier proposal for
+`stale_document` (the optimistic lock for read → modify → re-apply).
+Concurrent admin applies of one slug run one after another; a call that
+waits longer than the database pool timeout answers 409
+`apply_in_progress`, and one that cannot get a database connection for the
+wait answers 503 `apply_unavailable` (retry both). The non-admin branch also 409s `duplicate_pending` while an earlier proposal for
 the same slug awaits review, and 403s `studio_disabled` when the Studio
 toggle is off. CLI: `agnes semantic-model apply`. MCP:
 `apply_semantic_model`.
@@ -8354,8 +8357,40 @@ the paths the person added, matched ignoring case), carries a secret file such a
 `max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
 the code as the `[remote rejected]` reason.
 
+**Repository Writer Lease.** One place at a time, the person's laptop or a run
+in Agnes, may write the repository.
+
+- `GET /api/me/knowledge-repository/lease` — holder kind, ref and label,
+  `generation`, `expires_at`, and `enforced`; never the token.
+- `POST /api/me/knowledge-repository/lease` — body `{"holder_kind":
+  "laptop"|"agnes", "holder_ref", "holder_label"}`. Granted (`201`) when the
+  lease is free or expired: a new `token`, and `generation` grows (`took_over:
+  true` when an expired lease was replaced). The same `holder_ref` renews it
+  with a new token (`200`), and the token it held before stops working: a
+  second process of the same holder reuses the first one's token instead of
+  acquiring again. Anyone else gets `409 repository_lease_held` with the holder's
+  kind, label and expiry. The lease lasts `knowledge_repository.lease_ttl_minutes`
+  (default 20).
+- `POST /api/me/knowledge-repository/lease/renew` — the token in the
+  `X-Agnes-Lease-Token` header; `409 repository_lease_lost` once it expired,
+  was released or was taken over.
+- `DELETE /api/me/knowledge-repository/lease` — the token in the same header
+  (`204`); `?force=true` frees it without the token and bumps `generation`,
+  so the old holder can never push again. Admins cannot release anyone's lease.
+
+The first lease ever taken on a repository switches enforcement on for good:
+from then on a push must carry the current lease in the `X-Agnes-Lease-Token`
+and `X-Agnes-Lease-Generation` headers (`git -c http.extraHeader=...`), or it
+is refused, `409 repository_lease_not_held` without one and `409
+repository_lease_lost` with an old one. A repository that never had a lease
+accepts lease-free pushes. Pushes, lease changes, the erase and Local-Only
+Path edits are serialised on one lock per repository, held across replicas, so
+an unleased push lands wholly before the first lease or not at all.
+
 - /api/me/knowledge-repository
 - /api/me/knowledge-repository/local-only-paths
+- /api/me/knowledge-repository/lease
+- /api/me/knowledge-repository/lease/renew
 
 ### `/api/admin/knowledge-repositories` — Personal Knowledge Repository counts
 

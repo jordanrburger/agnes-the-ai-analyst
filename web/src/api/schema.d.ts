@@ -22174,6 +22174,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Lease
+         * @description Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token.
+         */
+        get: operations["get_lease_api_me_knowledge_repository_lease_get"];
+        put?: never;
+        /**
+         * Acquire Lease
+         * @description Take the writer lease of your repository for `lease_ttl_minutes`. Granted (`201`) when the lease is free or expired: a new token, and `generation` grows. Renewed (`200`) with a new token when the same `holder_ref` holds it, which ends the old token, so a second process of one holder reuses the first one's token; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.
+         */
+        post: operations["acquire_lease_api_me_knowledge_repository_lease_post"];
+        /**
+         * Release Lease
+         * @description Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.
+         */
+        delete: operations["release_lease_api_me_knowledge_repository_lease_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/lease/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew Lease
+         * @description Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing.
+         */
+        post: operations["renew_lease_api_me_knowledge_repository_lease_renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/local-only-paths": {
         parameters: {
             query?: never;
@@ -24465,6 +24513,10 @@ export interface paths {
          *     Shared guards, both roles: schema-invalid documents 422; a slug owned by
          *     an imported source 409 ``source_owned``; a supplied
          *     ``expected_content_hash`` that no longer matches 409 ``stale_document``.
+         *     The admin branch runs concurrent applies of one slug one after another
+         *     and answers 409 ``apply_in_progress`` after waiting longer than the
+         *     database pool timeout, or 503 ``apply_unavailable`` without a database
+         *     connection for the wait.
          *     The non-admin branch additionally 409s ``duplicate_pending`` while an
          *     earlier proposal for the same slug awaits review, and 403s
          *     ``studio_disabled`` when the instance-level Studio toggle is off (the
@@ -48706,6 +48758,11 @@ export interface components {
             arguments: {
                 [key: string]: unknown;
             };
+            /**
+             * For Model
+             * @default false
+             */
+            for_model: boolean;
         };
         /** InvokeResponse */
         InvokeResponse: {
@@ -49458,6 +49515,104 @@ export interface components {
             name: string;
             /** Participation Pct */
             participation_pct: number;
+        };
+        /**
+         * LeaseGrant
+         * @description The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`.
+         */
+        LeaseGrant: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /**
+             * Enforced
+             * @default false
+             */
+            enforced: boolean;
+            /** Enforced At */
+            enforced_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Generation
+             * @default 0
+             */
+            generation: number;
+            /** Held */
+            held: boolean;
+            /** Holder Kind */
+            holder_kind?: ("laptop" | "agnes") | null;
+            /** Holder Label */
+            holder_label?: string | null;
+            /** Holder Ref */
+            holder_ref?: string | null;
+            /**
+             * Renewed
+             * @default false
+             */
+            renewed: boolean;
+            /** Token */
+            token: string;
+            /**
+             * Took Over
+             * @default false
+             */
+            took_over: boolean;
+        };
+        /** LeaseRequest */
+        LeaseRequest: {
+            /**
+             * Holder Kind
+             * @default laptop
+             * @enum {string}
+             */
+            holder_kind: "laptop" | "agnes";
+            /**
+             * Holder Label
+             * @default
+             */
+            holder_label: string;
+            /** Holder Ref */
+            holder_ref: string;
+        };
+        /**
+         * LeaseState
+         * @description The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token.
+         */
+        LeaseState: {
+            /** Acquired At */
+            acquired_at?: string | null;
+            /**
+             * Enforced
+             * @default false
+             */
+            enforced: boolean;
+            /** Enforced At */
+            enforced_at?: string | null;
+            /**
+             * Expired
+             * @default false
+             */
+            expired: boolean;
+            /** Expires At */
+            expires_at?: string | null;
+            /**
+             * Generation
+             * @default 0
+             */
+            generation: number;
+            /** Held */
+            held: boolean;
+            /** Holder Kind */
+            holder_kind?: ("laptop" | "agnes") | null;
+            /** Holder Label */
+            holder_label?: string | null;
+            /** Holder Ref */
+            holder_ref?: string | null;
         };
         /** LedgerEntryView */
         LedgerEntryView: {
@@ -59388,6 +59543,11 @@ export interface components {
             corpora: string[];
             /** Enabled */
             enabled: boolean;
+            /**
+             * Hierarchy
+             * @default false
+             */
+            hierarchy: boolean;
             /** Interval Label */
             interval_label: string | null;
             /** Interval Minutes */
@@ -60968,8 +61128,18 @@ export interface components {
             certificate_status: string | null;
             /** Collections No Group */
             collections_no_group: number;
+            /**
+             * Collections Total
+             * @default 0
+             */
+            collections_total: number;
             /** Crawl Status */
             crawl_status: string | null;
+            /**
+             * Document Permissions
+             * @default false
+             */
+            document_permissions: boolean;
             /**
              * Extraction Ready
              * @default false
@@ -60984,6 +61154,16 @@ export interface components {
             facts_extraction_ready: boolean;
             /** Facts Extraction Unready Switch */
             facts_extraction_unready_switch?: string | null;
+            /**
+             * Group Names
+             * @default []
+             */
+            group_names: string[];
+            /**
+             * Groups Matched
+             * @default 0
+             */
+            groups_matched: number;
             /** Next Run At */
             next_run_at?: string | null;
         };
@@ -62665,6 +62845,11 @@ export interface components {
              */
             status: "active" | "dormant" | "retired" | "merged";
             /**
+             * Trend
+             * @description Weekly conversations and success rate over the last four weeks, oldest first; only with `trend`.
+             */
+            trend?: components["schemas"]["TaxonomyTrendPoint"][] | null;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -62772,6 +62957,23 @@ export interface components {
             nodes: components["schemas"]["TaxonomyNode"][];
             placement: components["schemas"]["TaxonomyPlacement"];
             run: components["schemas"]["TaxonomyRun"] | null;
+        };
+        /** TaxonomyTrendPoint */
+        TaxonomyTrendPoint: {
+            /** Conversations */
+            conversations: number;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Success Rate */
+            success_rate: number | null;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
         };
         /** TelegramStatusResponse */
         TelegramStatusResponse: {
@@ -83550,6 +83752,12 @@ export interface operations {
                 agent_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
+                /** @description Text search over `task_label` and `task_summary`: case-insensitive, every whitespace-separated word must appear in one of the two (the first 8 words count). Needs the `session_analysis_hierarchy` switch. */
+                q?: string | null;
+                /** @description Only conversations whose path reaches this Conversation Theme id. Needs the `session_analysis_hierarchy` switch. */
+                theme?: string | null;
+                /** @description Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch. */
+                topic?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -83882,6 +84090,8 @@ export interface operations {
             query?: {
                 /** @description Window, in days, for each node's health. */
                 days?: number;
+                /** @description Add each node's weekly success over the last four weeks. Needs the `session_analysis_hierarchy` switch. */
+                trend?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -109597,6 +109807,202 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_lease_api_me_knowledge_repository_lease_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acquire_lease_api_me_knowledge_repository_lease_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The same holder renewed the lease it already held */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseGrant"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseGrant"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_lease_api_me_knowledge_repository_lease_delete: {
+        parameters: {
+            query?: {
+                /** @description Free the lease whoever holds it; the old holder can no longer push */
+                force?: boolean;
+            };
+            header?: {
+                "X-Agnes-Lease-Token"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    renew_lease_api_me_knowledge_repository_lease_renew_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Lease-Token"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeaseState"];
+                };
             };
             /** @description Not authenticated */
             401: {
