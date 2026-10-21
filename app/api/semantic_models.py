@@ -52,7 +52,7 @@ from app.services.semantic_object_detail import (
     build_semantic_object_detail,
 )
 from src.audit_helpers import client_kind_from_user
-from src.db_pg import semantic_model_apply_lease
+from src.db_pg import SemanticModelApplyLeaseBusy, semantic_model_apply_lease
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -558,8 +558,11 @@ def apply_manual_model(
     before, under ``source='manual'``.
     """
     slug, result = _validated_slug(document)
-    with semantic_model_apply_lease(slug):
-        return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
+    try:
+        with semantic_model_apply_lease(slug):
+            return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
+    except SemanticModelApplyLeaseBusy as exc:
+        raise SemanticApplyError("apply_in_progress", str(exc)) from None
 
 
 def _apply_manual_model_locked(

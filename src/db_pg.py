@@ -1155,6 +1155,14 @@ def conversation_export_lease() -> Iterator[bool]:
 
 _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
 
+_SEMANTIC_MODEL_APPLY_LEASE_WAIT_SECONDS = 15.0
+
+_SEMANTIC_MODEL_APPLY_LEASE_POLL_SECONDS = 0.05
+
+
+class SemanticModelApplyLeaseBusy(TimeoutError):
+    pass
+
 
 @contextlib.contextmanager
 def semantic_model_apply_lease(slug: str) -> Iterator[None]:
@@ -1163,14 +1171,29 @@ def semantic_model_apply_lease(slug: str) -> Iterator[None]:
         return
     params = {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug}
     engine = get_engine()
-    with engine.connect() as conn:
-        conn.execute(sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"), params)
-        conn.commit()
+    deadline = time.monotonic() + _SEMANTIC_MODEL_APPLY_LEASE_WAIT_SECONDS
+    while True:
+        conn = engine.connect()
         try:
-            yield
-        finally:
+            acquired = conn.execute(sa.text("SELECT pg_try_advisory_lock(:ns, hashtext(:slug))"), params).scalar()
+            conn.commit()
+        except BaseException:
+            conn.close()
+            raise
+        if acquired:
+            break
+        conn.close()
+        if time.monotonic() >= deadline:
+            raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
+        time.sleep(_SEMANTIC_MODEL_APPLY_LEASE_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        try:
             conn.execute(sa.text("SELECT pg_advisory_unlock(:ns, hashtext(:slug))"), params)
             conn.commit()
+        finally:
+            conn.close()
 
 
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
