@@ -5,7 +5,7 @@ from pathlib import Path
 
 from cli.lib.private_list import read_all_private
 from cli.lib.removal_outcome import FAILED, REPORTED_FAILURE, Outcome, refused, request_failure
-from cli.lib.upload_log import mark_private_failed, mark_private_sent, read_private_failures, read_private_sent
+from cli.lib.upload_log import mark_private_failed, mark_private_sent, read_private_sent
 
 PRIVATE_CAPABILITY = "session-private"
 
@@ -59,17 +59,16 @@ def send_private(workspace: Path, session_id: str) -> Outcome:
     return Outcome(REMOVED if removed else RECORDED)
 
 
-def next_private_attempt(workspace: Path, session_id: str, now: datetime) -> datetime | None:
-    failures = read_private_failures(workspace, session_id)
+def next_private_attempt(failures: list[datetime], now: datetime) -> datetime | None:
     if not failures or failures[-1] > now:
         return None
     delay = REPORTED_FAILURE_RETRY_DELAYS[min(len(failures), len(REPORTED_FAILURE_RETRY_DELAYS)) - 1]
     return failures[-1] + delay
 
 
-def send_private_when_due(workspace: Path, session_id: str) -> Outcome:
+def send_private_when_due(workspace: Path, session_id: str, failures: list[datetime]) -> Outcome:
     now = datetime.now(UTC)
-    due = next_private_attempt(workspace, session_id, now)
+    due = next_private_attempt(failures, now)
     if due is not None and now < due:
         return Outcome(FAILED, f"{REPORTED_FAILURE}; next attempt after {due.strftime('%Y-%m-%d %H:%M:%S')} UTC")
     return send_private(workspace, session_id)

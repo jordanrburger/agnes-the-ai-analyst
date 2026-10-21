@@ -258,21 +258,21 @@ def mark_private_failed(workspace: Path, session_id: str, when: datetime | None 
         f.write(f"{_iso(when)}\t{session_id}\n")
 
 
-def read_private_failures(workspace: Path, session_id: str) -> list[datetime]:
+def read_private_failures(workspace: Path) -> dict[str, list[datetime]]:
     try:
         text = private_failed_log_path(workspace).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
-    failures: list[datetime] = []
+        return {}
+    failures: dict[str, list[datetime]] = {}
     for raw in text.splitlines():
         parts = raw.split("\t")
-        if len(parts) < 2 or parts[1].strip() != session_id:
+        if len(parts) < 2 or not parts[1].strip():
             continue
         try:
             when = datetime.fromisoformat(parts[0].strip())
         except ValueError:
             continue
-        failures.append(when if when.tzinfo else when.replace(tzinfo=UTC))
+        failures.setdefault(parts[1].strip(), []).append(when if when.tzinfo else when.replace(tzinfo=UTC))
     return failures
 
 
