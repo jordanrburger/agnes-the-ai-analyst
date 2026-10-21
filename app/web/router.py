@@ -11073,7 +11073,7 @@ def _chat_default_starters(
         _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
-        for index, m in enumerate(metric_repo().list() or []):
+        for index, m in enumerate(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or []))):
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
@@ -11245,7 +11245,7 @@ def _chat_agent_reach(
     def _metrics():
         if not _metrics_cache:
             try:
-                _metrics_cache.append(list(metric_repo().list() or []))
+                _metrics_cache.append(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or [])))
             except Exception:
                 logger.exception("chat empty state: metric list read failed")
                 _metrics_cache.append([])
