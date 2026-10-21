@@ -502,10 +502,20 @@ def list_apps(
     search: str = typer.Argument("", help="Words to find in an app's name, slug, description or owner"),
     limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
+    view: str = typer.Option(
+        "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List data apps you can see (owner, Admin, or a granted group)."""
-    params = {**({"kind": "linked"} if linked else {}), **({"q": search} if search else {})} or None
+    """List data apps you can see (owner, collaborator, or a granted group); admins add --view instance for every app."""
+    if view not in ("mine", "shared", "all", "instance"):
+        typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
+        raise typer.Exit(2)
+    params = {
+        **({"kind": "linked"} if linked else {}),
+        **({"q": search} if search else {}),
+        **({"view": view} if view != "all" else {}),
+    } or None
     resp = api_get("/api/data-apps", params=params)
     if resp.status_code != 200:
         _fail(resp)

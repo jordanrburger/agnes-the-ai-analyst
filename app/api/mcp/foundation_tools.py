@@ -9020,7 +9020,11 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
+    async def data_apps_list(
+        kind: Literal["", "hosted", "linked"] = "",
+        query: str = "",
+        view: Literal["mine", "shared", "all", "instance"] = "all",
+    ) -> dict:
         """List data apps you can see (RBAC-filtered).
 
         Visible to any authenticated user: apps you own, apps a group you're
@@ -9039,14 +9043,22 @@ def register_foundation_tools(
             query: Optional words to find in an app's name, slug, description
                   or owner (case and accent insensitive, every word must
                   match); empty lists all.
+            view: ``"all"`` (default: apps you own, collaborate on, or were
+                  granted), ``"mine"`` (you own or collaborate on),
+                  ``"shared"`` (reachable through a grant only) or
+                  ``"instance"`` (every app on the instance, admins only).
 
-        Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
+        Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
         static MCP tool list has no per-instance filtering), so it returns a
         friendly ``data_apps_disabled`` payload (not an error) in that case,
         like the other data-app tools below.
         """
-        params = {**({"kind": kind} if kind else {}), **({"q": query} if query else {})} or None
+        params = {
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+        } or None
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
             if _is_data_apps_disabled_response(r):

@@ -2255,6 +2255,12 @@ def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
     return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
 
 
+def _granted_data_app_slugs(user_id: str) -> set[str]:
+    from src.grant_scopes import grants_reaching_user
+
+    return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2268,10 +2274,19 @@ async def list_data_apps(
     kind: str | None = None,
     source: str | None = None,
     q: str | None = None,
+    view: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
+    if view not in (None, "", "mine", "shared", "all", "instance"):
+        raise HTTPException(status_code=400, detail="invalid_view")
+    instance_view = view == "instance"
+    if instance_view and not is_user_admin(user["id"]):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
     cfg = _effective_config()
     # Drafts are working copies layered on a parent app, not independent
     # apps a caller should stumble onto in the human-facing/CLI list —
@@ -2282,6 +2297,8 @@ async def list_data_apps(
     repo = data_apps_repo()
     caller_is_admin = is_user_admin(user["id"])
     collaborating_ids = _collaborating_app_ids(user)
+    personal_scope = caller_is_admin and not instance_view
+    granted_slugs = _granted_data_app_slugs(user["id"]) if personal_scope else set()
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -2298,7 +2315,15 @@ async def list_data_apps(
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         collaborates = r["id"] in collaborating_ids
-        if not (collaborates or _can_view(user, r)):
+        mine = collaborates or r["owner_user_id"] == user["id"]
+        if view == "mine" and not mine:
+            continue
+        if view == "shared" and mine:
+            continue
+        if personal_scope:
+            if not (mine or r["slug"] in granted_slugs):
+                continue
+        elif not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
