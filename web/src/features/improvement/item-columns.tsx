@@ -29,6 +29,8 @@ export function itemFacets(domains: Domain[]): Facet<Item>[] {
       key: 'verification',
       label: 'Verification',
       values: (row) => [label(ITEM_VERIFICATION_LABELS, row.verification)],
+      options: Object.values(ITEM_VERIFICATION_LABELS),
+      order: Object.values(ITEM_VERIFICATION_LABELS),
     },
   ]
 }

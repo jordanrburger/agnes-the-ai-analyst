@@ -225,12 +225,12 @@ class MemoryVerificationOut(BaseModel):
     cost_usd: float
     started_at: str | None
     finished_at: str | None
-    candidate_passes: int = Field(0, description="Right answers with the proposal, over its own checks' finished runs.")
-    candidate_attempts: int = Field(0, description="Answers with the proposal, over its own checks' finished runs.")
-    baseline_passes: int = Field(0, description="Right answers without the proposal, over its own checks' finished runs.")
-    baseline_attempts: int = Field(0, description="Answers without the proposal, over its own checks' finished runs.")
+    candidate_passes: int = Field(description="Right answers with the proposal, over its own checks' finished runs.")
+    candidate_attempts: int = Field(description="Answers with the proposal, over its own checks' finished runs.")
+    baseline_passes: int = Field(description="Right answers without the proposal, over its own checks' finished runs.")
+    baseline_attempts: int = Field(description="Answers without the proposal, over its own checks' finished runs.")
     worse_checks: list[MemoryWorseCheckOut] = Field(
-        default_factory=list, description="Checks that got more answers wrong with the proposal than without it."
+        description="Checks that got more answers wrong with the proposal than without it."
     )
 
 

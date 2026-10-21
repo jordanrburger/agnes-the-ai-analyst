@@ -10,6 +10,8 @@ import {
 } from '../../patterns'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
+import { checkState } from './check-state'
+import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
@@ -94,6 +96,7 @@ export function proposalHeader(
           ? { href: '/metric-catalog', label: 'Metrics' }
           : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    badges: gap ? undefined : <CheckMark proposal={proposal} />,
     facts: [
       { label: 'Why', value: whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
@@ -245,13 +248,18 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
   return {
     id: 'checks',
     title: 'Checks',
-    meta: evaluation ? undefined : 'Not evaluated yet',
+    meta: evaluation ? undefined : <CheckMark proposal={proposal} />,
     body: (
       <>
         {evaluation && (
           <FactList layout="grid" facts={evaluationFacts(proposal.status, evaluation)} />
         )}
-        <ChecksList client={client} params={{ proposal_id: proposal.id }} />
+        <ChecksList
+          client={client}
+          params={{ proposal_id: proposal.id }}
+          emptyText={evaluation ? undefined : checkState(proposal).detail}
+          worse={evaluation?.worse_checks.map((check) => check.check_id)}
+        />
       </>
     ),
   }
