@@ -52,7 +52,7 @@ from src.artifacts.action_dispatch import (
     prepare_guard,
 )
 from src.mcp_tool_shape import passthrough_schema_problem
-from src.mcp_tooling import passthrough_tool_result, tool_result_is_error
+from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, sibling_tool_names, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -331,6 +331,12 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    text, data = cap_passthrough_result(
+        text,
+        data,
+        tool_name=call.original_name,
+        sibling_names=lambda: sibling_tool_names(call.source.get("id")),
+    )
     return passthrough_tool_result(text, data)
 
 

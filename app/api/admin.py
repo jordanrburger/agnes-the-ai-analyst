@@ -6562,6 +6562,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "connection snippet Agnes hands out is header-based already."
             ),
         },
+        "passthrough_max_chars": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "Largest tool result, in characters, that a registered MCP source's tool "
+                "may hand to the model. A bigger result is cut to this size and says so. "
+                "0 (the default) disables the cap; 100000 is the recommended value to turn it on. "
+                "Read per call, so a change applies to the next one."
+            ),
+        },
         "session_pool": {
             "kind": "bool",
             "default": _flag_default("mcp", "session_pool", True),

@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
-from collections.abc import Callable, Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from typing import Any
 
 import pydantic_core
@@ -1160,6 +1160,199 @@ def progressive_tool(
         return decorate
 
     return tool
+
+
+DEFAULT_PASSTHROUGH_MAX_CHARS = 0
+
+
+def passthrough_max_chars() -> int:
+    from app.instance_config import get_value
+
+    try:
+        return int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
+    except (TypeError, ValueError):
+        return DEFAULT_PASSTHROUGH_MAX_CHARS
+
+
+_LISTING_PREFIXES = ("list_", "search_", "find_", "get_")
+
+
+def detail_tool_for(tool_name: str, sibling_names: Callable[[], Sequence[str]] | None) -> str | None:
+    base = next((tool_name[len(p) :] for p in _LISTING_PREFIXES if tool_name.startswith(p)), "")
+    if not base:
+        return None
+    singulars = [base[:-3] + "y"] if base.endswith("ies") else []
+    if base.endswith("s"):
+        singulars.append(base[:-1])
+    if sibling_names is None:
+        return None
+    available = set(sibling_names()) - {tool_name}
+    for singular in singulars:
+        for candidate in (
+            f"get_{singular}",
+            f"read_{singular}",
+            f"fetch_{singular}",
+            f"get_{singular}_by_id",
+            f"get_{singular}_details",
+        ):
+            if candidate in available:
+                return candidate
+    return None
+
+
+def _largest_list_key(payload: Any) -> str | None:
+    if isinstance(payload, list):
+        return ""
+    if not isinstance(payload, dict):
+        return None
+    lists = {k: v for k, v in payload.items() if isinstance(v, list) and v}
+    return max(lists, key=lambda k: len(json.dumps(lists[k], default=str))) if lists else None
+
+
+def _with_kept_items(payload: Any, key: str, kept: list) -> Any:
+    return kept if key == "" else {**payload, key: kept}
+
+
+def _shorten_listing(
+    payload: Any, cap: int, note_for: Callable[[int, int], str], wrapper: str | None = None
+) -> tuple[str, Any, int, int] | None:
+    key = _largest_list_key(payload)
+    if key is None:
+        return None
+    items = payload if key == "" else payload[key]
+    total = len(items)
+
+    def render(kept: int) -> tuple[str, Any]:
+        candidate = _with_kept_items(payload, key, items[:kept])
+        return json.dumps(candidate, ensure_ascii=False, default=str) + note_for(kept, total), candidate
+
+    def wrapped_fits(candidate: Any) -> bool:
+        if wrapper is None:
+            return True
+        wrapped = {wrapper: json.dumps(candidate, ensure_ascii=False, default=str)}
+        return len(json.dumps(wrapped, ensure_ascii=False)) <= cap
+
+    whole = json.dumps(payload, ensure_ascii=False, default=str)
+    if len(whole) <= cap and wrapped_fits(payload):
+        return whole, payload, total, total
+    lo, hi = 0, total - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        text, candidate = render(mid)
+        if len(text) <= cap and wrapped_fits(candidate):
+            lo = mid
+        else:
+            hi = mid - 1
+    text, candidate = render(lo)
+    if lo == 0 or len(text) > cap or not wrapped_fits(candidate):
+        return None
+    return text, candidate, lo, total
+
+
+def sibling_tool_names(source_id: str | None) -> list[str]:
+    if not source_id:
+        return []
+    from src.repositories import tool_registry_repo
+
+    return [row["original_name"] for row in tool_registry_repo().list_for_source(source_id) if row.get("original_name")]
+
+
+def _wire_size(text: str, data: Any) -> int:
+    if data is None:
+        return len(text)
+    try:
+        return max(len(text), len(json.dumps(data, ensure_ascii=False, default=str)))
+    except (TypeError, ValueError):
+        return len(text)
+
+
+def _serialize(data: Any) -> str | None:
+    try:
+        return json.dumps(data, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return None
+
+
+def _wrapper_key(text: str, data: Any) -> str | None:
+    if isinstance(data, dict) and len(data) == 1:
+        key, value = next(iter(data.items()))
+        if isinstance(value, str) and value == text:
+            return key
+    return None
+
+
+def _text_is_the_payload(text: str, data: Any) -> bool:
+    if data is None:
+        return True
+    try:
+        return json.loads(text) == data
+    except ValueError:
+        return False
+
+
+def _fit_with_note(text: str, note: str, cap: int) -> str:
+    return (text if len(text) + len(note) <= cap else text[: max(0, cap - len(note))]) + note
+
+
+def cap_passthrough_result(
+    text: str,
+    data: Any,
+    *,
+    tool_name: str,
+    sibling_names: Callable[[], Sequence[str]] | None = None,
+) -> tuple[str, Any]:
+    cap = passthrough_max_chars()
+    if cap <= 0:
+        return text, data
+    wrapper = _wrapper_key(text, data)
+    size = len(text) if wrapper else _wire_size(text, data)
+    if size <= cap:
+        return text, data
+    detail_tool = detail_tool_for(tool_name, sibling_names)
+    next_step = (
+        "List only identifiers or names first, then request detail for the specific ids needed"
+        + (f" with `{detail_tool}`" if detail_tool else "")
+        + ". Narrow the request (a filter, a smaller page, specific ids) to see the rest."
+    )
+
+    def listing_note(kept: int, total: int) -> str:
+        return (
+            f"\n\n[{tool_name}: showing {kept:,} of {total:,} items; the full result was {size:,} characters "
+            f"and the limit is {cap:,}. {next_step}]"
+        )
+
+    cut_note = (
+        f"\n\n[{tool_name}: result shortened from {size:,} to {cap:,} characters before reaching "
+        "the model. Narrow the request (a smaller page, a section, specific ids) to see the rest.]"
+    )
+
+    if wrapper or _text_is_the_payload(text, data):
+        payload = None if wrapper else data
+        if not isinstance(payload, (dict, list)):
+            try:
+                payload = json.loads(text)
+            except ValueError:
+                payload = None
+        shortened = _shorten_listing(payload, cap, listing_note, wrapper) if isinstance(payload, (dict, list)) else None
+        if shortened is not None and wrapper:
+            return shortened[0], {wrapper: json.dumps(shortened[1], ensure_ascii=False, default=str)}
+        if shortened is not None:
+            return shortened[0], (shortened[1] if data is not None else None)
+        return _fit_with_note(text, cut_note, cap), None
+
+    serialized = _serialize(data)
+    data_oversized = serialized is None or len(serialized) > cap
+    if not data_oversized and len(text) <= cap:
+        return text, data
+    if not data_oversized:
+        return _fit_with_note(text, cut_note, cap), data
+    if isinstance(data, (dict, list)):
+        for share in (4, 8, 16, 0):
+            summary = text[: cap // share] if share else ""
+            shortened = _shorten_listing(data, cap - len(summary) - 2, listing_note)
+            if shortened is not None:
+                return (f"{summary}\n\n{shortened[0]}" if summary else shortened[0]), shortened[1]
+    return _fit_with_note(f"{text}\n\n{serialized}" if serialized else text, cut_note, cap), None
 
 
 def passthrough_tool_result(text: str, data: Any) -> CallToolResult:

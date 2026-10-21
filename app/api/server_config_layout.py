@@ -1929,6 +1929,15 @@ FIELDS: dict[str, _Field] = {
         "header. Off by default because addresses leak into logs and "
         "browser history.",
     },
+    "mcp.passthrough_max_chars": {
+        "label": "Largest MCP tool result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest tool result, in characters, that a registered MCP source may hand "
+        "to the chat model. A bigger result is cut to this size and says so. Off by "
+        "default (0); 100000 is the recommended value to turn it on.",
+    },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
         "area": "server",
