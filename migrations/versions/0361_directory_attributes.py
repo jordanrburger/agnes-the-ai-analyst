@@ -20,9 +20,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.drop_index("ix_org_snapshot_members_source", table_name="org_snapshot_members")
-    op.drop_table("org_snapshot_members")
-    op.drop_table("org_snapshots")
     op.create_table(
         "org_sources",
         sa.Column("source", sa.String(), primary_key=True),
@@ -45,6 +42,29 @@ def upgrade() -> None:
     )
     op.create_index("ix_user_org_attributes_source", "user_org_attributes", ["source"])
     op.create_index("ix_user_org_attributes_unit", "user_org_attributes", ["unit"])
+    op.execute(
+        """INSERT INTO org_sources
+             (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
+           SELECT source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+           FROM org_snapshots"""
+    )
+    op.execute(
+        """INSERT INTO user_org_attributes (email, source, unit, unit_path, manager_email, title, updated_at)
+           SELECT DISTINCT ON (lower(trim(u.email)))
+                  lower(trim(u.email)), m.source, COALESCE(m.team, m.tribe),
+                  CASE
+                    WHEN m.tribe IS NOT NULL AND m.team IS NOT NULL THEN jsonb_build_array(m.tribe, m.team)
+                    WHEN m.tribe IS NOT NULL THEN jsonb_build_array(m.tribe)
+                    WHEN m.team IS NOT NULL THEN jsonb_build_array(m.team)
+                  END,
+                  m.manager_email, m.title, m.generated_at
+           FROM org_snapshot_members m
+           JOIN users u ON u.id = m.user_id
+           ORDER BY lower(trim(u.email)), u.created_at, u.id"""
+    )
+    op.drop_index("ix_org_snapshot_members_source", table_name="org_snapshot_members")
+    op.drop_table("org_snapshot_members")
+    op.drop_table("org_snapshots")
 
 
 def downgrade() -> None:

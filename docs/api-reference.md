@@ -4158,12 +4158,14 @@ within 15 minutes whichever door the person used. Admin only; Postgres app-state
 
 An admin imports where people sit in the company: per person an email plus optional `unit`,
 `unit_path` (the units from the top of the company down to the person's own, so `["Engineering",
-"Platform", "Data Platform"]`), `manager_email` and `title`. `PUT /sources/{source}` replaces every
+"Platform", "Data Platform"]`, whose last entry must be the unit itself, else
+`422 directory_rows_inconsistent`), `manager_email` and `title`. `PUT /sources/{source}` replaces every
 row an earlier import from the same source stored. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once across all
 sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
-imported times, row, matched and unmatched counts). Both are audited (`directory.import`,
+imported times, and how many people each holds and how many of them have an account, counted at
+read time). Both are audited (`directory.import`,
 `directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). CLI: `agnes admin directory import <file.json|file.csv>
 --source <name>` (CSV `unit_path` is `/`-separated) and `agnes admin directory sources`.
@@ -4184,7 +4186,9 @@ working for one, can read the imported directory. `GET /person?email=` answers o
 unit, `unit_path`, manager (as a card), title, direct reports, and `in_directory: false` with empty
 fields for an account the directory does not know; without `email` it is the caller's own card.
 `GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
-or below it, and the people whose own unit it is. 404 for an unknown email or unit name. Audited as
+or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels, and
+a bare name found in several branches answers `409 directory_unit_ambiguous` with the paths. 404 for
+an unknown email or unit name. Audited as
 `directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
 `agnes directory unit <name>`.
 

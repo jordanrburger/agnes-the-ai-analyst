@@ -4,6 +4,7 @@ import csv
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import typer
 
@@ -95,7 +96,7 @@ def import_rows(
         raise typer.Exit(1)
     resolved_generated_at = generated_at or _text(meta.get("generated_at")) or datetime.now(UTC).isoformat()
     resp = api_put(
-        f"{BASE}/sources/{resolved_source}",
+        f"{BASE}/sources/{quote(resolved_source, safe='')}",
         json={"generated_at": resolved_generated_at, "rows": rows},
         timeout=120.0,
     )

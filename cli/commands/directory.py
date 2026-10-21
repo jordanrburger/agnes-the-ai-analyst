@@ -14,9 +14,14 @@ def _fail(resp) -> None:
         body = resp.json()
         detail = body.get("detail") or body.get("error") or resp.text
         msg = detail.get("error") if isinstance(detail, dict) else detail
+        paths = detail.get("paths") if isinstance(detail, dict) else None
     except (ValueError, AttributeError):
-        msg = resp.text
+        msg, paths = resp.text, None
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    for path in paths or []:
+        typer.echo(f"  {' / '.join(path)}", err=True)
+    if paths:
+        typer.echo('Name the unit by its path, e.g. agnes directory unit "Sales / Operations".', err=True)
     raise typer.Exit(1)
 
 
@@ -46,7 +51,6 @@ def person(
     typer.echo(_card(body))
     if not body.get("in_directory"):
         typer.echo("  not in the imported directory")
-        return
     if body.get("unit_path"):
         typer.echo(f"  unit: {' / '.join(body['unit_path'])}")
     if body.get("manager"):
@@ -57,7 +61,7 @@ def person(
 
 @directory_app.command("unit")
 def unit(
-    name: str = typer.Argument(..., help="The unit's name as the directory spells it"),
+    name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Show one unit: its place in the tree, its sub-units and its people."""

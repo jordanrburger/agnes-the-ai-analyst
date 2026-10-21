@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from app.services.usage_stats import period_start as _period_start
-from app.instance_config import get_value
 from src.directory.resolve import NOT_IN_DIRECTORY, unit_for
 from src.repositories import (
     RequiresPostgresBackend,
@@ -391,19 +390,18 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
-LEADERBOARD_TEAMS_CHOICES = ("groups", "directory")
+def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
+    from app.switches import switch_value
 
-
-def leaderboard_teams_source() -> str:
-    value = str(get_value("instance", "activity_leaderboard_teams", default="groups") or "groups").strip().lower()
-    return value if value in LEADERBOARD_TEAMS_CHOICES else "groups"
-
-
-def _directory_teams(all_users: list[dict]) -> list[tuple[str, list[str]]]:
+    if switch_value("activity_leaderboard_teams") != "directory":
+        return None
     try:
-        unit_by_user = unit_for(all_users)
+        return unit_for(all_users)
     except RequiresPostgresBackend:
-        unit_by_user = {u["id"]: NOT_IN_DIRECTORY for u in all_users}
+        return None
+
+
+def _directory_teams(all_users: list[dict], unit_by_user: dict[str, str]) -> list[tuple[str, list[str]]]:
     teams: dict[str, list[str]] = {}
     for u in all_users:
         teams.setdefault(unit_by_user.get(u["id"]) or NOT_IN_DIRECTORY, []).append(u["id"])
@@ -438,10 +436,10 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     try:
         rows = usage_repo().summary_active_days_by_user(since)
         all_users = users_repo().list_all()
-        teams_from_directory = leaderboard_teams_source() == "directory"
+        unit_by_user = _directory_units(all_users)
         groups: list[dict] = []
         members_by_group: dict[str, list[dict]] = {}
-        if not teams_from_directory:
+        if unit_by_user is None:
             groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
             members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
     except Exception:
@@ -454,7 +452,11 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
     activity_by_user = {r["user_id"]: r for r in rows}
 
-    teams = _directory_teams(all_users) if teams_from_directory else _group_teams(groups, members_by_group, all_users)
+    teams = (
+        _directory_teams(all_users, unit_by_user)
+        if unit_by_user is not None
+        else _group_teams(groups, members_by_group, all_users)
+    )
     teams_for_user: dict[str, list[str]] = {}
     for name, member_ids in teams:
         for uid in member_ids:

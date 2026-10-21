@@ -37,14 +37,10 @@ def test_team_label_keeps_identity_and_statistics(name, label, initials):
     )
 
 
-def test_directory_teams_are_the_units_sorted_with_the_unknown_last(monkeypatch):
-    monkeypatch.setattr(
-        act,
-        "unit_for",
-        lambda users: {"a": "Data Platform", "b": "Engineering", "c": act.NOT_IN_DIRECTORY, "d": act.NOT_IN_DIRECTORY},
-    )
+def test_directory_teams_are_the_units_sorted_with_the_unknown_last():
+    units = {"a": "Data Platform", "b": "Engineering", "c": act.NOT_IN_DIRECTORY, "d": act.NOT_IN_DIRECTORY}
     users = [{"id": uid} for uid in ("a", "b", "c", "d")]
-    assert act._directory_teams(users) == [
+    assert act._directory_teams(users, units) == [
         ("Data Platform", ["a"]),
         ("Engineering", ["b"]),
         (act.NOT_IN_DIRECTORY, ["c", "d"]),

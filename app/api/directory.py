@@ -78,10 +78,12 @@ def get_directory_unit(
     user: Any = Depends(get_current_user),
     _pg: None = Depends(_directory_pg_gate),
 ) -> dict:
-    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. A name no imported row carries answers 404. It describes the organization; it grants nothing."""
+    """One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name no imported row carries answers 404. It describes the organization; it grants nothing."""
     found = resolve.unit(name)
     if found is None:
         raise HTTPException(status_code=404, detail={"error": "directory_unit_not_found"})
+    if "ambiguous" in found:
+        raise HTTPException(status_code=409, detail={"error": "directory_unit_ambiguous", "paths": found["ambiguous"]})
     log_safe(
         user_id=(user or {}).get("id") if isinstance(user, dict) else None,
         action="directory.unit_read",

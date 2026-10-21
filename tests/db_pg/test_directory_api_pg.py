@@ -77,3 +77,29 @@ class TestDirectoryImport:
 
         r = client.get("/api/directory/person", params={"email": "stranger@test.com"}, headers=_auth(analyst_token))
         assert r.status_code == 404
+
+    def test_inconsistent_rows_are_refused_and_a_shared_unit_name_needs_its_path(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        analyst_token = create_access_token("analyst1", "analyst@test.com")
+
+        r = _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]}])
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "directory_rows_inconsistent", "emails": ["analyst@test.com"]}
+
+        r = _import(
+            client,
+            admin_token,
+            [
+                {"email": "analyst@test.com", "unit_path": ["Sales", "Operations"]},
+                {"email": "admin@test.com", "unit_path": ["Engineering", "Operations"]},
+            ],
+        )
+        assert r.status_code == 200, r.text
+        r = client.get("/api/directory/unit", params={"name": "Operations"}, headers=_auth(analyst_token))
+        assert r.status_code == 409
+        assert r.json()["detail"]["paths"] == [["Engineering", "Operations"], ["Sales", "Operations"]]
+        r = client.get("/api/directory/unit", params={"name": "Sales / Operations"}, headers=_auth(analyst_token))
+        assert r.status_code == 200
+        assert [m["email"] for m in r.json()["members"]] == ["analyst@test.com"]

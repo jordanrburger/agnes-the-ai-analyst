@@ -17,8 +17,16 @@ def directory_available() -> bool:
         return False
 
 
+def _oldest_first(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(users, key=lambda u: (u.get("created_at") is None, str(u.get("created_at") or ""), u["id"]))
+
+
 def attributes_for_users(users: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    emails = {normalize_email(u.get("email")): u["id"] for u in users if normalize_email(u.get("email"))}
+    emails: dict[str, str] = {}
+    for u in _oldest_first(users):
+        email = normalize_email(u.get("email"))
+        if email:
+            emails.setdefault(email, u["id"])
     if not emails:
         return {}
     found = directory_repo().attributes_by_email(list(emails))
@@ -64,29 +72,45 @@ def person(email: str) -> dict[str, Any] | None:
     return view
 
 
+PATH_SEPARATOR = "/"
+
+
+def _path_of(member: dict[str, Any], leaf: str) -> tuple[list[str], int]:
+    path = list(member.get("unit_path") or ([member["unit"]] if member.get("unit") else []))
+    return path, (path.index(leaf) if leaf in path else len(path) - 1)
+
+
 def unit(name: str) -> dict[str, Any] | None:
-    wanted = (name or "").strip()
-    if not wanted:
+    parts = [p.strip() for p in (name or "").split(PATH_SEPARATOR) if p.strip()]
+    if not parts:
         return None
-    members = directory_repo().members_of_unit(wanted)
-    if not members:
+    leaf = parts[-1]
+    wanted_parents = parts[:-1] if len(parts) > 1 else None
+    branches: dict[tuple[str, ...], list[tuple[dict[str, Any], list[str], int]]] = {}
+    unplaced: list[tuple[dict[str, Any], list[str], int]] = []
+    for member in directory_repo().members_of_unit(leaf):
+        path, index = _path_of(member, leaf)
+        if member.get("unit_path"):
+            branches.setdefault(tuple(path[:index]), []).append((member, path, index))
+        else:
+            unplaced.append((member, path, index))
+    if wanted_parents is not None:
+        branches = {parents: rows for parents, rows in branches.items() if list(parents) == wanted_parents}
+    if len(branches) > 1:
+        return {"ambiguous": [[*parents, leaf] for parents in sorted(branches)]}
+    if branches:
+        (parents, rows), *_ = branches.items()
+        rows = [*rows, *unplaced]
+    elif unplaced and not wanted_parents:
+        parents, rows = (), unplaced
+    else:
         return None
-    direct = [m for m in members if m.get("unit") == wanted]
-    sub_units = sorted(
-        {
-            path[path.index(wanted) + 1]
-            for m in members
-            for path in [m.get("unit_path") or []]
-            if wanted in path and path.index(wanted) + 1 < len(path)
-        }
-    )
-    parents = next(
-        (path[: path.index(wanted)] for m in members for path in [m.get("unit_path") or []] if wanted in path), []
-    )
+    direct = [member for member, path, index in rows if index == len(path) - 1]
+    sub_units = sorted({path[index + 1] for _member, path, index in rows if index + 1 < len(path)})
     return {
-        "unit": wanted,
-        "unit_path": [*parents, wanted],
+        "unit": leaf,
+        "unit_path": [*parents, leaf],
         "sub_units": sub_units,
-        "member_count": len(members),
+        "member_count": len(rows),
         "members": [_person_view(m["email"], m, _account(m["email"])) for m in direct],
     }

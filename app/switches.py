@@ -1429,6 +1429,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_leaderboard_teams",
+        config_keys=("instance", "activity_leaderboard_teams"),
+        env_var="",
+        kind="select",
+        options=("groups", "directory"),
+        default="groups",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Where the Activity center leaderboard takes its team labels and Teams panel "
+            "from: `groups` (the instance's groups) or `directory` (each person's unit from "
+            "the directory an admin imported; people it does not know are 'Not in the "
+            "directory'). On an instance without a Postgres app-state backend `directory` "
+            "falls back to groups. Read on every render."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
         config_keys=("acl_sync", "sweep_interval_days"),
         env_var="AGNES_ACL_SWEEP_INTERVAL_DAYS",
