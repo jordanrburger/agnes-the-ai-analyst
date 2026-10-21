@@ -2,8 +2,6 @@ name: Release cut
 
 # The cut arithmetic lives in scripts/release_cut.py (pure functions, unit
 # tested in tests/test_release_cut.py); this workflow only wires it up.
-# A dispatch names the version it wants, so a run that opens no PR fails:
-# with an open cut PR in the way, or with nothing to cut.
 #
 # This workflow deliberately does NOT arm auto-merge (see the comment after
 # `gh pr create` below). release-cut-approve.yml approves the PR against the
