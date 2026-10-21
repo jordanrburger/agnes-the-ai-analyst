@@ -411,9 +411,20 @@ def create_user_identity(
         raise SystemExit(f"add member {email} -> {member_status}: {json.dumps(member_body)[:400]}")
 
     pacer.wait()
+    admin_set = secrets.token_urlsafe(32)
+    api.expect("POST", f"/api/users/{user_id}/set-password", json_body={"password": admin_set}, ok=(204,))
+    signed_in = httpx.post(
+        f"{api.base_url}/auth/password/login/web",
+        data={"email": email, "password": admin_set},
+        timeout=30.0,
+        follow_redirects=False,
+    )
+    if signed_in.status_code == 429:
+        raise SystemExit(f"web sign-in for {email} rate-limited (429) despite pacing — retry the run")
+    reset_token = (parse_qs(urlparse(signed_in.headers.get("location", "")).query).get("token") or [""])[0]
+    if signed_in.status_code != 303 or not reset_token:
+        raise SystemExit(f"web sign-in {email} -> {signed_in.status_code} without a reset link")
     password = secrets.token_urlsafe(32)
-    reset_body = api.expect("POST", f"/api/users/{user_id}/reset-password", ok=(200,))
-    reset_token = parse_qs(urlparse(reset_body["reset_url"]).query)["token"][0]
     confirm = httpx.post(
         f"{api.base_url}/auth/password/reset/confirm",
         data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
