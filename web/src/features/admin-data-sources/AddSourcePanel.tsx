@@ -491,11 +491,11 @@ export function AddSourcePanel({
     enabled: open && choice === 'databricks',
   })
   const dbxConnection = defaultConnection(dbxConnections.data ?? [])
-  if (dbxConnections.isSuccess && !dbxConnections.isFetching && !dbxSeeded) {
+  if (!dbxConnections.isFetching && dbxConnections.data !== undefined && !dbxSeeded) {
     setDbxSeeded(true)
     setDbxForm(dbxFormFrom(dbxConnection))
   }
-  if (sfConnections.isSuccess && !sfConnections.isFetching && !sfSeeded) {
+  if (!sfConnections.isFetching && sfConnections.data !== undefined && !sfSeeded) {
     setSfSeeded(true)
     setSfForm(sfFormFrom(sfConnection))
   }
