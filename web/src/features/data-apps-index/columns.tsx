@@ -22,7 +22,11 @@ const STATE_BADGE_COLOR: Record<string, BadgeColor> = {
 }
 
 function kindBadge(row: DataAppRow) {
-  return row.kind === 'linked' ? <Badge color="gray-inverse">Linked</Badge> : <span>Hosted</span>
+  return row.kind === 'linked' ? (
+    <Badge color="gray-inverse">Linked</Badge>
+  ) : (
+    <Badge color="blue-inverse">Hosted</Badge>
+  )
 }
 
 function stateBadge(row: DataAppRow) {
@@ -122,7 +126,7 @@ export function dataAppCard(
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
           <span style={{ position: 'absolute', left: 8, bottom: 8 }}>
-            <Badge color="gray-inverse">
+            <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 {row.kind === 'linked' ? (
                   <Link2 aria-hidden size={12} />

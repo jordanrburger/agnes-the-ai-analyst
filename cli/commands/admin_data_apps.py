@@ -7,7 +7,7 @@ import typer
 from cli.client import api_get, api_post, error_detail
 
 admin_data_apps_app = typer.Typer(
-    help="Admin: see every app, move one to another owner, clean up idle ones",
+    help="Admin: see every app, move one to another owner, remove unused ones",
     no_args_is_help=True,
 )
 
@@ -24,7 +24,7 @@ def usage(
     limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every app on the instance with its owner, state and how long it has been idle."""
+    """List every app on the instance with its owner, state and how long it has gone unused."""
     resp = api_get(_API + "/usage")
     if resp.status_code != 200:
         _fail(resp)
@@ -36,11 +36,11 @@ def usage(
     if not apps:
         typer.echo("No apps on this instance.")
         return
-    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'IDLE':>6s} {'OPENS':>6s}")
+    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s}")
     for a in apps:
         opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
         idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
-        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>6s} {opens:>6s}")
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {a['state']:10s} {idle:>7s} {opens:>6s}")
     typer.echo(f"{len(apps)} of {body['total']} apps.")
 
 
@@ -85,13 +85,13 @@ def transfer(
 
 @admin_data_apps_app.command("gc")
 def gc(
-    idle_days: int = typer.Option(90, "--idle-days", min=7, help="Apps not used for at least this many days"),
+    unused_days: int = typer.Option(90, "--unused-days", min=7, help="Apps not used for at least this many days"),
     delete: bool = typer.Option(False, "--delete", help="Delete the matching apps (default is a preview)"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Preview, or with --delete remove, apps nobody has used for a while."""
-    preview = api_post(f"{_API}/gc", json={"idle_days": idle_days, "dry_run": True})
+    preview = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": True})
     if preview.status_code != 200:
         _fail(preview)
     found = preview.json()
@@ -101,11 +101,11 @@ def gc(
             typer.echo(json.dumps(found, indent=2))
             return
         if not candidates:
-            typer.echo(f"No app has been idle for {idle_days} days or more.")
+            typer.echo(f"No app has gone unused for {unused_days} days or more.")
             return
-        typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'IDLE':>6s}")
+        typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s}")
         for c in candidates:
-            typer.echo(f"{c['slug']:24s} {c['owner_email']:28s} {c['state']:10s} {c['idle_days']:>5d}d")
+            typer.echo(f"{c['slug']:24s} {c['owner_email']:28s} {c['state']:10s} {c['idle_days']:>6d}d")
         more = found.get("remaining") or 0
         typer.echo(
             f"{len(candidates)} apps match"
@@ -114,12 +114,12 @@ def gc(
         )
         return
     if not candidates:
-        typer.echo(f"No app has been idle for {idle_days} days or more.")
+        typer.echo(f"No app has gone unused for {unused_days} days or more.")
         return
     if not yes:
         typer.confirm(f"Delete {len(candidates)} apps, their tables and files? This cannot be undone.", abort=True)
     slugs = [c["slug"] for c in candidates]
-    resp = api_post(f"{_API}/gc", json={"idle_days": idle_days, "dry_run": False, "confirm": True, "slugs": slugs})
+    resp = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": False, "confirm": True, "slugs": slugs})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -130,7 +130,7 @@ def gc(
     if body.get("remaining"):
         typer.echo(f"{body['remaining']} more match; run the command again to continue.")
     if body.get("skipped"):
-        typer.echo(f"Skipped (no longer idle): {', '.join(body['skipped'])}")
+        typer.echo(f"Skipped (used again): {', '.join(body['skipped'])}")
     for f in body["failed"]:
         typer.echo(f"Failed {f['slug']}: {f['error']}", err=True)
     if body["failed"]:

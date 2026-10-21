@@ -3,7 +3,11 @@ import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } fro
 import type { AdminAppRow } from './api'
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
-  { id: 'idle', label: 'Idle days', compare: (a, b) => (b.idle_days ?? -1) - (a.idle_days ?? -1) },
+  {
+    id: 'idle',
+    label: 'Days unused',
+    compare: (a, b) => (b.idle_days ?? -1) - (a.idle_days ?? -1),
+  },
   { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
   { id: 'owner', label: 'Owner', compare: (a, b) => a.owner_email.localeCompare(b.owner_email) },
 ]
@@ -32,7 +36,7 @@ function StateCell({ row }: { row: AdminAppRow }) {
 
 function idleText(days: number | null | undefined): string | null {
   if (days === null || days === undefined) return null
-  return days === 1 ? '1 day idle' : `${days} days idle`
+  return days === 1 ? 'unused for 1 day' : `unused for ${days} days`
 }
 
 function LastUsedCell({ row }: { row: AdminAppRow }) {
