@@ -12,13 +12,14 @@ import { improvementTabs, QUESTIONS_PATH } from '../../../features/improvement/p
 import {
   AnswerDialog,
   questionSearchText,
-  QUESTION_COLUMNS,
+  questionColumns,
   QUESTION_VIEWS,
   questionActions,
   type QuestionView,
 } from '../../../features/improvement/question-columns'
 import {
   listSearch,
+  openHref,
   useListState,
   viewHref,
   type ListSearch,
@@ -66,6 +67,10 @@ function QuestionsRoute() {
     [navigate],
   )
   const { term, setTerm } = useListState(search, update)
+  const columns = useMemo(
+    () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id)),
+    [search],
+  )
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
@@ -199,7 +204,7 @@ function QuestionsRoute() {
         error: questions.error,
       }}
       body={{
-        columns: QUESTION_COLUMNS,
+        columns,
         rowKey: (row) => row.question_id,
         selectedKey: opened?.question_id,
         onRowActivate: (row) => openQuestion(row.question_id),

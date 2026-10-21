@@ -1,6 +1,13 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { AppLink, RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import {
+  AppLink,
+  RowActions,
+  Timestamp,
+  TitleCell,
+  type Column,
+  type RowAction,
+} from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -19,13 +26,15 @@ export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
-export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
+export const questionColumns = (
+  openHref: (questionId: string) => string,
+): Column<OpenQuestion>[] => [
   {
     id: 'question',
     header: 'Question',
     cell: (row) => (
       <>
-        {row.subject}{' '}
+        <TitleCell href={openHref(row.question_id)} title={row.subject} />
         {row.wordings.length > 1 && (
           <Badge variant="pill" color="gray-inverse">
             {row.wordings.length} wordings
