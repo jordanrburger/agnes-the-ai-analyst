@@ -25,6 +25,7 @@
   "tests/test_documentation_api_triple_surface.py": "whole_surface_sweep",
   "tests/test_facts_provider_limit.py": "bug",
   "tests/test_feature_switch_prompt_hook.py": "new_feature",
+  "tests/test_frontend_gates_scope.py": "non_obvious_logic",
   "tests/test_knowledge_repository_pack_scan.py": "non_obvious_logic",
   "tests/test_memory_reader_guard.py": "whole_surface_sweep",
   "tests/test_native_runtime_capacity_tools.py": "non_obvious_logic",
