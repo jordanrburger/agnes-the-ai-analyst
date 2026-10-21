@@ -46880,6 +46880,255 @@
         "title": "LeaderboardTeam",
         "type": "object"
       },
+      "LeaseGrant": {
+        "description": "The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          },
+          "renewed": {
+            "default": false,
+            "title": "Renewed",
+            "type": "boolean"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "took_over": {
+            "default": false,
+            "title": "Took Over",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held",
+          "token"
+        ],
+        "title": "LeaseGrant",
+        "type": "object"
+      },
+      "LeaseRequest": {
+        "properties": {
+          "holder_kind": {
+            "default": "laptop",
+            "enum": [
+              "laptop",
+              "agnes"
+            ],
+            "title": "Holder Kind",
+            "type": "string"
+          },
+          "holder_label": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Holder Label",
+            "type": "string"
+          },
+          "holder_ref": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Holder Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holder_ref"
+        ],
+        "title": "LeaseRequest",
+        "type": "object"
+      },
+      "LeaseState": {
+        "description": "The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token.",
+        "properties": {
+          "acquired_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquired At"
+          },
+          "enforced": {
+            "default": false,
+            "title": "Enforced",
+            "type": "boolean"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "expired": {
+            "default": false,
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "generation": {
+            "default": 0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "holder_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "laptop",
+                  "agnes"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Kind"
+          },
+          "holder_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Label"
+          },
+          "holder_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Ref"
+          }
+        },
+        "required": [
+          "held"
+        ],
+        "title": "LeaseState",
+        "type": "object"
+      },
       "LedgerEntryView": {
         "properties": {
           "amount_usd": {
@@ -159714,6 +159963,273 @@
           }
         },
         "summary": "Create Own Repository",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/lease": {
+      "delete": {
+        "description": "Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.",
+        "operationId": "release_lease_api_me_knowledge_repository_lease_delete",
+        "parameters": [
+          {
+            "description": "Free the lease whoever holds it; the old holder can no longer push",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Free the lease whoever holds it; the old holder can no longer push",
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Release Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "get": {
+        "description": "Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token.",
+        "operationId": "get_lease_api_me_knowledge_repository_lease_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      },
+      "post": {
+        "description": "Take the writer lease of your repository for `lease_ttl_minutes`. Granted when the lease is free or expired (a new token, and `generation` grows) and renewed with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease.",
+        "operationId": "acquire_lease_api_me_knowledge_repository_lease_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseGrant"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acquire Lease",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/lease/renew": {
+      "post": {
+        "description": "Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing.",
+        "operationId": "renew_lease_api_me_knowledge_repository_lease_renew_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Agnes-Lease-Token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Agnes-Lease-Token"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaseState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Lease",
         "tags": [
           "knowledge-repository"
         ]

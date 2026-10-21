@@ -87,6 +87,7 @@ from src.models.data_app_tables import DataAppTable
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
 from src.models.knowledge_repositories import KnowledgeRepository
+from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -358,6 +359,7 @@ __all__ = [
     "DataApp",
     "DataAppCollaborator",
     "KnowledgeRepository",
+    "KnowledgeRepositoryLease",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppTable",

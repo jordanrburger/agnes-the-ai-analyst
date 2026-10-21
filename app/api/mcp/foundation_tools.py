@@ -12426,7 +12426,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Personal Knowledge Repository Writer Lease")
+    @tool(read_only=False, title="Get Or Set Repository Writer Lease")
     async def knowledge_repository_lease(
         action: Literal["status", "acquire", "renew", "release"] = "status",
         holder_ref: str | None = None,

@@ -534,6 +534,7 @@ gwChatManager -> apiSharepointAccess "Scopes chat document links and agent ingre
 wkRuntime -> apiSharepointAccess "Marks SharePoint-origin files and rechecks folder reindex caller access" "in-process"
 apiKnowledgeRepositoryGit -> apiKnowledgeRepository "The caller's own repository row and Local-Only Paths" "in-process"
 apiKnowledgeRepositoryGit -> stateDisk "One bare repository per person under DATA_DIR/knowledge-repositories" "git"
-apiKnowledgeRepository -> appState "knowledge_repositories rows" "SQL"
+apiKnowledgeRepository -> appState "knowledge_repositories and knowledge_repository_leases rows" "SQL"
+apiKnowledgeRepositoryGit -> appState "Writer lease check under the repository row lock" "SQL"
 apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commits removals of Local-Only Paths" "git"
 apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"
