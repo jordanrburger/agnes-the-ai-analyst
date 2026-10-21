@@ -1440,19 +1440,20 @@ _EXEMPT: dict[str, str] = {
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
     ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
-        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
-        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
-        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+        "preparing a report action freezes the reader's own results into a private preview of the task for the "
+        "trusted page; it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has "
+        "no CLI command or MCP tool by design - the declarations and legacy run status are `agnes artifact "
+        "actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": (
+        "a preview is the reader's own frozen task, read by the chat page to pre-fill its composer; it is a "
+        "browser-session read of private numbers, so it has no CLI command or MCP tool by design"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
-        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
-        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
-        "tool call can do, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
-        "allowing the one external change a running action asks to make is the initiating reader's own click on "
-        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
-        "can never approve it, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "

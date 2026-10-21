@@ -559,7 +559,6 @@ EXEMPT: frozenset[str] = frozenset(
         # names.
         "app/api/semantic_model_builder.py::_table_candidates",
         "app/api/sync.py::_build_manifest_for_user",
-        "app/web/router.py::_chat_capability_snapshot",
         # Was "app/web/router.py::library_page" -- the row-gathering body
         # (incl. this `get_accessible_tables` hit, part of the Definitions
         # strip's metric-visibility filter, same catalog-metadata shape as
@@ -646,7 +645,7 @@ EXEMPT: frozenset[str] = frozenset(
         # a chat answer applies the same reach gate; `router.py::
         # _chat_queryable_tables` is now a thin delegate with no call of its
         # own.
-        "app/services/chat_reach.py::queryable_tables",
+        "app/services/chat_reach.py::accessible_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

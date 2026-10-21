@@ -336,15 +336,34 @@ def test_stopped_capture_refreshes_expired_evidence_without_changing_release_or_
     fresh = {
         "instance": "example",
         "collected_at": now.isoformat(),
-        "window_start": (now - timedelta(days=30)).isoformat(),
+        "window_start": (now - timedelta(minutes=10)).isoformat(),
         "window_end": now.isoformat(),
         "measurement": "sandbox_allocations",
+        "runtime": "docker",
+        "application_image": config["application_image"],
+        "sandbox_tag": config["sandbox_tag"],
         "includes_paused": True,
         "coverage_complete": True,
         "source_evidence": "fresh-lifecycle-evidence",
         "peak_allocated_sandboxes": 2,
         "host_inventory": inventory,
+        "allocation_intervals": [
+            {
+                "sandbox_id": name,
+                "state": status,
+                "started_at": (now - timedelta(minutes=start)).isoformat(),
+                "ended_at": (now - timedelta(minutes=end)).isoformat(),
+            }
+            for name, status, start, end in (
+                ("a", "running", 10, 5),
+                ("a", "paused", 5, 0),
+                ("b", "running", 10, 0),
+            )
+        ],
     }
+    report["allocation_evidence_sha256"] = digest(
+        {key: value for key, value in fresh.items() if key not in {"host_inventory", "collected_at"}}
+    )
     stale_at = now - timedelta(days=2)
     stale = {
         **fresh,

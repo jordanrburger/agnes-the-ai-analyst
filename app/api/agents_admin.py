@@ -262,10 +262,13 @@ def _schedule_counts(owner_user_id: str) -> dict[str, int]:
     ones only (`_running_schedule_counts`). Fails soft: a card without the
     figure beats no card."""
     from src.repositories import agent_schedules_repo
+    from src.request_memo import memoized
 
     counts: dict[str, int] = {}
     try:
-        for row in agent_schedules_repo().list_for_owner(owner_user_id):
+        for row in memoized(
+            ("agent_schedules_for_owner", owner_user_id), lambda: agent_schedules_repo().list_for_owner(owner_user_id)
+        ):
             counts[str(row.get("agent_id") or "")] = counts.get(str(row.get("agent_id") or ""), 0) + 1
     except Exception:
         logger.warning("agents: counting schedules for %s failed", owner_user_id, exc_info=True)

@@ -17,10 +17,12 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
-import { itemPath, proposalPath } from '../../../../features/improvement/paths'
+import { itemPath, proposalPath, reviewRoles } from '../../../../features/improvement/paths'
+import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
   type ProposalHandlers,
   proposalAside,
+  proposalBack,
   proposalHeader,
   proposalNotes,
   proposalSections,
@@ -32,21 +34,41 @@ import {
   approvalAddsNewItem,
   retiredTargetApproveLabel,
 } from '../../../../features/improvement/retired-target'
+import {
+  nextWaitingProposal,
+  queuedProposalHref,
+  reviewListHref,
+  type ReviewSearch,
+  viewSearch,
+} from '../../../../features/improvement/reviewQueue'
+import { listSearch } from '../../../../features/improvement/listState'
 import type {
+  Decision,
   DecisionBody,
+  Proposal,
   PromoteBody,
   RetargetBody,
   StatementEditBody,
 } from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
+  validateSearch: (raw: Record<string, unknown>): ReviewSearch => ({
+    ...listSearch(raw),
+    ...viewSearch(raw),
+  }),
   component: ProposalRoute,
 })
 
 type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
 
+const decisionMessage = (decision: Decision, gap: boolean): string => {
+  if (decision.proposal.status === 'applied') return 'Approved and applied.'
+  return gap ? 'Dismissed.' : 'Rejected.'
+}
+
 function ProposalRoute() {
   const { proposal_id } = Route.useParams()
+  const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
@@ -64,6 +86,22 @@ function ProposalRoute() {
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const isAdmin = bootstrap.user.is_admin
+  const reviewHref = reviewListHref(search)
+
+  const nextInFilter = async (current: Proposal) => {
+    if (gap) return null
+    const known = await queryClient.ensureQueryData({
+      queryKey: ['improvement', 'domains'],
+      queryFn: client.domains,
+    })
+    return nextWaitingProposal(
+      client,
+      reviewRoles(bootstrap),
+      { search, facets: proposalFacets(known, isAdmin) },
+      current,
+    )
+  }
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['improvement'] })
   const failed = (what: string) => (error: Error) => {
@@ -103,19 +141,33 @@ function ProposalRoute() {
   }
 
   const decide = useMutation({
-    mutationFn: (body: DecisionBody) => client.decide(proposal_id, body),
-    onSuccess: (result) => {
+    mutationFn: async (body: DecisionBody) => {
+      const decision = await client.decide(proposal_id, body)
+      const next = await nextInFilter(decision.proposal).catch(() => null)
+      return { decision, next }
+    },
+    onSuccess: ({ decision, next }) => {
       setDialog(null)
+      const item = decision.item
       toast(
-        result.proposal.status === 'applied'
-          ? 'Approved and applied.'
-          : gap
-            ? 'Dismissed.'
-            : 'Rejected.',
+        decisionMessage(decision, gap),
         'success',
+        item
+          ? {
+              action: {
+                label: 'View item',
+                onClick: () => void navigate({ to: itemPath(item.id) }),
+              },
+            }
+          : {},
       )
       void refreshAfterDecision(queryClient)
-      if (result.item) void navigate({ to: itemPath(result.item.id) })
+      if (gap || !proposal.data) return
+      void navigate({
+        href: next
+          ? queuedProposalHref(next.id, search)
+          : proposalBack(proposal.data, isAdmin, reviewHref).href,
+      })
     },
     onError: (error: Error) => {
       if (errorCode(error) === STATEMENT_CHANGED) {
@@ -164,7 +216,7 @@ function ProposalRoute() {
   })
 
   const handlers: ProposalHandlers = {
-    isAdmin: bootstrap.user.is_admin,
+    isAdmin,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -181,7 +233,7 @@ function ProposalRoute() {
   return (
     <DetailPage
       query={proposal}
-      header={(p) => proposalHeader(p, handlers, domains.data ?? [])}
+      header={(p) => proposalHeader(p, handlers, domains.data ?? [], reviewHref)}
       notes={(p) => (
         <>
           <RetiredTargetNote proposal={p} current={current.data ?? null} />
@@ -192,7 +244,7 @@ function ProposalRoute() {
         proposalSections(p, {
           client,
           current: current.data ?? null,
-          isAdmin: bootstrap.user.is_admin,
+          isAdmin,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}
@@ -218,7 +270,7 @@ function ProposalRoute() {
             <EditStatementDialog
               proposal={proposal.data}
               busy={editStatement.isPending}
-              canDiscardOriginal={bootstrap.user.is_admin}
+              canDiscardOriginal={isAdmin}
               onCancel={() => setDialog(null)}
               onSave={(body) => editStatement.mutate(body)}
             />

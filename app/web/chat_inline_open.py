@@ -13,6 +13,24 @@ logger = logging.getLogger(__name__)
 FIRST_PAGE_LIMIT = 50
 
 
+_NATIVE_SCALARS = (str, int, float, bool, type(None))
+
+
+def _encode(value: Any) -> Any:
+    kind = type(value)
+    if kind in _NATIVE_SCALARS:
+        return value
+    if kind is dict:
+        return {
+            _encode(key): _encode(item)
+            for key, item in value.items()
+            if not (isinstance(key, str) and key.startswith("_sa"))
+        }
+    if kind is list:
+        return [_encode(item) for item in value]
+    return jsonable_encoder(value)
+
+
 def inline_agent_open(request: Request, user: Any, agent_ref: str) -> dict | None:
     try:
         return _resolve(request, user, agent_ref)
@@ -56,7 +74,7 @@ def _resolve(request: Request, user: Any, agent_ref: str) -> dict | None:
         return await _backward_page(session, user, cursor=None, limit=FIRST_PAGE_LIMIT)
 
     history = anyio.from_thread.run(first_page)
-    return jsonable_encoder(
+    return _encode(
         {
             "agent_ref": agent_ref,
             "ident": fingerprint(user) or "",
