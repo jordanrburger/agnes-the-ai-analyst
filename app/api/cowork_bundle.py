@@ -4,7 +4,7 @@ One-click Claude Code setup flow (no terminal needed):
 
   POST /api/user/cowork-bundle          — generate + return a ZIP bundle
   GET  /api/user/setup-tokens           — list active setup tokens (for UI revoke)
-  DELETE /api/user/setup-tokens/{id}    — revoke a setup token
+  DELETE /api/user/setup-tokens/{id}    — revoke a setup token and its bundle PAT
   POST /api/auth/exchange-setup-token   — exchange setup token → PAT (no auth required)
 
 Bundle structure (unzipping creates a ready-to-open Claude Code workspace)::
@@ -1485,7 +1485,7 @@ def generate_bundle(
     # Desktop's sandboxed Bash tool which blocks external network calls.
     import hashlib as _hl
 
-    pat_id = str(uuid.uuid4())
+    pat_id = token_id
     pat_jwt = create_access_token(
         user_id=user["id"],
         email=user.get("email", ""),
@@ -1553,14 +1553,27 @@ def revoke_setup_token(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Revoke (delete) a setup token. Only the owner may revoke their own tokens."""
+    """Revoke (delete) a setup token and the access token baked into the same bundle.
+
+    Only the owner may revoke their own tokens.
+    """
     repo = setup_tokens_repo()
     rows = repo.list_active_for_user(user["id"])
     owned = {r["id"] for r in rows}
     if token_id not in owned:
         raise HTTPException(status_code=404, detail="Setup token not found")
+    bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
     repo.delete(token_id)
-    _audit(conn, user["id"], "cowork_bundle.revoke", token_id)
+    _audit(conn, user["id"], "cowork_bundle.revoke", token_id, {"bundle_pat_revoked": bundle_pat_revoked})
+
+
+def _revoke_bundle_pat(setup_token_id: str, user_id: str) -> bool:
+    tokens = access_token_repo()
+    pat = tokens.get_by_id(setup_token_id)
+    if not pat or pat["user_id"] != user_id or pat.get("revoked_at") is not None:
+        return False
+    tokens.revoke(setup_token_id)
+    return True
 
 
 @auth_router.post("/exchange-setup-token", response_model=ExchangeResponse)
