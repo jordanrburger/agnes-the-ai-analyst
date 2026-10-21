@@ -1248,8 +1248,9 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   persisted in `${STATE_DIR}/.instance_id`), so two instances on one Docker
   daemon, even on the same `docker_network`, never sweep each other's
   sandboxes. A container without the label, from a release before it
-  existed, is never swept; remove such leftovers with `docker rm`. Changing
-  `instance.id` makes the sandboxes spawned under the old id unsweepable in
+  existed, is never swept; remove such leftovers with `docker rm`. The id is
+  read once per process, so a changed `instance.id` takes effect at the next
+  restart, and the sandboxes spawned under the old id are then unsweepable in
   the same way.
 
 ## kai-agent provider (embedded turn engine)
