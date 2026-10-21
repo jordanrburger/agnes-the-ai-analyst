@@ -1031,6 +1031,10 @@ Impact view uses the active run as its baseline. Set it to `false` to keep
 facets without topics. On an image without the extra the default costs
 nothing: every job skips, and the page and `GET /status` say why.
 
+Topic state lives in four Postgres-only tables (Alembic migration `0146`):
+`session_facet_embeddings`, `session_topic_runs`, `session_topics` and
+`session_topic_assignments`.
+
 ### Three cache tiers
 
 Facets arrive continuously (one conversation per hourly tick); a KMeans fit

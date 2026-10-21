@@ -268,6 +268,12 @@ Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
 (copy the objects first, then change `instance.yaml`), never a setting.
 
+**Adding an `artifacts:` setting.** Declare it in `app/api/admin.py`
+`_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set) so an admin can
+change it in `/admin/server-config`, or add it to the `NOT_EDITABLE` allowlist
+in `tests/test_artifacts_config_editable.py` with the reason it stays
+file-only. That test fails on a key the resolver reads that is in neither.
+
 **Credentials.** The access key and secret key are a pair of vault rows
 (`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
 never `instance.yaml` keys. Set or rotate them on a running instance:
@@ -4736,9 +4742,12 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py` guards the write path; which actor a
-  new caller passes to `_write_version` is a review item, since no structural
-  check can tell a target owner from a source author.
+  `tests/test_artifacts_invariants.py` guards the write path and freezes the
+  callers that pass an `actor` into `ArtifactsService.create` /
+  `set_data_settings` (`ACTOR_SITES`), so a new clone, import or hand-over
+  caller fails the test until its author reads this rule. Which actor such a
+  caller passes is still a review item, since no structural check can tell a
+  target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data

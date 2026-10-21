@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
 from scripts.ci.name_dependents import Names, binds_a_literal, changed_names, dependent_scopes, top_level_definitions
+from scripts.ci.quarantine import source_file
 from scripts.ci.selection_rules import is_full_trigger, load_rules, route_patterns, rule_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
@@ -199,6 +200,12 @@ def migration_tables(source: str | None) -> set[str]:
         for match in re.finditer(pattern, source)
     }
     return tables - set(patterns["ignore"])
+
+
+def quarantine_entries(source: str | None) -> dict[str, dict]:
+    if source is None:
+        return {}
+    return {entry["test"]: entry for entry in json.loads(source)["entries"]}
 
 
 def meaningful(source: str | None, lines: set[int]) -> set[int]:
@@ -462,9 +469,7 @@ class Selector:
             self.sel.note(path, "workflow: smoke")
             return
         if in_test_tree(path):
-            if not self.add_named(path):
-                self.sel.files.update(self.repo.test_files_under(str(PurePosixPath(path).parent)))
-                self.sel.note(path, "test data no test names: tests in its directory")
+            self.select_test_data(change)
             return
         rules = load_rules()
         docs = rules["docs"]
@@ -486,6 +491,39 @@ class Selector:
             self.follow_references(path, 0)
         elif not path.startswith(frontend):
             self.add_python_references(path, [path, name])
+
+    def select_test_data(self, change: Change) -> None:
+        tree_data = load_rules()["test_tree_data"]
+        for path in dict.fromkeys(p for p in (change.path, change.old_path) if p):
+            directory = str(PurePosixPath(path).parent)
+            named = self.add_named(path)
+            if directory in tree_data["harness_roots"]:
+                self.sel.note(change.path, "harness file in a test-tree root: the tests that name it")
+            elif not named:
+                self.sel.files.update(self.repo.test_files_under(directory))
+                self.sel.note(change.path, "test data no test names: tests in its directory")
+        if tree_data["quarantine_file"] in (change.path, change.old_path):
+            self.select_quarantine_entries(change)
+
+    def select_quarantine_entries(self, change: Change) -> None:
+        sides = []
+        for rev, path in ((self.repo.base, change.old_path), (self.repo.head, change.path)):
+            source = self.repo.show(rev, path) if path else None
+            try:
+                sides.append(quarantine_entries(source))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                self.sel.full.append(f"{path}: unparsable quarantine file, which every gating run loads")
+                return
+        before, after = sides
+        changed = {test for test in before.keys() | after.keys() if before.get(test) != after.get(test)}
+        listing = set(self.repo.head_files())
+        files = {
+            file
+            for file in (source_file(test) for test in changed)
+            if file in listing and is_test_path(file) and in_test_tree(file)
+        }
+        self.sel.files.update(files)
+        self.sel.note(change.path, f"quarantine entries added, removed or changed: {len(files)} test files")
 
     def follow_references(self, path: str, depth: int) -> None:
         if path in self._visited or depth > MAX_REFERENCE_DEPTH:
