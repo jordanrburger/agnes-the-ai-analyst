@@ -36,7 +36,8 @@ Anyone can **use** an app that has been shared with them. **Building**
 (creating, deploying and changing hosted apps) is a separate permission that
 your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
-authoring access.
+authoring access. Admins give it to a group in [Access](/admin/access) under
+**Grant access**, item **Author data apps**.
 
 ## Building an app with {{ brand }}
 

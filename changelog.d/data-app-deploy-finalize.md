@@ -7,3 +7,4 @@
 
 ### Added
 - **An app's repeated queries are answered faster.** A query an app runs again for the same reader while the tables it reads are unchanged is answered from the earlier result, and identical queries running at the same time share one run. Results are kept per reader and dropped when a table changes; live queries are only shared while running. Admins set the lifetime in `/admin/server-config` as `data_apps.query_cache_seconds` (default 60, 0 turns it off).
+- **The "Author data apps" row in the Access grant dialog no longer overflows its kind tag over the item name.** The tag now reads "authoring" and a long kind word is cut instead of spilling into the name. The admin guide says where to grant app authoring and how it differs from artifact live data.

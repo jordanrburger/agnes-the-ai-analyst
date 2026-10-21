@@ -320,6 +320,21 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   Open a submission to read its review findings, override a blocked review,
   rescan it or download its bundle.
 
+### Let people build apps
+
+Opening an app someone shared with them needs no special permission, but
+creating, pushing and deploying one does. It is a capability that nobody has
+until you grant it. Open [Access](/admin/access), open the group that should
+build apps, choose **Grant access** and search for "authoring": the item is
+**Author data apps**, listed under **Capabilities** and tagged *authoring*.
+Admins can always build. Viewing a single app is a different grant, set by the
+app's owner in the share dialog or by you on the same page.
+
+This is separate from artifact live data. An artifact that runs its queries as
+each reader needs its publisher to be in the system group **Artifact live-data
+authors**, which is also managed in Access. Apps are turned on for the whole
+instance in the instance's configuration, not in the settings page.
+
 ## 8. Instance settings
 
 [Instance settings](/admin/server-config) holds the instance's settings: feature
