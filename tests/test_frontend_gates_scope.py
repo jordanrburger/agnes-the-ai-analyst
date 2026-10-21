@@ -43,6 +43,15 @@ def repo(tmp_path: Path) -> Repo:
         "web/src/islands/rail.tsx": "export const Rail = 1\n",
         "app/api/groups.py": 'router = APIRouter(prefix="/api/admin")\n\n@router.get("/groups")\ndef groups():\n    return []\n',
         "app/web/templates/home.html": "<p>home</p>\n",
+        "app/web/templates/admin_users.html": '<script src="/static/js/users.js"></script>\n',
+        "app/web/static/js/users.js": "fetch('/api/admin/users')\n",
+        "app/web/router.py": (
+            "router = APIRouter()\n\n"
+            '@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/users")\n'
+            '@router.get("/admin/users")\n'
+            "def users(request):\n"
+            '    return templates.TemplateResponse(request, "admin_users.html")\n'
+        ),
         OPENAPI: _openapi("after"),
     }
     for rel, text in sources.items():
@@ -83,7 +92,16 @@ def repo(tmp_path: Path) -> Repo:
         pytest.param(["web/src/patterns/index.ts"], "all", set(), id="shared-pattern-runs-everything"),
         pytest.param(["web/src/islands/rail.tsx"], "all", set(), id="module-no-route-reaches-runs-everything"),
         pytest.param(["src/engine.py"], "all", set(), id="unmapped-input-runs-everything"),
-        pytest.param(["app/web/templates/home.html"], "all", set(), id="jinja-runs-everything"),
+        pytest.param(
+            ["app/web/templates/admin_users.html"],
+            "selected",
+            {"/admin/users"},
+            id="template-selects-the-page-rendering-it",
+        ),
+        pytest.param(
+            ["app/web/static/js/users.js"], "selected", {"/admin/users"}, id="script-selects-the-pages-loading-it"
+        ),
+        pytest.param(["app/web/templates/home.html"], "all", set(), id="template-no-route-renders-runs-everything"),
         pytest.param(
             ["web/src/features/users/index.test.tsx", "docs/x.md"], "none", set(), id="tests-and-docs-run-nothing"
         ),

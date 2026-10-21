@@ -43,7 +43,7 @@
     "web/src/bootstrap.ts",
     "web/src/patterns/**",
     "web/src/theme/**",
-    "app/web/**",
+    "app/web/**/*.py",
     "app/main.py",
     "config/**",
     "static/**",
@@ -60,6 +60,7 @@
   "openapi_snapshot": "tests/snapshots/openapi.json",
   "api_routers": "app/api/**/*.py",
   "jinja_tree": "app/web",
+  "legacy_prefix": "/_legacy",
   "api_users": {
     "app/user_docs/**": ["/api/documentation"]
   },

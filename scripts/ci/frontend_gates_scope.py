@@ -24,6 +24,8 @@ FILE_ROUTE = re.compile(r"""createFileRoute\(\s*['"]([^'"]*)['"]\s*\)""")
 JS_SPECIAL = re.compile(r"[.*+?^${}()|\[\]\\/]")
 QUOTES = "'\"`"
 MIN_API_PREFIX = len("/api/x/")
+JINJA_SUFFIXES = (".html", ".jinja", ".js", ".mjs", ".css")
+TEMPLATE_SUFFIXES = (".html", ".jinja")
 
 
 @dataclass
@@ -75,6 +77,49 @@ def route_path_to_page(route: str) -> tuple[str, bool]:
     return "/" + "/".join(segments), exact or route == "/"
 
 
+def literal_text(node: ast.expr) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            part.value for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        )
+    return ""
+
+
+def templates_in(node: ast.AST) -> set[str]:
+    return {
+        constant.value
+        for constant in ast.walk(node)
+        if isinstance(constant, ast.Constant)
+        and isinstance(constant.value, str)
+        and constant.value.endswith(TEMPLATE_SUFFIXES)
+    }
+
+
+def referenced_names(node: ast.AST) -> set[str]:
+    return {name.id for name in ast.walk(node) if isinstance(name, ast.Name)}
+
+
+def router_prefixes(tree: ast.Module) -> dict[str, str | None]:
+    prefixes: dict[str, str | None] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and getattr(node.value.func, "id", None) == "APIRouter"
+        ):
+            prefix: str | None = ""
+            for keyword in node.value.keywords:
+                if keyword.arg == "prefix":
+                    value = keyword.value
+                    prefix = value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else None
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    prefixes[target.id] = prefix
+    return prefixes
+
+
 class Repo:
     def __init__(self, root: Path, config: dict, base_text: Callable[[str], str | None]) -> None:
         self.root = root
@@ -98,23 +143,17 @@ class Repo:
         return {f["path"] for f in self.fragments if "gate" in f or "route" in f}
 
     @cached_property
-    def mirrored_templates(self) -> dict[str, set[str]]:
-        owners: dict[str, set[str]] = {}
-        for fragment in self.fragments:
-            for rel in (fragment.get("mirror") or {}).get("heads", {}).get("jinja", []):
-                owners.setdefault(rel, set()).add(fragment["path"])
-        return owners
+    def all_sources(self) -> dict[str, str]:
+        web_src = self.root / self.config["web_src"]
+        return {
+            path.relative_to(self.root).as_posix(): path.read_text(encoding="utf-8", errors="replace")
+            for path in web_src.rglob("*")
+            if path.suffix in SOURCE_SUFFIXES and path.is_file()
+        }
 
     @cached_property
     def sources(self) -> dict[str, str]:
-        web_src = self.root / self.config["web_src"]
-        found = {}
-        for path in web_src.rglob("*"):
-            if path.suffix in SOURCE_SUFFIXES and path.is_file():
-                rel = path.relative_to(self.root).as_posix()
-                if not self.inert(rel):
-                    found[rel] = path.read_text(encoding="utf-8", errors="replace")
-        return found
+        return {rel: text for rel, text in self.all_sources.items() if not self.inert(rel)}
 
     def resolve(self, importer: str, specifier: str) -> str | None:
         if not specifier.startswith("."):
@@ -135,14 +174,22 @@ class Repo:
         return None
 
     @cached_property
-    def importers(self) -> dict[str, set[str]]:
+    def all_importers(self) -> dict[str, set[str]]:
         reverse: dict[str, set[str]] = {}
-        for rel, text in self.sources.items():
+        for rel, text in self.all_sources.items():
             for specifier in IMPORT_SPECIFIER.findall(text):
                 target = self.resolve(rel, specifier)
                 if target:
                     reverse.setdefault(target, set()).add(rel)
         return reverse
+
+    @cached_property
+    def importers(self) -> dict[str, set[str]]:
+        return {
+            target: live
+            for target, users in self.all_importers.items()
+            if (live := {user for user in users if not self.inert(user)})
+        }
 
     def route_of(self, rel: str, text: str | None) -> str | None:
         if text is None or not rel.startswith(self.config["routes_dir"] + "/"):
@@ -165,22 +212,28 @@ class Repo:
         pages: set[str] = set()
         seen = {rel}
         queue = deque([rel])
-        reached_route = False
+        dead_ends: list[str] = []
         while queue:
             current = queue.popleft()
             if matches_any(current, self.config["everything"]):
                 raise Everything(f"{rel} reaches {current}, which every page loads")
             route = self.route_of(current, self.sources.get(current))
             if route is not None:
-                reached_route = True
                 pages |= self.pages_for_route(route)
                 continue
-            for importer in self.importers.get(current, ()):
+            importers = self.importers.get(current, set())
+            if not importers:
+                island = self.pages_for_island(current)
+                if island is not None:
+                    pages |= island
+                elif current not in self.all_importers:
+                    dead_ends.append(current)
+            for importer in importers:
                 if importer not in seen:
                     seen.add(importer)
                     queue.append(importer)
-        if not reached_route:
-            raise Everything(f"{rel} reaches no file route (an island or a module the graph cannot follow)")
+        if dead_ends:
+            raise Everything(f"{rel} reaches {dead_ends[0]}, which no file route, island or test imports")
         return pages
 
     def api_literal(self, api_path: str) -> re.Pattern[str]:
@@ -196,10 +249,132 @@ class Repo:
         return {
             p.relative_to(self.root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
             for p in tree.rglob("*")
-            if p.is_file() and p.suffix in (".html", ".js", ".mjs")
+            if p.is_file() and p.suffix in JINJA_SUFFIXES
         }
 
-    def pages_for_api(self, api_path: str) -> set[str]:
+    @cached_property
+    def app_python(self) -> dict[str, str]:
+        return {
+            p.relative_to(self.root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+            for p in (self.root / "app").rglob("*.py")
+        }
+
+    @cached_property
+    def python_strings(self) -> list[str]:
+        found = []
+        for text in self.app_python.values():
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                found.append(text)
+                continue
+            docstrings = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+            found += [
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+            ]
+        return found
+
+    @cached_property
+    def template_routes(self) -> dict[str, set[str]]:
+        routes: dict[str, set[str]] = {}
+        for text in self.app_python.values():
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            prefixes = {name: prefix for name, prefix in router_prefixes(tree).items() if prefix is not None}
+            functions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            rendered = {node.name: templates_in(node) for node in functions}
+            calls = {node.name: referenced_names(node) & set(rendered) for node in functions}
+            for node in functions:
+                paths = {
+                    prefixes[decorator.func.value.id] + literal_text(decorator.args[0])
+                    for decorator in node.decorator_list
+                    if isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Attribute)
+                    and decorator.func.attr in ROUTE_VERBS
+                    and isinstance(decorator.func.value, ast.Name)
+                    and decorator.func.value.id in prefixes
+                    and decorator.args
+                }
+                if not paths:
+                    continue
+                reached = {node.name}
+                pending = [node.name]
+                while pending:
+                    for callee in calls.get(pending.pop(), set()) - reached:
+                        reached.add(callee)
+                        pending.append(callee)
+                for name in reached:
+                    for template in rendered[name]:
+                        routes.setdefault(template, set()).update(paths)
+        return routes
+
+    def gated(self, route_paths: set[str]) -> set[str]:
+        prefix = self.config["legacy_prefix"]
+        return {
+            path.removeprefix(prefix) if path.startswith(prefix + "/") else path for path in route_paths
+        } & self.universe
+
+    def referencing(self, needle: str, rel: str) -> list[str]:
+        return [other for other, text in self.jinja_files.items() if other != rel and needle in text]
+
+    def pages_for_jinja_file(self, rel: str, seen: set[str] | None = None) -> set[str]:
+        seen = set() if seen is None else seen
+        if rel in seen:
+            return set()
+        seen.add(rel)
+        templates = self.config["jinja_tree"] + "/templates/"
+        static = self.config["jinja_tree"] + "/static/"
+        if rel.startswith(templates) and rel.endswith(TEMPLATE_SUFFIXES):
+            name = rel[len(templates) :]
+            served = self.template_routes.get(name, set())
+            pages = self.gated(served)
+            for path in served:
+                if not self.gated({path}):
+                    pages |= self.pages_for_api(path, seen)
+            quoted = re.compile("[" + re.escape(QUOTES) + "]" + re.escape(name) + "[" + re.escape(QUOTES) + "]")
+            includers = [
+                other
+                for other, text in self.jinja_files.items()
+                if other != rel and other.endswith(TEMPLATE_SUFFIXES) and quoted.search(text)
+            ]
+            if name not in self.template_routes and not includers:
+                raise Everything(f"{rel} is rendered by no route this scan can see")
+            for includer in includers:
+                pages |= self.pages_for_jinja_file(includer, seen)
+            return pages
+        if rel.startswith(static):
+            name = rel.rsplit("/", 1)[-1]
+            if any(name in text for text in self.python_strings):
+                raise Everything(f"{rel} is named from Python, which this scan cannot follow")
+            pages = {
+                f["path"]
+                for f in self.fragments
+                if any(name in sheet for sheet in (f.get("route") or {}).get("stylesheets", []))
+            }
+            users = self.referencing(name, rel)
+            if not users and not pages:
+                raise Everything(f"{rel} is referenced by nothing this scan can see")
+            for user in users:
+                pages |= self.pages_for_jinja_file(user, seen)
+            return pages & self.universe
+        raise Everything(f"{rel} is a server-rendered file this scan cannot map")
+
+    def pages_for_island(self, rel: str) -> set[str] | None:
+        entry = rel.removeprefix("web/")
+        users = self.referencing(entry, rel)
+        if not users:
+            return None
+        return {page for user in users for page in self.pages_for_jinja_file(user)}
+
+    def pages_for_api(self, api_path: str, seen: set[str] | None = None) -> set[str]:
+        seen = set() if seen is None else seen
+        if f"api:{api_path}" in seen:
+            return set()
+        seen.add(f"api:{api_path}")
         pattern = self.api_literal(api_path)
         pages: set[str] = set()
         for rel, text in self.sources.items():
@@ -207,16 +382,8 @@ class Repo:
                 pages |= self.pages_for_web_file(rel)
         for rel, text in self.jinja_files.items():
             if pattern.search(text):
-                owners = self.mirrored_templates.get(rel)
-                if not owners or not rel.endswith(".html") or self.template_is_shared(rel):
-                    raise Everything(f"{api_path} is called from {rel}, which no single page owns")
-                pages |= owners
+                pages |= self.pages_for_jinja_file(rel, seen)
         return pages
-
-    def template_is_shared(self, rel: str) -> bool:
-        name = rel.split("/templates/", 1)[-1]
-        quoted = re.compile("[" + re.escape(QUOTES) + "]" + re.escape(name) + "[" + re.escape(QUOTES) + "]")
-        return any(quoted.search(text) for other, text in self.jinja_files.items() if other != rel)
 
     def router_paths(self, rel: str) -> list[str]:
         text = self.head_text(rel) or self.base_text(rel)
@@ -226,22 +393,9 @@ class Repo:
             tree = ast.parse(text)
         except SyntaxError as exc:
             raise Everything(f"{rel} does not parse") from exc
-        prefixes: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Assign)
-                and isinstance(node.value, ast.Call)
-                and getattr(node.value.func, "id", None) == "APIRouter"
-            ):
-                prefix = ""
-                for keyword in node.value.keywords:
-                    if keyword.arg == "prefix":
-                        if not (isinstance(keyword.value, ast.Constant) and isinstance(keyword.value.value, str)):
-                            raise Everything(f"{rel} builds a router prefix at runtime")
-                        prefix = keyword.value.value
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        prefixes[target.id] = prefix
+        prefixes = router_prefixes(tree)
+        if None in prefixes.values():
+            raise Everything(f"{rel} builds a router prefix at runtime")
         paths = []
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -262,7 +416,7 @@ class Repo:
                     and isinstance(decorator.args[0].value, str)
                 ):
                     raise Everything(f"{rel} declares a route whose path is computed")
-                paths.append(prefixes[owner.id] + decorator.args[0].value)
+                paths.append(f"{prefixes[owner.id]}{decorator.args[0].value}")
         if not paths:
             raise Everything(f"{rel} declares no route, so every importer is a candidate")
         return paths
@@ -352,6 +506,8 @@ def page_selection(rel: str, repo: Repo) -> set[str]:
         return found
     if rel.startswith(config["web_src"] + "/"):
         return repo.pages_for_web_file(rel)
+    if rel.startswith(config["jinja_tree"] + "/"):
+        return repo.pages_for_jinja_file(rel)
     if rel == config["openapi_snapshot"]:
         return {page for path in repo.changed_operations() for page in repo.pages_for_api(path)}
     for glob, api_paths in config["api_users"].items():

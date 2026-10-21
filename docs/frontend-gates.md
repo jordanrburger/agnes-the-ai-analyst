@@ -36,21 +36,26 @@ diff can affect; the path maps it reads live in
 
 - **Pull request: selective.** A changed file under `web/src/` is followed up
   the import graph to the file routes that load it, and each route to its
-  gated pages (a layout route takes its children with it). A
-  `web/pages/<page>.json` record selects its own page. A change to
-  `tests/snapshots/openapi.json` selects the pages that call an operation
-  whose definition changed, directly or through a schema it references; a
-  router under `app/api/` selects the pages that call the routes it declares.
-  The selected pages run every gate (selftest, a11y, structure, layout,
-  phone) plus the specs that visit them (`spec_pages`) and the synthetic
-  guard tests, on one shard.
+  gated pages (a layout route takes its children with it); an island entry is
+  followed to the templates that mount it. A template under
+  `app/web/templates/` selects the pages whose routes render it (directly or
+  through a helper in the same module, and through every template that
+  includes or extends it); a file under `app/web/static/` selects the pages
+  of the templates and scripts that load it. A `web/pages/<page>.json`
+  record selects its own page. A change to `tests/snapshots/openapi.json`
+  selects the pages that call an operation whose definition changed,
+  directly or through a schema it references; a router under `app/api/`
+  selects the pages that call the routes it declares. The selected pages run
+  every gate (selftest, a11y, structure, layout, phone) plus the specs that
+  visit them (`spec_pages`) and the synthetic guard tests, on one shard.
 - **Everything, whenever the answer is not certain.** A path in
   `everything` (the gate harness, `web/src/patterns/`, the theme, the router
-  shell, `app/web/`, dependencies), a module that no file route imports (an
-  island), an endpoint called from a static script or a template more than
-  one page shares, any other gate input (`src/`, `connectors/`, the rest of
-  `app/`), or a selection over `max_selected_share` of the pages runs the
-  full two-shard suite.
+  shell, the Python under `app/web/`, dependencies), a `web/src/` module
+  that no file route, island or test imports, a template no route this scan
+  can see renders, a
+  static file a Python string names, any other gate input (`src/`,
+  `connectors/`, the rest of `app/`), or a selection over
+  `max_selected_share` of the pages runs the full two-shard suite.
 - **Nothing**, when the diff touches no gate input, or only tests, stories
   and the generated `schema.d.ts`.
 - **Merge queue, `main` push, manual dispatch: always the full suite**,
