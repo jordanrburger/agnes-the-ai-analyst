@@ -174,7 +174,13 @@ export function itemSections(
     {
       id: 'checks',
       title: 'Checks',
-      body: <ChecksList client={ctx.client} params={{ item_id: item.id }} />,
+      body: (
+        <ChecksList
+          client={ctx.client}
+          params={{ item_id: item.id }}
+          emptyText="This item has no checks."
+        />
+      ),
     },
     { id: 'usage', title: 'Usage', body: usageBody(ctx.usage) },
   ]
