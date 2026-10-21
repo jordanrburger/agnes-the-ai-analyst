@@ -36,7 +36,7 @@ MAX_FAILED_SHARE = 0.05
 SETTLE_DAYS = 1
 LATEST_REPORT_FILE = "report-latest-{days}d.json"
 REPORT_TITLES = {1: "CI daily", 7: "CI weekly"}
-STORED_PREVIOUS_TOLERANCE = timedelta(days=1)
+JOB_CACHE_FIELDS = 4
 RETRY_BACKOFF_SECONDS = 3
 TOP_JOBS = 10
 SLACK_SECTION_HEADROOM = 200
@@ -250,7 +250,10 @@ class JobCache:
         if path is None or not path.exists():
             return None
         try:
-            return [JobCost(*row) for row in json.loads(path.read_text(encoding="utf-8"))]
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if any(len(row) != JOB_CACHE_FIELDS for row in rows):
+                return None
+            return [JobCost(*row) for row in rows]
         except (ValueError, TypeError, OSError):
             return None
 
@@ -540,10 +543,7 @@ def stored_previous(cache_dir: Path | None, days: int, boundary: datetime) -> di
         ended = parse_time(stored["ended"])
     except (OSError, ValueError, KeyError):
         return None
-    if (
-        stored.get("days") != days
-        or abs((ended - boundary).total_seconds()) > STORED_PREVIOUS_TOLERANCE.total_seconds()
-    ):
+    if stored.get("days") != days or ended != boundary:
         return None
     return {
         "dollars": stored["dollars"],
