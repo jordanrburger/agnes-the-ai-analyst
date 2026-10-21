@@ -44,6 +44,7 @@ export const UNPLACED = '__unplaced__'
 export const UNPLACED_LABEL = 'Unplaced'
 export const PAGE_SIZE = 20
 export const NODE_SAMPLE = 10
+export const EVENTS_LIMIT = 1000
 export const FLAGGED_PAGE_SIZE = 25
 
 export interface FacetQuery {
@@ -136,6 +137,7 @@ export function sessionAnalysisApi(api: ApiClient) {
       since?: string
       until?: string
       node_id?: string
+      limit?: number
     }): Promise<TaxonomyEvent[]> =>
       unwrap(api.GET('/api/admin/session-analysis/taxonomy/events', { params: { query } })).then(
         (response) => response.events,

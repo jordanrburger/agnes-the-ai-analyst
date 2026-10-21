@@ -1078,7 +1078,7 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
   types, memory signals and, with corporate memory on, its Impact, what it contains, the conversations nearest its
-  centre with a link to all of them, and its history. Its ⋯ menu renames,
+  centre with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
   your name.
 - On **Conversations**, filter by Theme, Category or Topic, and search the

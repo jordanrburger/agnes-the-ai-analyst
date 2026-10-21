@@ -12,6 +12,7 @@ import {
   FactList,
   IndexBody,
   ListSearch,
+  Note,
   OverflowMenu,
   QUICK_FILTER_THRESHOLD,
   ResourceName,
@@ -40,6 +41,7 @@ import type {
   TaxonomyTree,
   TopicsOverview,
 } from './api'
+import { EVENTS_LIMIT } from './api'
 import { OutcomeChip } from './conversations'
 import { fmtN, humanize, pct, plural } from './format'
 import { SuccessCell } from './overview'
@@ -356,12 +358,12 @@ export function taxonomyFacts(index: TaxonomyIndex, topics: TopicsOverview | und
 }
 
 export function taxonomyFind(index: TaxonomyIndex, term: string, setTerm: (term: string) => void) {
-  const count = index.tree.nodes.filter((node) => node.level !== 'theme').length
+  const count = index.tree.nodes.length
   if (count <= QUICK_FILTER_THRESHOLD) return null
   return (
     <ListSearch
       count={count}
-      noun={{ one: 'category or topic', other: 'categories and topics' }}
+      noun={{ one: 'Theme, Category or Topic', other: 'Themes, Categories and Topics' }}
       value={term}
       onChange={setTerm}
     />
@@ -548,6 +550,7 @@ export function useTaxonomyEvents(
       client.events({
         since: range.since || undefined,
         until: range.until ? dayAfter(range.until) : undefined,
+        limit: EVENTS_LIMIT,
       }),
     placeholderData: keepPreviousData,
     enabled,
@@ -608,17 +611,24 @@ export function ChangesList({
     )
   if (items.length === 0) return <StateView state="nothing_found" message="No changes match." />
   return (
-    <ActivityList
-      label="Conversation Taxonomy changes"
-      layout="feed"
-      items={items}
-      id={(event) => event.id}
-      moment={(event) => event.created_at}
-      status={() => ({ tone: 'ready' })}
-      title={(event) => eventTitle(index, event, names)}
-      tag={actorText}
-      onActivate={(event) => onOpen(eventTarget(index, event))}
-    />
+    <>
+      {query.data.length >= EVENTS_LIMIT && (
+        <Note tone="neutral">
+          {`Only the newest ${fmtN(EVENTS_LIMIT)} changes in this range are shown. Set an end date to see older ones.`}
+        </Note>
+      )}
+      <ActivityList
+        label="Conversation Taxonomy changes"
+        layout="feed"
+        items={items}
+        id={(event) => event.id}
+        moment={(event) => event.created_at}
+        status={() => ({ tone: 'ready' })}
+        title={(event) => eventTitle(index, event, names)}
+        tag={actorText}
+        onActivate={(event) => onOpen(eventTarget(index, event))}
+      />
+    </>
   )
 }
 
@@ -980,12 +990,13 @@ function NodeConversations({
     corpus: search.corpus,
     [node.level]: node.id,
   })
+  const days = search.days ?? 30
   return (
     <SidePanelSection
       title={node.level === 'topic' ? 'Nearest the centre' : 'Conversations'}
       end={
         total > 0 ? (
-          <AppLink href={filtered}>{`Show all ${fmtN(total)} in Conversations`}</AppLink>
+          <AppLink href={filtered}>{`Show the last ${days} days in Conversations`}</AppLink>
         ) : undefined
       }
     >

@@ -45,13 +45,15 @@ function text(raw: unknown): string | undefined {
   return value && value.length <= 512 ? value : undefined
 }
 
+export const Q_MAX_LENGTH = 200
+
 function day(raw: unknown): string | undefined {
   return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined
 }
 
 function pageOf(raw: unknown): number | undefined {
   const page = Number(raw)
-  return Number.isInteger(page) && page > 1 && page <= 10000 ? page : undefined
+  return Number.isSafeInteger(page) && page > 1 ? page : undefined
 }
 
 function oneOf<T extends string>(raw: unknown, choices: readonly T[]): T | undefined {
@@ -81,7 +83,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
       CATEGORY_ORDERINGS.map((choice) => choice.value).filter((value) => value !== 'total'),
     ) as SaSearch['order'],
     find: text(raw.find),
-    q: text(raw.q),
+    q: text(raw.q)?.slice(0, Q_MAX_LENGTH),
     theme: text(raw.theme),
     topic: text(raw.topic),
     page: pageOf(raw.page),
