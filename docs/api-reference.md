@@ -1838,6 +1838,30 @@ captures that are not withdrawn, limited to the latest complete prompt
 version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.
 
+`GET taxonomy/findings?status=&kind=&level=&node_id=&limit=` lists Topic
+Findings newest first: Conversation Topics and Categories that the daily
+`session-topic-findings` job found with `low_success`,
+`recurring_missing_knowledge` or `repeated_teaching` (conditions and
+thresholds in [`docs/session-analysis.md`](session-analysis.md) → *Topic
+Findings*). `status` (`open`, `acted`, `dismissed`, `resolved`) and `kind`
+repeat; `level` is `topic` or `category`; `limit` is 1–1000 (default 200).
+The answer is `{availability, counts, findings}`: `availability`
+`{available, reason}` says whether the job runs (it needs
+`session_analysis.findings.enabled` and Conversation Topics), `counts`
+counts every finding by status and then kind, and each finding carries its
+node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
+`status`, the window the condition last held in (`window_start`,
+`window_end`), the `metrics` it was judged on, `evidence` (up to ten
+sample conversation keys as `source/thread_id`, newest first),
+`proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. Because
+`evidence` names other people's conversations, the read is audited as
+`session_analysis.finding.list_view`; the MCP tool
+`admin_session_taxonomy` (`findings=true`) carries only node, kind, status
+and window, never `metrics` or `evidence`. `POST
+taxonomy/findings/{finding_id}/dismiss` dismisses an `open` or `acted`
+finding and returns it, audited as `session_analysis.finding.dismiss`;
+`404` for an unknown finding, `409` for one already dismissed or resolved.
+
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status

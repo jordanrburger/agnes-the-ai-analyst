@@ -337,7 +337,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": [f"{IMPROVEMENT_PATH}/impact"],
             },
             {
-                "label": "Findings",
+                "label": "Topic Findings",
                 "href": f"{IMPROVEMENT_PATH}/findings",
                 "match": [f"{IMPROVEMENT_PATH}/findings"],
             },
