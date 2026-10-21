@@ -398,9 +398,11 @@ def merge_refusal(keep: dict[str, Any], other: dict[str, Any]) -> ReviewError | 
         return ReviewError("different_domains", 422)
     if not same_reach(merged, domains, str(kept.get("scope") or "all")) or kept.get("admin_only") is True:
         return ReviewError("different_scope", 422)
-    if keep["action"] not in MERGEABLE_ACTIONS or (keep["action"], keep.get("target_id")) != (
-        other["action"],
-        other.get("target_id"),
+    if (
+        keep["action"] not in MERGEABLE_ACTIONS
+        or (keep["action"], keep.get("target_id")) != (other["action"], other.get("target_id"))
+        or is_conflict(keep)
+        or is_conflict(other)
     ):
         return ReviewError("not_mergeable", 422)
     return None

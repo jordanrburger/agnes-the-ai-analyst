@@ -8971,8 +8971,8 @@ retired_checks, checks}`, with `checks` as for a statement edit. Errors:
 `404 proposal_not_found`, `403 not_a_curator`, `422 same_proposal`,
 `422 unsupported_target_kind`, `409 proposal_not_open`, `409 proposal_evaluating`
 while either's checks run, `422 different_domains` (or a proposal in no
-domain), `422 different_scope`, `422 not_mergeable` (another action, or a
-different target), `409 statement_changed` and `422 empty_statement`. The
+domain), `422 different_scope`, `422 not_mergeable` (another action, a
+different target, or a proposal naming a contradicted item), `409 statement_changed` and `422 empty_statement`. The
 statement has contact details redacted. Every proposal carries `can_merge`,
 whether the signed-in reviewer may merge it, and `merged_from` / `merged_into`;
 `status=merged` lists the merged ones. Audited as `memory.proposals_merged`;

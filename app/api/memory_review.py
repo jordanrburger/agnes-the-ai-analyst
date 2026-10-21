@@ -44,6 +44,7 @@ from src.corporate_memory.source_gap_promotion import (
     promote_to_memory,
     promote_to_semantic_model,
 )
+from src.corporate_memory.conflict_owner import is_conflict
 from src.corporate_memory.proposal_combine import merge_enabled
 from src.corporate_memory.review import (
     MERGEABLE_ACTIONS,
@@ -653,6 +654,7 @@ def _summary(
 def _mergeable(row: dict[str, Any]) -> bool:
     return (
         row["target_kind"] == TARGET_KIND_MEMORY
+        and not is_conflict(row)
         and row["action"] in MERGEABLE_ACTIONS
         and row["status"] in OPEN_STATUSES
         and row["status"] != STATUS_EVALUATING
@@ -1223,7 +1225,8 @@ def merge_memory_proposal(
     credential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting
     memory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same
     domains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the
-    same target: two `create`s, or two `update`s of one item (`422 not_mergeable`). This proposal keeps both
+    same target: two `create`s, or two `update`s of one item, neither naming a contradicted item
+    (`422 not_mergeable`). This proposal keeps both
     evidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old
     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and

@@ -23513,7 +23513,8 @@ export interface paths {
          *     credential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting
          *     memory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same
          *     domains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the
-         *     same target: two `create`s, or two `update`s of one item (`422 not_mergeable`). This proposal keeps both
+         *     same target: two `create`s, or two `update`s of one item, neither naming a contradicted item
+         *     (`422 not_mergeable`). This proposal keeps both
          *     evidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old
          *     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
          *     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
