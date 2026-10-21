@@ -1003,6 +1003,7 @@ class LiveSession:
     #: ``turn_in_flight`` to ``False``), so a later, unrelated turn on the
     #: same session starts clean.
     turn_interrupted_notice_persisted: bool = False
+    turn_interrupted_notice_frames: int = 0
     #: Observability (spec 3.2). The id minted for the turn currently in
     #: flight — stamped onto every frame the turn broadcasts, written to
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
@@ -6989,11 +6990,13 @@ class ChatManager:
                     # ended — that answer disappearing behind the stop-failed
                     # notice would be a worse bug than the duplicate row this
                     # flag exists to prevent.
+                    notice_frames = len(live.turn_buffer)
                     persisted = await self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
+                        live.turn_interrupted_notice_frames = notice_frames
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -10658,13 +10661,17 @@ class ChatManager:
         pump = live.current_pump
         if pump is not None and not pump.done() and pump is not asyncio.current_task():
             await asyncio.wait({pump}, timeout=_CRASH_PUMP_DRAIN_SEC)
-        if (not live.turn_in_flight and not live.turn_buffer) or live.turn_interrupted_notice_persisted:
+        if not live.turn_in_flight and not live.turn_buffer:
             return
         turn_id = self._interrupted_turn_id(live)
         if turn_id:
             live.turn_sandbox_restarts[turn_id] = live.turn_sandbox_restarts.get(turn_id, 0) + 1
         if self._durable.tracks(live, turn_id):
             return
+        if live.turn_interrupted_notice_persisted:
+            del live.turn_buffer[: live.turn_interrupted_notice_frames]
+            if not live.turn_buffer:
+                return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
         if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
             live.turn_buffer.clear()
