@@ -3533,6 +3533,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
         "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
     },
+    "knowledge_repository.lease_ttl_minutes": {
+        "label": "Writer lease length",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
+        "place, a laptop or a run in Agnes, may take it over.",
+    },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
         "area": "server",

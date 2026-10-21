@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.public_url import public_base_url
 from src.audit_helpers import log_safe
+from src.knowledge_repository import lease, service, settings
 from src.knowledge_repository import paths as kr_paths
-from src.knowledge_repository import service, settings
 from src.knowledge_repository.identity import is_own_person
 from src.knowledge_repository.reader import RepositoryReader
 
@@ -61,6 +63,35 @@ class RepositoryMetadataList(BaseModel):
     repositories: list[RepositoryMetadata]
 
 
+class LeaseState(BaseModel):
+    """The Repository Writer Lease of your own repository: who holds it, until when, and whether pushes need it. Never the lease token."""
+
+    held: bool
+    expired: bool = False
+    holder_kind: Literal["laptop", "agnes"] | None = None
+    holder_ref: str | None = None
+    holder_label: str | None = None
+    generation: int = 0
+    acquired_at: datetime | None = None
+    expires_at: datetime | None = None
+    enforced: bool = False
+    enforced_at: datetime | None = None
+
+
+class LeaseGrant(LeaseState):
+    """The lease you now hold. Send `token` and `generation` with every push, in the X-Agnes-Lease-Token and X-Agnes-Lease-Generation headers, and renew before `expires_at`."""
+
+    token: str
+    renewed: bool = False
+    took_over: bool = False
+
+
+class LeaseRequest(BaseModel):
+    holder_kind: Literal["laptop", "agnes"] = "laptop"
+    holder_ref: str = Field(min_length=1, max_length=200)
+    holder_label: str = Field(default="", max_length=200)
+
+
 def own_person(request: Request, user=Depends(get_current_user)) -> dict:
     if not settings.feature_enabled():
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
@@ -71,7 +102,10 @@ def own_person(request: Request, user=Depends(get_current_user)) -> dict:
 
 
 def _refusal(exc: service.RepositoryRefusal) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+    detail: dict = {"code": exc.code, "message": exc.message}
+    if isinstance(exc, lease.LeaseHeld):
+        detail["holder"] = jsonable_encoder(exc.holder)
+    return HTTPException(status_code=exc.status, detail=detail)
 
 
 def _status(request: Request, user_id: str, row: dict | None) -> RepositoryStatus:
@@ -147,6 +181,68 @@ def set_local_only_paths(body: LocalOnlyPathsRequest, user: dict = Depends(own_p
         {"local_only_paths": len(change.local_only_paths), "removed_from_head": len(change.removed_from_head)},
     )
     return LocalOnlyPathsResponse(local_only_paths=change.local_only_paths, removed_from_head=change.removed_from_head)
+
+
+@router.get("/lease", response_model=LeaseState)
+def get_lease(user: dict = Depends(own_person)) -> LeaseState:
+    """Who holds the writer lease of your repository, until when, and whether a push without it is refused. Never the token."""
+    try:
+        return LeaseState(**lease.status(str(user["id"])))
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
+
+
+@router.post("/lease", response_model=LeaseGrant)
+def acquire_lease(body: LeaseRequest, user: dict = Depends(own_person)) -> LeaseGrant:
+    """Take the writer lease of your repository for `lease_ttl_minutes`. Granted when the lease is free or expired (a new token, and `generation` grows) and renewed with a new token when the same `holder_ref` holds it; otherwise `409 repository_lease_held` names the holder. From the first lease on, every push needs the current lease."""
+    user_id = str(user["id"])
+    try:
+        grant = lease.acquire(
+            user_id, holder_kind=body.holder_kind, holder_ref=body.holder_ref, holder_label=body.holder_label
+        )
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
+    _audit(
+        user_id,
+        "knowledge_repository.lease_acquired",
+        {
+            "holder_kind": body.holder_kind,
+            "generation": grant.state["generation"],
+            "renewed": grant.renewed,
+            "took_over": grant.took_over,
+        },
+    )
+    return LeaseGrant(**grant.state, token=grant.token, renewed=grant.renewed, took_over=grant.took_over)
+
+
+@router.post("/lease/renew", response_model=LeaseState)
+def renew_lease(
+    user: dict = Depends(own_person), token: str | None = Header(default=None, alias=lease.TOKEN_HEADER)
+) -> LeaseState:
+    """Extend the lease you hold by `lease_ttl_minutes`; send its token in the X-Agnes-Lease-Token header. `409 repository_lease_lost` when it expired, was released or was taken over: acquire it again and fetch before writing."""
+    user_id = str(user["id"])
+    try:
+        state = lease.renew(user_id, token)
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
+    _audit(user_id, "knowledge_repository.lease_renewed", {"generation": state["generation"]})
+    return LeaseState(**state)
+
+
+@router.delete("/lease", status_code=204)
+def release_lease(
+    user: dict = Depends(own_person),
+    token: str | None = Header(default=None, alias=lease.TOKEN_HEADER),
+    force: bool = Query(default=False, description="Free the lease whoever holds it; the old holder can no longer push"),
+) -> Response:
+    """Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again."""
+    user_id = str(user["id"])
+    try:
+        state = lease.release(user_id, token, force=force)
+    except service.RepositoryRefusal as exc:
+        raise _refusal(exc) from exc
+    _audit(user_id, "knowledge_repository.lease_released", {"generation": state["generation"], "force": force})
+    return Response(status_code=204)
 
 
 @admin_router.get("/knowledge-repositories", response_model=RepositoryMetadataList)

@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.marketplace_server.git_router import _build_cgi_env, _run_git_http_backend, token_from_basic_auth
 from src.audit_helpers import log_safe
-from src.knowledge_repository import receive, service, settings, storage
+from src.knowledge_repository import lease, receive, service, settings, storage
 from src.knowledge_repository.identity import resolve_git_person
 from src.knowledge_repository.locks import writer_lock
 
@@ -170,13 +170,25 @@ async def _push(request: Request, path: str, user: dict, user_id: str):
             {"code": verdict.code, "pack_bytes": verdict.pack_bytes},
         )
         return _refusal(verdict, push)
-    env = _build_cgi_env(request, path, storage.repo_path(user_id), user.get("email") or user_id, len(body))
+    fence = lease.PushFence(
+        user_id, request.headers.get(lease.TOKEN_HEADER), request.headers.get(lease.GENERATION_HEADER)
+    )
     try:
-        status_code, headers, stream = await _run_git_http_backend(env, body)
-        content = b"".join([chunk async for chunk in stream])
-    except Exception:
-        logger.exception("git http-backend failed for a knowledge repository push")
-        return _server_error()
+        refused = await run_in_threadpool(fence.enter)
+        if refused == lease.REPOSITORY_NOT_FOUND:
+            return _not_found()
+        if refused is not None:
+            _audit(user_id, "knowledge_repository.push_refused", "denied", {"code": refused})
+            return _refusal(receive.Verdict(code=refused, refs=verdict.refs), push)
+        env = _build_cgi_env(request, path, storage.repo_path(user_id), user.get("email") or user_id, len(body))
+        try:
+            status_code, headers, stream = await _run_git_http_backend(env, body)
+            content = b"".join([chunk async for chunk in stream])
+        except Exception:
+            logger.exception("git http-backend failed for a knowledge repository push")
+            return _server_error()
+    finally:
+        await run_in_threadpool(fence.exit)
     pushed = await run_in_threadpool(service.record_push, user_id, verdict.new_head)
     _audit(
         user_id,

@@ -201,6 +201,7 @@ __all__ = [
     "agent_schedules_repo",
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
+    "knowledge_repository_leases_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -818,6 +819,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repositories": {
         PG: ("src.repositories.knowledge_repositories_pg", "KnowledgeRepositoriesPgRepository"),
+    },
+    "knowledge_repository_leases": {
+        PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
@@ -1777,6 +1781,10 @@ def agent_schedule_proposals_repo() -> Any:
 
 def knowledge_repositories_repo() -> Any:
     return _build("knowledge_repositories")
+
+
+def knowledge_repository_leases_repo() -> Any:
+    return _build("knowledge_repository_leases")
 
 
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises

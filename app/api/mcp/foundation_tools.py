@@ -1354,6 +1354,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "personal_agent_report_missed",
     "personal_agent_rule_set",
     "personal_agent_rule_remove",
+    "knowledge_repository_lease",
     "remember",
 )
 
@@ -1792,6 +1793,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         run_cancel_on = False
     if not run_cancel_on:
         hidden.add("agent_run_cancel")
+    try:
+        from app.switches import switch_value
+
+        knowledge_repository_on = bool(switch_value("knowledge_repository"))
+    except Exception:  # noqa: BLE001
+        knowledge_repository_on = False
+    if not knowledge_repository_on:
+        hidden.add("knowledge_repository_lease")
     try:
         from app.chat.agent_conversations import topics_enabled
 
@@ -12416,6 +12425,46 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, title="Personal Knowledge Repository Writer Lease")
+    async def knowledge_repository_lease(
+        action: Literal["status", "acquire", "renew", "release"] = "status",
+        holder_ref: str | None = None,
+        holder_label: str | None = None,
+        holder_kind: Literal["laptop", "agnes"] = "laptop",
+        token: str | None = None,
+    ) -> dict:
+        """Read, take, renew or give back the writer lease of your own Personal Knowledge Repository.
+
+        Only the lease holder may push to the repository once anyone has taken a lease on it. ``status``
+        shows who holds it and until when, never a token. ``acquire`` needs ``holder_ref`` (a stable name
+        for the place that writes, e.g. ``laptop:<hostname>``) and returns ``token`` and ``generation``:
+        send both with every push, in the ``X-Agnes-Lease-Token`` and ``X-Agnes-Lease-Generation`` headers.
+        ``renew`` and ``release`` need that ``token``. ``409 repository_lease_held`` names the holder when
+        someone else has it; ``409 repository_lease_lost`` means your lease expired, was released or was
+        taken over, so acquire it again and fetch before writing. A wedged lease is freed only by its owner
+        with ``agnes knowledge-repo lease release --force``. Mirrors ``/api/me/knowledge-repository/lease``
+        and ``agnes knowledge-repo lease``.
+        """
+        url = f"{base_url}/api/me/knowledge-repository/lease"
+        async with httpx.AsyncClient() as c:
+            if action == "status":
+                r = await c.get(url, headers=headers_fn(), timeout=30)
+            elif action == "acquire":
+                if not holder_ref:
+                    raise ValueError("knowledge_repository_lease acquire needs holder_ref")
+                body = {"holder_kind": holder_kind, "holder_ref": holder_ref, "holder_label": holder_label or ""}
+                r = await c.post(url, json=body, headers=headers_fn(), timeout=30)
+            else:
+                if not token:
+                    raise ValueError(f"knowledge_repository_lease {action} needs the lease token")
+                headers = {**headers_fn(), "X-Agnes-Lease-Token": token}
+                if action == "renew":
+                    r = await c.post(f"{url}/renew", headers=headers, timeout=30)
+                else:
+                    r = await c.delete(url, headers=headers, timeout=30)
+            _raise_for_status_with_detail(r)
+            return {"released": True} if r.status_code == 204 else r.json()
 
     @tool(read_only=True, title="Read Personal Agent Status")
     async def personal_agent_status() -> dict:
