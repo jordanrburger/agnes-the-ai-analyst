@@ -1089,6 +1089,25 @@ class ImprovementProposalsPgRepository:
                     disputed.update(str(i) for i in conflict_ids if i)
         return frozenset(disputed)
 
+    def open_for_item(self, item_id: str, *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                sa.or_(
+                    proposals.c.target_id == item_id,
+                    proposals.c.payload["conflict_item_ids"].contains([item_id]),
+                ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def open_for_target_kind(self, target_kind: str, *, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals

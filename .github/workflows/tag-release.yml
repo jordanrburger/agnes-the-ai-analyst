@@ -110,6 +110,7 @@ jobs:
         env:
           TAG: ${{ needs.detect.outputs.tag }}
           TARGET: ${{ needs.detect.outputs.target }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like vX.Y.Z, got '$TAG'"; exit 1; }
@@ -128,7 +129,15 @@ jobs:
           fi
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             EXISTING=$(git rev-parse "refs/tags/$TAG^{commit}")
-            if [ "$EXISTING" != "$SHA" ]; then
+            version_at() { git show "$1:pyproject.toml" | awk -F'"' '/^version = /{print $2; exit}'; }
+            if [ "$EXISTING" != "$SHA" ] && [ "$EVENT" = push ] && git merge-base --is-ancestor "$EXISTING" "$SHA" \
+              && ! git merge-base --is-ancestor "$EXISTING" "$SHA^" \
+              && [ "$(version_at "$SHA")" = "${TAG#v}" ] \
+              && [ "$(printf '%s\n%s\n' "$(version_at "$SHA^")" "${TAG#v}" | sort -V | tail -1)" = "${TAG#v}" ] \
+              && [ "$(version_at "$SHA^")" != "${TAG#v}" ]; then
+              echo "$TAG is already the release-branch cut $EXISTING, an ancestor of $SHA: the push is its back-merge, so $TAG stays where it is"
+              SHA="$EXISTING"
+            elif [ "$EXISTING" != "$SHA" ]; then
               echo "::error::$TAG already exists at $EXISTING (wanted $SHA) — refusing to move a release tag"
               exit 1
             fi

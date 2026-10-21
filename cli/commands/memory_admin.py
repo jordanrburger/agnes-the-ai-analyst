@@ -205,9 +205,19 @@ def proposals_approve(
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
     text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you reviewed; the approval is refused if someone changed it since"
+    ),
+    as_new_item: bool = typer.Option(
+        False, "--as-new-item", help="The item it changes was retired: add the statement as a new item instead"
+    ),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if expected is not None:
+        body["expected_statement"] = expected
+    if as_new_item:
+        body["as_new_item"] = True
     if text:
         body["new_text"] = text
     if statement:
@@ -361,13 +371,19 @@ def items_list(
     resp = api_get("/api/memory/items", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory items")
-    rows = resp.json()["items"]
+    body = resp.json()
+    rows = body["items"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
         disputed = "  (disputed)" if row.get("disputed") else ""
         typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
+    total = body.get("total", len(rows))
+    if total > len(rows):
+        typer.echo(
+            f"Showing the {len(rows)} most recently updated of {total} items; raise --limit to see more.", err=True
+        )
 
 
 @items_app.command("show")

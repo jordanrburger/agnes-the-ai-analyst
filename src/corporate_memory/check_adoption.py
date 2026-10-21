@@ -30,7 +30,7 @@ def adopt_checks(
         checks.adopt_for_item(proposal_id=proposal_id, item_id=item["id"], supersede_existing=False, conn=conn)
     elif action in ("update", "resolve_conflict"):
         replaces = bool(checks.list_checks(proposal_id=proposal_id, limit=1, reader=MemoryReader.organisation()))
-        checks.adopt_for_item(proposal_id=proposal_id, item_id=target, supersede_existing=replaces, conn=conn)
+        checks.adopt_for_item(proposal_id=proposal_id, item_id=item["id"], supersede_existing=replaces, conn=conn)
         if action == "resolve_conflict":
             for loser in _losers(proposal):
                 checks.retire_checks(item_id=loser, conn=conn)

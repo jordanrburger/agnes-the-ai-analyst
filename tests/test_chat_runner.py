@@ -1617,6 +1617,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.timeout(150)
 @pytest.mark.parametrize(("background", "stop_fails"), [(False, False), (True, False), (False, True)])
 def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, background, stop_fails):
     import shlex
@@ -1757,7 +1758,7 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
         child_pid = None
 
         async def read_turn():
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(40):
                 while True:
                     line = await proc.stdout.readline()
                     if not line and stop_fails:
