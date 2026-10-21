@@ -292,4 +292,47 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     expect(hrefs.filter((href) => href?.startsWith('/chat?session='))).toEqual(['/chat?session=c1'])
     expect(document.querySelector('img')).toBeNull()
   })
+
+  const FINANCE_FILTER = '?f=%7B%22domain%22%3A%5B%22Finance%22%5D%7D'
+  const rejectInFilter = async (waiting: Record<string, unknown>[]) => {
+    const router = renderAt(`/admin/improvement/proposals/prop_1${FINANCE_FILTER}`, {
+      [`GET ${PATH}`]: () => json(detail({ evaluation: passedChecks })),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+      [`PATCH ${PATH}`]: () => json({ proposal: detail({ status: 'rejected' }), item: null }),
+      'GET /api/memory/proposals': (req) =>
+        json({
+          proposals:
+            new URL(req.url).searchParams.get('target_kind') === 'memory'
+              ? waiting.map((row) => proposal(row))
+              : [],
+          next_cursor: null,
+          status_counts: {},
+        }),
+    })
+    const user = userEvent.setup()
+    await user.click((await inHeader()).getByRole('button', { name: 'Reject' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Reject this proposal?' }))
+    await user.click(dialog.getByRole('button', { name: 'Reject' }))
+    return router
+  }
+
+  it('opens the next waiting proposal in the same filter after a decision', async () => {
+    const router = await rejectInFilter([
+      { id: 'prop_newer', created_at: '2026-10-11T09:00:00Z' },
+      { id: 'prop_sales', created_at: '2026-10-09T09:00:00Z', domain_ids: ['md_sales'] },
+      { id: 'prop_next', created_at: '2026-10-08T09:00:00Z' },
+    ])
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe('/admin/improvement/proposals/prop_next'),
+    )
+    expect(router.state.location.search).toEqual({ f: { domain: ['Finance'] } })
+  })
+
+  it('returns to the filtered list when the filter has nothing left', async () => {
+    const router = await rejectInFilter([
+      { id: 'prop_sales', created_at: '2026-10-09T09:00:00Z', domain_ids: ['md_sales'] },
+    ])
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/improvement'))
+    expect(router.state.location.search).toEqual({ f: { domain: ['Finance'] } })
+  })
 })
