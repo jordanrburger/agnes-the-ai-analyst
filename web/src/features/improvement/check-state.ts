@@ -52,7 +52,7 @@ const COULD_NOT_CHECK: Record<string, string> = {
 const RETRIABLE_REASONS = new Set(['no_checks', 'error', 'stale', 'budget_exhausted'])
 
 const DECIDED_WITHOUT: Record<string, string> = {
-  applied: 'Approved without checks',
+  applied: 'Applied without checks',
   rejected: 'Rejected without checks',
 }
 

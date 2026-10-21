@@ -126,7 +126,7 @@ def verdict_text(
         return f"Worse: {counts} (any drop fails)."
     if clears_margin(_rate(with_item) - _rate(without_item), margin):
         return f"Better: {counts}."
-    return f"Not enough gain: {counts} (needs +{margin_points(margin)} points)."
+    return f"Not enough gain: {counts} (needs a gain of {margin_points(margin)} percentage points)."
 
 
 def margin_points(margin: float) -> int:

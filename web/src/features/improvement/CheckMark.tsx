@@ -1,15 +1,14 @@
 import { InfoTip, StatusMark, type StatusTone } from '../../patterns'
 import { checkState, type CheckKind, type CheckSubject } from './check-state'
 
-const CHECK_TONES: Record<CheckKind, StatusTone> = {
-  queued: 'scheduled',
+const CHECK_TONES: Record<Exclude<CheckKind, 'not_checked'>, StatusTone> = {
+  queued: 'running',
   checking: 'running',
   verified: 'ready',
   no_gain: 'stopped',
   failed: 'failed',
-  could_not_check: 'needs-you',
+  could_not_check: 'stopped',
   decided_without: 'stopped',
-  not_checked: 'unavailable',
 }
 
 export const CheckMark = ({
@@ -20,6 +19,7 @@ export const CheckMark = ({
   withReason?: boolean
 }) => {
   const state = checkState(proposal)
+  if (state.kind === 'not_checked') return null
   return (
     <span className="tw:inline-flex tw:flex-col tw:gap-1">
       <span className="tw:inline-flex tw:items-center tw:gap-1">
@@ -27,7 +27,7 @@ export const CheckMark = ({
         {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {withReason && state.reason && (
-        <span className="tw:text-xs tw:opacity-70">{state.reason}</span>
+        <span className="tw:text-xs tw:text-muted-foreground">{state.reason}</span>
       )}
     </span>
   )

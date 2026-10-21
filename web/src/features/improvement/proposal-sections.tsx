@@ -96,8 +96,10 @@ export function proposalHeader(
           ? { href: '/metric-catalog', label: 'Metrics' }
           : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
-    badges: gap ? undefined : <CheckMark proposal={proposal} />,
     facts: [
+      ...(proposal.target_kind === 'memory'
+        ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
+        : []),
       { label: 'Why', value: whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
@@ -257,7 +259,11 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
         <ChecksList
           client={client}
           params={{ proposal_id: proposal.id }}
-          emptyText={evaluation ? undefined : checkState(proposal).detail}
+          emptyText={
+            evaluation
+              ? undefined
+              : (checkState(proposal).detail ?? 'Its checks are written on the first check run.')
+          }
           worse={evaluation?.worse_checks.map((check) => check.check_id)}
         />
       </>

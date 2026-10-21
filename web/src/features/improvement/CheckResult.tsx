@@ -14,7 +14,7 @@ export const CheckResult = ({
 }) => {
   if (state.kind === 'no_gain')
     return (
-      <>{`${state.label}: not enough gain to pass (needs +${marginPoints(verification.margin)} points)`}</>
+      <>{`${state.label}: not enough gain to pass (needs a gain of ${marginPoints(verification.margin)} percentage points)`}</>
     )
   const worse = verification.worse_checks
   if (state.kind !== 'failed' || worse.length === 0) return <>{checkText(state)}</>
