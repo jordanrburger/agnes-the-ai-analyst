@@ -52,7 +52,7 @@ export function accessApi(api: ApiClient) {
       ),
     invite: (email: string) =>
       api.POST('/api/users', {
-        body: { email, name: email.split('@')[0] ?? email, send_invite: false },
+        body: { email, name: email.split('@')[0] ?? email, send_invite: true },
       }),
     people: async (search: string) =>
       (
@@ -61,6 +61,12 @@ export function accessApi(api: ApiClient) {
         )
       ).map((person) => ({ id: person.id, email: person.email, name: person.name })),
     summary: (): Promise<UsersSummary> => unwrap(api.GET('/api/users/summary')),
+    groupsWithMember: async (q: string): Promise<Set<string>> => {
+      const found = (await unwrap(
+        api.GET('/api/admin/groups/member-search', { params: { query: { q } } }),
+      )) as { matches?: { group_id?: string }[] }
+      return new Set((found.matches ?? []).map((m) => String(m.group_id ?? '')))
+    },
     searchResources: async (resource_type: string, q: string) =>
       (await unwrap(
         api.GET('/api/admin/access/resources/{resource_type}/search', {

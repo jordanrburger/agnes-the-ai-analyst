@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { Badge } from '@keboola/design'
 import {
@@ -56,6 +56,12 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const summary = useQuery({ queryKey: ['admin-users-summary'], queryFn: client.summary })
   const refresh = () => queryClient.invalidateQueries({ queryKey: OVERVIEW_KEY })
   const waiting = useWaitingShares(api, refresh)
+  const memberTerm = term.trim()
+  const withMember = useQuery({
+    queryKey: ['admin-access-member-search', memberTerm],
+    queryFn: () => client.groupsWithMember(memberTerm),
+    enabled: memberTerm.length >= 2,
+  })
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
 
@@ -64,6 +70,10 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const selected: OverviewGroup | undefined =
     ordered.find((g) => g.id === open) ?? (!narrow && !open ? ordered[0] : undefined)
   const badLink = Boolean(open) && overview.isSuccess && !ordered.some((g) => g.id === open)
+  const selectedId = selected?.id
+  useEffect(() => {
+    setDeleting(false)
+  }, [selectedId])
   const accountTotal = overview.data?.account_total ?? 0
   const failed = overview.error ? `Could not load access: ${errorText(overview.error)}` : undefined
 
@@ -73,6 +83,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
       <GroupList
         groups={groups}
         accountTotal={accountTotal}
+        withMember={withMember.data ?? new Set<string>()}
         grants={(group) => (overview.data ? grantCount(overview.data, group) : 0)}
         waiting={(id) =>
           waiting.forGroup({
@@ -111,6 +122,7 @@ export function AccessByGroup({ api, tabs, open, term, dialog, onSearch }: Acces
   const pane =
     selected && overview.data ? (
       <DetailPage<OverviewGroup>
+        key={selected.id}
         query={{ data: selected, isPending: false, isError: false }}
         wide
         loading="Loading group"

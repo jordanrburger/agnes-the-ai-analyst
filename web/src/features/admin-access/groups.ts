@@ -160,41 +160,52 @@ export function pickerKinds(
   overview: AccessOverview,
   search: (type: string, term: string) => Promise<PickerItem[]>,
 ): PickerKind[] {
-  return overview.resources
-    .filter((resource) => resource.blocks.length > 0 || resource.type_key === 'corpus_file')
-    .map((resource) => {
-      const items: PickerItem[] = resource.blocks.flatMap((block) =>
-        (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
-          (item) => ({
-            id: String(item.resource_id ?? ''),
-            kind: resource.type_key,
-            name: String(item.name ?? item.resource_id ?? ''),
-            meta: typeof block.name === 'string' && block.name ? block.name : undefined,
-            keywords: [item.slug, item.owner_email, item.resource_id].filter(Boolean).join(' '),
-          }),
-        ),
-      )
-      const searchOnly = resource.type_key === 'corpus_file'
-      return {
-        key: resource.type_key,
-        label: resource.type_display,
-        glyph: kindGlyph(resource.type_key),
-        ...(searchOnly ? { search: (term: string) => search(resource.type_key, term) } : { items }),
-      }
-    })
+  return overview.resources.map((resource) => {
+    const items: PickerItem[] = resource.blocks.flatMap((block) =>
+      (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
+        (item) => ({
+          id: String(item.resource_id ?? ''),
+          kind: resource.type_key,
+          name: String(item.name ?? item.resource_id ?? ''),
+          meta: typeof block.name === 'string' && block.name ? block.name : undefined,
+          keywords: [item.slug, item.owner_email, item.resource_id].filter(Boolean).join(' '),
+        }),
+      ),
+    )
+    const searchOnly = resource.type_key === 'corpus_file'
+    return {
+      key: resource.type_key,
+      label: resource.type_display,
+      glyph: kindGlyph(resource.type_key),
+      ...(searchOnly ? { search: (term: string) => search(resource.type_key, term) } : { items }),
+    }
+  })
 }
 
 export function unavailableFor(overview: AccessOverview, group: OverviewGroup) {
-  const rows = rowsByKey(overview)
   return (item: PickerItem): string | null => {
-    const row = rows.get(resourceKey(item.kind, item.id))
-    if (!row) return null
-    if (holderIn(row, group)) return 'Already granted'
+    const grants = overview.grants.filter(
+      (g) => g.resource_type === item.kind && g.resource_id === item.id,
+    )
+    if (grants.some((g) => belongsTo(g, group))) return 'Already granted'
     if (group.is_everyone && !takesEveryone(item.kind)) return 'Cannot be given to everyone'
-    if (!isTiered(item.kind) && row.holders.some((h) => h.everyone))
-      return 'Everyone already has this'
+    if (!isTiered(item.kind) && grants.some(isEveryoneScoped)) return 'Everyone already has this'
     return null
   }
+}
+
+export function notRequirable(overview: AccessOverview): Set<string> {
+  const out = new Set<string>()
+  for (const resource of overview.resources) {
+    if (resource.type_key !== 'store_entity') continue
+    for (const block of resource.blocks) {
+      const items = Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []
+      for (const item of items)
+        if (item.can_require === false)
+          out.add(resourceKey('store_entity', String(item.resource_id ?? '')))
+    }
+  }
+  return out
 }
 
 export function membersText(group: OverviewGroup, accountTotal: number): string {

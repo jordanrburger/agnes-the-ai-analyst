@@ -8807,7 +8807,8 @@ def access_view_target(request: Request, _user: dict | None = None) -> str | Non
     if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
         return f"{LEGACY_MIRROR_PREFIX}/admin/access?{request.url.query}"
     if params.get("group") and not params.get("open"):
-        return f"/admin/access?open={quote(params['group'], safe='')}"
+        carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
+        return f"/admin/access?{urlencode(carried)}"
     return None
 
 

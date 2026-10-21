@@ -126,7 +126,7 @@ class TestResourceView:
             ),
             ("/admin/access?resource=table:orders", "/admin/access/resources?resource=table%3Aorders"),
             ("/admin/access?lens=simulate&user=u1", "/_legacy/admin/access?lens=simulate&user=u1"),
-            ("/admin/access?group=g1", "/admin/access?open=g1"),
+            ("/admin/access?group=g1&q=fin", "/admin/access?open=g1&q=fin"),
         ],
     )
     def test_the_resource_lens_moves_to_its_own_page(self, seeded_app, legacy, target):

@@ -45,7 +45,7 @@ export function GroupMembers({
     enabled: !group.is_everyone,
   })
   const [term, setTerm] = useState('')
-  const [adding, setAdding] = useState<string | null>(null)
+  const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
   const [busy, setBusy] = useState(false)
   const name = groupName(group)
@@ -90,18 +90,21 @@ export function GroupMembers({
       toast.success(
         response.response.status === 409
           ? `${email} already had an account and is now in ${name}`
-          : `Invited ${email}: account created and added to ${name}`,
+          : response.data?.invite_email_sent
+            ? `Invited ${email}: we emailed them a sign-in link and added them to ${name}`
+            : `Created an account for ${email} and added it to ${name}. No email was sent; share the sign-in link from People.`,
       )
     } catch (error) {
       toast.error(`Could not invite ${email}: ${errorText(error)}`)
     } finally {
       setBusy(false)
+      setAdding(null)
     }
   }
 
   const pick = (person: PersonOption | null) => {
     if (!person) return
-    if (isAdminGroup(group)) setAdding(person.email)
+    if (isAdminGroup(group)) setAdding({ email: person.email, invite: false })
     else void add(person.email)
   }
 
@@ -156,7 +159,8 @@ export function GroupMembers({
           invite={{
             domains: inviteDomains,
             label: (email) => `Invite ${email} and add to ${name}`,
-            onInvite: (email) => void invite(email),
+            onInvite: (email) =>
+              isAdminGroup(group) ? setAdding({ email, invite: true }) : void invite(email),
           }}
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
@@ -212,14 +216,14 @@ export function GroupMembers({
       )}
       <ConfirmAction
         open={adding !== null}
-        title={`Add ${adding ?? ''} to Admin?`}
+        title={`Add ${adding?.email ?? ''} to Admin?`}
         body="Admin is not an ordinary group: it grants full access to all data and every admin action on this instance, regardless of what is granted to it. You can remove them again."
         confirmLabel="Add to Admin"
         busyLabel="Adding…"
         tone="primary"
         busy={busy}
         onCancel={() => setAdding(null)}
-        onConfirm={() => adding && void add(adding)}
+        onConfirm={() => adding && void (adding.invite ? invite(adding.email) : add(adding.email))}
       />
       <ConfirmAction
         open={removing !== null}

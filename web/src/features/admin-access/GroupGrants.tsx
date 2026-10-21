@@ -14,8 +14,8 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
-import { pickerKinds, unavailableFor, type GroupGrant } from './groups'
-import { groupName, isTiered, kindGlyph } from './model'
+import { notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
+import { groupName, isTiered, kindGlyph, resourceKey } from './model'
 
 const TIERS: { value: GrantTier; label: string }[] = [
   { value: 'available', label: TIER_LABEL.available },
@@ -205,20 +205,35 @@ export function GrantPicker({
       submitLabel={(n) => (n > 1 ? `Grant ${n} items` : 'Grant access')}
       busyLabel="Granting…"
       onSubmit={async (chosen) => {
-        await client.batch(
+        const optionalOnly = notRequirable(overview)
+        const downgraded = chosen.filter(
+          (item) => tier === 'required' && optionalOnly.has(resourceKey(item.kind, item.id)),
+        )
+        const result = await client.batch(
           chosen.map((item) => ({
             op: 'create',
             group_id: group.id,
             resource_type: item.kind,
             resource_id: item.id,
-            requirement: isTiered(item.kind) ? tier : undefined,
+            requirement: isTiered(item.kind)
+              ? optionalOnly.has(resourceKey(item.kind, item.id))
+                ? 'available'
+                : tier
+              : undefined,
             scope: group.is_everyone ? 'everyone' : undefined,
           })),
         )
         await refresh()
-        toast.success(
-          `${name} now gets ${chosen.length === 1 ? (chosen[0]?.name ?? '1 item') : `${chosen.length} items`}`,
-        )
+        const what = chosen.length === 1 ? (chosen[0]?.name ?? '1 item') : `${chosen.length} items`
+        const note =
+          downgraded.length > 0
+            ? ` ${downgraded.length === 1 ? '1 item was' : `${downgraded.length} items were`} added as ${TIER_LABEL.available}: only organization-published items can be ${TIER_LABEL.required}.`
+            : ''
+        if (result.follow_up_failed.length > 0)
+          toast.error(
+            `${name} now gets ${what}. The grants are saved, but ${result.follow_up_failed.length === 1 ? '1 follow-up step' : `${result.follow_up_failed.length} follow-up steps`} did not finish; members pick them up on their next sync.${note}`,
+          )
+        else toast.success(`${name} now gets ${what}.${note}`)
         setTier('available')
       }}
       onDismiss={onClose}

@@ -11,6 +11,7 @@ export interface GroupListProps {
   groups: OverviewGroup[] | undefined
   accountTotal: number
   grants: (group: OverviewGroup) => number
+  withMember: ReadonlySet<string>
   waiting: (groupId: string) => number
   openId: string | null
   term: string
@@ -26,6 +27,7 @@ export function GroupList({
   groups,
   accountTotal,
   grants,
+  withMember,
   waiting,
   openId,
   term,
@@ -38,7 +40,11 @@ export function GroupList({
 }: GroupListProps) {
   const ordered = orderedGroups(groups ?? [])
   const shown = term.trim()
-    ? ordered.filter((g) => matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()))
+    ? ordered.filter(
+        (g) =>
+          withMember.has(g.id) ||
+          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
+      )
     : ordered
   return (
     <div className="split-view__list">
