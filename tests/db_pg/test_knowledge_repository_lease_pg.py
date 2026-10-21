@@ -172,3 +172,20 @@ def test_a_write_on_another_replica_keeps_pushes_and_erases_out(world):
         other_replica.execute(sa.text("SELECT pg_advisory_unlock(:k)"), {"k": advisory_key("analyst1")})
         other_replica.commit()
     assert b"ok refs/heads/main" in _push(world, "after")
+
+
+def test_concurrent_writes_are_capped_without_touching_the_app_pool(world):
+    from src.db_pg import get_engine
+    from src.knowledge_repository.locks import writer_lock
+    from src.repositories.knowledge_repository_leases_pg import MAX_CONCURRENT_WRITES
+
+    pooled = get_engine().pool.checkedout()
+    others = [writer_lock(f"writer-{n}") for n in range(MAX_CONCURRENT_WRITES)]
+    try:
+        assert all(lock.acquire(blocking=False) for lock in others)
+        assert get_engine().pool.checkedout() == pooled
+        assert b"repository_busy" in _push(world, "over-the-cap")
+    finally:
+        for lock in others:
+            lock.release()
+    assert b"ok refs/heads/main" in _push(world, "under-the-cap")

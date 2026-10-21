@@ -8,13 +8,14 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
-from sqlalchemy.pool import NullPool
 
 from src.knowledge_repository.locks import advisory_key
 from src.knowledge_repository.reader import RepositoryReader
 
 _LEASE_COLUMNS = "holder_kind, holder_ref, holder_label, token_hash, generation, acquired_at, expires_at"
 _LOCK_TIMEOUT = "30s"
+MAX_CONCURRENT_WRITES = 8
+_LOCK_POOL_WAIT_SECONDS = 1
 _lock_engines: dict[str, Engine] = {}
 _lock_engines_guard = threading.Lock()
 
@@ -23,7 +24,13 @@ def _lock_engine(engine: Engine) -> Engine:
     key = engine.url.render_as_string(hide_password=False)
     with _lock_engines_guard:
         if key not in _lock_engines:
-            _lock_engines[key] = sa.create_engine(engine.url, poolclass=NullPool)
+            _lock_engines[key] = sa.create_engine(
+                engine.url,
+                pool_size=MAX_CONCURRENT_WRITES,
+                max_overflow=0,
+                pool_timeout=_LOCK_POOL_WAIT_SECONDS,
+                pool_pre_ping=True,
+            )
         return _lock_engines[key]
 
 
@@ -131,7 +138,10 @@ class KnowledgeRepositoryLeasesPgRepository:
             return _read(conn, user_id)
 
     def try_hold(self, user_id: str) -> Connection | None:
-        conn = _lock_engine(self._engine).connect()
+        try:
+            conn = _lock_engine(self._engine).connect()
+        except sa.exc.TimeoutError:
+            return None
         try:
             held = conn.execute(sa.text("SELECT pg_try_advisory_lock(:k)"), {"k": advisory_key(user_id)}).scalar()
             conn.commit()
