@@ -2599,12 +2599,16 @@ function _setActionNote(chatId, preview) {
   if (typeof _syncActionNote === "function") _syncActionNote();
 }
 
+function _dropActionNote() {
+  _actionNote = null;
+  _syncActionNote();
+}
+
 function _syncActionNote() {
   const line = $("chat-action-note");
   if (!line) return;
-  const ta = $("chat-input");
   const pinned = _actionNote;
-  if (!pinned || pinned.chatId !== currentChatId || !ta || !ta.value.trim()) {
+  if (!pinned || pinned.chatId !== currentChatId) {
     _actionNote = null;
     line.hidden = true;
     return;
@@ -4000,6 +4004,7 @@ function _setComposerText(ta, value) {
   _composerSeed = null;
   // A fold request replaced by anything else takes its note with it.
   _syncFoldCommentNote();
+  if (typeof _dropActionNote === "function") _dropActionNote();
 }
 
 //: True while a submit is waiting for an existing conversation's socket to come
@@ -17880,6 +17885,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   _flushUserNoteDismissals();
   if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();
+  let sentActionNote = null;
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the
   // picker there): the send waits until the reader removes some — said on
@@ -17976,7 +17982,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
-    if (typeof _syncActionNote === "function") _syncActionNote();
+    if (typeof _dropActionNote === "function") {
+      sentActionNote = _actionNote;
+      _dropActionNote();
+    }
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -18114,6 +18123,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     if (taFailed && !keepComposer && !taFailed.value) {
       taFailed.value = text;
       autosizeComposer();
+      if (sentActionNote && sentActionNote.chatId === currentChatId) {
+        _actionNote = sentActionNote;
+        _syncActionNote();
+      }
     }
     // Same reasoning for what was attached: the turn never started, so the
     // screenshot belongs to the retry, not to the void.
@@ -18869,7 +18882,7 @@ $("chat-input").addEventListener("input", (e) => {
   _onSlashInputChanged();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
-  if (typeof _syncActionNote === "function") _syncActionNote();
+  if (!e.target.value.trim() && typeof _dropActionNote === "function") _dropActionNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
