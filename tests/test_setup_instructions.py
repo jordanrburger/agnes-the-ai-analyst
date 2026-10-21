@@ -322,12 +322,21 @@ def test_install_page_uses_versioned_wheel_url(monkeypatch, tmp_path):
 
     from app.main import app
 
-    client = TestClient(app)
-    resp = client.get("/_legacy/setup", headers={"host": "agnes.test", "Accept": "text/html"})
+    from app.auth.dependencies import get_optional_user
+
+    async def _signed_in():
+        return {"id": "u-1", "email": "u@example.com", "name": "U", "groups": []}
+
+    app.dependency_overrides[get_optional_user] = _signed_in
+    try:
+        resp = TestClient(app).get("/api/setup/install", headers={"host": "agnes.test"})
+    finally:
+        app.dependency_overrides.pop(get_optional_user, None)
     assert resp.status_code == 200
-    assert "/cli/download" in resp.text
-    assert "/cli/wheel/" not in resp.text
-    assert "/cli/agnes.whl" not in resp.text
+    script = resp.json()["script"]
+    assert "/cli/download" in script
+    assert "/cli/wheel/" not in script
+    assert "/cli/agnes.whl" not in script
 
 
 # ---------------------------------------------------------------------------

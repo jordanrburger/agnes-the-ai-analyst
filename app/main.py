@@ -3695,7 +3695,6 @@ def create_app() -> FastAPI:
     from app.auth.providers.google import router as google_auth_router
     from app.auth.providers.keboola import router as keboola_auth_router
     from app.auth.providers.microsoft import router as microsoft_auth_router
-    from app.auth.providers.password import legacy_router as password_legacy_router
     from app.auth.providers.password import router as password_auth_router
     from app.auth.providers.sso import router as sso_auth_router
 
@@ -3703,7 +3702,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(google_auth_router)
     app.include_router(password_auth_router)
-    app.include_router(password_legacy_router)
     app.include_router(email_auth_router)  # Always register, check availability per-request
     app.include_router(keboola_auth_router)  # Always register, availability + allowlist per-request
     app.include_router(microsoft_auth_router)  # Always register, availability + allowlist per-request

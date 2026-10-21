@@ -29,13 +29,13 @@ def test_wheel_download_is_not_gzipped(isolated_client, tmp_path, monkeypatch):
 
 
 def test_install_page_is_gzipped(isolated_client):
-    resp = isolated_client.get("/_legacy/setup", headers={"Accept-Encoding": "gzip"})
+    resp = isolated_client.get("/setup", headers={"Accept-Encoding": "gzip"})
     assert resp.status_code == 200
     assert resp.headers.get("content-encoding") == "gzip"
 
 
 def test_no_accept_encoding_means_no_gzip_anywhere(isolated_client):
-    resp = isolated_client.get("/_legacy/setup", headers={"Accept-Encoding": "identity"})
+    resp = isolated_client.get("/setup", headers={"Accept-Encoding": "identity"})
     assert resp.status_code == 200
     assert "gzip" not in resp.headers.get("content-encoding", "")
 

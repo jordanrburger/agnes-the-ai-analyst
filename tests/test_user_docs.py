@@ -37,7 +37,7 @@ _POSITIONAL_RE = re.compile(
 #: Live pages outside the signed-in sweep (`_user_facing_page_routes` only
 #: sees `get_current_user` routes). Each needs a reason.
 _PUBLIC_PAGES: dict[str, str] = {
-    "/privacy": "app/web/router.py::privacy_page — deliberately unauthenticated privacy statement",
+    "/privacy": "the /privacy SPA route — deliberately unauthenticated privacy statement",
 }
 
 

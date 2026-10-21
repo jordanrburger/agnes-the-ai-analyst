@@ -24,8 +24,8 @@ def _api_reference_candidates() -> list[Path]:
     An installed CLI (the wheel from ``/cli/latest``) has no ``docs/``
     directory, so the wheel force-includes the file as
     ``cli/_docs/api-reference.md`` (pyproject.toml). A source checkout has
-    only the original, the same file ``app.web.router.documentation_api``
-    renders.
+    only the original, the same file ``/api/documentation/api-reference``
+    serves.
     """
     here = Path(__file__).resolve()
     return [

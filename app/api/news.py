@@ -1,9 +1,9 @@
 """Admin REST endpoints for the news_template entity.
 
 The single news entity (intro + content) is versioned in `news_template`;
-this module is the HTTP surface for admin authoring. Web rendering of
-the published version happens in `app.web.router.news_page` and the
-`/home` handler — those don't go through this API.
+this module is the HTTP surface for admin authoring. The published version
+is read by the `/news` page and the `/home` handler — those don't go
+through this API.
 
 Every endpoint is admin-gated; no analyst-side reads here. The /preview
 endpoint runs the sanitizer without persisting so the admin UI can show
