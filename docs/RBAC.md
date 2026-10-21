@@ -91,9 +91,9 @@ table for the visibility half, and forks in two for the row half:
   the MCP `query` tool, which proxy to it).
 - **Which rows, own-rows tables** (`agnes_sessions`, `agnes_telemetry`,
   `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
-  non-admin sees only their own rows, an admin sees the unscoped table.
-  There is no "grantee sees everyone" tier — granting the package never
-  widens row scope.
+  non-admin sees only their own rows, an admin on a full-surface credential
+  sees the unscoped table. There is no "grantee sees everyone" tier —
+  granting the package never widens row scope.
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -103,12 +103,25 @@ table for the visibility half, and forks in two for the row half:
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
-  grant makes the TABLE visible), it simply never returns a row. An admin
-  needs no grant and sees every run, including the LLM-token-usage columns
-  (`usage` / `llm_usage`) this table pair exists to make queryable — see
+  grant makes the TABLE visible), it simply never returns a row. A
+  full-surface admin needs no grant and sees every run, including the
+  LLM-token-usage columns (`usage` / `llm_usage`) this table pair exists to
+  make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
-- **Admins** need no grant (god-mode short-circuit), so admin usage
-  dashboards are unaffected.
+- **Full-surface admins** (a browser session, a regular PAT,
+  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  usage dashboards are unaffected.
+- **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
+  `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or
+  claude.ai MCP connector) is treated like any analyst on both halves: the
+  table is visible only through the `agnes-usage` package in the admin's
+  stack, and the rows are filtered exactly as for a non-admin — own rows on
+  the own-rows tables, zero rows on the admin-only ones — on `/api/query`
+  (and the CLI and MCP `query` tool behind it), its dry run (which reports
+  the same `row_scope`) and `/api/v2/sample`. This is the same rule every
+  other admin bypass follows
+  ([`table-access-policies.md`](table-access-policies.md#the-admin-bypass));
+  to read everyone's rows, use a full-surface credential.
 - **Agents and co-sessions** (`SessionPrincipal` / `AgentPrincipal`) keep
   reaching the internal tables without the package — a deliberate carve-out:
   a principal has no personal stack, its authority is already owner grants ∩
