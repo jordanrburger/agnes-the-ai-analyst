@@ -1473,13 +1473,6 @@ def generate_bundle(
     expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
     server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
 
-    repo.create(
-        id=token_id,
-        user_id=user["id"],
-        token_hash=token_hash,
-        expires_at=expires_at,
-    )
-
     # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
     # save credentials without any outbound HTTP — works inside Claude
     # Desktop's sandboxed Bash tool which blocks external network calls.
@@ -1503,6 +1496,12 @@ def generate_bundle(
         expires_at=expires_at,
         # v106: Cowork onboarding is an analyst surface — stack default.
         surface="stack",
+    )
+    repo.create(
+        id=token_id,
+        user_id=user["id"],
+        token_hash=token_hash,
+        expires_at=expires_at,
     )
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
@@ -1563,6 +1562,8 @@ def revoke_setup_token(
     if token_id not in owned:
         raise HTTPException(status_code=404, detail="Setup token not found")
     bundle_pat_revoked = _revoke_bundle_pat(token_id, user["id"])
+    if not repo.mark_used(token_id):
+        raise HTTPException(status_code=404, detail="Setup token not found")
     repo.delete(token_id)
     _audit(conn, user["id"], "cowork_bundle.revoke", token_id, {"bundle_pat_revoked": bundle_pat_revoked})
 
