@@ -14,7 +14,8 @@ from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
-from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
+from app.services.memory_queue_counts import invalidate_counts
 from src.audit_helpers import log_safe
 from app.instance_config import get_memory_config
 from src.corporate_memory.checks import check_waits
@@ -1247,14 +1248,17 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
     try:
         retired = retire_item(item_id, curated=reviewer.curated)
     except ReviewError as exc:
-        if exc.code == "target_not_active":
-            _close_retire_proposals(item_id, reviewer, body.note)
+        if exc.code == "target_not_active" and _close_retire_proposals(item_id, reviewer, body.note):
+            invalidate_counts()
+            request_refresh()
         raise _review_error(exc) from exc
     _close_retire_proposals(item_id, reviewer, body.note, always_audit=True)
     return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]), DomainSharing.load())
 
 
-def _close_retire_proposals(item_id: str, reviewer: _Reviewer, note: str | None, *, always_audit: bool = False) -> None:
+def _close_retire_proposals(
+    item_id: str, reviewer: _Reviewer, note: str | None, *, always_audit: bool = False
+) -> list[str]:
     closed = close_retire_proposals(item_id, actor_id=reviewer.id, curated=reviewer.curated)
     if closed or always_audit:
         log_safe(
@@ -1264,6 +1268,7 @@ def _close_retire_proposals(item_id: str, reviewer: _Reviewer, note: str | None,
             params={"note": note, "closed_proposals": closed},
             result="success",
         )
+    return closed
 
 
 @router.get("/checks", response_model=MemoryCheckListResponse)
