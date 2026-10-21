@@ -38,12 +38,16 @@ the query set are next to this file, in
 
 ```
 python docs/adr/0015-hybrid-search-fusion-eval/eval_fusion.py \
-    --halvorsen ~/dev/keboola/agnes-sharepoint-corpus --cache /tmp/hpc-chunks.json
+    --halvorsen ~/dev/keboola/agnes-sharepoint-corpus
 ```
 
-It needs the `embeddings` extra. The harness copies the production candidate
-rule (only chunks with a lexical match) and reuses the lexical, cosine and
-confidence functions from `retrieval.py`.
+It needs the `embeddings` extra and takes a few minutes (it embeds every
+chunk on each run). It reuses the lexical, cosine and confidence functions
+from `retrieval.py`, scores only the chunks that share a query term (IDF over
+that candidate set, as `rank_chunks` does), and counts a hit only when the
+document is in the first 10 passages. The server selects candidates with
+Postgres full-text search (stemmed, bounded), so absolute ranks can differ
+from a live instance; the comparison between variants is what matters.
 
 - **Corpus 1:** the 558 prose documents of the fictional manufacturer in
   `keboola/agnes-sharepoint-corpus` (commit `237e2f7`). Many documents look
@@ -55,34 +59,35 @@ confidence functions from `retrieval.py`.
   documents). Each document is queried by its bare token and by a question
   that contains the token.
 
-hit@1 / hit@10 (the correct document first / in the top 10, which is what an
-agent gets with the default `k=10`):
+hit@1 / hit@10 (the correct document owns the first passage / one of the
+first 10 passages, which is what an agent gets with the default `k=10`):
 
 | queries | lexical only | min-max (before) | **raw cosine (chosen)** | cosine / max | min-max, range floor 0.3 |
 |---|---|---|---|---|---|
 | Halvorsen identifier (33) | 26 / 33 | 29 / **31** | 26 / 33 | 26 / 33 | 28 / **32** |
-| Halvorsen keyword (60) | 57 / 60 | 55 / 60 | 58 / 60 | 58 / 60 | 56 / 60 |
-| Halvorsen paraphrase (60) | 16 / 43 | 24 / 47 | 20 / 48 | 20 / 49 | 24 / 47 |
-| Bulk token (500) | 500 / 500 | 488 / **495** | 500 / 500 | 500 / 500 | 500 / 500 |
-| Bulk question (500) | 500 / 500 | 397 / **463** | 500 / 500 | 500 / 500 | 500 / 500 |
+| Halvorsen keyword (60) | 57 / 60 | 55 / 60 | 58 / 60 | 59 / 60 | 57 / 60 |
+| Halvorsen paraphrase (60) | 16 / 42 | 24 / 47 | 20 / 48 | 20 / 47 | 24 / 47 |
+| Bulk token (500) | 500 / 500 | 489 / **496** | 500 / 500 | 500 / 500 | 500 / 500 |
+| Bulk question (500) | 500 / 500 | 409 / **475** | 500 / 500 | 500 / 500 | 500 / 500 |
 
 - **Min-max on the cosine (before)** puts the right paraphrase first more
   often (24 vs 20 of 60). The cost is lost documents: on real data
-  `HP-C-992` drops to rank 32 (lexical only: 4) and `Effective Date:
-  2025-08-20` to rank 14, and 37 of 500 bulk questions miss the top 10.
+  `HP-C-992` drops to the 33rd document (lexical only: 6th) and `Effective
+  Date: 2025-08-20` to the 13th, and 25 of 500 bulk questions miss the top
+  10.
   Rejected: an indexed document that search cannot return is the worse
   failure.
 - **Min-max with a minimum range (0.25-0.35)** keeps the paraphrase gain and
-  fixes the bulk test, but on real data it still leaves `HP-C-992` at rank
-  13. It only softens the failure, and the floor is a constant tuned on one
+  fixes the bulk test, but on real data it still leaves `HP-C-992` outside
+  the top 10 (16th document). It only softens the failure, and the floor is a constant tuned on one
   eval. Rejected.
-- **Cosine divided by its maximum** ranks like the raw cosine on both
-  corpora, but it still rescales by the candidate set, so it amplifies noise
+- **Cosine divided by its maximum** ranks within one query of the raw
+  cosine on both corpora, but it still rescales by the candidate set, so it amplifies noise
   when every cosine is weak. Rejected as raw cosine with an extra risk.
 - **Reciprocal rank fusion:** worked by hand on the #5034 case, the token
   chunk still loses (lexical rank 1, vector rank about 60). Rejected.
 - **Reverting #4397** (no embeddings in the image) restores lexical-only
-  search, which keeps only 43 of 60 paraphrases in the top 10 (raw cosine:
+  search, which keeps only 42 of 60 paraphrases in the top 10 (raw cosine:
   48). Rejected.
 
 ## Consequences
@@ -100,4 +105,5 @@ agent gets with the default `k=10`):
   a variant that wins on paraphrases has so far always lost exact
   identifiers.
 - Not fixed here: hyphenated codes such as `HP-C-992` tokenize into common
-  tokens (`hp`, `c`, `992`), so even lexical-only search ranks them 4th.
+  tokens (`hp`, `c`, `992`), so even lexical-only search ranks the document
+  6th (#5085).

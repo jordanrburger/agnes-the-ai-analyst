@@ -60,8 +60,6 @@ DB fetch order, not relevance. Fixed by:
 1. IDF-weighting the lexical score over the in-memory candidate set (a chunk
    matching a term unique to it outweighs one matching only terms common to
    most candidates), normalized to the query's total IDF mass.
-2. Min-max normalizing the lexical component across the candidate set before
-   the fixed 0.5/0.5 blend with the raw cosine.
 3. A stable ``(-score, chunk_id)`` sort key, so equal-scoring chunks resolve
    deterministically instead of by DB fetch order.
 4. A calibrated ``confidence`` ("high"/"medium"/"low") derived from the

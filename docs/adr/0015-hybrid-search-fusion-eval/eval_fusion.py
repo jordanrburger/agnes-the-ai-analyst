@@ -43,37 +43,37 @@ def vector_component(mode: str, cosines: list[float]) -> list[float]:
     raise ValueError(mode)
 
 
-def ranked_files(chunks: list[dict], query: str) -> dict[str, tuple[list[str], str]]:
-    texts = [c["text"] for c in chunks]
-    lex = r._lexical_scores(set(r._tokenize(query)), texts)
-    candidates = [i for i in range(len(chunks)) if lex[i] > 0]
+def ranked_files(chunks: list[dict], query: str, k: int) -> dict[str, tuple[list[str], list[str], str]]:
+    q_terms = set(r._tokenize(query))
+    candidates = [c for c in chunks if q_terms & r._tokens(c["text"])[1]]
     if not candidates:
-        return {mode: ([], "low") for mode in MODES}
-    lex_norm = r._minmax_normalize([lex[i] for i in candidates])
+        return {mode: ([], [], "low") for mode in MODES}
+    lex_norm = r._minmax_normalize(r._lexical_scores(q_terms, [c["text"] for c in candidates]))
     q_vec = embed_query(query)
-    cosines = [max(0.0, r._cosine(q_vec, chunks[i]["embedding"])) for i in candidates]
-    distinct = len({c["file_id"] for c in chunks})
+    cosines = [max(0.0, r._cosine(q_vec, c["embedding"])) for c in candidates]
+    distinct = len({c["file_id"] for c in candidates})
     out = {}
     for mode in MODES:
         if mode == "lexical-only":
             fused = lex_norm
         else:
             fused = [0.5 * a + 0.5 * b for a, b in zip(lex_norm, vector_component(mode, cosines))]
-        order = sorted(range(len(candidates)), key=lambda j: (-fused[j], chunks[candidates[j]]["id"]))
-        files = list(dict.fromkeys(chunks[candidates[j]]["file_id"] for j in order))
-        out[mode] = (files, r._confidence([fused[j] for j in order], distinct))
+        order = sorted(range(len(candidates)), key=lambda j: (-fused[j], candidates[j]["id"]))
+        all_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order))
+        top_files = list(dict.fromkeys(candidates[j]["file_id"] for j in order[:k]))
+        out[mode] = (top_files, all_files, r._confidence([fused[j] for j in order], distinct))
     return out
 
 
 def score(chunks: list[dict], queries: list[dict]) -> dict:
     stats: dict = collections.defaultdict(collections.Counter)
     for q in queries:
-        for mode, (files, confidence) in ranked_files(chunks, q["q"]).items():
-            rank = files.index(q["doc"]) + 1 if q["doc"] in files else None
+        for mode, (top_files, all_files, confidence) in ranked_files(chunks, q["q"], 10).items():
+            rank = all_files.index(q["doc"]) + 1 if q["doc"] in all_files else None
             s = stats[(q["kind"], mode)]
             s["n"] += 1
-            s["hit@1"] += rank == 1
-            s["hit@10"] += bool(rank and rank <= 10)
+            s["hit@1"] += bool(top_files) and top_files[0] == q["doc"]
+            s["hit@10"] += q["doc"] in top_files
             s["rr"] += 1 / rank if rank else 0
             s[f"confidence:{confidence}"] += 1
     return stats
@@ -81,25 +81,18 @@ def score(chunks: list[dict], queries: list[dict]) -> dict:
 
 def report(title: str, stats: dict) -> None:
     print(f"\n## {title}")
-    print(f"{'kind':12s} {'mode':13s} {'hit@1':>8s} {'hit@10':>8s} {'MRR':>6s}  high/medium/low")
+    print(f"{'kind':12s} {'mode':13s} {'hit@1':>8s} {'hit@10':>8s} {'fileMRR':>7s}  high/medium/low")
     for (kind, mode), s in sorted(stats.items(), key=lambda kv: (kv[0][0], MODES.index(kv[0][1]))):
         n = s["n"]
         conf = "/".join(str(s[f"confidence:{c}"]) for c in ("high", "medium", "low"))
-        print(f"{kind:12s} {mode:13s} {s['hit@1']:>4}/{n:<3} {s['hit@10']:>4}/{n:<3} {s['rr'] / n:6.3f}  {conf}")
+        print(f"{kind:12s} {mode:13s} {s['hit@1']:>4}/{n:<3} {s['hit@10']:>4}/{n:<3} {s['rr'] / n:7.3f}  {conf}")
 
 
-def halvorsen(corpus_repo: Path, cache: Path | None) -> None:
-    if cache and cache.exists():
-        chunks = json.loads(cache.read_text(encoding="utf-8"))
-    else:
-        prose = sorted((corpus_repo / "source" / "prose").glob("*.md"))
-        chunks = build_chunks([(p.stem, p.read_text(encoding="utf-8")) for p in prose])
-        if cache:
-            cache.write_text(json.dumps(chunks), encoding="utf-8")
+def halvorsen(corpus_repo: Path) -> None:
+    prose = sorted((corpus_repo / "source" / "prose").glob("*.md"))
+    chunks = build_chunks([(p.stem, p.read_text(encoding="utf-8")) for p in prose])
     queries = json.loads((Path(__file__).parent / "halvorsen-queries.json").read_text(encoding="utf-8"))
-    report(
-        f"Halvorsen prose: {len({c['file_id'] for c in chunks})} docs, {len(queries)} queries", score(chunks, queries)
-    )
+    report(f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries", score(chunks, queries))
 
 
 def bulk() -> None:
@@ -123,11 +116,10 @@ def bulk() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compare hybrid-search fusion variants (ADR 0015).")
     parser.add_argument("--halvorsen", type=Path, help="checkout of keboola/agnes-sharepoint-corpus")
-    parser.add_argument("--cache", type=Path, help="JSON file caching the embedded Halvorsen chunks")
     parser.add_argument("--skip-bulk", action="store_true")
     args = parser.parse_args()
     if args.halvorsen:
-        halvorsen(args.halvorsen, args.cache)
+        halvorsen(args.halvorsen)
     if not args.skip_bulk:
         bulk()
 
