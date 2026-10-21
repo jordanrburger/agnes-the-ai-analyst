@@ -49,7 +49,8 @@ export const fetchItemsPage = (
 
 export const mergeItemPages = (pages: readonly ItemPage[]): Item[] => {
   const byId = new Map<string, Item>()
-  for (const page of pages) for (const item of page.items) if (!byId.has(item.id)) byId.set(item.id, item)
+  for (const page of pages)
+    for (const item of page.items) if (!byId.has(item.id)) byId.set(item.id, item)
   return [...byId.values()]
 }
 
