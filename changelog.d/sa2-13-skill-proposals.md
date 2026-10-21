@@ -15,3 +15,8 @@
   finding, none when the failure types alone rule a skill out. Off by
   default behind `session_analysis.skill_proposals.enabled`. Postgres
   app-state only.
+
+### Changed
+- `agnes admin session-analysis findings list` now lists open and acted-on
+  Topic Findings by default, as the Topic Findings tab does, so a finding
+  with a skill proposal no longer drops out of the default list.

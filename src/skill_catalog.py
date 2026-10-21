@@ -28,7 +28,11 @@ def _marketplace_skills() -> list[ExistingSkill]:
         )
         if plugin_dir is None or not plugin_dir.is_dir():
             continue
+        contained = plugin_dir.resolve()
         for name, description, skill_md in plugin_skill_entries(plugin_dir, unreadable=unreadable):
+            if not skill_md.resolve().is_relative_to(contained):
+                logger.warning("skill catalog: %s leaves its plugin directory; skipped", skill_md)
+                continue
             path = skill_md.relative_to(root / marketplace_id).as_posix()
             out.append(
                 ExistingSkill(
