@@ -163882,7 +163882,7 @@
     },
     "/api/memory/items/{item_id}/usage": {
       "get": {
-        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the\naudited transcript.",
         "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
         "parameters": [
           {

@@ -14,6 +14,7 @@ import {
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
+import { ConversationLink } from './ConversationLink'
 import { EvidenceTable } from './evidence'
 import { DomainCell } from './DomainCell'
 import { ITEM_VERIFICATION_LABELS, label } from './format'
@@ -86,8 +87,9 @@ const USAGE_COLUMNS: Column<Usage>[] = [
   {
     id: 'conversation',
     header: 'Conversation',
-    cell: (row) =>
-      row.conversation_url ? <AppLink href={row.conversation_url}>Open chat</AppLink> : 'Chat',
+    cell: (row) => (
+      <ConversationLink source={row.source} threadId={row.thread_id} url={row.conversation_url} />
+    ),
   },
   {
     id: 'kind',

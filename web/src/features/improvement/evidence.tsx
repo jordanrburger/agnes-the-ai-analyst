@@ -1,37 +1,11 @@
 import { Badge } from '@keboola/design'
 import { useMemo } from 'react'
-import { AppLink, IndexBody, ReadMore, Timestamp, type Column } from '../../patterns'
+import { IndexBody, ReadMore, Timestamp, type Column } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
+import { ConversationLink } from './ConversationLink'
 import { label, SIGNAL_LABELS } from './format'
 import { PersonName } from './PersonName'
 import type { Evidence } from './types'
-
-const SOURCE_LABELS: Record<string, string> = {
-  chat: 'Chat',
-  analyst: 'Analyst session',
-  memory_check: 'Memory check',
-  memory_item: 'Item report',
-  keboola_kai_memory: 'Kai note',
-}
-
-function humanizeSource(source: string): string {
-  const words = source.replace(/_/g, ' ').trim()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
-function conversationLabel(row: Evidence): string {
-  if (!row.source) return row.thread_id ? 'Conversation' : ''
-  return SOURCE_LABELS[row.source] ?? humanizeSource(row.source)
-}
-
-function ConversationCell({ row }: { row: Evidence }) {
-  const text = conversationLabel(row)
-  return row.conversation_url ? (
-    <AppLink href={row.conversation_url}>{`Open ${text.toLowerCase()}`}</AppLink>
-  ) : (
-    text
-  )
-}
 
 function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
   return [
@@ -67,7 +41,13 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
         </>
       ),
     },
-    { id: 'conversation', header: 'Conversation', cell: (row) => <ConversationCell row={row} /> },
+    {
+      id: 'conversation',
+      header: 'Conversation',
+      cell: (row) => (
+        <ConversationLink source={row.source} threadId={row.thread_id} url={row.conversation_url} />
+      ),
+    },
     {
       id: 'user',
       header: 'Person',

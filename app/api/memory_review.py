@@ -1181,7 +1181,8 @@ def get_memory_item_usage(
 
     Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
     those that were delivered or retrieved the item, those session analysis judged successful, and those it has
-    analysed at all. Only chat conversations are recorded.
+    analysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the
+    audited transcript.
     """
     row = _item_or_404(item_id)
     if not reviewer.sees(row["domain_ids"]):

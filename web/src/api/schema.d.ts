@@ -23121,7 +23121,8 @@ export interface paths {
          *
          *     Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
          *     those that were delivered or retrieved the item, those session analysis judged successful, and those it has
-         *     analysed at all. Only chat conversations are recorded.
+         *     analysed at all. `conversation_url` follows the evidence rule: the chat's owner opens the chat, an admin the
+         *     audited transcript.
          */
         get: operations["get_memory_item_usage_api_memory_items__item_id__usage_get"];
         put?: never;
