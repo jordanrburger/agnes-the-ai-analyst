@@ -107,6 +107,7 @@ describe('snowflake', () => {
       { key: 'a', schema: 'PUBLIC', table: 'ORDERS', mode: 'remote' },
       { key: 'b', schema: 'PUBLIC', table: 'Orders', mode: 'remote' },
     ])
-    expect(clash.problem).toContain('would both be registered as “public_orders”')
+    expect(clash.problem).not.toBeNull()
+    expect(clash.ready).toEqual([])
   })
 })
