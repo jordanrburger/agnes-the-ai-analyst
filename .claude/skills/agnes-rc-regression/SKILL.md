@@ -241,9 +241,10 @@ copy the token anywhere.
   `ai.model` differs from what both instances run, stop and fix the profile
   instead. A setting the save marks restart-bound takes effect only after a
   restart of the processes the save response's `restart_targets` names
-  (none named while the save still says a restart is required: the affected
-  service, e.g. mail or Telegram, has no restart through the API; the
-  operator restarts it, or its checks are blocked), with the
+  (none named while the save still says a restart is required: Telegram has
+  no restart through the API, so the operator restarts it or its checks are
+  blocked; mail reads its SMTP settings from the environment, not from the
+  saved section, so a saved email change stays blocked), with the
   operator's OK and recorded in the report. Send one
   `POST /api/admin/processes/restart` per target, one at a time (chat needs
   `api` and `gateway`). `this_process.all_in_one` in
