@@ -496,7 +496,11 @@ gh workflow run tag-release.yml -f tag=vX.Y.Z \
 A hotfix on `release/YYYY.W` is tagged the same way: a push to that branch that
 moves `pyproject.toml`'s version (the `release_cut.py --patch` commit) fires
 `tag-release.yml`, and a dispatch may name a `target` reachable from
-`release/YYYY.W` for a `vYYYY.W.P` tag. The version, CHANGELOG and first-parent
+`release/YYYY.W` for a `vYYYY.W.P` tag. A push event runs the branch's own copy
+of the workflow, so a release branch cut from a tag older than this rule, and
+the first push of a new branch whose tip is not the cut commit, tag nothing:
+dispatch it from `main` instead
+(`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<cut commit>`). The version, CHANGELOG and first-parent
 checks are the same as on `main`; the tag's image build pushes only
 `:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge stays with the
 highest version. Release branches have no ruleset yet, so anyone who can push
