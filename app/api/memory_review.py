@@ -161,8 +161,6 @@ class MemoryProposalTopicFindingOut(BaseModel):
     node_name: str | None
     detected_at: str | None
     conversations: int = Field(description="How many of this proposal's evidence conversations sit in the node.")
-    teaching_per_conversation: float | None
-    instance_teaching_per_conversation: float | None
 
 
 class MemoryProposalSummaryOut(BaseModel):
@@ -254,8 +252,8 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
     topic_findings: list[MemoryProposalTopicFindingOut] = Field(
         default_factory=list,
         description="Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations "
-        "sit in: people there keep teaching or correcting the assistant. Context for the reviewer; empty when Topic "
-        "Findings are off or the evidence is withheld.",
+        "sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of "
+        "people; empty when Topic Findings are off.",
     )
 
 
@@ -634,8 +632,6 @@ def _teaching_findings(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             "node_name": f["node_name"],
             "detected_at": _iso(f["detected_at"]),
             "conversations": int(f["conversations"]),
-            "teaching_per_conversation": (f["metrics"] or {}).get("teaching_per_conversation"),
-            "instance_teaching_per_conversation": (f["metrics"] or {}).get("instance_teaching_per_conversation"),
         }
         for f in session_topic_findings_repo().for_threads(threads, REPEATED_TEACHING)
     ]

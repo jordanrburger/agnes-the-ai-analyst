@@ -76,7 +76,7 @@ def _apply(
     now: datetime,
 ) -> dict[str, int]:
     latest = findings.latest()
-    counts = {"opened": 0, "refreshed": 0, "resolved": 0}
+    counts = {"opened": 0, "held": 0, "resolved": 0}
     for key in sorted(set(latest) | set(holding)):
         node_id, kind = key
         if kind not in FINDING_KINDS:
@@ -86,16 +86,22 @@ def _apply(
         if action == "resolve" and current is not None:
             findings.resolve(current["id"], now=now)
             counts["resolved"] += 1
-        elif action in ("open", "refresh"):
+        elif action == "hold" and current is not None:
+            findings.hold(current["id"], window_end=now, now=now)
+            counts["held"] += 1
+        elif action == "open":
             level, metrics = holding[key]
             evidence = findings.evidence(
                 level=level, node_id=node_id, kind=kind, since=since, until=now, limit=EVIDENCE_SAMPLE
             )
-            window = {"window_start": since, "window_end": now, "metrics": metrics, "evidence": evidence, "now": now}
-            if action == "open":
-                findings.open(node_id=node_id, kind=kind, **window)
-                counts["opened"] += 1
-            elif current is not None:
-                findings.refresh(current["id"], **window)
-                counts["refreshed"] += 1
+            findings.open(
+                node_id=node_id,
+                kind=kind,
+                window_start=since,
+                window_end=now,
+                metrics=metrics,
+                evidence=evidence,
+                now=now,
+            )
+            counts["opened"] += 1
     return counts

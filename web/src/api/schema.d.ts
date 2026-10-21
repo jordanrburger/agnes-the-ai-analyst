@@ -52265,7 +52265,7 @@ export interface components {
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             /**
              * Topic Findings
-             * @description Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer; empty when Topic Findings are off or the evidence is withheld.
+             * @description Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.
              */
             topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
@@ -52371,16 +52371,12 @@ export interface components {
             detected_at: string | null;
             /** Finding Id */
             finding_id: string;
-            /** Instance Teaching Per Conversation */
-            instance_teaching_per_conversation: number | null;
             /** Level */
             level: string;
             /** Node Id */
             node_id: string;
             /** Node Name */
             node_name: string | null;
-            /** Teaching Per Conversation */
-            teaching_per_conversation: number | null;
         };
         /** MemoryProposalTopicOut */
         MemoryProposalTopicOut: {
@@ -63361,7 +63357,7 @@ export interface components {
             dismissed_by: string | null;
             /**
              * Evidence
-             * @description A sample of the conversations behind the finding, as `source/thread_id` keys, newest first.
+             * @description A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.
              */
             evidence: string[];
             /** Id */
@@ -63375,7 +63371,7 @@ export interface components {
             level: string;
             /**
              * Metrics
-             * @description The numbers the condition was judged on, over the window: counts, rates and the instance's rate.
+             * @description The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.
              */
             metrics: {
                 [key: string]: number | null;
@@ -63409,6 +63405,7 @@ export interface components {
             /**
              * Window Start
              * Format: date-time
+             * @description The start of the window in which the finding was detected.
              */
             window_start: string;
         };

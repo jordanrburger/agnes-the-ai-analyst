@@ -28,13 +28,15 @@ class TopicFinding(BaseModel):
     node_status: str
     kind: FindingKind
     status: FindingStatus
-    window_start: datetime
+    window_start: datetime = Field(description="The start of the window in which the finding was detected.")
     window_end: datetime = Field(description="The end of the latest window in which the finding's condition held.")
     metrics: dict[str, float | int | None] = Field(
-        description="The numbers the condition was judged on, over the window: counts, rates and the instance's rate."
+        description="The numbers the condition was judged on when the finding was detected: counts, rates and the "
+        "instance's rate. Later runs never change them."
     )
     evidence: list[str] = Field(
-        description="A sample of the conversations behind the finding, as `source/thread_id` keys, newest first."
+        description="A sample of the conversations behind the finding when it was detected, as `source/thread_id` "
+        "keys, newest first."
     )
     proposal_id: str | None
     detected_at: datetime

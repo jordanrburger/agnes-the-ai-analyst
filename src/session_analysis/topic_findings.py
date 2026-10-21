@@ -19,7 +19,7 @@ LIVE_STATUSES = (STATUS_OPEN, STATUS_ACTED, STATUS_DISMISSED)
 TEACHING_KINDS = ("user_taught", "user_corrected")
 EVIDENCE_SAMPLE = 10
 
-Reconcile = Literal["open", "refresh", "resolve", "none"]
+Reconcile = Literal["open", "hold", "resolve", "none"]
 
 
 @dataclass(frozen=True)
@@ -134,7 +134,7 @@ def reconcile(current: dict[str, Any] | None, *, holds: bool, now: datetime, win
     status = current["status"]
     clear_for_window = now - current["window_end"] >= timedelta(days=window_days)
     if holds:
-        return "open" if status == STATUS_DISMISSED and clear_for_window else "refresh"
+        return "open" if status == STATUS_DISMISSED and clear_for_window else "hold"
     if clear_for_window and status != STATUS_DISMISSED:
         return "resolve"
     return "none"

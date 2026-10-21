@@ -176,24 +176,13 @@ class SessionTopicFindingsPgRepository:
             )
         return finding_id
 
-    def refresh(
-        self,
-        finding_id: str,
-        *,
-        window_start: datetime,
-        window_end: datetime,
-        metrics: dict[str, Any],
-        evidence: list[str],
-        now: datetime,
-    ) -> None:
+    def hold(self, finding_id: str, *, window_end: datetime, now: datetime) -> None:
         t = self._table
         with self._engine.begin() as conn:
             conn.execute(
                 sa.update(t)
                 .where(t.c.id == finding_id, t.c.status.in_(LIVE_STATUSES))
-                .values(
-                    window_start=window_start, window_end=window_end, metrics=metrics, evidence=evidence, updated_at=now
-                )
+                .values(window_end=window_end, updated_at=now)
             )
 
     def resolve(self, finding_id: str, *, now: datetime) -> None:
@@ -293,7 +282,7 @@ class SessionTopicFindingsPgRepository:
             "paths AS (SELECT p.topic_id, p.category_id, count(*) AS conversations FROM t "
             "JOIN session_conversation_paths p ON p.source = t.source AND p.thread_id = t.thread_id "
             "WHERE p.placement = 'placed' GROUP BY p.topic_id, p.category_id) "
-            "SELECT f.id, f.node_id, f.kind, f.status, f.detected_at, f.metrics, n.level, n.name AS node_name, "
+            "SELECT f.id, f.node_id, f.kind, f.status, f.detected_at, n.level, n.name AS node_name, "
             "sum(paths.conversations) AS conversations FROM session_topic_findings f "
             "JOIN session_taxonomy_nodes n ON n.id = f.node_id "
             "JOIN paths ON paths.topic_id = f.node_id OR paths.category_id = f.node_id "

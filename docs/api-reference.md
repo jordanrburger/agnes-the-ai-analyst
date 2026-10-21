@@ -1850,9 +1850,11 @@ The answer is `{availability, counts, findings}`: `availability`
 `session_analysis.findings.enabled` and Conversation Topics), `counts`
 counts every finding by status and then kind, and each finding carries its
 node (`node_id`, `node_name`, `level`, `parent_id`, `node_status`), `kind`,
-`status`, the window the condition last held in (`window_start`,
-`window_end`), the `metrics` it was judged on, `evidence` (up to ten
-sample conversation keys as `source/thread_id`, newest first),
+`status`, `window_start` (the start of the window it was detected in),
+`window_end` (the end of the latest window in which the condition held),
+the `metrics` it was judged on and `evidence` (up to ten sample
+conversation keys as `source/thread_id`, newest first), both frozen at
+detection,
 `proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. Because
 `evidence` names other people's conversations, the read is audited as
 `session_analysis.finding.list_view`; the MCP tool

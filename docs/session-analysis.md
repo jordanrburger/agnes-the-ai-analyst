@@ -1475,13 +1475,16 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   "People" for the two signal kinds means the distinct people whose
   conversations carry the signal.
 - **Storage.** One row per finding in `session_topic_findings` (migration
-  `0374`): the node, `kind`, the window the condition last held in, the
-  `metrics` it was judged on, `evidence` (up to ten conversation keys,
-  newest first), `status`, `proposal_id`, `detected_at`, `updated_at` and
-  `dismissed_by`. At most one finding per node and kind is `open` (a partial
-  unique index).
-- **Lifecycle.** While the condition holds, each run refreshes the open,
-  acted-on or dismissed finding's window, metrics and evidence. Once the
+  `0374`): the node, `kind`, `window_start` (the start of the window it was
+  detected in), `window_end` (the end of the latest window in which the
+  condition held), the `metrics` it was judged on and `evidence` (up to ten
+  conversation keys, newest first), both as detected, `status`,
+  `proposal_id`, `detected_at`, `updated_at` and `dismissed_by`. At most one
+  finding per node and kind is `open` (a partial unique index).
+- **Lifecycle.** While the condition holds, each run moves the open,
+  acted-on or dismissed finding's `window_end` forward and nothing else:
+  `metrics` and `evidence` stay as detected, so no stored count changes from
+  day to day where it could be differenced to single one person out. Once the
   condition has stayed clear for a full window, an `open` or `acted` finding
   becomes `resolved`. A `dismissed` finding stays dismissed and keeps the
   node quiet while the condition holds; only after it has been clear for a
@@ -1502,8 +1505,9 @@ Where findings go:
 - **Memory proposals** carry the Conversation Topic most of their evidence
   conversations sit in (`topic`), and a proposal read carries the open
   repeated-teaching findings on the Topics and Categories of its evidence
-  (`topic_findings`) as context for the reviewer: rates only, no people
-  counts, no conversation keys.
+  (`topic_findings`) as context for the reviewer: where, and how many of
+  the proposal's own conversations sit there; no rates, no counts of people,
+  no conversation keys.
 
 Surfaces: `GET /api/admin/session-analysis/taxonomy/findings` and `POST
 .../findings/{id}/dismiss` ([API reference](api-reference.md)), `agnes admin

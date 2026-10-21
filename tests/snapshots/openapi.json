@@ -54385,7 +54385,7 @@
             "description": "The Conversation Topic most of the proposal's evidence conversations sit in, when Topic Findings are on."
           },
           "topic_findings": {
-            "description": "Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer; empty when Topic Findings are off or the evidence is withheld.",
+            "description": "Open repeated-teaching Topic Findings on the Topics or Categories the evidence conversations sit in: people there keep teaching or correcting the assistant. Context for the reviewer, with no counts of people; empty when Topic Findings are off.",
             "items": {
               "$ref": "#/components/schemas/MemoryProposalTopicFindingOut"
             },
@@ -54747,17 +54747,6 @@
             "title": "Finding Id",
             "type": "string"
           },
-          "instance_teaching_per_conversation": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instance Teaching Per Conversation"
-          },
           "level": {
             "title": "Level",
             "type": "string"
@@ -54776,17 +54765,6 @@
               }
             ],
             "title": "Node Name"
-          },
-          "teaching_per_conversation": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Teaching Per Conversation"
           }
         },
         "required": [
@@ -54795,9 +54773,7 @@
           "level",
           "node_name",
           "detected_at",
-          "conversations",
-          "teaching_per_conversation",
-          "instance_teaching_per_conversation"
+          "conversations"
         ],
         "title": "MemoryProposalTopicFindingOut",
         "type": "object"
@@ -87498,7 +87474,7 @@
             "title": "Dismissed By"
           },
           "evidence": {
-            "description": "A sample of the conversations behind the finding, as `source/thread_id` keys, newest first.",
+            "description": "A sample of the conversations behind the finding when it was detected, as `source/thread_id` keys, newest first.",
             "items": {
               "type": "string"
             },
@@ -87536,7 +87512,7 @@
                 }
               ]
             },
-            "description": "The numbers the condition was judged on, over the window: counts, rates and the instance's rate.",
+            "description": "The numbers the condition was judged on when the finding was detected: counts, rates and the instance's rate. Later runs never change them.",
             "title": "Metrics",
             "type": "object"
           },
@@ -87603,6 +87579,7 @@
             "type": "string"
           },
           "window_start": {
+            "description": "The start of the window in which the finding was detected.",
             "format": "date-time",
             "title": "Window Start",
             "type": "string"

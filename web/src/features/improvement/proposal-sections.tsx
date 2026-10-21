@@ -295,14 +295,9 @@ function teachingSection(proposal: Proposal): DetailSection | null {
 }
 
 function teachingText(finding: ProposalTopicFinding): string {
-  const rate = finding.teaching_per_conversation
-  const instance = finding.instance_teaching_per_conversation
-  const pace =
-    typeof rate === 'number' && typeof instance === 'number'
-      ? `${rate.toFixed(2)} taught or corrected per conversation, against ${instance.toFixed(2)} across the instance`
-      : 'taught or corrected more often than elsewhere'
+  const where = finding.level === 'category' ? 'Conversation Category' : 'Conversation Topic'
   const own = `${finding.conversations} of this proposal's conversation${finding.conversations === 1 ? '' : 's'}`
-  return `${pace}; ${own} sit here.`
+  return `${where}; ${own} sit here.`
 }
 
 function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {

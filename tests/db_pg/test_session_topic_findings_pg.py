@@ -68,7 +68,7 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
         "status": "ok",
         "baseline_conversations": 15,
         "opened": 3,
-        "refreshed": 0,
+        "held": 0,
         "resolved": 0,
     }
     body = client.get(ROOT, params={"level": "topic"}, headers=admin).json()
@@ -80,7 +80,7 @@ def test_the_job_flags_a_failing_topic_and_an_admin_reads_and_dismisses_it(world
     assert sorted(low["evidence"]) == ["chat/inv0", "chat/inv1", "chat/inv2"]
     assert body["availability"] == {"available": True, "reason": None}
 
-    assert _run(NOW + timedelta(days=1))["refreshed"] == 3
+    assert _run(NOW + timedelta(days=1))["held"] == 3
     dismissed = client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin)
     assert dismissed.status_code == 200 and dismissed.json()["dismissed_by"] == "admin1"
     assert client.post(f"{ROOT}/{low['id']}/dismiss", headers=admin).status_code == 409
