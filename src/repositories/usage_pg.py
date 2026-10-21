@@ -360,51 +360,83 @@ class UsagePgRepository:
         owned AS (
             SELECT
                 user_id,
-                regexp_replace(session_file, '^.*/', '') AS session,
+                session_file AS session,
                 {_TURN_KEY} AS turn_key,
+                COUNT(*) OVER (PARTITION BY {_TURN_KEY}) AS key_owners,
                 started_at,
                 ended_at,
                 user_messages,
                 distinct_tools,
+                COALESCE(input_tokens, 0) AS input_tokens,
+                COALESCE(output_tokens, 0) AS output_tokens,
+                COALESCE(cache_read_tokens, 0) AS cache_read_tokens,
+                COALESCE(cache_creation_tokens, 0) AS cache_creation_tokens,
                 {_TOKENS_SUM} AS tokens
             FROM usage_session_summary
             WHERE user_id IS NOT NULL {{user_filter}}
         ),
+        windowed AS (
+            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since
+        ),
+        turn_days AS (
+            SELECT
+                w.session,
+                CAST((t.occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                COUNT(*) AS turns,
+                COUNT(t.occurred_at) AS placed,
+                SUM(t.input_tokens) AS input_tokens,
+                SUM(t.output_tokens) AS output_tokens,
+                SUM(t.cache_read_tokens) AS cache_read_tokens,
+                SUM(t.cache_creation_tokens) AS cache_creation_tokens
+            FROM windowed w
+            JOIN usage_turns t ON t.session_file = w.turn_key AND (t.user_id IS NULL OR t.user_id = w.user_id)
+            GROUP BY 1, 2
+        ),
+        turn_totals AS (
+            SELECT
+                session,
+                SUM(turns) AS turns,
+                SUM(placed) AS placed,
+                SUM(input_tokens) AS input_tokens,
+                SUM(output_tokens) AS output_tokens,
+                SUM(cache_read_tokens) AS cache_read_tokens,
+                SUM(cache_creation_tokens) AS cache_creation_tokens
+            FROM turn_days
+            GROUP BY session
+        ),
         summaries AS (
             SELECT
-                o.*,
-                CAST((o.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
+                w.*,
+                CAST((w.started_at AT TIME ZONE 'UTC') AS DATE) AS start_day,
                 GREATEST(
-                    CAST((o.started_at AT TIME ZONE 'UTC') AS DATE),
+                    CAST((w.started_at AT TIME ZONE 'UTC') AS DATE),
                     LEAST(
-                        CAST((GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) AT TIME ZONE 'UTC') AS DATE),
+                        CAST((GREATEST(w.started_at, COALESCE(w.ended_at, w.started_at)) AT TIME ZONE 'UTC') AS DATE),
                         CAST(:today AS DATE)
                     )
                 ) AS end_day,
-                o.started_at >= :since AS in_window,
-                EXISTS (
-                    SELECT 1 FROM usage_turns t
-                WHERE t.session_file = o.turn_key
-                  AND t.occurred_at IS NOT NULL
-                  AND (t.user_id IS NULL OR t.user_id = o.user_id)
+                w.started_at >= :since AS in_window,
+                COALESCE(
+                    w.key_owners = 1
+                    AND tt.placed = tt.turns
+                    AND tt.input_tokens = w.input_tokens
+                    AND tt.output_tokens = w.output_tokens
+                    AND tt.cache_read_tokens = w.cache_read_tokens
+                    AND tt.cache_creation_tokens = w.cache_creation_tokens,
+                    FALSE
                 ) AS has_turns
-            FROM owned o
-            WHERE GREATEST(o.started_at, COALESCE(o.ended_at, o.started_at)) >= :since
+            FROM windowed w
+            LEFT JOIN turn_totals tt ON tt.session = w.session
         ),
         active AS (
-            SELECT o.user_id, o.session, t.day, t.tokens
-            FROM (
-                SELECT
-                    session_file,
-                    user_id,
-                    CAST((occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                    SUM({_TOKENS_SUM}) AS tokens
-                FROM usage_turns
-                WHERE occurred_at >= :since {{turn_filter}}
-                GROUP BY 1, 2, 3
-            ) t
-            JOIN (SELECT DISTINCT turn_key, user_id, session FROM owned) o
-              ON o.turn_key = t.session_file AND (t.user_id IS NULL OR t.user_id = o.user_id)
+            SELECT
+                s.user_id,
+                s.session,
+                d.day,
+                d.input_tokens + d.output_tokens + d.cache_read_tokens + d.cache_creation_tokens AS tokens
+            FROM turn_days d
+            JOIN summaries s ON s.session = d.session AND s.has_turns
+            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
             UNION ALL
             SELECT s.user_id, s.session, d.day, CASE WHEN d.day = s.start_day AND s.in_window THEN s.tokens ELSE 0 END
             FROM summaries s
@@ -424,12 +456,8 @@ class UsagePgRepository:
     """
 
     def _active_session_days(self, since: datetime, user_id: str | None) -> tuple[str, dict]:
-        user_filter, turn_filter = "", ""
-        if user_id is not None:
-            user_filter = "AND user_id = :user_id"
-            turn_filter = "AND session_file IN (SELECT turn_key FROM owned)"
-        ctes = self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, turn_filter=turn_filter)
-        return ctes, _activity_params(since, user_id)
+        user_filter = "" if user_id is None else "AND user_id = :user_id"
+        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter), _activity_params(since, user_id)
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
         """Mirrors ``UsageRepository.summary_active_days_by_user``, except that
@@ -437,9 +465,11 @@ class UsagePgRepository:
         turn in the window and contributes the tokens of those turns, so a
         session that started before the window still counts for what it did
         inside it. A summary's turns are the ones filed under its ``turn_key``
-        (the rule ``_priced_contributions_sql`` prices by). A summary with no
-        turn rows (not yet backfilled) falls back to the DuckDB rule, and
-        turns of a session with no summary do not count. ``prompts`` and
+        and are used only when they account for exactly the summary's tokens
+        (the rule ``_priced_contributions_sql`` prices by); a summary whose
+        turns do not (not yet backfilled, partly recorded, a shared key) falls
+        back to the DuckDB rule, and turns of a session with no summary do
+        not count. ``prompts`` and
         ``prompted_sessions`` stay keyed on session start: ``usage_turns``
         holds assistant turns only."""
         ctes, params = self._active_session_days(since, user_id)

@@ -205,7 +205,7 @@ class UsageRepository:
         owned AS (
             SELECT
                 user_id,
-                regexp_replace(session_file, '^.*/', '') AS session,
+                session_file AS session,
                 started_at,
                 ended_at,
                 user_messages,
