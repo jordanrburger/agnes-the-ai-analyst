@@ -1,21 +1,18 @@
 {
   "path": "/admin/data-sources",
   "status": {
-    "state": "staged",
-    "pr": 5095
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Data",
     "chrome": "admin",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/data-sources",
+    "flipped": "2026-10-21",
     "heads": {
       "jinja": [
         "app/web/templates/admin_data_sources.html",
@@ -37,5 +34,9 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
   }
 }
