@@ -21,9 +21,7 @@ Two Windows realities this handles beyond the swap itself:
    flashing a window per ``tasklist`` poll / ``uv`` retry / verify. (What the
    operator first saw as "blinking".)
 2. STATUSLINE CONTENTION — the tool venv is re-locked on every ``agnes
-   statusline`` render, which can beat a naive retry. So the install is gated on
-   a best-effort "is the venv free" probe (attempt in the gap between renders,
-   not against a guaranteed lock) and retried patiently, and for the duration of
+   statusline`` render, which can beat a naive retry. For the duration of
    the swap a ``deferred-update.active`` sentinel tells the statusline to step
    aside.
 3. APPLICATION CONTROL — Smart App Control / WDAC can refuse the unsigned
@@ -46,6 +44,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -53,6 +52,8 @@ import time
 _WAIT_TIMEOUT_S = 120.0      # how long to wait for the agnes process to exit
 _INSTALL_BUDGET_S = 300.0    # keep retrying while the venv is locked, up to ~5 min
 _INSTALL_BACKOFF_S = 2.0
+_SWAP_BUDGET_S = 60.0
+_DEFERRED_RC = 3
 
 # Windows: run every child console program WITHOUT popping a console window.
 # The helper itself is spawned CREATE_NO_WINDOW, but a windowless parent that
@@ -105,26 +106,23 @@ def _wait_for_exit(pid: int, *, timeout_s: float = _WAIT_TIMEOUT_S,
         time.sleep(interval_s)
 
 
-def _venv_python() -> "str | None":
-    """Path to the tool venv's ``python.exe`` — the file the swap must replace,
-    used only as a best-effort "is the venv in use right now" probe. ``None`` if
-    uv can't tell us where the tool dir is (probe then degrades to "attempt")."""
+def _venv_dir() -> str | None:
     try:
         out = subprocess.run(
             ["uv", "tool", "dir"], capture_output=True, text=True,
-            timeout=10, creationflags=_NO_WINDOW,
+            timeout=10, creationflags=_NO_WINDOW, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0 or not out.stdout.strip():
         return None
-    return os.path.join(out.stdout.strip(), _TOOL_PKG, "Scripts", "python.exe")
+    return os.path.join(out.stdout.strip(), _TOOL_PKG)
 
 
-def _venv_base_python(py_path: "str | None") -> "str | None":
-    if not py_path:
+def _venv_base_python(venv: str | None) -> str | None:
+    if not venv:
         return None
-    cfg = os.path.join(os.path.dirname(os.path.dirname(py_path)), "pyvenv.cfg")
+    cfg = os.path.join(venv, "pyvenv.cfg")
     try:
         with open(cfg, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
@@ -143,20 +141,32 @@ def _venv_base_python(py_path: "str | None") -> "str | None":
     return None
 
 
-def _venv_free(py_path: "str | None") -> bool:
-    """Best-effort: ``True`` when the venv ``python.exe`` is NOT currently running
-    — a running image is locked against write/delete on Windows, so opening it
-    ``r+b`` raises ``PermissionError`` iff some agnes process (a statusline
-    render, another session) holds it. Opening for write shares read, so it never
-    blocks a concurrent launch, and we write nothing. Unknown/undiscoverable →
-    ``True`` (attempt anyway; a locked attempt fails cleanly and we just retry)."""
-    if not py_path or not os.path.exists(py_path):
-        return True
-    try:
-        with open(py_path, "r+b"):
+def _move_aside(venv: str, aside: str, *, budget_s: float, backoff_s: float) -> bool:
+    shutil.rmtree(aside, ignore_errors=True)
+    deadline = time.monotonic() + max(0.0, budget_s)
+    while True:
+        try:
+            os.rename(venv, aside)
             return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+        time.sleep(backoff_s + (time.monotonic() % 0.7))
+
+
+def _restore(venv: str, aside: str) -> bool:
+    try:
+        if os.path.lexists(venv):
+            shutil.rmtree(venv)
+        os.rename(aside, venv)
     except OSError:
         return False
+    return True
+
+
+def _reinstall_reason(wheel: str) -> str:
+    return ("the agnes CLI is broken and needs a reinstall: close every Claude session, "
+            f"then run uv tool install --force {wheel}")
 
 
 # Substrings in uv's stderr that mean "the tool venv is locked by another
@@ -208,8 +218,9 @@ def _app_control_reason(binary: str | None = None) -> str:
             f"see {_APP_CONTROL_DOC}")
 
 
-def _uv_install(wheel: str, *, config_dir: "str | None" = None,
-                budget_s: float = _INSTALL_BUDGET_S,
+def _uv_install(wheel: str, *, python: str | None = None,
+                config_dir: str | None = None,
+                budget_s: float = _SWAP_BUDGET_S,
                 backoff_s: float = _INSTALL_BACKOFF_S) -> tuple[int, str]:
     """``uv tool install --force <wheel>`` (headless). Returns ``(0, "")`` on
     success, else ``(last rc, one-line reason)`` — the reason travels back to
@@ -217,43 +228,33 @@ def _uv_install(wheel: str, *, config_dir: "str | None" = None,
 
     Retries ONLY while the failure looks like a Windows file lock — the venv
     being replaced is briefly held by a concurrent agnes process (a statusline
-    render / another session). To land an attempt in the gap between renders
-    rather than hammer `uv` against a guaranteed lock, it attempts only when the
-    venv python looks free (near the deadline it attempts regardless). ANY other
+    render / another session). ANY other
     error (a bad wheel filename, uv missing, an application-control policy
     refusing the unsigned artifacts) FAILS FAST with the real stderr logged —
     retrying it would just waste the budget and, historically, get mislabeled
     as 'venv locked'."""
-    py = _venv_python()
-    base = _venv_base_python(py)
-    pin = ["--python", base] if base else []
+    pin = ["--python", python] if python else []
     deadline = time.monotonic() + max(0.0, budget_s)
     rc, err = 1, ""
     while True:
-        near_deadline = time.monotonic() >= deadline - backoff_s
-        if _venv_free(py) or near_deadline:
-            try:
-                p = subprocess.run(
-                    ["uv", "tool", "install", "--force", *pin, wheel],
-                    capture_output=True, text=True, creationflags=_NO_WINDOW,
-                )
-                rc, err = p.returncode, (p.stderr or "").strip()
-            except OSError as e:
-                rc, err = 1, str(e)
-            if rc == 0:
-                return 0, ""
-            # Checked BEFORE the lock hints: an application-control message can
-            # carry lock-ish words, and burning the 5-minute budget on a policy
-            # that never clears would bury the real cause.
-            if _looks_like_app_control(err):
-                if config_dir:
-                    _log(config_dir, f"uv install blocked by application control rc={rc}: {err[:300]}")
-                return rc, _app_control_reason()
-            if not _looks_like_lock(err):
-                if config_dir:
-                    _log(config_dir, f"uv install failed rc={rc}: {err[:300]}")
-                # not a lock — it won't fix itself; don't retry
-                return rc, f"windows deferred install failed rc={rc}"
+        try:
+            p = subprocess.run(
+                ["uv", "tool", "install", "--force", *pin, wheel],
+                capture_output=True, text=True, creationflags=_NO_WINDOW, check=False,
+            )
+            rc, err = p.returncode, (p.stderr or "").strip()
+        except OSError as e:
+            rc, err = 1, str(e)
+        if rc == 0:
+            return 0, ""
+        if _looks_like_app_control(err):
+            if config_dir:
+                _log(config_dir, f"uv install blocked by application control rc={rc}: {err[:300]}")
+            return rc, _app_control_reason()
+        if not _looks_like_lock(err):
+            if config_dir:
+                _log(config_dir, f"uv install failed rc={rc}: {err[:300]}")
+            return rc, f"windows deferred install failed rc={rc}"
         if time.monotonic() >= deadline:
             if config_dir:
                 _log(config_dir,
@@ -331,6 +332,28 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _read_status(p: str) -> dict:
+    try:
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                return loaded
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _save_status(p: str, entry: dict) -> None:
+    tmp = p + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(entry, fh)
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
 def _write_status(config_dir: str, *, success: bool, reason: str | None = None) -> None:
     """Mirror ``cli.upgrade_status.record_outcome`` from outside the venv:
     reset the failure counter on success, increment + record reason on
@@ -344,15 +367,7 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
     overwrote the whole file with only its own 3-4 keys, silently dropping
     that hint the moment the deferred install finished."""
     p = os.path.join(config_dir, "upgrade_status.json")
-    prior: dict = {}
-    try:
-        if os.path.exists(p):
-            with open(p, encoding="utf-8") as fh:
-                loaded = json.load(fh)
-            if isinstance(loaded, dict):
-                prior = loaded
-    except (OSError, json.JSONDecodeError):
-        prior = {}
+    prior = _read_status(p)
     prior_failures = prior.get("consecutive_failures", 0)
     if not isinstance(prior_failures, int) or prior_failures < 0:
         prior_failures = 0
@@ -373,16 +388,15 @@ def _write_status(config_dir: str, *, success: bool, reason: str | None = None) 
         # again. `cli.upgrade_status.record_outcome` doesn't carry this key
         # forward on success either; this mirrors that.
         entry.pop("warned_at_failures", None)
-    # Atomic replace, no lock: this helper runs while the venv is being
-    # swapped, when the deferred-update sentinel keeps statusline and other
-    # `agnes` invocations from touching this file.
-    tmp = p + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(entry, fh)
-        os.replace(tmp, p)
-    except OSError:
-        pass
+    _save_status(p, entry)
+
+
+def _write_deferred(config_dir: str) -> None:
+    p = os.path.join(config_dir, "upgrade_status.json")
+    entry = _read_status(p)
+    entry["last_attempt_ts"] = time.time()
+    entry["last_outcome"] = "deferred"
+    _save_status(p, entry)
 
 
 def _record_last_known_good(config_dir: str, wheel: str, version: str) -> None:
@@ -434,35 +448,55 @@ def run(parent_pid: int, staged_wheel: str, expected_version: str,
     # in `finally` — a crash leaves only a stale sentinel, ignored past its TTL.
     _set_updating(state_dir)
     try:
-        rc, detail = _uv_install(staged_wheel, config_dir=config_dir)
-        if rc != 0:
-            _log(config_dir, f"install failed rc={rc} (see reason above)")
-            _write_status(config_dir, success=False,
-                         reason=detail or f"windows deferred install failed rc={rc}")
-            return 2
+        return _swap(staged_wheel, expected_version, config_dir, state_dir, rollback_wheel)
+    finally:
+        _clear_updating(state_dir)
 
+
+def _swap(staged_wheel: str, expected_version: str, config_dir: str,
+          state_dir: str, rollback_wheel: str | None) -> int:
+    venv = _venv_dir()
+    if venv is None:
+        _log(config_dir, "deferred: cannot locate the agnes tool venv; staged wheel kept")
+        _write_deferred(config_dir)
+        return _DEFERRED_RC
+    aside = venv + ".old"
+    python = _venv_base_python(venv)
+    moved = False
+    if os.path.isdir(venv):
+        if not _move_aside(venv, aside, budget_s=_INSTALL_BUDGET_S, backoff_s=_INSTALL_BACKOFF_S):
+            _log(config_dir, f"deferred: venv in use after ~{int(_INSTALL_BUDGET_S)}s; "
+                             "left it untouched, staged wheel kept for the next session")
+            _write_deferred(config_dir)
+            return _DEFERRED_RC
+        moved = True
+
+    rc, detail = _uv_install(staged_wheel, python=python, config_dir=config_dir)
+    if rc == 0:
         ok, detail = _installed_version_ok(expected_version)
         if ok:
+            if moved:
+                shutil.rmtree(aside, ignore_errors=True)
             _record_last_known_good(state_dir, staged_wheel, expected_version)
             _write_status(config_dir, success=True)
             _log(config_dir, f"SUCCESS: installed {expected_version}")
             return 0
-
-        # Verify failed → roll back to the last-known-good cached wheel if we have one.
-        # An application-control block is recorded verbatim: the rollback
-        # reinstalls an equally unsigned trampoline, so the reason the human
-        # eventually reads must name the policy, not the version.
         _log(config_dir, f"verify failed after install: {detail}")
-        if rollback_wheel and os.path.exists(rollback_wheel):
-            rb, _ = _uv_install(rollback_wheel, config_dir=config_dir)
-            _log(config_dir, f"rollback to {rollback_wheel} rc={rb}")
-        else:
-            _log(config_dir, "no rollback wheel available; leaving as-is")
-        _write_status(config_dir, success=False,
-                     reason=detail or f"windows deferred: smoke failed for {expected_version}")
-        return 1
-    finally:
-        _clear_updating(state_dir)
+        detail = detail or f"windows deferred: smoke failed for {expected_version}"
+    else:
+        _log(config_dir, f"install failed rc={rc} (see reason above)")
+        detail = detail or f"windows deferred install failed rc={rc}"
+
+    if moved and _restore(venv, aside):
+        _log(config_dir, "restored the previous venv")
+    elif (rollback_wheel and os.path.exists(rollback_wheel)
+          and _uv_install(rollback_wheel, python=python, config_dir=config_dir)[0] == 0):
+        _log(config_dir, f"rolled back to {rollback_wheel}")
+    else:
+        _log(config_dir, "could not restore the previous install")
+        detail = _reinstall_reason(staged_wheel)
+    _write_status(config_dir, success=False, reason=detail)
+    return 2 if rc != 0 else 1
 
 
 def main(argv: list[str] | None = None) -> int:

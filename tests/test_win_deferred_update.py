@@ -127,22 +127,6 @@ def test_write_status_failure_preserves_warned_at_failures(tmp_path):
     assert status["warned_at_failures"] == 3
 
 
-def test_run_install_fails_records_failure_reason(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
-    monkeypatch.setattr(h, "_uv_install", lambda wheel, **k: (2, ""))  # never succeeds
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / "upgrade_status.json").write_text('{"consecutive_failures": 1}')
-
-    rc = h.run(1, str(tmp_path / "x.whl"), "0.72.2", str(cfg), None)
-    assert rc == 2
-
-    status = json.loads((cfg / "upgrade_status.json").read_text())
-    assert status["last_outcome"] == "failure"
-    assert status["consecutive_failures"] == 2       # incremented from prior 1
-    assert "rc=2" in status["last_failure_reason"]
-
-
 def test_run_verify_fails_rolls_back(monkeypatch, tmp_path):
     installed = []
     monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
@@ -247,8 +231,6 @@ def test_uv_install_non_lock_error_fails_fast(monkeypatch, tmp_path):
     # `_uv_install` must return on the FIRST attempt instead of retrying until
     # the budget drains — the mislabel-as-lock bug that hid the staged-wheel
     # filename regression.
-    monkeypatch.setattr(h, "_venv_python", lambda: None)
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
     calls = []
 
     def fake_run(cmd, **k):
@@ -268,8 +250,6 @@ def test_uv_install_non_lock_error_fails_fast(monkeypatch, tmp_path):
 def test_uv_install_lock_then_success_retries(monkeypatch, tmp_path):
     # A transient Windows lock (a concurrent statusline render holding the
     # venv) IS retried; the second attempt lands once the lock clears.
-    monkeypatch.setattr(h, "_venv_python", lambda: None)
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
     monkeypatch.setattr(h.time, "sleep", lambda s: None)  # no real backoff wait
     outcomes = iter([
         _FakeProc(1, stderr="Access is denied. (os error 5)"),
@@ -331,31 +311,81 @@ def test_uv_install_keeps_the_target_venvs_base_python(monkeypatch, tmp_path):
     home.mkdir()
     (home / "python.exe").write_text("")
     (venv / "pyvenv.cfg").write_text(f"home = {home}\nimplementation = CPython\nversion_info = 3.12.7\n")
-    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
     calls = []
     monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
-    rc, _ = h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    rc, _ = h._uv_install("x.whl", python=h._venv_base_python(str(venv)), config_dir=str(tmp_path))
     assert rc == 0
     assert calls == [["uv", "tool", "install", "--force", "--python", str(home / "python.exe"), "x.whl"]]
 
 
-def test_uv_install_falls_back_to_the_venvs_version(monkeypatch, tmp_path):
+def test_venv_base_python_falls_back_to_the_venvs_version(tmp_path):
     venv = tmp_path / "agnes-the-ai-analyst"
-    (venv / "Scripts").mkdir(parents=True)
+    venv.mkdir()
     (venv / "pyvenv.cfg").write_text(f"home = {tmp_path / 'gone'}\nversion_info = 3.12.7\n")
-    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
-    calls = []
-    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
-    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
-    assert calls == [["uv", "tool", "install", "--force", "--python", "3.12", "x.whl"]]
+    assert h._venv_base_python(str(venv)) == "3.12"
+    assert h._venv_base_python(str(tmp_path / "missing")) is None
 
 
-def test_uv_install_without_a_readable_venv_does_not_pin(monkeypatch, tmp_path):
-    monkeypatch.setattr(h, "_venv_python", lambda: None)
-    monkeypatch.setattr(h, "_venv_free", lambda py: True)
-    calls = []
-    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
-    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
-    assert calls == [["uv", "tool", "install", "--force", "x.whl"]]
+def _fake_uv(tool_dir, version, installs, *, install_rc=0, partial=False):
+    def run(cmd, **k):
+        if cmd[:3] == ["uv", "tool", "dir"]:
+            return _FakeProc(0, stdout=str(tool_dir / "bin" if "--bin" in cmd else tool_dir))
+        if cmd[:3] == ["uv", "tool", "install"]:
+            installs.append(cmd)
+            if partial:
+                (tool_dir / h._TOOL_PKG / "Lib").mkdir(parents=True)
+            return _FakeProc(install_rc, stderr="" if install_rc == 0 else "error: invalid wheel")
+        return _FakeProc(0, stdout=f"agnes {version}\n")
+
+    return run
+
+
+def _tool_venv(tmp_path):
+    tools = tmp_path / "tools"
+    (tools / h._TOOL_PKG / "Scripts").mkdir(parents=True)
+    (tools / h._TOOL_PKG / "Scripts" / "python.exe").write_bytes(b"old")
+    wheel = tmp_path / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl"
+    wheel.write_bytes(b"new")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "upgrade_status.json").write_text('{"consecutive_failures": 1}')
+    return tools, wheel, cfg
+
+
+def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    installs = []
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
+    monkeypatch.setattr(h.time, "sleep", lambda s: None)
+    monkeypatch.setattr(h, "_INSTALL_BUDGET_S", 0.0)
+
+    def in_use(src, dst):
+        raise PermissionError(13, "Access is denied", src)
+
+    monkeypatch.setattr(h.os, "rename", in_use)
+
+    h.run(1, str(wheel), "0.72.2", str(cfg), None)
+
+    assert installs == []
+    assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
+    assert wheel.exists()
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "deferred"
+    assert status["consecutive_failures"] == 1
+
+
+def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path):
+    tools, wheel, cfg = _tool_venv(tmp_path)
+    installs = []
+    monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True))
+
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == 2
+
+    assert len(installs) == 1
+    assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
+    assert not (tools / h._TOOL_PKG / "Lib").exists()
+    assert not (tools / (h._TOOL_PKG + ".old")).exists()
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == "failure"
+    assert status["consecutive_failures"] == 2
+    assert "rc=2" in status["last_failure_reason"]
