@@ -1970,8 +1970,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Marketplace manifest folder: an admin-registered marketplace can name `manifest_dir`, a folder of "
             "its repository whose `.claude-plugin/marketplace.json` Agnes reads instead of the one at the root. "
             "Plugin sources in that manifest resolve from that folder, as Claude Code resolves them. "
-            "Off: the API refuses to set `manifest_dir`, and every sync reads the root manifest, so a stored "
-            "value is ignored. Postgres only. Read at every sync."
+            "Off: the API refuses to set `manifest_dir`, a marketplace with a stored value serves none of its "
+            "plugins, and every sync reads the root manifest, which serves them again. Postgres only. "
+            "Read at every sync and every marketplace request."
         ),
     ),
 )

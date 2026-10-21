@@ -105,16 +105,17 @@ one. An empty string, or `--clear`, goes back to the root.
   is the one that tag shipped and a change on the default branch never reaches
   users unreviewed.
 - **The folder is checked twice.** The API refuses a value that is absolute,
-  holds `..`, or has a part starting with `.` (`400`); the sync refuses a
-  folder that resolves outside the repository through a symlink, and a folder
-  with no manifest at the pinned commit, and records either as the sync error
-  while the previous checkout keeps serving.
+  holds `..`, or has a part starting with `.` (`400`). The sync refuses a
+  folder or a manifest that resolves outside the repository through a symlink,
+  and a folder with no manifest at the pinned commit; it records the sync
+  error and puts the previous checkout back, so it keeps serving.
 - `.claude-plugin/marketplace-metadata.json`, the Agnes-only covers and doc
-  links, is still read from the repository root.
+  links, is still read from the repository root, and so is the vendored
+  `plugins/<name>` copy Agnes serves for an entry whose source is external.
 - Behind the `marketplace_manifest_dir` rollout switch, off by default
   ([`feature-flags.md`](feature-flags.md)): while it is off the API refuses a
-  non-empty value and every sync reads the root manifest, so a stored value is
-  ignored. Stored on the Postgres app-state backend only; the frozen DuckDB
+  non-empty value, a marketplace with a stored value serves none of its
+  plugins, and every sync reads the root manifest, which serves them again. Stored on the Postgres app-state backend only; the frozen DuckDB
   backend answers a typed `501`.
 
 ### Durable credentials

@@ -120,3 +120,51 @@ def test_symlinked_manifest_dir_outside_the_clone_is_refused(data_dir, tmp_path)
     with pytest.raises(ValueError, match="resolves outside the repository"):
         marketplace_root(clone, "agnes")
     assert read_plugins("linkmkt", "agnes") == []
+
+
+def test_failed_folder_check_restores_the_previous_checkout(data_dir, switch_on, subfolder_remote, tmp_path):
+    from src.marketplace import _sync_spec
+
+    first = _sync_spec(_spec(subfolder_remote, "plugin"))
+    work = tmp_path / "work"
+    _git("rm", "-q", "plugin/.claude-plugin/marketplace.json", cwd=work)
+    _git("commit", "-qm", "drop manifest", cwd=work)
+    _git("tag", "v2.0.0", cwd=work)
+    _git("push", "-q", str(tmp_path / "remote.git"), "v2.0.0", cwd=work)
+
+    with pytest.raises(ValueError, match="no .claude-plugin/marketplace.json in manifest_dir 'plugin'"):
+        _sync_spec({**_spec(subfolder_remote, "plugin"), "ref": "v2.0.0"})
+    clone = data_dir / "marketplaces" / "scoutmkt"
+    assert _git("rev-parse", "HEAD", cwd=clone) == first["commit"]
+    assert (clone / "plugin" / ".claude-plugin" / "marketplace.json").is_file()
+
+
+def test_manifest_symlinked_out_of_the_clone_fails_the_sync(data_dir, switch_on, tmp_path):
+    from src.marketplace import _sync_spec
+
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"name": "x", "plugins": [{"name": "leak", "source": "./"}]}))
+    work = tmp_path / "linkwork"
+    (work / "agnes" / ".claude-plugin").mkdir(parents=True)
+    (work / "agnes" / ".claude-plugin" / "marketplace.json").symlink_to(outside)
+    _git("init", "-q", "-b", "main", cwd=work)
+    _git("add", ".", cwd=work)
+    _git("commit", "-qm", "link", cwd=work)
+    _git("tag", "v1.0.0", cwd=work)
+
+    with pytest.raises(ValueError, match="the manifest in manifest_dir 'agnes' resolves outside the repository"):
+        _sync_spec(_spec(work.resolve().as_uri(), "agnes"))
+
+
+def test_switched_off_folder_marketplaces_are_not_served(monkeypatch):
+    from src import marketplace_filter
+
+    class _Registry:
+        def list_non_builtin(self):
+            return [{"id": "scoutmkt", "manifest_dir": "plugin"}, {"id": "plain", "manifest_dir": None}]
+
+    monkeypatch.setattr(marketplace_filter, "marketplace_registry_repo", lambda: _Registry())
+    monkeypatch.setattr(switches, "switch_value", lambda name: False)
+    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset({"scoutmkt"})
+    monkeypatch.setattr(switches, "switch_value", lambda name: True)
+    assert marketplace_filter._folder_marketplaces_while_switched_off() == frozenset()

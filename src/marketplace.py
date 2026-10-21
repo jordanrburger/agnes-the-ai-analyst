@@ -351,6 +351,19 @@ def marketplace_root(clone: Path, manifest_dir: str | None) -> Path:
     return candidate
 
 
+def marketplace_manifest(clone: Path, manifest_dir: str | None) -> Path:
+    root = marketplace_root(clone, manifest_dir)
+    norm = normalize_manifest_dir(manifest_dir)
+    manifest = root / PLUGIN_MANIFEST_REL
+    if not manifest.is_file():
+        raise ValueError(f"no {PLUGIN_MANIFEST_REL.as_posix()} in manifest_dir {norm!r}")
+    try:
+        manifest.resolve().relative_to(clone.resolve())
+    except (OSError, ValueError):
+        raise ValueError(f"the manifest in manifest_dir {norm!r} resolves outside the repository") from None
+    return manifest
+
+
 def _rebase_source(source: Any, manifest_dir: str, name: str) -> Any:
     if source is None or (isinstance(source, str) and not source.strip()):
         return f"./{manifest_dir}/plugins/{name}"
@@ -706,6 +719,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     checkout_ref = pinned_tag or branch
 
     git_verb = "update" if is_git else "clone"
+    previous_sha: str | None = None
 
     try:
         if not is_git:
@@ -752,6 +766,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
                     f"{_strip_userinfo(url)!r} — could not re-point the checkout, so a fetch here would "
                     "silently pull from the wrong remote"
                 )
+            previous_sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip() or None
             if pinned_sha:
                 _checkout_pinned_sha(target, pinned_sha, url=url, token=token, username=cred_username)
             else:
@@ -777,14 +792,11 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
 
     if manifest_dir is not None:
         try:
-            root = marketplace_root(target, manifest_dir)
+            marketplace_manifest(target, manifest_dir)
         except ValueError as e:
-            raise ValueError(f"marketplace {slug!r}: {e}") from None
-        if not (root / PLUGIN_MANIFEST_REL).is_file():
-            raise ValueError(
-                f"marketplace {slug!r}: no {PLUGIN_MANIFEST_REL.as_posix()} in manifest_dir {manifest_dir!r} "
-                f"at commit {sha[:12]}"
-            )
+            if previous_sha and previous_sha != sha:
+                _restore_checkout(target, previous_sha, slug)
+            raise ValueError(f"marketplace {slug!r}: {e} at commit {sha[:12]}") from None
 
     logger.info("marketplace %s %s -> %s", slug, git_verb, sha)
     return {
@@ -795,6 +807,13 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
         "path": str(target),
         "manifest_dir": manifest_dir,
     }
+
+
+def _restore_checkout(target: Path, sha: str, slug: str) -> None:
+    try:
+        _run_git(["reset", "--hard", sha], cwd=target)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        logger.warning("marketplace %s: could not restore the previous checkout %s: %s", slug, sha[:12], e)
 
 
 def read_plugins(slug: str, manifest_dir: str | None = None) -> List[Dict[str, Any]]:
@@ -809,20 +828,13 @@ def read_plugins(slug: str, manifest_dir: str | None = None) -> List[Dict[str, A
         raise ValueError(f"invalid slug: {slug!r}")
     clone = get_marketplaces_dir() / slug
     try:
-        root = marketplace_root(clone, manifest_dir)
+        rebase_dir = normalize_manifest_dir(manifest_dir)
+        manifest = clone / PLUGIN_MANIFEST_REL if rebase_dir is None else marketplace_manifest(clone, rebase_dir)
     except ValueError as e:
         logger.warning("marketplace %s: %s", slug, e)
         return []
-    manifest = root / PLUGIN_MANIFEST_REL
     if not manifest.is_file():
         return []
-    if root != clone:
-        try:
-            manifest.resolve().relative_to(clone.resolve())
-        except (OSError, ValueError):
-            logger.warning("marketplace %s: manifest %s resolves outside the repository", slug, manifest)
-            return []
-    rebase_dir = normalize_manifest_dir(manifest_dir)
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
