@@ -832,6 +832,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user set or cleared their preferred language for phone-number verification and voice calls.",
     ),
+    "user.artifact_comment_emails.update": AuditEvent(
+        "user.artifact_comment_emails.update",
+        "mutation",
+        "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",

@@ -767,6 +767,7 @@ class ProfileResponse(BaseModel):
     elevation_paused: bool
     voice_enabled: bool
     preferred_language: str | None = None
+    artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
     telegram: ProfileTelegram
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
@@ -809,6 +810,19 @@ def _profile_language(user_id: str) -> tuple[bool, str | None]:
         return True, user_preferences_repo().get_language(str(user_id))
     except Exception:
         return True, None
+
+
+def _profile_artifact_comment_emails(user_id: str) -> str | None:
+    from app.switches import switch_value
+
+    if not switch_value("artifact_comment_emails"):
+        return None
+    try:
+        from src.repositories import user_preferences_repo
+
+        return str(user_preferences_repo().get_artifact_comment_emails(str(user_id)))
+    except Exception:
+        return None
 
 
 def _profile_telegram_linked(user_id: str) -> bool:
@@ -886,6 +900,7 @@ def get_profile(
         elevation_paused=elevation_paused(user["id"]),
         voice_enabled=voice_enabled,
         preferred_language=preferred_language,
+        artifact_comment_emails=_profile_artifact_comment_emails(user["id"]),
         telegram=ProfileTelegram(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,

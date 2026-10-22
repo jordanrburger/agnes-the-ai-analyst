@@ -2090,6 +2090,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
         ),
     ),
+    Switch(
+        name="artifact_comment_emails",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_comment_emails"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment emails: a reply in a comment thread emails at once everyone who started or replied "
+            "in that thread and can still read it, never the person who replied; a reply that also mentions "
+            "someone sends them one email, the mention. Each person picks All, Mentions only or None on their "
+            "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
+            "Off: only mentions send an email, as before, and the preference route answers "
+            "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}
