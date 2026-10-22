@@ -328,6 +328,11 @@ export function useLibraryPage({
     if (folder) document.getElementById(rowId(folder.key))?.scrollIntoView({ block: 'center' })
   }, [data, search.open, allEntries])
 
+  const uploadRequested = search.upload === 1 && data?.add_menu.upload === true
+  useEffect(() => {
+    if (uploadRequested) setDialog({ type: 'upload' })
+  }, [uploadRequested, setDialog])
+
   const copyLink = (entry: Entry) => {
     void navigator.clipboard
       ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
@@ -762,6 +767,7 @@ export function useLibraryPage({
     const returnTo = opener.current
     opener.current = null
     setDialogState(null)
+    if (search.upload !== undefined) change({ upload: undefined })
     if (returnTo) window.setTimeout(() => returnTo.isConnected && returnTo.focus(), FOCUS_RETURN_MS)
   }
 
@@ -783,7 +789,7 @@ export function useLibraryPage({
       onCreated={(created: CreatedCollection | undefined) => {
         void queryClient
           .invalidateQueries({ queryKey: KEYS.all })
-          .then(() => created && change({ new: created.id }))
+          .then(() => created && change({ new: created.id, upload: undefined }))
       }}
     />
   )

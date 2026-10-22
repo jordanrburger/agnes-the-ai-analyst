@@ -1239,6 +1239,15 @@ document.getElementById("delete-user-btn")?.addEventListener("click", async () =
 // ---------------------------------------------------------------------------
 const SESSIONS_API = `/api/admin/users/${encodeURIComponent(USER_ID)}/sessions`;
 const SESSIONS_DL_ALL = `/api/admin/users/${encodeURIComponent(USER_ID)}/sessions/download-all`;
+function sessionDownloadHref(sessionFile) {
+  const slash = sessionFile.lastIndexOf("/");
+  if (slash < 0) {
+    return `${SESSIONS_API}/${encodeURIComponent(sessionFile)}/download`;
+  }
+  const dir = sessionFile.slice(0, slash);
+  const file = sessionFile.slice(slash + 1);
+  return `/api/admin/sessions/${encodeURIComponent(dir)}/${encodeURIComponent(file)}/download`;
+}
 let _sessionsOffset = 0;
 const _sessionsLimit = 50;
 let _sessionsTotal = 0;
@@ -1296,7 +1305,7 @@ async function loadSessions() {
   tbody.innerHTML = "";
   for (const row of data.rows) {
     const tr = document.createElement("tr");
-    const dlHref = `/api/admin/users/${encodeURIComponent(USER_ID)}/sessions/${encodeURIComponent(row.session_file)}/download`;
+    const dlHref = sessionDownloadHref(row.session_file);
     const modelText = row.primary_model
       ? esc(row.primary_model).replace(/claude-/i, "").replace(/-\d{8}$/, "")
       : `<span class="ud-nil">—</span>`;

@@ -29,6 +29,13 @@ import {
   sessionAnalysisSections,
   type PageContext,
 } from '../../features/admin-session-analysis/sections'
+import {
+  changesRange,
+  indexTree,
+  NodePanel,
+  useTaxonomy,
+  useTaxonomyEvents,
+} from '../../features/admin-session-analysis/taxonomy'
 import { TopicPanel, useTopics } from '../../features/admin-session-analysis/topics'
 import { DetailPage, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -54,6 +61,7 @@ function SessionAnalysisRoute() {
   const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
+  const [changesTerm, setChangesTerm] = useState('')
 
   const summary = useQuery({
     queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
@@ -66,6 +74,12 @@ function SessionAnalysisRoute() {
     queryFn: () => client.status(),
   })
   const topics = useTopics(client)
+  const hierarchy = status.data?.hierarchy ?? false
+  const overview = resolved.view === 'overview'
+  const taxonomy = useTaxonomy(client, resolved.days, hierarchy)
+  const index = useMemo(() => (taxonomy.data ? indexTree(taxonomy.data) : null), [taxonomy.data])
+  const range = changesRange(search)
+  const changes = useTaxonomyEvents(client, range, hierarchy && overview)
   const audit = useAudit(client, resolved.days, resolved.corpus, resolved.view === 'audit')
 
   useEffect(() => {
@@ -77,6 +91,7 @@ function SessionAnalysisRoute() {
       void navigate({
         search: (prev) => {
           const next: Record<string, unknown> = { ...prev, ...patch }
+          if (!('page' in patch)) delete next.page
           for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key]
           return next as SaSearch
         },
@@ -85,8 +100,13 @@ function SessionAnalysisRoute() {
       }),
     [navigate],
   )
-  const filters = useConversationFilters(search, summary.data, setSearch)
-  const conversations = useConversations(client, search)
+  const filters = useConversationFilters(
+    search,
+    summary.data,
+    setSearch,
+    hierarchy ? taxonomy.data : undefined,
+  )
+  const conversations = useConversations(client, search, hierarchy)
 
   const run = useMutation({
     mutationFn: () => client.run(),
@@ -123,11 +143,24 @@ function SessionAnalysisRoute() {
     onOpen,
     openTopic: openTopic?.topic_id ?? null,
     onOpenTopic: setOpenTopic,
-    categoryTerm: search.q ?? '',
-    setCategoryTerm: (term: string) => setSearch({ q: term || undefined }),
+    categoryTerm: search.find ?? '',
+    setCategoryTerm: (term: string) => setSearch({ find: term || undefined }),
     ordering: search.order ?? 'total',
     setOrdering: (next: CategoryOrdering) =>
       setSearch({ order: next === 'total' ? undefined : next }),
+    hierarchy,
+    taxonomy,
+    index,
+    openNode: search.node ?? null,
+    onOpenNode: (nodeId: string) => setSearch({ node: nodeId }),
+    changes: {
+      range,
+      onRange: (next) =>
+        setSearch({ since: next.since || undefined, until: next.until || undefined }),
+      term: changesTerm,
+      setTerm: setChangesTerm,
+      query: changes,
+    },
   }
 
   return (
@@ -157,6 +190,17 @@ function SessionAnalysisRoute() {
         onRefreshed={onOpen}
       />
       <TopicPanel client={client} topic={openTopic} onClose={() => setOpenTopic(null)} />
+      {hierarchy && (
+        <NodePanel
+          client={client}
+          index={index}
+          nodeId={search.node ?? null}
+          days={resolved.days}
+          search={search}
+          onOpen={(nodeId) => setSearch({ node: nodeId })}
+          onClose={() => setSearch({ node: undefined })}
+        />
+      )}
       <PromptDialog client={client} open={prompt} onClose={() => setPrompt(false)} />
     </DetailPage>
   )

@@ -2,7 +2,7 @@ name: macOS desktop
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: ["feature/**"]
     paths:
       - "clients/macos/**"
       - "clients/shared/**"
@@ -24,17 +24,6 @@ on:
       - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
-      - "app/api/me.py"
-      - "app/auth_context.py"
-      - "app/api/agent_sessions.py"
-      - "app/api/agent_sse.py"
-      - "app/api/agent_conversations.py"
-      - "app/api/agent_topics.py"
-      - "app/api/notifications_inbox.py"
-      - "app/api/chat_channels.py"
-      - "app/api/artifacts*.py"
-      - "app/api/marketplace.py"
-      - "app/api/my_stack.py"
   pull_request:
     branches: [main]
     paths:
@@ -58,18 +47,13 @@ on:
       - "cli/commands/search.py"
       - "cli/commands/marketplace.py"
       - "cli/commands/my_stack.py"
-      - "app/api/me.py"
-      - "app/auth_context.py"
-      - "app/api/agent_sessions.py"
-      - "app/api/agent_sse.py"
-      - "app/api/agent_conversations.py"
-      - "app/api/agent_topics.py"
-      - "app/api/notifications_inbox.py"
-      - "app/api/chat_channels.py"
-      - "app/api/artifacts*.py"
-      - "app/api/marketplace.py"
-      - "app/api/my_stack.py"
+  schedule:
+    - cron: "30 2 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: macos-desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

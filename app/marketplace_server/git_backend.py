@@ -383,12 +383,13 @@ def build_bare_repo(files: Dict[str, bytes], target_path: Path, executables: Col
         repo.close()
 
 
-def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict) -> Path:
+def ensure_repo_for_user(conn: duckdb.DuckDBPyConnection, user: dict, plugins: list[dict] | None = None) -> Path:
     """Return the on-disk bare repo for this user's RBAC view, building it
     lazily if needed. Safe under concurrent identical-etag requests: each
     builder uses a unique tmp dir and atomic rename; loser deletes its tmp.
     """
-    plugins = marketplace_filter.resolve_user_marketplace(conn, user)
+    if plugins is None:
+        plugins = marketplace_filter.resolve_user_marketplace(conn, user)
     etag = marketplace_filter.compute_etag(plugins)
 
     root = cache_dir()

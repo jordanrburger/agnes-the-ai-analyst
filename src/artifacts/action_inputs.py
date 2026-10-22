@@ -30,6 +30,7 @@ class ResolvedInput:
     context_piece: str
     verification: dict[str, Any] | None = None
     serialized: str = field(default="")
+    bindings: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -191,7 +192,13 @@ def resolve_input(
     if state != "ready":
         raise _unavailable(alias, str(found.get("reason") or state))
     piece = found.get("result_id") or f"g{found.get('generation') or 0}:{found.get('computed_at') or ''}"
-    return _freeze(alias, query_name, found, str(piece))
+    resolved = _freeze(alias, query_name, found, str(piece))
+    if mode == "viewer":
+        try:
+            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
+        except Exception as exc:
+            raise _unavailable(alias, "your access to this data could not be verified") from exc
+    return resolved
 
 
 def _from_result_id(
