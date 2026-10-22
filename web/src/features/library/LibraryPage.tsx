@@ -634,10 +634,7 @@ export function useLibraryPage({
   const explore = (entity: string | null) =>
     change({ map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined })
   const knowledgeCard =
-    knowledgeOn &&
-    (overview === undefined || overview.nodes.length > 0) &&
-    slice === null &&
-    !narrowed ? (
+    knowledgeOn && (overview === undefined || overview.nodes.length > 0) ? (
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
