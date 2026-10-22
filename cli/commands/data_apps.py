@@ -507,7 +507,10 @@ def list_apps(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """List data apps you can see (owner, collaborator, or a granted group); admins add --view instance for every app."""
+    """List the apps you can see; an admin sees every app, marked as such.
+
+    You see apps you own, collaborate on or were granted access to.
+    """
     if view not in ("mine", "shared", "all", "instance"):
         typer.echo("Error: --view must be one of mine, shared, all, instance", err=True)
         raise typer.Exit(2)
@@ -1084,7 +1087,11 @@ def delete_app(
         if not confirmed:
             raise typer.Abort()
 
-    resp = api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"} if keep_tables else None)
+    resp = (
+        api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"})
+        if keep_tables
+        else api_delete(f"/api/data-apps/{slug}")
+    )
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:

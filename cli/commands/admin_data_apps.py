@@ -7,7 +7,7 @@ import typer
 from cli.client import api_get, api_post, error_detail
 
 admin_data_apps_app = typer.Typer(
-    help="Admin: see every app, move one to another owner, remove unused ones",
+    help="See every app, hand one to another owner, remove unused ones.",
     no_args_is_help=True,
 )
 
@@ -24,7 +24,7 @@ def usage(
     limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every app on the instance with its owner, state and how long it has gone unused."""
+    """List every app with its owner, state and how long it has gone unused."""
     resp = api_get(_API + "/usage")
     if resp.status_code != 200:
         _fail(resp)
@@ -55,7 +55,10 @@ def transfer(
     ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """Move an app, and its drafts, to another owner. The app needs a redeploy afterwards."""
+    """Move an app and its drafts to another owner.
+
+    The app is stopped and its credentials revoked, so it needs a redeploy afterwards.
+    """
     resp = api_post(
         f"{_API}/{slug}/transfer-ownership",
         json={"to": to, "confirm_owner_data_access": confirm_owner_data_access},

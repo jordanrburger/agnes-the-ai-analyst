@@ -2104,9 +2104,11 @@ def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> 
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(
-            f"/api/data-apps/{_app_segment(slug, 'slug')}", params={"delete_tables": "false"} if keep_tables else None
-        )
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if keep_tables:
+            api_delete(path, params={"delete_tables": "false"})
+        else:
+            api_delete(path)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}
