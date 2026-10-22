@@ -1362,7 +1362,7 @@ def test_flipping_a_stdio_source_onto_the_network_purges_its_credentials(seeded_
         command="/usr/bin/some-mcp",
         url="https://elsewhere.example/mcp",
         auth_method="bearer",
-        auth_secret_env="SOME_MCP_TOKEN",
+        auth_secret_env="KBC_STORAGE_TOKEN",
         scope="per_user",
     )
     per_user_secrets_repo().upsert(sid, "admin1", "tok-for-subprocess")
