@@ -23178,7 +23178,9 @@ export interface paths {
          * Retire Memory Item
          * @description Retire a memory item so it is no longer delivered. Its history is kept.
          *
-         *     A curator retires only an item whose domains are all domains they curate.
+         *     A curator retires only an item whose domains are all domains they curate. Open retire proposals for the item
+         *     close as applied, since what they propose is done; other open proposals stay in Review. Retiring an item that
+         *     is already retired answers `409 target_not_active` and still closes any retire proposal left open.
          */
         post: operations["retire_memory_item_api_memory_items__item_id__retire_post"];
         delete?: never;
@@ -23503,6 +23505,12 @@ export interface paths {
          *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin, or by the owner of the metric
          *     it is about when it is organisation-wide: approving it writes a semantic annotation, returned as `annotation`,
          *     and `new_text` is the one field an approval may edit.
+         *
+         *     `expected_statement` and `expected_title`, when sent with an approval of a memory proposal, are the wording the
+         *     approver was looking at; if someone edited the statement meanwhile the answer is `409 statement_changed` and
+         *     nothing is applied. An update or conflict resolution whose current item was retired answers
+         *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
+         *     proposal whose item is already retired closes as applied without changing it.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -28809,7 +28817,7 @@ export interface paths {
         put?: never;
         /**
          * Create Channel
-         * @description Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`).
+         * @description Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel.
          */
         post: operations["create_channel_api_v1_chat_channels_post"];
         delete?: never;
@@ -36253,6 +36261,8 @@ export interface components {
             num_turns?: number | null;
             /** Result Subtype */
             result_subtype?: string | null;
+            /** Sandbox Restarts */
+            sandbox_restarts?: number | null;
             /** Stop Reason */
             stop_reason?: string | null;
             /** Terminal Reason */
@@ -38671,6 +38681,16 @@ export interface components {
             active?: boolean | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /**
+             * Auth Header Name
+             * @description The configured request header's name, if any.
+             */
+            auth_header_name?: string | null;
+            /**
+             * Auth Header Set
+             * @description Whether an auth header is configured.
+             */
+            auth_header_set?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Created By */
@@ -38906,6 +38926,19 @@ export interface components {
         AuditEventsUploadRequest: {
             /** Events */
             events: components["schemas"]["AuditEventIn"][];
+        };
+        /** AuthHeaderIn */
+        AuthHeaderIn: {
+            /**
+             * Name
+             * @description Authorization, or an X-<Name> header; reserved Agnes and proxy names are refused.
+             */
+            name: string;
+            /**
+             * Value
+             * @description The header value, e.g. 'Bearer <key>'. Stored encrypted, never returned.
+             */
+            value: string;
         };
         /**
          * AuthoringSuggestion
@@ -40308,7 +40341,7 @@ export interface components {
             /** Name */
             name: string;
             /** Scope */
-            scope: components["schemas"]["ChatChannelScopeItemIn"][];
+            scope?: components["schemas"]["ChatChannelScopeItemIn"][];
         };
         /** ChatChannelCreateThreadBody */
         ChatChannelCreateThreadBody: {
@@ -52153,10 +52186,17 @@ export interface components {
             id: string;
             /** Legacy Required */
             legacy_required: boolean;
+            /**
+             * Open Proposals
+             * @description The open proposals the reader may see that target or name this item.
+             */
+            open_proposals: components["schemas"]["MemoryItemOpenProposalOut"][];
             /** Proposal Id */
             proposal_id: string | null;
             /** Provenance */
             provenance: string;
+            /** Retired At */
+            retired_at: string | null;
             /** Revision */
             revision: number;
             /** Revisions */
@@ -52212,6 +52252,23 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryItemOpenProposalOut */
+        MemoryItemOpenProposalOut: {
+            /** Action */
+            action: string;
+            /** Id */
+            id: string;
+            /**
+             * Role
+             * @description `target`: the proposal changes or retires this item; `conflict`: it names this item as conflicting.
+             * @enum {string}
+             */
+            role: "target" | "conflict";
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+        };
         /** MemoryItemOut */
         MemoryItemOut: {
             /**
@@ -52237,6 +52294,8 @@ export interface components {
             proposal_id: string | null;
             /** Provenance */
             provenance: string;
+            /** Retired At */
+            retired_at: string | null;
             /** Revision */
             revision: number;
             /** Scope */
@@ -52346,6 +52405,11 @@ export interface components {
         /** MemoryProposalDecisionIn */
         MemoryProposalDecisionIn: {
             /**
+             * As New Item
+             * @description Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement as a new item; without it such an approval answers `409 target_not_active`.
+             */
+            as_new_item?: boolean | null;
+            /**
              * Audience
              * @description Deprecated: use scope; removed in the next release.
              */
@@ -52359,6 +52423,16 @@ export interface components {
             domain_ids?: string[] | null;
             /** Entities */
             entities?: string[] | null;
+            /**
+             * Expected Statement
+             * @description The statement the approver was looking at; a different current one is `409 statement_changed`.
+             */
+            expected_statement?: string | null;
+            /**
+             * Expected Title
+             * @description The title the approver was looking at; a different current one is `409 statement_changed`.
+             */
+            expected_title?: string | null;
             /** New Text */
             new_text?: string | null;
             /** Note */
@@ -52501,6 +52575,8 @@ export interface components {
             /** Title */
             title: string;
             verification?: components["schemas"]["MemoryVerificationOut"] | null;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryProposalSummaryOut */
         MemoryProposalSummaryOut: {
@@ -52606,6 +52682,8 @@ export interface components {
             target_kind: string;
             /** Title */
             title: string;
+            /** @description Who may decide an open memory proposal, named by role and domain, never by person. Absent once it is decided and for semantic-layer findings and source gaps. */
+            who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
         };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
@@ -52821,8 +52899,28 @@ export interface components {
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
+            /**
+             * Baseline Attempts
+             * @description Answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            baseline_attempts: number | null;
+            /**
+             * Baseline Passes
+             * @description Right answers without the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            baseline_passes: number | null;
             /** Baseline Rate */
             baseline_rate: number | null;
+            /**
+             * Candidate Attempts
+             * @description Answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            candidate_attempts: number | null;
+            /**
+             * Candidate Passes
+             * @description Right answers with the proposal, over its own checks' finished runs; null when its checks ran a different number of times.
+             */
+            candidate_passes: number | null;
             /** Candidate Rate */
             candidate_rate: number | null;
             /** Cost Usd */
@@ -52841,6 +52939,55 @@ export interface components {
             started_at: string | null;
             /** Status */
             status: string;
+            /**
+             * Worse Checks
+             * @description Checks that got more answers wrong with the proposal than without it.
+             */
+            worse_checks: components["schemas"]["MemoryWorseCheckOut"][];
+        };
+        /** MemoryWhoDecidesOut */
+        MemoryWhoDecidesOut: {
+            /**
+             * Domain Ids
+             * @description The domains whose curation decides it; empty for admins.
+             */
+            domain_ids: string[];
+            /**
+             * Kind
+             * @description admins: only an admin may decide it. domain_curators: an admin, or one person who curates every domain in `domain_ids`. no_shared_curator: only an admin, because no one person curates all of `domain_ids`.
+             * @enum {string}
+             */
+            kind: "admins" | "domain_curators" | "no_shared_curator";
+        };
+        /** MemoryWorseCheckOut */
+        MemoryWorseCheckOut: {
+            /** Baseline Attempts */
+            baseline_attempts: number;
+            /** Baseline Passes */
+            baseline_passes: number;
+            /** Candidate Attempts */
+            candidate_attempts: number;
+            /** Candidate Passes */
+            candidate_passes: number;
+            /** Check Id */
+            check_id: string;
+            /**
+             * Item Id
+             * @description The neighbouring item the check belongs to, when the reviewer can see it.
+             */
+            item_id?: string | null;
+            /** Item Title */
+            item_title?: string | null;
+            /**
+             * Role
+             * @description `proposal` for one of the proposal's own checks, `regression` for a neighbouring item's.
+             */
+            role: string;
+            /**
+             * Title
+             * @description The check's title, or its question when it has none; null for a neighbouring item the reviewer cannot see.
+             */
+            title: string | null;
         };
         /** MerchantControlResult */
         MerchantControlResult: {
@@ -61069,6 +61216,33 @@ export interface components {
              */
             title: string;
         };
+        /** SourceCertificate */
+        SourceCertificate: {
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Env Name */
+            env_name?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Metadata Reason */
+            metadata_reason?: string | null;
+            /** Not After */
+            not_after?: string | null;
+            /** Origin */
+            origin?: string | null;
+            /** Set At */
+            set_at?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Subject */
+            subject?: string | null;
+            /** Thumbprint Sha1 Hex */
+            thumbprint_sha1_hex?: string | null;
+            /** Thumbprint X5T */
+            thumbprint_x5t?: string | null;
+        };
         /**
          * SourceClaim
          * @description One line of an answer's ``sources`` block, checked against the turn's tool activity.
@@ -61228,6 +61402,7 @@ export interface components {
          * @description SharePoint status inputs; the full cell stays on ``/source-pipelines``.
          */
         SourceFileCell: {
+            certificate?: components["schemas"]["SourceCertificate"] | null;
             /** Certificate Status */
             certificate_status: string | null;
             /** Collections No Group */
@@ -65697,6 +65872,16 @@ export interface components {
             agent_id?: string | null;
             /** Agent Slug */
             agent_slug?: string | null;
+            /**
+             * Auth Header Name
+             * @description The configured request header's name, if any.
+             */
+            auth_header_name?: string | null;
+            /**
+             * Auth Header Set
+             * @description Whether an auth header is configured.
+             */
+            auth_header_set?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Deliver To */
@@ -65743,6 +65928,8 @@ export interface components {
              * @description agent channels: your agent's slug, or the id of an agent shared with you.
              */
             agent?: string | null;
+            /** @description url channels: one request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /**
              * Deliver To
              * @description agent channels: where the agent's answer reaches you.
@@ -65804,6 +65991,8 @@ export interface components {
         WatchChannelUpdate: {
             /** Active */
             active?: boolean | null;
+            /** @description url channels: omit to keep the header, an object to replace it, null to remove it. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /** Deliver To */
             deliver_to?: ("agnes" | "telegram" | "slack") | null;
             /** Digest Minutes */
@@ -65885,6 +66074,8 @@ export interface components {
         };
         /** WebhookCreate */
         WebhookCreate: {
+            /** @description One request header added to every delivery and test send (e.g. Authorization). Needs the server's vault key; the value is never returned. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /** Events */
             events?: string[] | null;
             /** Url */
@@ -65899,6 +66090,8 @@ export interface components {
         };
         /** WebhookTestUrl */
         WebhookTestUrl: {
+            /** @description One request header added to the test send. Nothing is stored. */
+            auth_header?: components["schemas"]["AuthHeaderIn"] | null;
             /**
              * Url
              * @description The receiver to try — it need not be a saved webhook yet.

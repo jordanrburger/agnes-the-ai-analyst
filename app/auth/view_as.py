@@ -248,14 +248,16 @@ def active_target_user_id() -> Optional[str]:
     return ticket.target_user_id if ticket else None
 
 
-def active_viewer_user_id() -> Optional[str]:
-    """Id of the real human behind this request, or ``None``.
+_SCOPE_STATE_KEY = "view_as_ticket"
 
-    Audit attribution reads this: a row written while the mode is active
-    describes something the VIEWER did, and must never blame the target.
-    """
-    ticket = _active.get()
-    return ticket.viewer_user_id if ticket else None
+
+def stash_on_scope(scope, ticket: ViewAsTicket) -> None:
+    scope.setdefault("state", {})[_SCOPE_STATE_KEY] = ticket
+
+
+def ticket_from_scope(scope) -> ViewAsTicket | None:
+    value = (scope.get("state") or {}).get(_SCOPE_STATE_KEY)
+    return value if isinstance(value, ViewAsTicket) else None
 
 
 def is_narrowed_subject(subject_user_id: Optional[str]) -> bool:

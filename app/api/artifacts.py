@@ -369,10 +369,20 @@ class SettingsUpdate(BaseModel):
         return result
 
 
+class AuthHeaderIn(BaseModel):
+    name: str = Field(description="Authorization, or an X-<Name> header; reserved Agnes and proxy names are refused.")
+    value: str = Field(description="The header value, e.g. 'Bearer <key>'. Stored encrypted, never returned.")
+
+
 class WebhookCreate(BaseModel):
     url: str
     #: Omitted = read, version and comment; ``expiry`` is opt-in only.
     events: list[str] | None = None
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="One request header added to every delivery and test send (e.g. Authorization). "
+        "Needs the server's vault key; the value is never returned.",
+    )
 
 
 class VisibilityUpdate(BaseModel):
@@ -1453,7 +1463,11 @@ def create_webhook(body: WebhookCreate, ctx: Any = Depends(_require_manage), svc
     user, pub, level = ctx
     try:
         webhook = svc.create_webhook(
-            actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url, events=body.events
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            url=body.url,
+            events=body.events,
+            auth_header=body.auth_header.model_dump() if body.auth_header is not None else None,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1461,7 +1475,11 @@ def create_webhook(body: WebhookCreate, ctx: Any = Depends(_require_manage), svc
         user_id=human_id(user),
         action="artifact.webhook.create",
         resource=pub["id"],
-        params={"webhook_id": webhook["id"], "events": webhook.get("events")},
+        params={
+            "webhook_id": webhook["id"],
+            "events": webhook.get("events"),
+            "auth_header_name": webhook.get("auth_header_name"),
+        },
     )
     return public_webhook(webhook)
 

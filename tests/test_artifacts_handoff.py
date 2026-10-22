@@ -487,9 +487,14 @@ def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
 
     reader = hosts["reader"]
     reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
-    sandbox_token = create_access_token(
-        "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
-    )
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if scope == "mcp-oauth":
+        sandbox_token = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="chat_x")
+    else:
+        sandbox_token = create_access_token(
+            "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
+        )
     sandbox = TestClient(hosts["main"].app, base_url=MAIN_URL)
     response = sandbox.get(
         f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",

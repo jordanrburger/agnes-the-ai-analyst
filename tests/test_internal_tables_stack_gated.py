@@ -227,6 +227,75 @@ def test_admin_unscoped_view_unchanged(gated):
     assert _count(resp) == 3
 
 
+ADMIN_ID = "admin1"
+
+
+def _stack_surface_admin_token(kind: str) -> str:
+    import hashlib
+    import time
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, oauth_clients_repo
+
+    if kind == "mcp-oauth":
+        token = create_access_token(ADMIN_ID, "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=ADMIN_ID,
+        )
+        return token
+    token_id = str(uuid.uuid4())
+    token = create_access_token(ADMIN_ID, "admin@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=ADMIN_ID,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
+
+
+@pytest.fixture(params=["stack-pat", "mcp-oauth"])
+def stack_surface_admin(gated, request):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ADMIN_ID)
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, tool_calls, tool_errors, processor_version) "
+            "VALUES ('admin/s1.jsonl', 's-ad-1', 'admin', ?, 1, 0, 1)",
+            [ADMIN_ID],
+        )
+    finally:
+        conn.close()
+    return _auth(_stack_surface_admin_token(request.param))
+
+
+def test_stack_surface_admin_query_is_filtered_to_own_rows(gated, stack_surface_admin):
+    sql = "SELECT session_id FROM agnes_sessions ORDER BY session_id"
+    real = gated["client"].post("/api/query", json={"sql": sql}, headers=stack_surface_admin)
+    dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=stack_surface_admin)
+
+    assert real.status_code == 200, real.text
+    assert [r[0] for r in real.json()["rows"]] == ["s-ad-1"]
+    assert real.json()["row_scope"] is not None
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["row_scope"] == real.json()["row_scope"]
+
+
+def test_stack_surface_admin_sample_is_filtered_to_own_rows(gated, stack_surface_admin):
+    resp = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=stack_surface_admin)
+
+    assert resp.status_code == 200, resp.text
+    assert {r["session_id"] for r in resp.json()["rows"]} == {"s-ad-1"}
+
+
 # ---------------------------------------------------------------------------
 # Catalog / sample — these already route through the rbac helpers
 # ---------------------------------------------------------------------------

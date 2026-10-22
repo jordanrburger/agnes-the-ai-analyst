@@ -2807,6 +2807,20 @@ class TestDataSourcesOverviewEndpoint:
             "facts_extraction_ready": False,
             "facts_extraction_unready_switch": "graph.enabled",
             "next_run_at": "2026-10-22T03:00:00+00:00",
+            "certificate": {
+                "origin": None,
+                "env_name": None,
+                "set_at": None,
+                "auth_method": None,
+                "error": None,
+                "thumbprint_x5t": None,
+                "thumbprint_sha1_hex": None,
+                "subject": None,
+                "not_after": None,
+                "expires_in_days": None,
+                "status": "expired",
+                "metadata_reason": None,
+            },
         }
 
     def test_non_admin_is_refused(self, seeded_app):

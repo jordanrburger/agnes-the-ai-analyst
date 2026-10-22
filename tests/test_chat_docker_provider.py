@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.chat.docker_provider import (
+    INSTANCE_LABEL,
     OWNER_LABEL,
     SESSION_LABEL,
     DockerSandboxHandle,
@@ -98,6 +99,7 @@ def _provider(client, **over):
         "pids_limit": 512,
         "egress_mode": "open",
         "max_total_sandboxes": 10,
+        "instance_id": "inst-a",
     }
     kwargs.update(over)
     with patch("app.chat.docker_provider.SandboxRunnerClient", return_value=client):
@@ -148,7 +150,7 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
         assert spec["mem_limit"] == "2g"
         assert spec["cpus"] == 1.0
         assert spec["pids_limit"] == 512
-        assert spec["labels"] == {OWNER_LABEL: "1", SESSION_LABEL: "chat1"}
+        assert spec["labels"] == {OWNER_LABEL: "1", SESSION_LABEL: "chat1", INSTANCE_LABEL: "inst-a"}
         # Mount 1: session dir -> /work. Mount 2: the user's workspace at the
         # SAME absolute path the manager sees, so the session dir's symlinks
         # (.claude, CLAUDE.md, snapshots, ...) resolve inside the container.
@@ -899,6 +901,7 @@ def test_list_sandboxes_exposes_the_ownership_sweep_input():
                     "age_seconds": 900.0,
                     "status": "running",
                     "networks": ["agnes-apps"],
+                    "instance_id": "inst-a",
                 }
             ]
         )

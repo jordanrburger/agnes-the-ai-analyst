@@ -24,8 +24,6 @@ Design constraints:
 
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import ipaddress
 import json
 import logging
@@ -90,9 +88,11 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    access_view_target,
     instance_initialized,
     templates,
 )
+from src.corporate_memory.scope import MemoryReader
 
 log = logging.getLogger(__name__)
 
@@ -283,11 +283,14 @@ def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -
     return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
 
 
-def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
     from app.auth.providers.email import is_available
 
     if provider_allowed("email") and not is_available():
-        return "/login?error=email_not_configured"
+        next_path = safe_next_path(request.query_params.get("next", ""), default="")
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return f"/login?error=email_not_configured{next_suffix}"
     return None
 
 
@@ -329,6 +332,7 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "apps_into_artifacts": _apps_into_artifacts_redirect,
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
