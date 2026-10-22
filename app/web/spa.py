@@ -414,11 +414,26 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
 
 
 def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    """`/apps` lists apps inside Artifacts, as the App kind, wherever Artifacts and data apps are both on."""
+    """`/apps` lists apps inside Artifacts, as the App kind, wherever Artifacts and data apps are both on.
+
+    An old `/apps?sel=<slug>` link opened that app's side panel; it now opens the app's page, with Back to the list.
+    """
     if not _artifacts_available() or not _data_apps_nav_enabled():
         return None
-    q = request.query_params.get("q")
-    return "/artifacts?" + urlencode({"kind": "App", **({"q": q} if q else {})})
+    params = request.query_params
+    view = params.get("view")
+    hosting = {"hosted": "Hosted", "linked": "Linked"}.get(view or params.get("kind") or "")
+    query = {
+        "kind": "App",
+        **({"view": view} if view in ("mine", "shared") else {}),
+        **({"hosting": hosting} if hosting else {}),
+        **({"q": params["q"]} if params.get("q") else {}),
+    }
+    target = "/artifacts?" + urlencode(query)
+    sel = params.get("sel")
+    if sel:
+        return f"/apps/detail/{quote(sel, safe='')}?" + urlencode({"return": target})
+    return target
 
 
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {

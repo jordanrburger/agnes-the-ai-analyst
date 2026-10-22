@@ -13,6 +13,16 @@ def _request(query: str) -> Request:
     [
         (True, True, "", "/artifacts?kind=App"),
         (True, True, "q=cost", "/artifacts?kind=App&q=cost"),
+        (True, True, "view=mine", "/artifacts?kind=App&view=mine"),
+        (True, True, "view=linked", "/artifacts?kind=App&hosting=Linked"),
+        (True, True, "kind=hosted", "/artifacts?kind=App&hosting=Hosted"),
+        (
+            True,
+            True,
+            "sel=cost%2Fboard&view=shared",
+            "/apps/detail/cost%2Fboard?return=%2Fartifacts%3Fkind%3DApp%26view%3Dshared",
+        ),
+        (False, True, "sel=cost-board", None),
         (False, True, "", None),
         (True, False, "", None),
         (False, False, "", None),
