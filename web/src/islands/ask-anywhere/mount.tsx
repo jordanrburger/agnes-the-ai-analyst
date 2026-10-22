@@ -5,15 +5,18 @@ import { AskPalette } from '../../patterns/AskPalette'
 import { readAskContext, withAskContext, type AskContext } from '../../patterns/askContext'
 import { askInChat } from '../../patterns/askHandoff'
 
-let show: (() => void) | null = null
+let show: ((text?: string) => void) | null = null
 let pending = false
+let pendingText: string | undefined
 
 function AskAnywhere() {
   const [open, setOpen] = useState(pending)
+  const [text, setText] = useState(pendingText)
   const [context, setContext] = useState<AskContext | null>(() => readAskContext())
   useEffect(() => {
-    show = () => {
+    show = (next?: string) => {
       setContext(readAskContext())
+      setText(next)
       setOpen(true)
     }
     pending = false
@@ -27,17 +30,19 @@ function AskAnywhere() {
       onClose={() => setOpen(false)}
       context={context}
       onClearContext={() => setContext(null)}
+      initialValue={text}
       onSubmit={(text) => void askInChat(withAskContext(text, context))}
     />
   )
 }
 
-export function openAskPalette() {
+export function openAskPalette(text?: string) {
   if (show) {
-    show()
+    show(text)
     return
   }
   pending = true
+  pendingText = text
   const host = document.createElement('div')
   host.className = 'tailwindcss-preflight'
   document.body.appendChild(host)

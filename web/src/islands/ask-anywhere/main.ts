@@ -1,3 +1,5 @@
+import { ASK_EVENT, type AskEventDetail } from '../../patterns/askHandoff'
+
 const TRIGGER = '#new-chat'
 
 function newLook(): boolean {
@@ -23,3 +25,10 @@ document.addEventListener(
   },
   true,
 )
+
+window.addEventListener(ASK_EVENT, (event) => {
+  if (!newLook() || !(event instanceof CustomEvent)) return
+  const detail = event.detail as AskEventDetail | null
+  event.preventDefault()
+  void import('./mount').then((m) => m.openAskPalette(detail?.text))
+})

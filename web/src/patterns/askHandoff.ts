@@ -1,5 +1,16 @@
 import { toast } from './toast'
 export const ASK_HANDOFF_KEY = 'agnes.home.ask'
+export const ASK_EVENT = 'agnes:ask'
+
+export interface AskEventDetail {
+  text: string
+}
+
+export function askAgnes(text: string) {
+  const event = new CustomEvent<AskEventDetail>(ASK_EVENT, { detail: { text }, cancelable: true })
+  if (!window.dispatchEvent(event)) return
+  window.location.assign(`/chat?q=${encodeURIComponent(text)}`)
+}
 
 export const HANDOFF_DB = 'agnes-handoff'
 

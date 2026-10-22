@@ -11,6 +11,7 @@ export interface AskPaletteProps {
   fullChatHref?: string
   context?: AskContext | null
   onClearContext?: () => void
+  initialValue?: string
 }
 
 function ContextChip({ context, onClear }: { context: AskContext; onClear?: () => void }) {
@@ -42,6 +43,7 @@ export function AskPalette({
   fullChatHref = '/chat',
   context = null,
   onClearContext,
+  initialValue,
 }: AskPaletteProps) {
   const dialog = useRef<HTMLDialogElement | null>(null)
   const composer = useRef<ComposerHandle | null>(null)
@@ -52,11 +54,12 @@ export function AskPalette({
     const el = dialog.current
     if (!el) return
     if (open && !el.open) {
+      if (initialValue) setValue(initialValue)
       el.showModal()
       composer.current?.focus()
     }
     if (!open && el.open) el.close()
-  }, [open])
+  }, [open, initialValue])
 
   return (
     <dialog

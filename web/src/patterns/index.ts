@@ -201,6 +201,7 @@ export {
   type KpiTile,
   type KpiTilesProps,
 } from './KpiCharts'
+export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export { BriefCard, type BriefCardProps, type BriefItem } from './BriefCard'
 export { FactLine, jumpToSection, type LineFact } from './FactLine'
 export { FeatureOff, type FeatureOffProps } from './FeatureOff'
