@@ -450,12 +450,18 @@ the recorded `.test_durations` seconds of the tests the PR adds to the test
 files it changes, takes away those it removes, and charges 0.5 s per test with
 no recorded duration (a parametrised test counts per literal case, three when
 the cases are computed). Growth past 5 s fails the check, which is about ten new
-tests. The way out is the one `CLAUDE.md` already allows: name the file in
-`tests/suite_cpu_exceptions.json` (`{"tests/test_x.py": "bug"}`) with one of
+tests. The way out is the one `CLAUDE.md` already allows: add one file
+`tests/suite_cpu_exceptions/<slug>.json` holding
+`{"file": "tests/test_x.py", "exception": "bug"}`, where the exception is one of
 `new_feature`, `bug`, `security`, `non_obvious_logic`, `frozen_pair_contract`,
-`whole_surface_sweep`, and say why in the PR description. The exception lives
-in a file, not in the PR body, because a body edit does not re-run CI and the
-required check could never see it. Moving or renaming tests costs nothing
+`whole_surface_sweep`, and say why in the PR description. The slug is free-form
+(the test file's path with `/` as `-` is the usual choice); the check fails on a
+file that is not that exact shape, names no test file or an unknown exception,
+or gives a test file a different exception than another entry does. The
+exception lives in a file, not in the PR body, because a body edit does not
+re-run CI and the required check could never see it, and it is one file per
+exception, not one shared list, so two pull requests never edit the same lines
+(the way `changelog.d/` replaced edits to `CHANGELOG.md`). Moving or renaming tests costs nothing
 (growth is net), and so does pruning, which pays for the next test.
 
 Whether a change needs a test, and how to write the few that do, is in
