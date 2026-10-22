@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
+export type AgentQuestion = components['schemas']['AgentQuestionCard']
 
 export type NoticeTone = 'error' | 'warn' | 'info'
 
@@ -87,6 +88,7 @@ export interface ChatMessage {
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean
+  agentQuestion?: AgentQuestion
 }
 
 export interface ChatNotice {

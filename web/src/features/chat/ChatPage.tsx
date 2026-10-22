@@ -327,6 +327,7 @@ export const ChatPage = ({
             onAskAgain={askAgain}
             decisionHandlers={{
               brand,
+              client,
               onApproval: session.decide,
               onAnswer: session.answer,
               onDismiss: session.dismissQuestion,

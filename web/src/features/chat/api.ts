@@ -217,6 +217,13 @@ export const chatApi = (api: ApiClient) => {
     files: (chatId: string): Promise<SessionFiles> =>
       call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
+    answerQuestion: (questionId: string, text: string) =>
+      call(
+        api.POST('/api/v1/agent-questions/{question_id}/answer', {
+          params: { path: { question_id: questionId } },
+          body: { text },
+        }),
+      ),
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(
         api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),

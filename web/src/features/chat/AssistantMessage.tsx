@@ -1,5 +1,6 @@
 import { MessageBubble } from '@keboola/design'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { AgentQuestionCard } from './AgentQuestionCard'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
@@ -81,6 +82,9 @@ export const AssistantMessage = ({
             />
           )
         })}
+        {message.agentQuestion && (
+          <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+        )}
       </div>
     </MessageBubble>
   )

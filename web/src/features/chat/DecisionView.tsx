@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react'
+import type { ChatApi } from './api'
 import { ApprovalDecisionView } from './ApprovalDecisionView'
 import type { DecisionCard } from './model'
 import { QuestionDecisionView } from './QuestionDecisionView'
 
 export interface DecisionHandlers {
   brand: string
+  client: ChatApi
   onApproval: (requestId: string, decision: 'allow' | 'deny') => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   onDismiss: (requestId: string) => void

@@ -119,6 +119,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     senderEmail: row.sender_email ?? undefined,
     clientMsgId: row.client_msg_id ?? undefined,
     turnId: row.turn_id ?? undefined,
+    agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
   }
 }
 
