@@ -6,6 +6,7 @@ import { ConfirmAction, DetailPage, type OverflowMenuItem } from '../../patterns
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
+import { refusalText } from '../../features/admin-users/refusals'
 import type { AdminUser, LinkResult } from '../../features/admin-users/types'
 import { adminUserDetailApi } from '../../features/admin-user-detail/api'
 import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
@@ -78,7 +79,7 @@ function AdminUserDetailRoute() {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
     ])
   const isSelf = bootstrap.user.id === user_id
-  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+  const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
   const setActive = useMutation({
     mutationFn: (active: boolean) => users.setActive(user_id, active),

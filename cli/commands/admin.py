@@ -252,7 +252,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_super_admin_app,
     name="super-admin",
-    help="Manage super admins, who decide who is an admin and who reads internal data.",
+    help="Manage super admins, who decide who is a Content admin.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
@@ -1944,8 +1944,8 @@ def group_add_member(
 ):
     """Add a user to a group (source='admin' — survives Google sync).
 
-    With super admin mode on, only a super admin changes the members of Admin, Super Admin and any group that
-    holds transcript access or audit log access."""
+    With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
+    admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email})
     if resp.status_code != 201:
@@ -1960,8 +1960,8 @@ def group_remove_member(
 ):
     """Remove a user from a group (only admin-source rows can be removed this way).
 
-    With super admin mode on, only a super admin changes the members of Admin, Super Admin and any group that
-    holds transcript access or audit log access."""
+    With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
+    admin and any group that holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}")

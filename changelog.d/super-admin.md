@@ -1,9 +1,30 @@
 ### Added
-- **Super admin mode, off by default.** With the new `super_admin` switch on
-  (`access.super_admin_enabled` in `instance.yaml`, not editable from the admin
-  UI) and at least one email listed under `access.super_admins`, only a super
-  admin changes who is an admin or a super admin and grants the two new rights,
-  Transcript access and Audit log access; an admin without them no longer reads
-  other people's transcripts or the audit trail of everyone. Postgres only;
-  `/api/health` reports the mode as `off`, `on`, `misconfigured` or
-  `unsupported_backend`. Off: every check is today's admin check.
+- **Super admin mode splits the Admin role in two, off by default.** With the
+  new `super_admin` switch on (`access.super_admin_enabled` in `instance.yaml`,
+  not editable from Instance settings) and at least one email listed under
+  `access.super_admins`, only a super admin decides who is an admin or a super
+  admin, changes Instance settings, sign-in settings and system secrets, runs
+  scripts and registers command-line MCP sources, and manages protected
+  accounts. The Admin group is then shown as Content admin. Reading other
+  people's conversations (Transcript access) and the audit log of everyone
+  (Audit log access) become two rights that only a super admin grants, to any
+  group, admin or not; a Content admin without them keeps the usage figures
+  (sessions, tokens, cost, tools, adoption). Reset and invite links are emailed
+  to the person instead of shown to a Content admin. Postgres only;
+  `/api/health` reports `super_admin` as `off`, `on`, `misconfigured` or
+  `unsupported_backend`. Off, every check is today's admin check; the only
+  differences are the reserved group name "Super Admin" and the added fields
+  `display_name` (groups), `is_super_admin` (`GET /api/me`) and `super_admin`
+  (`GET /api/health`). Read [`docs/RBAC.md`](docs/RBAC.md#super-admin-mode) for
+  what changes and the accepted gaps, and turn it on only after the operator
+  checklist there.
+
+### Fixed
+- **MCP sources can no longer send a server secret to a host the admin
+  chooses.** An `http` or `sse` source whose `auth_secret_env` names a variable
+  outside the data-source allowlist is refused with `422` on create, on
+  `preview-introspect` and on an update that repoints the URL or changes the
+  field, whether or not super admin mode is on. Store the credential in the
+  vault, or have the operator add the name to `AGNES_CONFIG_SECRET_ENVS`.
+- **`agnes admin activity` prints the server's reason for a 403** (for example
+  `audit_log_access_required`) instead of "authentication required".

@@ -239,7 +239,7 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       <ConfirmAction
         open={adding !== null}
         title={`Add ${adding?.email ?? ''} to ${name}?`}
-        body={`${name} is not an ordinary group: it grants full access to all data and every admin action on this instance, regardless of what is granted to it. You can remove them again.`}
+        body={`${name} is not an ordinary group: its members reach all data and can use the admin actions on this instance, whatever is granted to it. Where super admin mode is on, changing admins, instance settings and system secrets stays with super admins, and reading other people's conversations or the audit log needs its own right. You can remove them again.`}
         confirmLabel={`Add to ${name}`}
         busyLabel="Adding…"
         tone="primary"

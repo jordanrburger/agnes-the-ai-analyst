@@ -700,6 +700,13 @@ const USER_ID = document.querySelector("[data-user-id]").dataset.userId;
 const USER_API = `/api/users/${encodeURIComponent(USER_ID)}`;
 const MEMBERSHIPS_API = `/api/admin/users/${encodeURIComponent(USER_ID)}/memberships`;
 const EFFECTIVE_API = `/api/admin/users/${encodeURIComponent(USER_ID)}/effective-access`;
+const REFUSALS = {
+  link_needs_super_admin: "Email is not set up on this server, so only a super admin can create this link. Normally it is emailed to the person.",
+  super_admin_required: "Only a super admin can do this. The account is protected, or the action is reserved for super admins.",
+};
+function readableDetail(detail) {
+  return typeof detail === "string" && REFUSALS[detail] ? REFUSALS[detail] : detail;
+}
 // Server-injected env: empty string = no prefix configured. Same shape as
 // /admin/access + /admin/users — used to shorten google-sync chip text
 // (`grp_acme_legal@workspace.example.com` → `Legal`) so the membership cell
@@ -997,7 +1004,7 @@ document.getElementById("add-group-btn").addEventListener("click", async () => {
   });
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
-    toast("Add failed: " + (err.detail || r.status), "error");
+    toast("Add failed: " + (readableDetail(err.detail) || r.status), "error");
     return;
   }
   toast("Added to group", "success");
@@ -1012,7 +1019,7 @@ async function removeFromGroup(group_id) {
   });
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
-    toast("Remove failed: " + (err.detail || r.status), "error");
+    toast("Remove failed: " + (readableDetail(err.detail) || r.status), "error");
     return;
   }
   toast("Removed from group", "success");
@@ -1184,7 +1191,8 @@ document.getElementById("reset-pw-btn").addEventListener("click", async () => {
     method: "POST", credentials: "include",
   });
   if (!r.ok) {
-    toast("Reset failed: " + r.status, "error");
+    const err = await r.json().catch(() => ({}));
+    toast("Reset failed: " + (readableDetail(err.detail) || r.status), "error");
     return;
   }
   const data = await r.json();
@@ -1218,7 +1226,7 @@ document.getElementById("toggle-active-btn")?.addEventListener("click", async ()
   const r = await fetch(`${USER_API}${path}`, { method: "POST", credentials: "include" });
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
-    toast(verb + " failed: " + (err.detail || r.status), "error");
+    toast(verb + " failed: " + (readableDetail(err.detail) || r.status), "error");
     return;
   }
   toast(verb + "d", "success");
@@ -1231,7 +1239,7 @@ document.getElementById("delete-user-btn")?.addEventListener("click", async () =
   const r = await fetch(USER_API, { method: "DELETE", credentials: "include" });
   if (!r.ok) {
     const err = await r.json().catch(() => ({}));
-    toast("Delete failed: " + (err.detail || r.status), "error");
+    toast("Delete failed: " + (readableDetail(err.detail) || r.status), "error");
     return;
   }
   toast("User deleted", "success");

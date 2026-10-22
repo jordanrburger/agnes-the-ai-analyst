@@ -19,7 +19,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, error_detail, error_detail_object
 
-super_admin_app = typer.Typer(help="Super admins: who decides who is an admin and who reads internal data.")
+super_admin_app = typer.Typer(help="Super admins: who decides who is a Content admin.")
 
 _REFUSED = (
     "Only a super admin can do this, and only while super admin mode is on "

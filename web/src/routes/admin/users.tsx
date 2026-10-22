@@ -36,6 +36,7 @@ import {
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 import { plural } from '../../features/admin-users/format'
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
+import { refusalText } from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -126,7 +127,7 @@ function AdminUsersRoute() {
     queryClient.invalidateQueries({ queryKey: ['admin-users', ...key] })
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
-  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+  const failed = (e: Error) => toast('Failed: ' + refusalText(e), 'error')
 
   const setActive = useMutation({
     mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
@@ -242,7 +243,8 @@ function AdminUsersRoute() {
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },
-    onError: (e: Error, form) => setInviteError(`Could not invite ${form.email}: ${e.message}`),
+    onError: (e: Error, form) =>
+      setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`),
   })
 
   const toggleAccount = useMutation({
