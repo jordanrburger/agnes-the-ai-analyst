@@ -25,6 +25,7 @@ import type {
   TranscriptState,
 } from './model'
 import { emptyTranscript } from './model'
+import { isFailedResult } from './toolText'
 
 export type TranscriptAction =
   | { type: 'reset' }
@@ -44,8 +45,12 @@ type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const toolState = (state: string, isError: boolean | null | undefined): ToolState =>
-  isError || state === 'output-error'
+const toolState = (
+  state: string,
+  isError: boolean | null | undefined,
+  result: JsonValue | undefined,
+): ToolState =>
+  state === 'output-error' || (result !== undefined && isFailedResult(isError, result))
     ? 'output-error'
     : state === 'output-available'
       ? 'output-available'
@@ -58,7 +63,7 @@ const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
         type: 'tool',
         tool: part.tool,
         tool_use_id: part.tool_use_id,
-        state: toolState(part.state, part.is_error),
+        state: toolState(part.state, part.is_error, part.result),
         args: part.args ?? {},
         result: part.result,
       }
@@ -220,7 +225,7 @@ const onToolCall = (state: TranscriptState, frame: ToolCallFrame, now: number) =
 
 const settleTool = (part: ToolPart, frame: ToolResultFrame, now: number): ToolPart => ({
   ...part,
-  state: frame.is_error ? 'output-error' : 'output-available',
+  state: isFailedResult(frame.is_error, frame.result) ? 'output-error' : 'output-available',
   result: frame.result,
   endedAt: now,
 })
