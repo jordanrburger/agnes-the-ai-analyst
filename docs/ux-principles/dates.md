@@ -8,7 +8,7 @@
 
 **Not for:** durations and countdowns ("runs every 6 hours", "expires in 2 days"), date ranges picked in a filter (`TimeRange`, `DateRangeFilter`), machine-readable values a person copies (an ISO string in a code block, an API reference), and charts' axis ticks.
 
-**Why:** Pages formatted dates themselves: `toLocaleString` in some, a hand-written `6 Oct 2026, 14:05` in others, "Today" in one panel, "N days ago" in another, an Ago column next to an absolute one, and US-only `en-US` dates on a few. The same moment read differently on two pages, and a reader could not tell a server time in UTC from a local one. https://github.com/keboola/agnes-the-ai-analyst/issues/4125. The first tooltip showed the full local time with seconds and no zone name, then the same moment in UTC with seconds, so a reader saw two unlabelled times for one moment; it now names the local zone and drops the seconds.
+**Why:** Pages formatted dates themselves: `toLocaleString` in some, a hand-written `6 Oct 2026, 14:05` in others, "Today" in one panel, "N days ago" in another, an Ago column next to an absolute one, and US-only `en-US` dates on a few. The same moment read differently on two pages, and a reader could not tell a server time in UTC from a local one. https://github.com/keboola/agnes-the-ai-analyst/issues/4125
 
 **Enforcement:**
 
