@@ -269,9 +269,22 @@ describe('transcript reducer', () => {
     const row = (n: number) => ({ id: `r${n}`, role: 'user', content: `q${n}` })
     const paged = run([
       { type: 'history', brand: 'Agnes', messages: [row(3), row(4)] },
-      { type: 'prepend', brand: 'Agnes', messages: [row(1), row(2)] },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          row(1),
+          {
+            id: 'r2',
+            role: 'assistant',
+            content: 'partial',
+            tool_calls: [{ interrupted: true, reason: 'idle_ttl' }],
+          },
+        ],
+      },
       { type: 'history', brand: 'Agnes', messages: [row(3), row(4), row(5)] },
     ])
-    expect(messages(paged).map((m) => m.persistedId)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5'])
+    expect(messages(paged).map((m) => m.persistedId)).toEqual(['r1', 'r3', 'r4', 'r5'])
+    expect(notices(paged).map((n) => n.id)).toEqual(['interrupted-r2'])
   })
 })

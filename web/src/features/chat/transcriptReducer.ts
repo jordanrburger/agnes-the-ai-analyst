@@ -522,7 +522,11 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
     ? []
     : items
         .slice(0, firstShared)
-        .filter((i) => i.kind === 'message' && i.message.persistedId !== undefined)
+        .filter((i) =>
+          i.kind === 'message'
+            ? i.message.persistedId !== undefined
+            : i.notice.id.startsWith('interrupted-'),
+        )
 }
 
 const keepKeys = (
