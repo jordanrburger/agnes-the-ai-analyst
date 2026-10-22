@@ -170,23 +170,29 @@ OPS_PACKAGE = _PackageSpec(
     slug=OPS_PACKAGE_SLUG,
     name="Agnes Ops",
     description=(
-        "Instance-wide operating numbers for the people who run this Agnes — LLM spend and "
-        "errors, session outcomes, tool and action counts, extraction runs, issue counts, "
-        "people counts. Daily totals: no per-user row, session or message column. "
-        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; admins can grant it to any other group."
+        "Instance-wide operating numbers for the people who run this Agnes: LLM spend and errors, "
+        "session outcomes, tool and action counts, extraction runs, issue counts, people counts, "
+        "analysed-conversation outcomes and the memory loop. Mostly daily totals, plus lists of the most recent "
+        "calls, sessions and failures with opaque ids; no account, e-mail, prompt or message column. "
+        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; "
+        "admins can grant it to any other group."
     ),
     long_description=(
-        "Aggregate operating numbers over the whole instance, one row per UTC day over the last "
-        "90 days. Eight tables: `agnes_ops_llm_daily` (LLM calls, tokens, USD cost and latency per "
-        "workload, purpose, model and error type), `agnes_ops_sessions_daily` (Claude Code and chat "
-        "session outcomes), `agnes_ops_actions_daily` (audited actions with results and a "
-        "distinct-person count), `agnes_ops_active_users_daily` (distinct active people per "
-        "client kind), `agnes_ops_mcp_errors_daily` (tool, skill and MCP events with their errors), "
-        "`agnes_ops_extraction_runs_daily` (extraction run outcomes), `agnes_ops_issues_daily` "
-        "(reported issues per status and surface) and `agnes_ops_users_summary` (one row of account "
-        "counts). They carry no account, session, correlation or trace id column, no path and no IP; text labels "
-        "pass a short identifier-like filter, and on a one-person instance they are that person's numbers. They are not scoped to the caller. All tables are server-side only: query "
-        'them with `agnes query "SELECT …"`; they never appear in `agnes pull`.'
+        "Aggregate operating numbers over the whole instance, mostly one row per UTC day over the last 90 days "
+        "(analysed-conversation tables cover 30 days). Every table is named `agnes_ops_<name>`: "
+        "`llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, "
+        "`extraction_runs_daily`, `issues_daily` and `users_summary` are totals; `llm_errors_recent`, "
+        "`llm_calls_recent`, `audit_errors_recent` and `sessions_recent` list the most recent calls, failures "
+        "and sessions with their opaque call, session, trace and correlation ids; `facets_daily`, "
+        "`facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment` and `facets_by_source` count "
+        "analysed conversations; `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent` "
+        "and `memory_checks_active` describe corporate memory without its text; `memory_jobs_daily`, "
+        "`memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, "
+        "`memory_capture_status_daily`, `memory_delivered_daily` and `memory_health` are the memory loop's health. "
+        "They carry no account id, e-mail, prompt, message, title, body or query-text column; text labels pass a "
+        "short identifier-like filter, and on a one-person instance they are that person's numbers. They are not "
+        'scoped to the caller. All tables are server-side only: query them with `agnes query "SELECT …"`; '
+        "they never appear in `agnes pull`."
     ),
     when_to_use=[
         "Checking an instance's LLM spend, error rate and latency by day, model or workload",

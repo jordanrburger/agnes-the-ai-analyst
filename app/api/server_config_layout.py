@@ -1924,8 +1924,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Gives the Maintainer group daily totals of operating numbers (spend, errors, "
-        "sessions, activity), with no account or message columns. On a one-person "
+        "help": "Gives the Maintainer group operating numbers (spend, errors, "
+        "sessions, activity, memory loop), with no account or message columns. On a one-person "
         "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
         "server. Turning it off blocks queries at once; turning it on needs a restart.",
     },

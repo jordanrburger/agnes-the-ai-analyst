@@ -6602,11 +6602,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "maintainer_ops", False),
             "hint": (
-                "Aggregate operating numbers for the people who run the instance: eight "
-                "agnes_ops_* tables in a seeded agnes-ops data package, granted to a seeded "
-                "Maintainer group that starts with no members. Totals per day, with no account "
-                "id, e-mail, prompt or message column; on a one-person instance they are that "
-                "person's numbers. OFF by default. Requires a Postgres-backed instance. "
+                "Operating numbers for the people who run the instance: agnes_ops_* "
+                "tables in a seeded agnes-ops data package, granted to a seeded "
+                "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
+                "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
+                "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
                 "Turning it off blocks queries at once; turning it on needs a restart."
             ),
         },

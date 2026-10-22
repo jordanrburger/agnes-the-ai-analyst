@@ -37,24 +37,30 @@ from src.repositories import (
 pytestmark = pytest.mark.pg_only
 
 LLM_DAILY = "agnes_ops_llm_daily"
-PER_USER_COLUMNS = {
-    "id",
+FORBIDDEN_COLUMNS = {
     "user_id",
     "username",
     "email",
-    "session_id",
     "session_file",
-    "turn_id",
-    "trace_id",
-    "span_id",
-    "correlation_id",
-    "client_ip",
     "cwd",
+    "client_ip",
     "title",
     "body",
     "params",
-    "resource",
     "path",
+    "statement",
+    "subject",
+    "question",
+    "evidence_quote",
+    "task_summary",
+    "task_label",
+    "improvement_suggestion",
+    "explicit_feedback",
+    "prompt",
+    "message",
+    "name",
+    "reason",
+    "error",
 }
 
 
@@ -162,10 +168,10 @@ def test_non_member_is_refused_and_told_how_to_get_access(seeded_app_both, switc
     assert MAINTAINER_GROUP in resp.json()["detail"]
 
 
-def test_no_ops_view_has_a_per_user_column(seeded_app_both, switch_on):
+def test_no_ops_view_has_a_per_user_or_text_column(seeded_app_both, switch_on):
     _boot()
     aggregate = [t for t in INTERNAL_TABLES if is_aggregate_table(t.registry_id)]
-    assert len(aggregate) == 8
+    assert aggregate
 
     with get_engine().connect() as conn:
         for table in aggregate:
@@ -178,7 +184,95 @@ def test_no_ops_view_has_a_per_user_column(seeded_app_both, switch_on):
             }
             assert columns, table.registry_id
             assert columns == set(table.column_descriptions), table.registry_id
-            assert not columns & PER_USER_COLUMNS, table.registry_id
+            assert not columns & FORBIDDEN_COLUMNS, table.registry_id
+
+
+def test_maintainer_service_account_reads_every_ops_table(seeded_app_both, switch_on):
+    _boot()
+    token = _maintainer_token()
+
+    for table in (t for t in INTERNAL_TABLES if is_aggregate_table(t.registry_id)):
+        resp = _query(seeded_app_both, token, f"SELECT * FROM {table.registry_id}")
+        assert resp.status_code == 200, (table.registry_id, resp.text)
+        assert resp.json()["row_scope"] is None
+        assert set(resp.json()["columns"]) == set(table.column_descriptions), table.registry_id
+
+
+def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, switch_on):
+    _boot()
+    personal = min(PERSONAL_PURPOSES)
+    llm_calls_repo().insert_batch(
+        [
+            _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
+            _call(user_id="analyst1", status="error", error_type="ConnectionError"),
+            _call(user_id="analyst1", status="error", error_type="ConnectionError", purpose=personal),
+        ]
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                'INSERT INTO audit_log (id, "timestamp", user_id, action, resource, result, correlation_id) VALUES '
+                "('a1', now(), 'analyst1', 'table.read', 'my secret plan', 'error: bad alice@example.com', 'corr-1'), "
+                "('a2', now(), 'analyst1', 'table.read', 'table:orders', 'denied', 'corr-2')"
+            )
+        )
+    token = _maintainer_token()
+
+    errors = _query(seeded_app_both, token, "SELECT error_type FROM agnes_ops_llm_errors_recent ORDER BY 1").json()
+    calls = _query(seeded_app_both, token, "SELECT purpose FROM agnes_ops_llm_calls_recent").json()
+    audit = _query(
+        seeded_app_both, token, "SELECT result, resource, correlation_id FROM agnes_ops_audit_errors_recent ORDER BY 3"
+    ).json()
+
+    assert errors["rows"] == [["ConnectionError"], ["other"]]
+    assert personal not in {r[0] for r in calls["rows"]}
+    assert len(calls["rows"]) == 2
+    assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
+
+
+def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):
+    _boot()
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, signal_kind, subject, "
+                "statement, origin, owner_user_id) VALUES "
+                "('sig-org', 'chat', 't1', 0, 5, 'correction', 'secret subject', 'secret statement', 'session_analysis', NULL), "
+                "('sig-own', 'chat', 't2', 0, 6, 'correction', 'mine', 'mine', 'personal_capture', 'analyst1')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, action, status, subject, payload) VALUES "
+                "('prop-org', 'create', 'unverified', 'secret subject', "
+                'CAST(\'{"scope": "all", "title": "secret title"}\' AS jsonb)), '
+                "('prop-own', 'create', 'unverified', 'mine', CAST('{\"scope\": \"user:analyst1\"}' AS jsonb))"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_items (id, current_revision, provenance, scope_kind, scope_user_id) VALUES "
+                "('item-org', 1, 'session', 'all', NULL), ('item-own', 1, 'session', 'user', 'analyst1')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_item_revisions (id, item_id, revision, title, statement, scope, proposal_id) VALUES "
+                "('rev-org', 'item-org', 1, 'secret title', 'secret statement', 'all', 'prop-org'), "
+                "('rev-own', 'item-own', 1, 'mine', 'mine', 'user:analyst1', 'prop-own')"
+            )
+        )
+    token = _maintainer_token()
+
+    signals = _query(seeded_app_both, token, "SELECT id FROM agnes_ops_signals_recent").json()
+    counts = _query(seeded_app_both, token, "SELECT SUM(n) FROM agnes_ops_signal_counts").json()
+    proposals = _query(seeded_app_both, token, "SELECT id, scope FROM agnes_ops_proposals_recent").json()
+    items = _query(seeded_app_both, token, "SELECT id, scope FROM agnes_ops_memory_items_recent").json()
+
+    assert signals["rows"] == [["sig-org"]]
+    assert counts["rows"] == [[1]]
+    assert proposals["rows"] == [["prop-org", "all"]]
+    assert items["rows"] == [["item-org", "all"]]
 
 
 def test_usage_package_never_carries_an_ops_table(seeded_app_both, switch_on):
