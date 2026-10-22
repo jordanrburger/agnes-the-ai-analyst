@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Post-edit quality gate on the single file just edited: for Python, ruff
 # fix/format (blocking) + mypy (advisory); for TypeScript under web/, eslint
-# --fix + oxlint --fix (blocking) + oxfmt + tsc (advisory); for a template or
+# --fix (blocking) + prettier --write + tsc (advisory); for a template or
 # design-system CSS, the design-system contract tests (blocking). Invoked by
 # Claude Code's PostToolUse hook (.claude/settings.json) after
 # Edit/Write/MultiEdit. Reads the tool-input JSON from stdin (Claude Code hook
@@ -43,7 +43,7 @@ case "$FILE_PATH" in
     # with a path like `web/src/main.tsx`, which no `*/web/...` pattern matches
     # (the leading `*` requires at least a `/`). The template/CSS lines above
     # already pair them; these did not, so relative TypeScript edits silently
-    # skipped eslint and the formatter.
+    # skipped eslint and prettier.
     */web/src/*.ts|web/src/*.ts|*/web/src/*.tsx|web/src/*.tsx) KIND=ts ;;
     */web/gates/*.ts|web/gates/*.ts|*/web/*.ts|web/*.ts) KIND=ts ;;
     *) exit 0 ;;
@@ -140,8 +140,6 @@ if [ "$KIND" = "ts" ]; then
         echo "post-edit: web/node_modules missing — run 'pnpm --dir web install' to lint TypeScript on edit" >&2
         exit 0
     fi
-    # eslint, oxlint and oxfmt resolve their config from web/, so hand them a path
-    # relative to web/ rather than to the repo root.
     REL="${FILE_PATH#"$PWD"/}"
     REL="${REL#web/}"
     if ! pnpm --dir web exec eslint --fix --max-warnings=0 "$REL"; then
