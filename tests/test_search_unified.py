@@ -545,3 +545,19 @@ def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
     assert [h["score"] for h in partial if h["type"] == "glossary"] == [0.5]
     none = unified.unified_search("sourdough bread", scope=collection_scope([]), tables=[])
     assert not [h for h in none if h["type"] == "glossary"]
+
+
+def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    rows = [
+        {"id": "g1", "term": "Running costs", "definition": "Spend on operations."},
+        {"id": "g2", "term": "Runtime", "definition": "Time a job takes."},
+        {"id": "g3", "term": "Run", "definition": "One execution."},
+    ]
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
+    hits = unified.unified_search("run", scope=collection_scope([]), tables=[])
+    assert [h["id"] for h in hits if h["type"] == "glossary"] == ["g3"]

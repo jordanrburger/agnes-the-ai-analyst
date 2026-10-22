@@ -354,7 +354,8 @@ def unified_search(
         glossary_rows = _glossary_search_visible(query, k, glossary_visible)
     glossary_terms = _content_terms(query)
     keep_source_scores = relevance_floor_enabled()
-    for rank, g in enumerate(glossary_rows[:_sem_cap]):
+    glossary_scored: List[Any] = []
+    for rank, g in enumerate(glossary_rows):
         glossary_score = 1.0 / (1 + rank)
         if keep_source_scores:
             haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')}"))
@@ -362,6 +363,8 @@ def unified_search(
             if not overlap:
                 continue
             glossary_score = overlap / len(glossary_terms)
+        glossary_scored.append((g, glossary_score))
+    for g, glossary_score in glossary_scored[:_sem_cap]:
         glossary_hits.append(
             {
                 "type": "glossary",
