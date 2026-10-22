@@ -2757,12 +2757,14 @@ def chat_conversations(
     """List your conversations with agents, or your earlier ones with one agent.
 
     Without an agent: your main conversation with each agent you can run, with
-    its open topics; `*` marks what you have not read. With an agent: every
-    earlier conversation you had with that agent, newest first, with the id
+    its open topics; `*` marks what you have not read. With an agent: your
+    conversations with that agent, newest first, with the id
     `agnes chat conversation-runs --session` takes; `*` marks the live one.
+    Where agent conversations are on, that is your main conversation with it;
+    otherwise every web chat you had with it.
 
     Server-only: conversations are server app-state, never pulled locally, so
-    there is no --scope; the overview ends with `source: server`. A row's
+    there is no --scope; the output ends with `source: server`. A row's
     `unread` covers the main conversation and its open topics, `main_unread`
     the main conversation alone.
     """
@@ -2807,7 +2809,8 @@ def _agent_conversation_history(agent: str, *, as_json: bool) -> None:
             f"msgs={r.get('message_count', 0)}{'  archived' if r.get('archived') else ''}"
             for r in rows
         ]
-        return "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
+        listing = "\n".join(lines) or f"No conversations with {agent} yet. Start one: agnes chat {agent}"
+        return f"{listing}\nsource: server"
 
     _mutate(as_json, lambda: api_get_json(f"/api/chat/agents/{encode_segment(agent)}/conversations"), summary)
 
