@@ -1998,6 +1998,24 @@ SWITCHES: tuple[Switch, ...] = (
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="spa_client_navigation",
+        purpose="rollout",
+        issue=3132,
+        introduced="2026-10-22",
+        config_keys=("instance", "client_navigation"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Client-side navigation for the React pages (TEAG-498): the app rail and the admin navigation "
+            "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
+            "renders the server rail exactly as before. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

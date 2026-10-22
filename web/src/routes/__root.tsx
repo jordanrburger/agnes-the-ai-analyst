@@ -1,5 +1,6 @@
 import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
+import { RailPortal } from '../chrome/RailPortal'
 import type { RouterContext } from '../router'
 import { servedAsSpa, shellSection } from '../routePattern'
 
@@ -21,10 +22,20 @@ export const handoff = { go: (url: string) => window.location.assign(url) }
 function ServerGate() {
   const { bootstrap, embedded } = Route.useRouteContext()
   const { pathname } = useLocation()
-  if (!servedAsSpa(bootstrap.routes, pathname)) return <LegacyHandoff />
-  if (!embedded && shellSection(pathname) !== shellSection(bootstrap.route))
-    return <SectionHandoff />
-  return <Outlet />
+  const page = !servedAsSpa(bootstrap.routes, pathname) ? (
+    <LegacyHandoff />
+  ) : !embedded && shellSection(pathname) !== shellSection(bootstrap.route) ? (
+    <SectionHandoff />
+  ) : (
+    <Outlet />
+  )
+  if (!bootstrap.nav || embedded) return page
+  return (
+    <>
+      <RailPortal nav={bootstrap.nav} />
+      {page}
+    </>
+  )
 }
 
 export { shellSection }

@@ -162,7 +162,7 @@
     {# Production nav — the fixed left sidebar. The topnav chrome
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
-    {% if not embed %}{% include '_app_rail.html' %}{% endif %}
+    {% if not embed %}{% if spa_react_chrome %}{% include '_app_rail_react.html' %}{% else %}{% include '_app_rail.html' %}{% endif %}{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same
