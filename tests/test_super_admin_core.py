@@ -244,13 +244,20 @@ def test_guard_listed_email_with_the_mode_on(seeded_app, super_admin_on):
 
 
 @pytest.mark.parametrize("right", ["transcript_access", "audit_log_access"])
-def test_right_grants_need_the_mode_and_a_super_admin(seeded_app, super_admin_on, right):
+def test_right_grants_need_the_mode_and_a_super_admin(seeded_app, super_admin_on, monkeypatch, right):
     _create_user(ROOT)
-    assert _detail(guard_right_grant, right, ADMIN) == "super_admin_required"
+    monkeypatch.setattr(super_admin, "access_settings", lambda: {"super_admins": ["root@test.com"]})
+    assert super_admin_mode() is False
+    for actor in (ADMIN, ROOT):
+        assert _detail(guard_right_grant, right, actor) == "super_admin_required"
     assert guard_right_grant("chat", ADMIN) is None
     super_admin_on(["root@test.com"])
     assert _detail(guard_right_grant, right, ADMIN) == "super_admin_required"
     assert guard_right_grant(right, ROOT) is None
+
+
+def _no_lookup(user_id):
+    raise AssertionError("the super admin lookup ran while the mode is off")
 
 
 def test_super_admin_counts_as_admin_only_in_mode(seeded_app, super_admin_on, monkeypatch):
@@ -259,9 +266,6 @@ def test_super_admin_counts_as_admin_only_in_mode(seeded_app, super_admin_on, mo
     from app.auth.view_as import ViewAsTicket, reset_for_request, set_active_for_request
 
     _create_user(ROOT)
-
-    def _no_lookup(user_id):
-        raise AssertionError("the super admin lookup ran while the mode is off")
 
     with monkeypatch.context() as patch:
         patch.setattr(super_admin, "_holds_super_admin", _no_lookup)
@@ -283,5 +287,44 @@ def test_super_admin_counts_as_admin_only_in_mode(seeded_app, super_admin_on, mo
     token = set_active_for_request(ticket)
     try:
         assert is_user_admin("root1") is False
+    finally:
+        reset_for_request(token)
+
+
+def test_super_admin_passes_the_admin_pass_throughs_only_in_mode(seeded_app, super_admin_on, monkeypatch):
+    from app.auth.access import can_access
+    from app.auth.elevation import reset_for_request as resume_elevation
+    from app.auth.elevation import set_paused_for_request
+    from app.auth.view_as import ViewAsTicket, reset_for_request, set_active_for_request
+    from src.artifacts.audience import owner_covered
+    from src.artifacts.viewer_authors import is_approved_author
+
+    _create_user(ROOT)
+    owned_by_root = {"owner_user_id": "root1"}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(super_admin, "_holds_super_admin", _no_lookup)
+        assert can_access("root1", "chat", "chat") is False
+        assert is_approved_author("root1") is False
+        assert owner_covered(owned_by_root, ["no-such-group"]) is False
+
+    super_admin_on(["root@test.com"])
+    assert can_access("root1", "chat", "chat") is True
+    assert can_access("analyst1", "chat", "chat") is False
+    assert is_approved_author("root1") is True
+    assert owner_covered(owned_by_root, ["no-such-group"]) is True
+
+    paused = set_paused_for_request(True)
+    try:
+        assert can_access("admin1", "chat", "chat") is False
+        assert can_access("root1", "chat", "chat") is False
+    finally:
+        resume_elevation(paused)
+    ticket = ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="root1", target_email="root@test.com"
+    )
+    token = set_active_for_request(ticket)
+    try:
+        assert can_access("root1", "chat", "chat") is False
     finally:
         reset_for_request(token)

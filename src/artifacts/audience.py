@@ -153,7 +153,7 @@ def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
     groups = _member_group_ids(str(owner))
     if allowed & groups:
         return True
-    return _is_admin(groups)
+    return _is_admin(groups) or _is_super_admin(str(owner))
 
 
 def _member_group_ids(user_id: str) -> set[str]:
@@ -171,6 +171,12 @@ def _is_admin(group_ids: set[str]) -> bool:
 
     admin = _get_group_id_by_name(SYSTEM_ADMIN_GROUP)
     return admin is not None and str(admin) in group_ids
+
+
+def _is_super_admin(user_id: str) -> bool:
+    from app.auth.super_admin import is_super_admin_in_mode
+
+    return is_super_admin_in_mode(user_id)
 
 
 def uncovered_groups(
@@ -226,7 +232,7 @@ def uncovered_users(
         groups = _member_group_ids(uid)
         if allowed & groups:
             continue
-        if _is_admin(groups):
+        if _is_admin(groups) or _is_super_admin(uid):
             continue
         uncovered.append(uid)
     return uncovered
