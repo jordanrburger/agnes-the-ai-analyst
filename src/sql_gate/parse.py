@@ -11,6 +11,7 @@ from typing import Any, Literal
 import duckdb
 
 from src.duckdb_conn import _open_duckdb
+from src.sql_ident import quote_ident
 
 _PIVOT_MESSAGE = (
     "PIVOT and UNPIVOT statements cannot be checked against your access rules, so they are refused. "
@@ -165,11 +166,11 @@ def _keyword_aliases(sql: str, document: dict[str, Any]) -> list[str]:
 
 
 def _keyword_alias_message(error_message: str, aliases: list[str]) -> str:
-    quoted = ", ".join(f'"{alias}"' for alias in aliases)
+    quoted = ", ".join(quote_ident(alias) for alias in aliases)
     verb = "is a DuckDB keyword" if len(aliases) == 1 else "are DuckDB keywords"
     return (
         f"{error_message}. {quoted} {verb}: as an alias, a keyword needs AS before it or double quotes, "
-        f'for example AS {aliases[0]} or "{aliases[0]}".'
+        f"for example AS {aliases[0]} or {quote_ident(aliases[0])}."
     )
 
 
