@@ -21,6 +21,7 @@ from services.session_processors.usage_lib import (
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.query_deadline import arm_query_deadline
 from src.repository_errors import RequiresPostgresBackend
+from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -714,23 +715,25 @@ class UsageRepository:
                 COALESCE(SUM(input_tokens), 0)            AS input_tokens,
                 COALESCE(SUM(output_tokens), 0)           AS output_tokens,
                 COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation
+                COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation,
+                LIST(session_file ORDER BY session_file)  AS files
             FROM usage_session_summary
             WHERE (user_id = ? OR username = ?)
               AND started_at >= ?
             """,
             [user_id, username, since],
-        ).fetchone()
-        proj = self.conn.execute(
+        ).fetchone() or (0, 0, 0, 0, 0, 0, None)
+        cwds = self.conn.execute(
             """
-            SELECT COUNT(DISTINCT cwd) FROM usage_events
+            SELECT DISTINCT session_file, cwd FROM usage_events
             WHERE (user_id = ? OR username = ?)
               AND cwd IS NOT NULL
               AND occurred_at >= ?
             """,
             [user_id, username, since],
-        ).fetchone()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess)
+        ).fetchall()
+        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
+        projects, covered = folder_counts(((name, None) for name in sess[6] or []), cwds)
         return {
             "sessions": sessions,
             "prompts": prompts,
@@ -738,7 +741,8 @@ class UsageRepository:
             "output_tokens": output_t,
             "cache_read": cache_read,
             "cache_creation": cache_creation,
-            "projects": int(proj[0] or 0),
+            "projects": projects,
+            "projects_covered": covered,
         }
 
     # ------------------------------------------------------------------

@@ -529,3 +529,28 @@ def test_a_vanished_newest_upload_falls_back_to_an_older_file(pg_factories, tmp_
 
     assert adopt_uploaded_file(store.get(session["id"])) is True
     assert store.get(session["id"])["legacy_key"] == f"u-anna-old/{sid_text}.jsonl"
+
+
+def test_a_folder_sent_with_telemetry_counts_once_with_the_uploaded_cwd_and_goes_when_private(pg_factories, tmp_path):
+    from datetime import UTC, datetime
+
+    from src.repositories import client_sessions_repo, usage_repo
+    from src.session_telemetry.folder import folder_fingerprint
+    from src.session_telemetry.projection import project_session
+
+    before = _ids(pg_factories)
+    for signal, body in batches("claude_subagent_tool"):
+        ingest(signal, body, token_user=PERSON, token_id="tok", folder=folder_fingerprint("/workspace/"))
+    (sid,) = _ids(pg_factories) - before
+    project_session(sid)
+    since = datetime(2000, 1, 1, tzinfo=UTC)
+
+    def projects() -> tuple[int, int]:
+        stats = usage_repo().home_stats("u-anna", "anna", since)
+        return stats["projects"], stats["projects_covered"]
+
+    assert projects() == (1, 1)
+    _process(_upload(tmp_path, "u-anna", f"{SUBAGENT}.jsonl", "claude_subagent_tool"), "u-anna")
+    assert projects() == (1, 1)
+    client_sessions_repo().mark_private(SUBAGENT, "u-anna")
+    assert _all(pg_factories, "select folder from client_sessions") == [(None,)]

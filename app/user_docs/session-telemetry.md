@@ -136,6 +136,13 @@ whether it succeeded and, with corporate memory on, the moments where you
 taught or corrected the agent. A session that is both sent and uploaded is
 analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
 
+**Projects** on your home page counts the folders you worked in. For an
+uploaded session the folder comes from its transcript. For a session that is
+only sent, it comes from a folder fingerprint the client sends with the
+session; a session sent without one has no folder, and the tile then says
+what share of your sessions it counts (for example "distinct folders, from 62%
+of sessions").
+
 ## Stop
 
 ```bash

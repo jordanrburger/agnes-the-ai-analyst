@@ -45,6 +45,7 @@ def ingest(
     token_user: dict,
     token_id: str | None,
     received_at: datetime | None = None,
+    folder: str | None = None,
 ) -> IngestResult:
     if signal not in SIGNALS:
         raise ValueError(f"unknown signal {signal!r}")
@@ -67,6 +68,7 @@ def ingest(
     refs: list[str] = []
     unreferenced = False
     changed: list[str] = []
+    session_folder = folder if len(by_session) == 1 else None
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
         repo.lock_private_marks_in(conn, [sid for _, sid in keys])
@@ -98,7 +100,13 @@ def ingest(
             savepoint = conn.begin_nested()
             try:
                 [result] = repo.append_in(
-                    conn, group, source="telemetry", owner=owner, received_at=at, os_type=claim.os_type
+                    conn,
+                    group,
+                    source="telemetry",
+                    owner=owner,
+                    received_at=at,
+                    os_type=claim.os_type,
+                    folder=session_folder,
                 )
             except SessionOwnerConflict as conflict:
                 savepoint.rollback()

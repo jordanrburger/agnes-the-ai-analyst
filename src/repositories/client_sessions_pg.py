@@ -525,6 +525,7 @@ class ClientSessionsPgRepository:
         replace_source: str | None = None,
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
+        folder: str | None = None,
     ) -> list[AppendResult]:
         _validate(events, source, replace_source)
         now = _utc(received_at)
@@ -534,7 +535,17 @@ class ClientSessionsPgRepository:
         self.lock_private_marks_in(conn, [key[1] for key in groups])
         return [
             self._append_session(
-                conn, client, client_session_id, group, source, owner, now, replace_source, drop_hashed_usage, os_type
+                conn,
+                client,
+                client_session_id,
+                group,
+                source,
+                owner,
+                now,
+                replace_source,
+                drop_hashed_usage,
+                os_type,
+                folder,
             )
             for (client, client_session_id), group in sorted(groups.items())
         ]
@@ -551,6 +562,7 @@ class ClientSessionsPgRepository:
         replace_source: str | None,
         drop_hashed_usage: bool = False,
         os_type: str | None = None,
+        folder: str | None = None,
     ) -> AppendResult:
         lower, _ = _month(now.date())
         _lock_private_mark(conn, client_session_id)
@@ -652,7 +664,8 @@ class ClientSessionsPgRepository:
                 "where part = :p and session_id = :sid), "
                 "has_telemetry = has_telemetry or :tel, has_file = has_file or :file, "
                 "last_telemetry_at = greatest(last_telemetry_at, cast(:tel_now as timestamptz)), "
-                "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot) "
+                "owner_user_id = :u, owner_source = :os, identity_id = :i, os_type = coalesce(os_type, :ot), "
+                "folder = coalesce(folder, :fd) "
                 "where id = :sid returning revision"
             ),
             {
@@ -667,6 +680,7 @@ class ClientSessionsPgRepository:
                 "os": resolved.source,
                 "i": resolved.identity_id,
                 "ot": os_type,
+                "fd": None if private else folder,
             },
         ).scalar_one()
         return AppendResult(
@@ -987,6 +1001,10 @@ class ClientSessionsPgRepository:
                         sa.text("update usage_events set cwd = null where session_file = :k and cwd is not null"),
                         {"k": row.legacy_key},
                     )
+            conn.execute(
+                sa.text("update client_sessions set folder = null where id = any(:ids) and folder is not null"),
+                {"ids": [row.id for row in sessions]},
+            )
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
@@ -1282,7 +1300,9 @@ class ClientSessionsPgRepository:
                 conn.execute(
                     sa.text(
                         "update client_sessions set owner_user_id = :u, owner_source = 'admin', "
-                        "revision = revision + 1 "
+                        "revision = revision + 1, folder = case when exists (select 1 from private_client_sessions p "
+                        "where p.client_session_id = client_sessions.client_session_id and p.user_id = :u) "
+                        "then null else folder end "
                         "where identity_id = :id and (owner_source is null or owner_source = 'admin') "
                         "and owner_user_id is distinct from :u returning id"
                     ),

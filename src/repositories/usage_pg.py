@@ -41,6 +41,7 @@ from src.repositories.usage import (
     _top_skill_row,
 )
 from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
+from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -921,31 +922,35 @@ class UsagePgRepository:
                 sa.text(
                     """
                     SELECT
-                        COUNT(*)                                 AS sessions,
-                        COALESCE(SUM(user_messages), 0)          AS prompts,
-                        COALESCE(SUM(input_tokens), 0)            AS input_tokens,
-                        COALESCE(SUM(output_tokens), 0)           AS output_tokens,
-                        COALESCE(SUM(cache_read_tokens), 0)       AS cache_read,
-                        COALESCE(SUM(cache_creation_tokens), 0)   AS cache_creation
-                    FROM usage_session_summary
-                    WHERE (user_id = :uid OR username = :uname)
-                      AND started_at >= :since
+                        COUNT(*)                                   AS sessions,
+                        COALESCE(SUM(s.user_messages), 0)          AS prompts,
+                        COALESCE(SUM(s.input_tokens), 0)            AS input_tokens,
+                        COALESCE(SUM(s.output_tokens), 0)           AS output_tokens,
+                        COALESCE(SUM(s.cache_read_tokens), 0)       AS cache_read,
+                        COALESCE(SUM(s.cache_creation_tokens), 0)   AS cache_creation,
+                        ARRAY_AGG(s.session_file ORDER BY s.session_file) AS files,
+                        ARRAY_AGG(cs.folder ORDER BY s.session_file)      AS folders
+                    FROM usage_session_summary s
+                    LEFT JOIN client_sessions cs ON cs.legacy_key = s.session_file
+                    WHERE (s.user_id = :uid OR s.username = :uname)
+                      AND s.started_at >= :since
                     """
                 ),
                 {"uid": user_id, "uname": username, "since": since},
-            ).first()
-            proj = conn.execute(
+            ).one()
+            cwds = conn.execute(
                 sa.text(
                     """
-                    SELECT COUNT(DISTINCT cwd) FROM usage_events
+                    SELECT DISTINCT session_file, cwd FROM usage_events
                     WHERE (user_id = :uid OR username = :uname)
                       AND cwd IS NOT NULL
                       AND occurred_at >= :since
                     """
                 ),
                 {"uid": user_id, "uname": username, "since": since},
-            ).first()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess)
+            ).tuples().all()
+        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
+        projects, covered = folder_counts(zip(sess.files or [], sess.folders or [], strict=True), cwds)
         return {
             "sessions": sessions,
             "prompts": prompts,
@@ -953,7 +958,8 @@ class UsagePgRepository:
             "output_tokens": output_t,
             "cache_read": cache_read,
             "cache_creation": cache_creation,
-            "projects": int((proj[0] if proj else 0) or 0),
+            "projects": projects,
+            "projects_covered": covered,
         }
 
     # ------------------------------------------------------------------
