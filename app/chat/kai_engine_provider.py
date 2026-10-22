@@ -1662,6 +1662,9 @@ class KaiEngineHandle:
                 return
             while True:
                 token = await self._bearer()
+                if self._stop_requested:
+                    self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
+                    return
                 body = {
                     "id": self._engine_key,
                     "message": {
