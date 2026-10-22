@@ -165,12 +165,18 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     answered = ask("Which region sells more?")
     repo.append_message(session_id=answered, role="assistant", content="North.")
 
-    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
 
     assert older not in rows
     assert rows[newer]["answered"] is False
     assert rows[answered]["answered"] is True
     assert rows[answered]["title"] == "Which region sells more"
+
+    plain = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+
+    assert {older, newer, answered} <= set(plain)
+    assert plain[answered]["answered"] is True
+    assert plain[answered]["title"] == "Which region sells more"
 
 
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):

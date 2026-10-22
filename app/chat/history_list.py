@@ -96,19 +96,20 @@ def curate_history(
     heads: dict[str, ConversationHead] | None,
     *,
     keep_unasked: bool = False,
+    collapse_repeats: bool = True,
     plain_agents: Collection[str] = (),
 ) -> list[Any]:
     if heads is None:
         return sessions
     kept = sessions if keep_unasked else [s for s in sessions if _asked(s, heads)]
     newest: dict[tuple, Any] = {}
-    for s in kept:
+    for s in kept if collapse_repeats else ():
         key = _repeat_key(s, heads.get(s.id), plain_agents)
         if key is not None and (key not in newest or _recency(s) > _recency(newest[key])):
             newest[key] = s
     out = []
     for s in kept:
-        key = _repeat_key(s, heads.get(s.id), plain_agents)
+        key = _repeat_key(s, heads.get(s.id), plain_agents) if collapse_repeats else None
         if key is not None and newest[key] is not s:
             continue
         head = heads.get(s.id)

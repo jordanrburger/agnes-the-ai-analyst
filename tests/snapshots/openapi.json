@@ -145427,6 +145427,18 @@
             }
           },
           {
+            "description": "Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed",
+            "in": "query",
+            "name": "collapse",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed",
+              "title": "Collapse",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

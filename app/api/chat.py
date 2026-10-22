@@ -1498,6 +1498,13 @@ def list_sessions(
     version: int | None = Query(
         None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
     ),
+    collapse: bool = Query(
+        False,
+        description=(
+            "Show only the newest of several conversations that asked the same single question, "
+            "as the web sidebar does. Off by default, so every conversation is listed"
+        ),
+    ),
     user: dict = Depends(require_chat_access),
 ):
     """The caller's conversations, pinned first then by last message.
@@ -1577,7 +1584,11 @@ def list_sessions(
         )
         heads = read_heads(repo, sessions)
         sessions = curate_history(
-            sessions, heads, keep_unasked=True, plain_agents=default_agent_ids(user.get("id"))
+            sessions,
+            heads,
+            keep_unasked=True,
+            collapse_repeats=collapse,
+            plain_agents=default_agent_ids(user.get("id")) if collapse else (),
         )
         subject_map = _resolve_session_subjects(sessions, user)
         return _with_answered(
