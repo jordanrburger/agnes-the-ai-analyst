@@ -214,28 +214,67 @@ export default function KnowledgeMapSpace({
     [colour, dim, focus],
   )
 
-  const labeller = useMemo(() => {
-    const made: HTMLElement[] = []
-    const draw = (node: Node3D) => {
+  const tags = useRef(new Map<string, { element: HTMLDivElement; tag: CSS2DObject }>())
+  const labelState = useRef({ selectedId, focus, labelled, label })
+  labelState.current = { selectedId, focus, labelled, label }
+
+  const paintLabel = useCallback(
+    (entry: { element: HTMLDivElement; tag: CSS2DObject }, id: string, text: string) => {
+      const state = labelState.current
+      const chosen = id === state.selectedId
+      const wanted = chosen || (state.focus !== null ? state.focus.has(id) : state.labelled.has(id))
+      entry.tag.visible = wanted
+      if (!wanted) entry.element.style.display = 'none'
+      entry.element.textContent = state.label(text, chosen)
+      if (chosen) entry.element.dataset.chosen = ''
+      else delete entry.element.dataset.chosen
+    },
+    [],
+  )
+
+  const drawLabel = useCallback(
+    (node: Node3D) => {
       const id = String(node.id)
-      const chosen = id === selectedId
-      const wanted = chosen || (focus !== null ? focus.has(id) : labelled.has(id))
+      let entry = tags.current.get(id)
+      if (!entry) {
+        const element = document.createElement('div')
+        element.className = 'knowledge-map__label'
+        const tag = new CSS2DObject(element)
+        tag.visible = false
+        entry = { element, tag }
+        tags.current.set(id, entry)
+      }
+      entry.tag.position.y = 6 + Math.sqrt(node.weight ?? 1) * 1.6
+      paintLabel(entry, id, node.label)
       const holder = new Group()
-      if (!wanted) return holder
-      const element = document.createElement('div')
-      element.className = 'knowledge-map__label'
-      element.textContent = label(node.label, chosen)
-      if (chosen) element.dataset.chosen = ''
-      made.push(element)
-      const tag = new CSS2DObject(element)
-      tag.position.y = 6 + Math.sqrt(node.weight ?? 1) * 1.6
-      holder.add(tag)
-      holder.addEventListener('removed', () => element.remove())
+      holder.add(entry.tag)
       return holder
+    },
+    [paintLabel],
+  )
+
+  useEffect(() => {
+    const present = new Set(nodes.map((n) => String(n.id)))
+    for (const [id, entry] of tags.current) {
+      if (present.has(id)) continue
+      entry.tag.removeFromParent()
+      entry.element.remove()
+      tags.current.delete(id)
     }
-    return { made, draw }
-  }, [selectedId, focus, labelled, label])
-  useEffect(() => () => labeller.made.forEach((element) => element.remove()), [labeller])
+    for (const node of nodes) {
+      const id = String(node.id)
+      const entry = tags.current.get(id)
+      if (entry) paintLabel(entry, id, node.label)
+    }
+  })
+
+  useEffect(() => {
+    const live = tags.current
+    return () => {
+      for (const entry of live.values()) entry.element.remove()
+      live.clear()
+    }
+  }, [])
 
   const linkTouches = useCallback(
     (link: SpaceLink) => {
@@ -266,7 +305,7 @@ export default function KnowledgeMapSpace({
         nodeResolution={18}
         nodeOpacity={0.95}
         nodeColor={nodeColour}
-        nodeThreeObject={labeller.draw}
+        nodeThreeObject={drawLabel}
         nodeThreeObjectExtend
         nodeLabel={() => ''}
         linkColor={() => ink.line}
