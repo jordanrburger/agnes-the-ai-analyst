@@ -2111,6 +2111,10 @@
   scroll-margin-block: calc(var(--app-header-height, 0px) + 16px) 96px;
 }
 
+:root[data-arrange-menu] [data-sonner-toaster] {
+  visibility: hidden;
+}
+
 :root[data-arrange-bar] [data-sonner-toaster][data-y-position='bottom'] {
   bottom: 88px;
 }
