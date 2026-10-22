@@ -427,14 +427,26 @@ def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
     )
 
 
+def _skills_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "activity_skills" else real(name))
+
+
 class TestBuildActivitySkills:
 
     def test_switch_off_returns_none(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        _skills_switch(monkeypatch, True)
+        assert act.build_activity_skills(30) is None
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
         assert act.build_activity_skills(30) is None
 
     def test_authors_come_from_the_store_or_the_marketplace_and_unknown_otherwise(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
         now = datetime.now(UTC).replace(tzinfo=None)
         old = now - timedelta(days=60)
         _seed_user(conn, "u1", "alice@example.com", "Alice")

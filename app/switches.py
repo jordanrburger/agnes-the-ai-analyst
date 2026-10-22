@@ -1620,6 +1620,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="activity_skills",
+        purpose="rollout",
+        introduced="2026-10-22",
+        config_keys=("features", "activity_skills"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Skills section of the Activity center (/me/activity), shown with the opt-in leaderboard "
+            "(`activity_leaderboard`): the top 10 skills by invocations with their author and how many people "
+            "used them, and new and updated skills per week with the top contributors. Off: neither page "
+            "head renders the section, `GET /api/me/stats/summary` answers `skills: null`, and a leaderboard view "
+            "is audited without skill contributors. Read on every render."
+        ),
+    ),
+    Switch(
         name="acl_sweep_interval_days",
         purpose="config",
         config_keys=("acl_sync", "sweep_interval_days"),

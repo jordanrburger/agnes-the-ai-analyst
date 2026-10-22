@@ -192,9 +192,10 @@ their active days. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. It never shows anyone's prompt text.
 
-The same section lists the most used skills with each skill's author and how
-many people used it, and who published or updated skills in the store each
-week. It shows names and counts, never what a skill contains.
+When your admin has also turned on skills there, the same section lists the
+most used skills with each skill's author and how many people used it, and
+who published or updated skills in the store each week. It shows names and
+counts, never what a skill contains.
 
 ## Your conversations and shared knowledge
 

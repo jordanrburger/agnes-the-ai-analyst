@@ -1,6 +1,7 @@
 ### Added
 - **Skills on the Activity center.** With the opt-in `activity_leaderboard`
-  switch on, `/me/activity` gains a Skills section for the selected 7, 30 or
+  switch and the new rollout switch `activity_skills` (`features.activity_skills`,
+  off by default) both on, `/me/activity` gains a Skills section for the selected 7, 30 or
   90 days: the top 10 skills by invocations with their author and how many
   people used them, and new and updated store skills per week with the top
   contributors. The author is the store publisher, or for a git marketplace

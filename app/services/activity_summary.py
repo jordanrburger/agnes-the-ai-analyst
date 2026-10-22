@@ -546,7 +546,7 @@ def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[
 def build_activity_skills(period_days: int) -> dict | None:
     from app.switches import switch_value
 
-    if not switch_value("activity_leaderboard"):
+    if not switch_value("activity_leaderboard") or not switch_value("activity_skills"):
         return None
 
     since = period_start(period_days)
