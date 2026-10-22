@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns'
 
@@ -105,34 +105,38 @@ const isWidths = (value: unknown): value is Partial<Record<HomeSection, SectionW
     ([key, width]) => SECTION_KEYS.has(key) && (width === 'half' || width === 'full'),
   )
 
+export function parseLayout(value: unknown): HomeLayout {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_LAYOUT
+  const parsed = value as Partial<HomeLayout>
+  const order = Array.isArray(parsed.order)
+    ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
+    : []
+  const widths = isWidths(parsed.widths) ? parsed.widths : {}
+  return {
+    sections: isFlags(parsed.sections) ? parsed.sections : {},
+    today: isFlags(parsed.today) ? parsed.today : {},
+    ...(order.length ? { order } : {}),
+    ...(Object.keys(widths).length ? { widths } : {}),
+  }
+}
+
 export function readLayout(userId: string): HomeLayout {
   try {
     const raw = localStorage.getItem(layoutKey(userId))
-    if (!raw) return DEFAULT_LAYOUT
-    const parsed = JSON.parse(raw) as Partial<HomeLayout>
-    const order = Array.isArray(parsed.order)
-      ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
-      : []
-    const widths = isWidths(parsed.widths) ? parsed.widths : {}
-    return {
-      sections: isFlags(parsed.sections) ? parsed.sections : {},
-      today: isFlags(parsed.today) ? parsed.today : {},
-      ...(order.length ? { order } : {}),
-      ...(Object.keys(widths).length ? { widths } : {}),
-    }
+    return raw ? parseLayout(JSON.parse(raw)) : DEFAULT_LAYOUT
   } catch {
     return DEFAULT_LAYOUT
   }
 }
 
+export const isDefaultLayout = (layout: HomeLayout) =>
+  Object.keys(layout.sections).length + Object.keys(layout.today).length === 0 &&
+  !layout.order?.length &&
+  !Object.keys(layout.widths ?? {}).length
+
 export function writeLayout(userId: string, layout: HomeLayout) {
   try {
-    if (
-      Object.keys(layout.sections).length + Object.keys(layout.today).length === 0 &&
-      !layout.order?.length &&
-      !Object.keys(layout.widths ?? {}).length
-    )
-      localStorage.removeItem(layoutKey(userId))
+    if (isDefaultLayout(layout)) localStorage.removeItem(layoutKey(userId))
     else localStorage.setItem(layoutKey(userId), JSON.stringify(layout))
   } catch {
     return
@@ -154,14 +158,170 @@ export interface HomeLayoutStore {
 
 export const localLayoutStore: HomeLayoutStore = { read: readLayout, write: writeLayout }
 
-export function useHomeLayout(userId: string, store: HomeLayoutStore = localLayoutStore) {
+export const LAYOUT_VERSION = 1
+export const LAYOUT_SAVE_DELAY_MS = 600
+
+export interface SavedLayout {
+  layout?: Record<string, unknown> | null
+  updated_at?: string | null
+}
+
+export interface RemoteLayoutStore {
+  load: () => Promise<SavedLayout>
+  save: (layout: Record<string, unknown>) => Promise<SavedLayout>
+  clear: () => Promise<unknown>
+}
+
+export interface LayoutSync {
+  at: string | null
+  dirty: boolean
+}
+
+const syncKey = (userId: string) => `${layoutKey(userId)}.sync`
+
+export function readSync(userId: string): LayoutSync {
+  try {
+    const raw = localStorage.getItem(syncKey(userId))
+    const parsed = raw ? (JSON.parse(raw) as Partial<LayoutSync>) : null
+    if (parsed && typeof parsed === 'object')
+      return {
+        at: typeof parsed.at === 'string' ? parsed.at : null,
+        dirty: parsed.dirty === true,
+      }
+  } catch {
+    return { at: null, dirty: !isDefaultLayout(readLayout(userId)) }
+  }
+  return { at: null, dirty: !isDefaultLayout(readLayout(userId)) }
+}
+
+export function writeSync(userId: string, sync: LayoutSync) {
+  try {
+    localStorage.setItem(syncKey(userId), JSON.stringify(sync))
+  } catch {
+    return
+  }
+}
+
+export const toSaved = (layout: HomeLayout): Record<string, unknown> => ({
+  version: LAYOUT_VERSION,
+  ...layout,
+})
+
+const timeOf = (value: string | null | undefined) => (value ? Date.parse(value) || 0 : 0)
+
+export type Reconcile =
+  | { kind: 'keep' }
+  | { kind: 'take'; layout: HomeLayout; at: string | null }
+  | { kind: 'push' }
+  | { kind: 'clear' }
+
+export function reconcileLayout(
+  local: HomeLayout,
+  sync: LayoutSync,
+  saved: SavedLayout,
+): Reconcile {
+  const remote = saved.layout ? parseLayout(saved.layout) : null
+  const changedElsewhere = timeOf(saved.updated_at) > timeOf(sync.at)
+  if (!remote) {
+    if (isDefaultLayout(local)) return { kind: 'keep' }
+    if (sync.dirty || !sync.at) return { kind: 'push' }
+    return { kind: 'take', layout: DEFAULT_LAYOUT, at: null }
+  }
+  if (changedElsewhere || !sync.dirty) {
+    if (JSON.stringify(remote) === JSON.stringify(local) && (saved.updated_at ?? null) === sync.at)
+      return { kind: 'keep' }
+    return { kind: 'take', layout: remote, at: saved.updated_at ?? null }
+  }
+  return isDefaultLayout(local) ? { kind: 'clear' } : { kind: 'push' }
+}
+
+export function useHomeLayout(
+  userId: string,
+  remote?: RemoteLayoutStore,
+  store: HomeLayoutStore = localLayoutStore,
+) {
   const [layout, setLayout] = useState(() => store.read(userId))
+  const latest = useRef(layout)
+  const online = useRef(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pending = useRef(false)
+
+  const push = useCallback(
+    (next: HomeLayout) => {
+      if (!remote || !online.current) return
+      const request = isDefaultLayout(next)
+        ? remote.clear().then((): SavedLayout => ({}))
+        : remote.save(toSaved(next))
+      request.then(
+        (saved) => {
+          if (latest.current !== next) return
+          writeSync(userId, { at: saved.updated_at ?? null, dirty: false })
+        },
+        () => {
+          online.current = false
+        },
+      )
+    },
+    [remote, userId],
+  )
+
+  useEffect(() => {
+    if (!remote) return
+    let live = true
+    online.current = false
+    remote.load().then(
+      (saved) => {
+        if (!live) return
+        online.current = true
+        const local = latest.current
+        const sync = readSync(userId)
+        const plan = reconcileLayout(local, sync, saved)
+        if (plan.kind === 'take') {
+          latest.current = plan.layout
+          setLayout(plan.layout)
+          store.write(userId, plan.layout)
+          writeSync(userId, { at: plan.at, dirty: false })
+        } else if (plan.kind === 'push' || plan.kind === 'clear') push(local)
+        else if (!sync.at && saved.updated_at)
+          writeSync(userId, { at: saved.updated_at, dirty: false })
+      },
+      () => {
+        online.current = false
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [remote, userId, store, push])
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+      if (pending.current) push(latest.current)
+      pending.current = false
+    },
+    [push],
+  )
+
   const update = useCallback(
     (next: HomeLayout) => {
+      latest.current = next
       setLayout(next)
       store.write(userId, next)
+      writeSync(userId, { at: readSync(userId).at, dirty: true })
+      if (!remote) return
+      if (timer.current) clearTimeout(timer.current)
+      pending.current = true
+      timer.current = setTimeout(
+        () => {
+          timer.current = null
+          pending.current = false
+          push(next)
+        },
+        isDefaultLayout(next) ? 0 : LAYOUT_SAVE_DELAY_MS,
+      )
     },
-    [userId, store],
+    [userId, store, remote, push],
   )
   return { layout, update }
 }

@@ -4,6 +4,7 @@ import type { components } from '../../api/schema'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { ConnectionSource } from '../my-connections/api'
+import type { SavedLayout } from './homeLayout'
 
 export type Suggestion = components['schemas']['Suggestion']
 export type HomePin = components['schemas']['HomePin']
@@ -83,6 +84,10 @@ export function homeDashboardApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId, name } },
         }),
       ),
+    layout: (): Promise<SavedLayout> => unwrap(api.GET('/api/me/home/layout')),
+    saveLayout: (layout: Record<string, unknown>): Promise<SavedLayout> =>
+      unwrap(api.PUT('/api/me/home/layout', { body: { layout } })),
+    resetLayout: () => unwrap(api.DELETE('/api/me/home/layout')),
     suggestions: async (): Promise<Suggestion[]> =>
       (await unwrap(api.GET('/api/chat/suggestions'))).items,
     tables: async (): Promise<CatalogTable[]> =>

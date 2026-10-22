@@ -1,9 +1,17 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionSource } from '../my-connections/api'
 import {
   DEFAULT_LAYOUT,
   layoutKey,
   readLayout,
+  readSync,
+  reconcileLayout,
+  useHomeLayout,
+  writeSync,
+  LAYOUT_SAVE_DELAY_MS,
+  type RemoteLayoutStore,
+  type SavedLayout,
   sectionWidth,
   todaySources,
   reordered,
@@ -139,5 +147,132 @@ describe('home layout', () => {
     const layout = toggled(DEFAULT_LAYOUT, 'section:today', false)
     const next = reordered(layout, ['numbers', 'pickup', 'needs', 'tasks', 'new'])
     expect(sectionOrder(next)).toEqual(['numbers', 'pickup', 'today', 'needs', 'tasks', 'new'])
+  })
+})
+
+const moved = reordered(DEFAULT_LAYOUT, ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new'])
+const hidden = toggled(DEFAULT_LAYOUT, 'section:new', false)
+const T1 = '2026-10-22T08:00:00Z'
+const T2 = '2026-10-22T09:00:00Z'
+
+function fakeRemote(saved: SavedLayout | Error) {
+  let current = saved
+  const remote = {
+    load: vi.fn(() =>
+      current instanceof Error ? Promise.reject(current) : Promise.resolve(current),
+    ),
+    save: vi.fn((layout: Record<string, unknown>) => {
+      current = { layout, updated_at: T2 }
+      return Promise.resolve(current)
+    }),
+    clear: vi.fn(() => {
+      current = { layout: null, updated_at: null }
+      return Promise.resolve()
+    }),
+  } satisfies RemoteLayoutStore
+  return remote
+}
+
+describe('home layout follows the account', () => {
+  it('takes the server copy when it changed since this browser last synced', () => {
+    const plan = reconcileLayout(
+      hidden,
+      { at: T1, dirty: true },
+      { layout: { version: 1, ...moved }, updated_at: T2 },
+    )
+    expect(plan).toEqual({ kind: 'take', layout: moved, at: T2 })
+  })
+
+  it('pushes a local change the server has not seen yet', () => {
+    expect(
+      reconcileLayout(
+        hidden,
+        { at: T1, dirty: true },
+        { layout: { version: 1, ...moved }, updated_at: T1 },
+      ),
+    ).toEqual({ kind: 'push' })
+    expect(
+      reconcileLayout(
+        DEFAULT_LAYOUT,
+        { at: T1, dirty: true },
+        { layout: { version: 1, ...moved }, updated_at: T1 },
+      ),
+    ).toEqual({ kind: 'clear' })
+  })
+
+  it('moves an older local layout to an empty server once', () => {
+    expect(
+      reconcileLayout(moved, { at: null, dirty: true }, { layout: null, updated_at: null }),
+    ).toEqual({
+      kind: 'push',
+    })
+    expect(reconcileLayout(DEFAULT_LAYOUT, { at: null, dirty: false }, {})).toEqual({
+      kind: 'keep',
+    })
+  })
+
+  it('follows a reset made on another device', () => {
+    expect(
+      reconcileLayout(moved, { at: T1, dirty: false }, { layout: null, updated_at: null }),
+    ).toEqual({
+      kind: 'take',
+      layout: DEFAULT_LAYOUT,
+      at: null,
+    })
+  })
+
+  it('treats a layout saved before syncing existed as unsent', () => {
+    writeLayout('old', moved)
+    expect(readSync('old')).toEqual({ at: null, dirty: true })
+    expect(readSync('nobody')).toEqual({ at: null, dirty: false })
+  })
+
+  it('shows the local copy first, then the newer server copy', async () => {
+    writeLayout('dana', hidden)
+    writeSync('dana', { at: T1, dirty: false })
+    const remote = fakeRemote({ layout: { version: 1, ...moved }, updated_at: T2 })
+    const { result } = renderHook(() => useHomeLayout('dana', remote))
+    expect(result.current.layout).toEqual(hidden)
+    await waitFor(() => expect(result.current.layout).toEqual(moved))
+    expect(readLayout('dana')).toEqual(moved)
+    expect(remote.save).not.toHaveBeenCalled()
+  })
+
+  it('migrates a local layout to an empty server, then saves changes after a pause', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    writeLayout('nora', moved)
+    const remote = fakeRemote({ layout: null, updated_at: null })
+    const { result } = renderHook(() => useHomeLayout('nora', remote))
+    await waitFor(() => expect(remote.save).toHaveBeenCalledTimes(1))
+    expect(remote.save.mock.calls[0]?.[0]).toEqual({ version: 1, ...moved })
+    act(() => result.current.update(hidden))
+    act(() => result.current.update(moved))
+    expect(remote.save).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DELAY_MS)
+    })
+    expect(remote.save).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(readSync('nora')).toEqual({ at: T2, dirty: false }))
+    act(() => result.current.update(DEFAULT_LAYOUT))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(remote.clear).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('stays on this browser when the server has no layouts', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const remote = fakeRemote(new Error('501'))
+    const { result } = renderHook(() => useHomeLayout('admin', remote))
+    await waitFor(() => expect(remote.load).toHaveBeenCalled())
+    act(() => result.current.update(moved))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DELAY_MS * 2)
+    })
+    expect(remote.save).not.toHaveBeenCalled()
+    expect(readLayout('admin')).toEqual(moved)
+    expect(readSync('admin').dirty).toBe(true)
+    vi.useRealTimers()
   })
 })

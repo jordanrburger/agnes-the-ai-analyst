@@ -17,7 +17,11 @@ function DashboardRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => homeDashboardApi(api), [api])
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
-  const { layout, update } = useHomeLayout(bootstrap.user.id ?? '')
+  const remote = useMemo(
+    () => ({ load: client.layout, save: client.saveLayout, clear: client.resetLayout }),
+    [client],
+  )
+  const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
   const change = useCallback(
     (next: HomeLayout) => {
