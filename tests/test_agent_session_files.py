@@ -453,6 +453,31 @@ def test_signed_link_serves_bytes_with_no_authorization_header(env):
     assert r.headers.get("x-content-type-options") == "nosniff"
 
 
+def test_a_link_minted_with_a_pat_dies_with_that_pat(env):
+    from src.repositories import access_token_repo
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    pat_id = str(uuid.uuid4())
+    pat = create_access_token("owner1", OWNER_EMAIL, token_id=pat_id, typ="pat")
+    access_token_repo().create(
+        id=pat_id,
+        user_id="owner1",
+        name="owner-pat",
+        token_hash=hashlib.sha256(pat.encode()).hexdigest(),
+        prefix=pat_id.replace("-", "")[:8],
+        expires_at=None,
+    )
+    minted = _mint(env, session_id, "outputs/deck.pptx", token=pat)
+    assert minted.status_code == 200, minted.text
+    anon = TestClient(env["app"])
+    assert anon.get(_shared_path(minted.json()["url"])).status_code == 200
+
+    access_token_repo().revoke(pat_id)
+
+    assert anon.get(_shared_path(minted.json()["url"])).status_code == 404
+
+
 def test_signed_link_ttl_is_configurable_and_clamped(env):
     import app.auth.agent_file_link as link
 

@@ -21,8 +21,11 @@ def file_link_ttl_s() -> int:
     return max(MIN_FILE_LINK_TTL_S, min(MAX_FILE_LINK_TTL_S, ttl))
 
 
-def mint_file_link_token(*, user_id: str, email: str, session_id: str, path: str) -> tuple[str, datetime]:
+def mint_file_link_token(
+    *, user_id: str, email: str, session_id: str, path: str, parent_token_id: str | None = None
+) -> tuple[str, datetime]:
     from app.auth.jwt import create_access_token
+    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM
 
     ttl = file_link_ttl_s()
     expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
@@ -31,9 +34,24 @@ def mint_file_link_token(*, user_id: str, email: str, session_id: str, path: str
         email=email,
         expires_delta=timedelta(seconds=ttl),
         typ=AGENT_FILE_LINK_TYP,
-        extra_claims={"sid": session_id, "path": path},
+        extra_claims=(
+            {"sid": session_id, "path": path, PARENT_TOKEN_ID_CLAIM: parent_token_id}
+            if parent_token_id
+            else {"sid": session_id, "path": path}
+        ),
     )
     return token, expires_at
+
+
+def file_link_parent_alive(claims: dict[str, Any]) -> bool:
+    from app.auth.pat_resolver import PARENT_TOKEN_ID_CLAIM, pat_is_expired
+    from src.repositories import access_token_repo
+
+    parent_id = claims.get(PARENT_TOKEN_ID_CLAIM)
+    if not parent_id:
+        return True
+    parent = access_token_repo().get_by_id(parent_id)
+    return bool(parent) and parent.get("revoked_at") is None and not pat_is_expired(parent)
 
 
 def verify_file_link_token(token: str) -> dict[str, Any] | None:

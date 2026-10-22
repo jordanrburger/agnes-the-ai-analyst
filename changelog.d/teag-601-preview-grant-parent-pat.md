@@ -9,3 +9,9 @@
   A WebSocket connection opened before the revoke stays open until it closes,
   as for any other credential. A minted data-app git credential now also ends
   when its parent token expires, not only when it is revoked (TEAG-601).
+- **A session-file download link created with a personal access token now stops working once that token is revoked or expires.**
+  `POST /api/v1/sessions/{session_id}/files/link` called with a PAT returned a
+  link that kept serving the file for its whole lifetime (600 seconds by
+  default, up to 24 hours) after the PAT was revoked. Such a link now answers
+  404 as soon as the token that created it is revoked or expires. Links created
+  from the web chat or delivered to Slack are unchanged (TEAG-601).

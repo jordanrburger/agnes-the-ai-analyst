@@ -85,13 +85,19 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
+from app.auth.agent_file_link import (
+    file_link_expired,
+    file_link_parent_alive,
+    mint_file_link_token,
+    verify_file_link_token,
+)
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
     require_human_credential,
     require_session_token,
+    revocable_credential_id,
 )
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
@@ -3001,7 +3007,13 @@ async def create_agent_session_file_link(
                 "hint": "Ask an admin to set server.public_url in /admin/server-config.",
             },
         )
-    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
+    token, expires_at = mint_file_link_token(
+        user_id=user["id"],
+        email=user["email"],
+        session_id=session_id,
+        path=rel,
+        parent_token_id=revocable_credential_id(request),
+    )
     log_safe(
         user_id=user.get("id"),
         action="agent.session_file_link",
@@ -3081,6 +3093,8 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
     if owner is None or not bool(owner.get("active", True)) or owner.get("email") != claims["email"]:
         raise _link_not_found()
     if session_revoked(owner, claims.get("iat")):
+        raise _link_not_found()
+    if not file_link_parent_alive(claims):
         raise _link_not_found()
     if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
         raise _link_not_found()
