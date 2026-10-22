@@ -16,7 +16,9 @@
     "0373_users_slack_user_id_unique",
     "0374_knowledge_repository_leases",
     "0375_artifact_auth_headers",
-    "0377_directory_attributes"
+    "0377_directory_attributes",
+    "0378_users_managed_by",
+    "0379_agnes_ops_views"
   ],
-  "stamp": "0379_marketplace_history"
+  "stamp": "0381_marketplace_history"
 }
