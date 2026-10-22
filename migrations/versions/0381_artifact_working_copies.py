@@ -90,7 +90,7 @@ def upgrade() -> None:
             ),
             sa.CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
             sa.ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="CASCADE"),
-            sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="CASCADE"),
+            sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="SET NULL"),
             sa.PrimaryKeyConstraint("id"),
         )
         op.create_index("ix_artifact_working_copies_owner", "artifact_working_copies", ["owner_user_id", "updated_at"])

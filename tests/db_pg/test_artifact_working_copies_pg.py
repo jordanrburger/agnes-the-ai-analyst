@@ -350,6 +350,7 @@ def test_switch_off_closes_the_editor_but_the_owner_can_still_read_their_text(en
     assert c.get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()["markdown"] == wc["markdown"]
     for call in (
         c.post(BASE, json={}, headers=env["owner"]),
+        c.delete(f"{BASE}/{wc['id']}", headers=env["owner"]),
         _save(env, wc, markdown="# x"),
         _publish(env, wc),
         c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=env["owner"]),
@@ -499,3 +500,19 @@ def test_listing_is_paginated_without_markdown_bodies(env):
     bad = c.get(BASE, params={"cursor": "not-a-cursor"}, headers=owner)
     assert bad.status_code == 400
     assert c.get(f"{BASE}/{made[0]['id']}", headers=owner).json()["markdown"].startswith("# Doc 0")
+
+
+def test_purging_the_artifact_keeps_the_working_copy_as_an_unpublished_document(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nunpublished words").json()
+    assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204
+    assert c.delete(f"/api/artifacts/{pub['id']}/purge", headers=owner).status_code == 204
+
+    kept = c.get(f"{BASE}/{wc['id']}", headers=owner)
+    assert kept.status_code == 200
+    assert kept.json()["artifact_id"] is None and kept.json()["markdown"] == "# Memo\n\nunpublished words"
+    assert [w["id"] for w in c.get(BASE, headers=owner).json()["data"]] == [wc["id"]]
+    again = _publish(env, saved if saved["revision"] == kept.json()["revision"] else kept.json())
+    assert again.status_code == 200 and again.json()["artifact_id"] != pub["id"]
