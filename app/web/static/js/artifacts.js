@@ -227,6 +227,7 @@
   // datetime.js `formatRelative` does not.
   function parseTime(iso) {
     if (!iso) return null;
+    if (window.AgnesWhen) return window.AgnesWhen.parse(String(iso));
     if (window.AgnesTime && window.AgnesTime.parse) return window.AgnesTime.parse(String(iso));
     const d = new Date(iso);
     return isNaN(d.getTime()) ? null : d;
@@ -236,6 +237,7 @@
     if (!d) return "";
     const diff = Math.round((d.getTime() - Date.now()) / 1000);
     const future = diff > 0;
+    if (!future && window.AgnesWhen) return window.AgnesWhen.text(iso);
     const sec = Math.abs(diff);
     let span;
     if (sec < 45) return future ? "in a moment" : "just now";
@@ -250,6 +252,7 @@
     return future ? "in " + span : span + " ago";
   }
   function fullTime(iso) {
+    if (window.AgnesWhen) return window.AgnesWhen.exact(iso);
     const d = parseTime(iso);
     return d ? d.toLocaleString() : "";
   }
@@ -677,7 +680,7 @@
       } else if (action === "pin") {
         btn.addEventListener("click", function () {
           withConfirmedAction(
-            { title: "Pin v" + number + " as head?", message: "Readers see this version until you change it again.", confirmText: "Pin", danger: false, successMsg: "Head pinned to v" + number },
+            { title: "Make v" + number + " the current version?", message: "Readers see this version until you change it again.", confirmText: "Make current", danger: false, successMsg: "v" + number + " is now the current version" },
             function () { return putJSON(base + "/head", { mode: "pinned", number: Number(number) }); }
           );
         });
@@ -2082,10 +2085,10 @@
 
       function statusBadge(row) {
         if (row.status === "addressed") {
-          return el("span", "badge badge--success", "addressed in v" + row.addressed_in_version);
+          return el("span", "badge badge--success", "Addressed in v" + row.addressed_in_version);
         }
-        if (row.status === "dismissed") return el("span", "badge", "dismissed");
-        return el("span", "badge badge--info", "open");
+        if (row.status === "dismissed") return el("span", "badge", "Dismissed");
+        return el("span", "badge badge--info", "Open");
       }
 
       function renderMarkdown(target, text) {
@@ -2285,7 +2288,7 @@
         } catch (e) {
           showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
         } finally {
-          setBusy(submitBtn, false, "Post comment");
+          setBusy(submitBtn, false, "Post");
         }
       });
 

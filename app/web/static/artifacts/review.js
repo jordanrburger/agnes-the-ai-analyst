@@ -133,7 +133,8 @@
   }
 
   function when(value) {
-    return String(value || "").replace("T", " ").replace("+00:00", "");
+    if (window.AgnesWhen) { return window.AgnesWhen.element(value); }
+    return document.createTextNode(String(value || ""));
   }
 
   function who(row) {
@@ -143,9 +144,9 @@
 
   function statusLabel(thread) {
     if (thread.status === "addressed") {
-      return thread.addressed_in_version ? "addressed in v" + thread.addressed_in_version : "addressed";
+      return thread.addressed_in_version ? "Addressed in v" + thread.addressed_in_version : "Addressed";
     }
-    return thread.status === "dismissed" ? "dismissed" : "open";
+    return thread.status === "dismissed" ? "Dismissed" : "Open";
   }
 
   /* ------------------------------------------------------------- fetch */
@@ -505,13 +506,13 @@
   }
 
   function countLabel(shown) {
-    if (shown !== threads.length) { return shown + " of " + threads.length + " threads"; }
-    return threads.length + (threads.length === 1 ? " thread" : " threads");
+    if (shown !== threads.length) { return shown + " of " + threads.length + " comments"; }
+    return threads.length + (threads.length === 1 ? " comment" : " comments");
   }
 
   function noMatchText(hidden) {
-    if (statusFilter !== "open" || peopleFilter.length) { return "No threads match these filters."; }
-    return "No open threads. " + hidden + " addressed or dismissed " + (hidden === 1 ? "is" : "are") + " hidden.";
+    if (statusFilter !== "open" || peopleFilter.length) { return "No comments match these filters."; }
+    return "No open comments. " + hidden + " addressed or dismissed " + (hidden === 1 ? "is" : "are") + " hidden.";
   }
 
   function applyFilters() {
@@ -730,7 +731,7 @@
     var reading = mview === "reading";
     var action = $("rv-maction");
     if (action) {
-      action.textContent = (pendingSelection || selection) ? "Comment on selection" : "Add comment";
+      action.textContent = "Comment";
       show(action, canComment && reading);
     }
     show($("rv-mback"), backThreadId !== null && reading);
@@ -789,7 +790,7 @@
 
     var top = el("div", "rv-thread-top");
     top.appendChild(whoNode(thread));
-    top.appendChild(el("span", "rv-when", when(thread.created_at)));
+    top.appendChild(el("span", "rv-when")).appendChild(when(thread.created_at));
     if (thread.version_number !== headVersion) {
       top.appendChild(badge("v" + thread.version_number));
     }
@@ -818,7 +819,7 @@
         if (targetReplyId === reply.id) { row.classList.add("is-target"); }
         var head = el("div", "rv-thread-top");
         head.appendChild(whoNode(reply));
-        head.appendChild(el("span", "rv-when", when(reply.created_at)));
+        head.appendChild(el("span", "rv-when")).appendChild(when(reply.created_at));
         if (peopleFilter.indexOf(personKey(reply)) !== -1) {
           row.classList.add("is-match");
           head.appendChild(badge("matches filter", "live"));
@@ -920,10 +921,10 @@
     }
 
     if (canComment) {
-      button("Reply", "", function (node) {
-        if (box.hidden) { box.hidden = false; box.focus(); return; }
+      button(box.hidden ? "Reply" : "Post", "", function (node) {
+        if (box.hidden) { box.hidden = false; node.textContent = "Post"; box.focus(); return; }
         var text = box.value.trim();
-        if (!text) { box.hidden = true; delete drafts[thread.id]; return; }
+        if (!text) { box.hidden = true; node.textContent = "Reply"; delete drafts[thread.id]; return; }
         var replyBody = text.slice(0, MAX_BODY);
         var repliesBefore = countReplies(threads, thread.id, replyBody);
         run(node, function () {
