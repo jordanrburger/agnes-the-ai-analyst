@@ -8907,6 +8907,11 @@ table.library-table thead .fbar-grouprow td {
   padding: 0;
 }
 
+.feature-off {
+  display: flex;
+  min-height: min(70vh, 640px);
+}
+
 .state-page .state-page__icon svg {
   width: 40px;
   height: 40px;

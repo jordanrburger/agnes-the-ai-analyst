@@ -203,6 +203,7 @@ export {
 } from './KpiCharts'
 export { BriefCard, type BriefCardProps, type BriefItem } from './BriefCard'
 export { FactLine, jumpToSection, type LineFact } from './FactLine'
+export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export { AskBar, type AskBarProps, type AskSuggestion, type AskSuggestionTone } from './AskBar'
 export {
   LandingBoard,
