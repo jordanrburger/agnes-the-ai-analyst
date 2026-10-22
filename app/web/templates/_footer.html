@@ -81,7 +81,8 @@
         }
         // Only a numbered release gets the "v" — /api/version reports "dev"
         // when AGNES_VERSION is unset, and "vdev" reads like a typo.
-        var ver = /^\d/.test(v.version) ? 'v' + v.version : v.version;
+        var short = String(v.version).split('+')[0];
+        var ver = /^\d/.test(short) ? 'v' + short : short;
         var label = ver + (age ? ' · updated ' + age : '') + ' · What\u2019s new';
         Array.prototype.forEach.call(document.querySelectorAll('[data-agnes-build]'), function (el) {
             el.textContent = el.hasAttribute('data-agnes-build-plain') ? ver + (age ? ' · updated ' + age : '') : label;

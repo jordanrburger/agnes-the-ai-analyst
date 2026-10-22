@@ -161,6 +161,7 @@ html[data-look="next"] .site-footer.rail-help-foot {
     line-height: 1.5;
     text-align: left;
     color: var(--ds-text-muted, #646a7e);
+    overflow-wrap: anywhere;
 }
 
 html[data-look="next"] .rail-help-foot a {
