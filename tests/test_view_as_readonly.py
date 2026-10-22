@@ -87,7 +87,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/admin/access")
+    r = client.get("/_legacy/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -819,7 +819,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
         """Withholding the offer needs the caller's id client-side; without
         it the guard cannot be written at all."""
-        r = va["client"].get("/admin/access", headers={"Accept": "text/html"})
+        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
         assert r.status_code == 200
         # The id travels in the page's boot blob and is read by the module.
         # Both halves are asserted: the page must SEND it, and the script
