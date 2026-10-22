@@ -897,7 +897,8 @@ describe('ArtifactsFiltersPage', () => {
 
   it('an empty trash says so', async () => {
     mount({ 'GET /api/artifacts': listHandler([]) }, '/artifacts?status=trashed')
-    expect(await screen.findByText(/Trash is empty\./)).toBeInTheDocument()
+    expect(await screen.findByText('Trash is empty')).toBeInTheDocument()
+    expect(screen.getByText(/wait here until you restore them/)).toBeInTheDocument()
   })
 
   it('searches as you type, without pressing Enter', async () => {

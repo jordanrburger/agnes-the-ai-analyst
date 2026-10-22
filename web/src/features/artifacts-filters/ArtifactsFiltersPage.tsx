@@ -8,11 +8,12 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { ArrowUpRight, Bell } from '@keboola/design/icons'
+import { ArrowUpRight, Bell, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  AskAgnesButton,
   FacetChips,
   DisplayMenu,
   FacetFilter,
@@ -228,6 +229,7 @@ export interface ArtifactsFiltersPageProps {
   instanceName: string
   instanceSettings?: ArtifactSettings
   newArtifactRequest?: number
+  canChat?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -248,6 +250,7 @@ export function ArtifactsFiltersPage({
   instanceName,
   instanceSettings,
   newArtifactRequest = 0,
+  canChat = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const api = useMemo(() => artifactsFiltersApi(client), [client])
@@ -977,51 +980,75 @@ export function ArtifactsFiltersPage({
     },
   }
 
-  const emptyState = (): { message: ReactNode; action?: ReactNode } => {
+  const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
+  const seeAll = (
+    <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
+      See all I can see
+    </Button>
+  )
+  const emptyState = (): {
+    title?: string
+    message: ReactNode
+    action?: ReactNode
+    icon?: ReactNode
+  } => {
     if (activeView && !search.q && sameSearch(search, activeView.search))
       return {
-        message: `Nothing in “${activeView.name}” right now. Its filters match no artifacts you can open.`,
+        title: `Nothing in “${activeView.name}” right now`,
+        message: 'Its filters match no artifacts you can open.',
       }
     if (place === 'trash')
       return {
-        message: 'Trash is empty. Artifacts you move to trash wait here until you restore them.',
+        title: 'Trash is empty',
+        icon: <Trash2Icon aria-hidden />,
+        message: 'Artifacts you move to trash wait here until you restore them.',
       }
     if (place === 'watching')
       return {
-        message:
-          'You are not watching anything yet. Select the eye on an artifact to hear about its new versions and comments.',
+        title: 'You’re not watching anything yet',
+        icon: <EyeIcon aria-hidden />,
+        message: 'Select the eye on an artifact to hear about its new versions and comments.',
+        action: seeAll,
       }
     if (place === 'shared')
-      return {
-        message: truncated
-          ? `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`
-          : 'Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.',
-        action: (
-          <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
-            See all I can see
-          </Button>
-        ),
-      }
+      return truncated
+        ? {
+            message: `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`,
+          }
+        : {
+            title: 'Nothing sent to you yet',
+            message:
+              'When someone shares an artifact with you or your groups, it lands here. Artifacts everyone can open are in All I can see.',
+            action: seeAll,
+          }
     if (place === 'mine')
       return {
-        message: 'You have not made any artifacts yet.',
+        title: 'You haven’t made any artifacts yet',
+        message: 'Reports, decks and pages you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
             <NewArtifactButton />
+            {askToMake}
           </>
         ),
       }
-    if (place === 'instance') return { message: 'No artifacts on this instance yet.' }
+    if (place === 'instance')
+      return {
+        title: 'No artifacts on this instance yet',
+        message: 'Once people publish reports, decks or apps, every one of them shows up here.',
+      }
     return {
+      title: 'No artifacts yet',
       message:
         apps.data?.enabled === true
-          ? 'Nothing here yet. Pages are what people read, comment on and present; apps are tools people use. Both show up here.'
-          : 'No artifacts yet. An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
+          ? 'Pages are what people read, comment on and present; apps are tools people use. Both show up here.'
+          : 'An artifact is a document or page you or your assistant publish at a stable link, for others to read, comment on and build on.',
       action: (
         <>
           <NewReportButton />
           <NewArtifactButton />
+          {askToMake}
         </>
       ),
     }
@@ -1127,10 +1154,17 @@ export function ArtifactsFiltersPage({
             {loadMore}
           </div>
         )
-      const { message, action } = emptyState()
+      const { title, message, action, icon } = emptyState()
       return (
         <div className="index-state">
-          <StateView state="empty" message={message} action={action} />
+          <StateView
+            state="empty"
+            size="page"
+            title={title}
+            message={message}
+            action={action}
+            icon={icon}
+          />
           {loadMore}
         </div>
       )
