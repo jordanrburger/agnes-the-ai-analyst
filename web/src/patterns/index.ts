@@ -225,6 +225,8 @@ export {
 export {
   LandingArrange,
   LandingArrangeBar,
+  LandingArrangeMenu,
+  type LandingArrangeOption,
   arrangeSpans,
   type LandingArrangeHidden,
   type LandingArrangeItem,

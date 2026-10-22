@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
-import { Button } from '@keboola/design'
-import { EyeOff, GripVertical, Plus } from '@keboola/design/icons'
+import { Button, DropdownMenu } from '@keboola/design'
+import { Check, EyeOff, GripVertical } from '@keboola/design/icons'
 import {
   useCallback,
   useEffect,
@@ -24,6 +24,7 @@ export interface LandingArrangeItem {
   width?: LandingWidth
   node: ReactNode
   tools?: ReactNode
+  note?: ReactNode
   loading?: boolean
 }
 
@@ -38,13 +39,15 @@ export interface LandingArrangeProps {
   editing?: boolean
   kind?: 'sections' | 'tiles'
   hidden?: LandingArrangeHidden[]
+  restoreFrom?: string
   trailing?: ReactNode
   memory?: string
   onReorder?: (keys: string[]) => void
   onWidth?: (key: string, width: LandingWidth) => void
   onHide?: (key: string) => void
-  onShow?: (key: string) => void
 }
+
+const ARRANGE_ADD_ATTR = 'data-arrange-add'
 
 type Span = 'full' | 'half' | 'alone'
 
@@ -160,12 +163,12 @@ export function LandingArrange({
   editing = false,
   kind = 'sections',
   hidden = [],
+  restoreFrom = 'Add section',
   trailing,
   memory,
   onReorder,
   onWidth,
   onHide,
-  onShow,
 }: LandingArrangeProps) {
   const root = useRef<HTMLDivElement | null>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -173,12 +176,23 @@ export function LandingArrange({
   const drag = useRef<Drag | null>(null)
   const frame = useRef(0)
   const reveal = useRef<{ key: string; from: string } | null>(null)
-  const focusAfter = useRef<{ key: string; target: 'chip' | 'grip' } | null>(null)
+  const focusAfter = useRef<{ key: string; target: 'add' | 'grip' } | null>(null)
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null)
   const [said, setSaid] = useState('')
   const { heights, remember } = useHeights(memory)
   const tiles = kind === 'tiles'
+  const hiddenKeys = hidden.map((section) => section.key).join(',')
+  const [seenHidden, setSeenHidden] = useState(hiddenKeys)
+  if (seenHidden !== hiddenKeys) {
+    setSeenHidden(hiddenKeys)
+    const before = new Set(seenHidden.split(','))
+    const back = editing ? items.find((item) => before.has(item.key)) : undefined
+    if (back) {
+      focusAfter.current = { key: back.key, target: 'grip' }
+      setSaid(`${back.label} shown`)
+    }
+  }
 
   const keys = items.map((item) => item.key)
   const order = preview ?? keys
@@ -256,9 +270,7 @@ export function LandingArrange({
       const target =
         want.target === 'grip'
           ? nodes.current.get(want.key)?.querySelector<HTMLElement>('.landing-arrange__grip')
-          : root.current?.querySelector<HTMLElement>(
-              `.landing-arrange__hidden [data-key="${CSS.escape(want.key)}"]`,
-            )
+          : document.querySelector<HTMLElement>(`[${ARRANGE_ADD_ATTR}]`)
       if (target) {
         focusAfter.current = null
         target.focus({ preventScroll: true })
@@ -438,16 +450,12 @@ export function LandingArrange({
 
   const hide = (item: LandingArrangeItem) => {
     if (!onHide) return
-    focusAfter.current = onShow ? { key: item.key, target: 'chip' } : null
+    const add = document.querySelector(`[${ARRANGE_ADD_ATTR}]`)
+    focusAfter.current = add ? { key: item.key, target: 'add' } : null
     onHide(item.key)
-    setSaid(`${item.label} hidden`)
-  }
-
-  const show = (section: LandingArrangeHidden) => {
-    if (!onShow) return
-    focusAfter.current = { key: section.key, target: 'grip' }
-    onShow(section.key)
-    setSaid(`${section.label} shown`)
+    setSaid(
+      add ? `${item.label} hidden · Add it back from + ${restoreFrom}` : `${item.label} hidden`,
+    )
   }
 
   const reserve = (item: LandingArrangeItem, span: Span): CSSProperties | undefined => {
@@ -540,6 +548,7 @@ export function LandingArrange({
                   )}
                 </div>
               )}
+              {item.note && <div className="landing-arrange__flag">{item.note}</div>}
               <div className="landing-arrange__body" aria-busy={item.loading ? true : undefined}>
                 {item.node}
               </div>
@@ -547,24 +556,6 @@ export function LandingArrange({
           )
         })}
         {trailing}
-        {editing && onShow && hidden.length > 0 && (
-          <div className="landing-arrange__hidden" role="group" aria-label="Hidden sections">
-            <span className="landing-arrange__hidden-title">Hidden</span>
-            {hidden.map((section) => (
-              <Button
-                key={section.key}
-                variant="secondary"
-                size="small"
-                aria-label={`Show ${section.label}`}
-                data-key={section.key}
-                onClick={() => show(section)}
-              >
-                <Plus size={14} aria-hidden />
-                {section.label}
-              </Button>
-            ))}
-          </div>
-        )}
         {dragKey && <DropSlot el={nodes.current.get(dragKey)} order={order.join()} />}
       </div>
       <span className="tw:sr-only" aria-live="polite">
@@ -627,5 +618,104 @@ export function LandingArrangeBar({
         document.body,
       )}
     </>
+  )
+}
+
+export interface LandingArrangeOption {
+  key: string
+  label: string
+  description?: string
+  icon?: ReactNode
+  current?: boolean
+}
+
+export function LandingArrangeMenu({
+  label,
+  icon,
+  heading,
+  options,
+  empty,
+  count,
+  countLabel,
+  add = false,
+  keepFocus = false,
+  onSelect,
+}: {
+  label: string
+  icon: ReactNode
+  heading: string
+  options: LandingArrangeOption[]
+  empty?: string
+  count?: number
+  countLabel?: string
+  add?: boolean
+  keepFocus?: boolean
+  onSelect: (key: string) => void
+}) {
+  const picked = useRef(false)
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <Button
+          variant="invisible"
+          size="small"
+          aria-label={count ? `${label}, ${countLabel ?? count}` : label}
+          {...(add ? { [ARRANGE_ADD_ATTR]: '' } : {})}
+        >
+          {icon}
+          <span className="landing-arrange-bar__label">{label}</span>
+          {!!count && (
+            <span className="landing-arrange-menu__count" aria-hidden="true">
+              {count}
+            </span>
+          )}
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content
+        side="top"
+        align="center"
+        collisionPadding={16}
+        className="landing-arrange-menu"
+        onCloseAutoFocus={(event) => {
+          if (picked.current && keepFocus) event.preventDefault()
+          picked.current = false
+        }}
+      >
+        <DropdownMenu.Label className="landing-arrange-menu__heading">{heading}</DropdownMenu.Label>
+        {options.length === 0 ? (
+          <p className="landing-arrange-menu__empty">{empty}</p>
+        ) : (
+          options.map((option) => (
+            <DropdownMenu.Item
+              key={option.key}
+              className="landing-arrange-menu__item"
+              aria-current={option.current ? 'true' : undefined}
+              onSelect={() => {
+                picked.current = true
+                onSelect(option.key)
+              }}
+            >
+              {option.icon && (
+                <span className="landing-arrange-menu__icon" aria-hidden="true">
+                  {option.icon}
+                </span>
+              )}
+              <span className="landing-arrange-menu__text">
+                <span className="landing-arrange-menu__name">{option.label}</span>
+                {option.description && (
+                  <span className="landing-arrange-menu__description">{option.description}</span>
+                )}
+              </span>
+              {option.current && (
+                <span className="landing-arrange-menu__current">
+                  <Check size={14} aria-hidden />
+                  <span className="tw:sr-only">Current layout</span>
+                </span>
+              )}
+            </DropdownMenu.Item>
+          ))
+        )}
+      </DropdownMenu.Content>
+    </DropdownMenu>
   )
 }

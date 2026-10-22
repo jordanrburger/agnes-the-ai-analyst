@@ -1647,20 +1647,111 @@
   pointer-events: none;
 }
 
-.landing-arrange__hidden {
+.landing-arrange__flag {
   display: flex;
   flex-wrap: wrap;
-  grid-column: 1 / -1;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 2px;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding-inline: 4px;
+  font-size: var(--fs-12, 12px);
+  line-height: 1.4;
+  color: var(--ds-text-muted);
 }
 
-.landing-arrange__hidden-title {
-  margin-right: 4px;
-  font-size: var(--fs-13, 13px);
+.landing-arrange__flag-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-secondary);
+}
+
+.landing-arrange__flag-label::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ds-primary);
+}
+
+.landing-arrange-menu {
+  width: min(340px, calc(100vw - 32px));
+}
+
+.landing-arrange-menu__heading {
+  font-size: var(--fs-12, 12px);
   font-weight: var(--fw-500, 500);
   color: var(--ds-text-muted);
+}
+
+.landing-arrange-menu .landing-arrange-menu__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 8px;
+}
+
+.landing-arrange-menu__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-secondary);
+}
+
+.landing-arrange-menu__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.landing-arrange-menu__name {
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
+}
+
+.landing-arrange-menu__description {
+  font-size: var(--fs-12, 12px);
+  line-height: 1.4;
+  color: var(--ds-text-muted);
+  white-space: normal;
+}
+
+.landing-arrange-menu__current {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 28px;
+  color: var(--ds-primary);
+}
+
+.landing-arrange-menu__empty {
+  margin: 0;
+  padding: 8px 8px 10px;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-muted);
+}
+
+.landing-arrange-menu__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  background: var(--ds-state-selected-bg);
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600);
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-state-selected-ink);
 }
 
 .landing-arrange[data-kind='tiles'] > .landing-arrange__grid > .landing-arrange__item {
@@ -1809,8 +1900,7 @@
   height: 72px;
 }
 
-.landing-arrange[data-editing] .landing-arrange__grip,
-.landing-arrange[data-editing] .landing-arrange__hidden {
+.landing-arrange[data-editing] .landing-arrange__grip {
   scroll-margin-block: calc(var(--app-header-height, 0px) + 16px) 96px;
 }
 
@@ -1884,4 +1974,68 @@
 .landing-arrange-bar__card:focus-visible {
   outline: var(--ds-focus-outline, 2px solid var(--ds-primary));
   outline-offset: 2px;
+}
+
+.metric-candidate__value {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 72px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-candidate__figure {
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-primary);
+}
+
+.metric-candidate__change {
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
+.metric-candidate__change[data-tone='good'] {
+  color: var(--ds-accent-success-ink);
+}
+
+.metric-candidate__change[data-tone='bad'] {
+  color: var(--ds-accent-danger-ink);
+}
+
+.metric-candidate__none {
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
+.metric-candidate__skeleton {
+  width: 56px;
+  height: 14px;
+}
+
+.metric-candidate__on {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 64px;
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-accent-success-ink);
+}
+
+.metric-candidate__ask {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--ds-state-selected-bg);
+  color: var(--ds-state-selected-ink);
+}
+
+.metric-candidate__track {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ds-border-light);
 }

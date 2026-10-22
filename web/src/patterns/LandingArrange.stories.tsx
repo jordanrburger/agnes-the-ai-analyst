@@ -1,6 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { LandingArrange, LandingArrangeBar, type LandingWidth } from './LandingArrange'
+import { LayoutTemplate, Plus } from '@keboola/design/icons'
+import {
+  LandingArrange,
+  LandingArrangeBar,
+  LandingArrangeMenu,
+  type LandingWidth,
+} from './LandingArrange'
 import { LandingCard } from './LandingPage'
 import { ListRow } from './ListRow'
 
@@ -19,19 +25,29 @@ const SECTIONS: { key: string; label: string; rows: number }[] = [
 function Arranged({ editing }: { editing: boolean }) {
   const [order, setOrder] = useState(SECTIONS.map((s) => s.key))
   const [widths, setWidths] = useState<Record<string, LandingWidth>>({})
-  const items = order.map((key) => {
-    const section = SECTIONS.find((s) => s.key === key)!
-    return {
-      key,
-      label: section.label,
-      width: widths[key] ?? 'half',
-      node: (
-        <LandingCard title={section.label} count={section.rows}>
-          {rows(section.rows, section.label)}
-        </LandingCard>
-      ),
-    }
-  })
+  const [hidden, setHidden] = useState<string[]>([])
+  const items = order
+    .filter((key) => !hidden.includes(key))
+    .map((key) => {
+      const section = SECTIONS.find((s) => s.key === key)!
+      return {
+        key,
+        label: section.label,
+        width: widths[key] ?? 'half',
+        note:
+          key === 'needs' && !editing ? (
+            <>
+              <span className="landing-arrange__flag-label">Moved up today</span>
+              <span>Daily revenue report failed</span>
+            </>
+          ) : undefined,
+        node: (
+          <LandingCard title={section.label} count={section.rows}>
+            {rows(section.rows, section.label)}
+          </LandingCard>
+        ),
+      }
+    })
   return (
     <div style={{ maxWidth: 1100 }}>
       <LandingArrange
@@ -40,10 +56,37 @@ function Arranged({ editing }: { editing: boolean }) {
         editing={editing}
         onReorder={setOrder}
         onWidth={(key, width) => setWidths({ ...widths, [key]: width })}
+        hidden={SECTIONS.filter((s) => hidden.includes(s.key))}
+        onHide={(key) => setHidden([...hidden, key])}
       />
       {editing && (
         <LandingArrangeBar title="Arranging Home" hint="Drag a section by its handle">
-          <span />
+          <LandingArrangeMenu
+            label="Layouts"
+            heading="Start from a layout"
+            icon={<LayoutTemplate size={14} aria-hidden />}
+            options={[
+              { key: 'day', label: 'My day', description: 'Today first', current: true },
+              { key: 'inbox', label: 'Inbox zero', description: 'What needs you first' },
+            ]}
+            onSelect={() => setOrder(SECTIONS.map((s) => s.key))}
+          />
+          <LandingArrangeMenu
+            add
+            keepFocus
+            label="Add section"
+            heading="Hidden sections"
+            empty="All sections are on Home"
+            icon={<Plus size={14} aria-hidden />}
+            count={hidden.length}
+            countLabel={`${hidden.length} hidden`}
+            options={SECTIONS.filter((s) => hidden.includes(s.key)).map((s) => ({
+              key: s.key,
+              label: s.label,
+              description: `${s.rows} rows`,
+            }))}
+            onSelect={(key) => setHidden(hidden.filter((k) => k !== key))}
+          />
         </LandingArrangeBar>
       )}
     </div>

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { LandingArrange } from './LandingArrange'
+import { LandingArrange, LandingArrangeMenu } from './LandingArrange'
 
 const items = [
   { key: 'a', label: 'Needs you', width: 'half' as const, node: <p>A</p> },
@@ -44,9 +44,8 @@ describe('LandingArrange', () => {
     expect(screen.getAllByRole('radio', { name: 'Half' })[0]).toBeChecked()
   })
 
-  it('hides a section with its eye and shows hidden ones as chips', async () => {
+  it('hides a section with its eye and renders no chips row', async () => {
     const onHide = vi.fn()
-    const onShow = vi.fn()
     render(
       <LandingArrange
         label="Sections"
@@ -54,13 +53,11 @@ describe('LandingArrange', () => {
         editing
         hidden={[{ key: 'd', label: 'Tasks' }]}
         onHide={onHide}
-        onShow={onShow}
       />,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Hide Today' }))
     expect(onHide).toHaveBeenCalledWith('b')
-    await userEvent.click(screen.getByRole('button', { name: 'Show Tasks' }))
-    expect(onShow).toHaveBeenCalledWith('d')
+    expect(screen.queryByRole('group', { name: 'Hidden sections' })).toBeNull()
   })
 
   it('announces a keyboard move and says when a section is already first', async () => {
@@ -73,26 +70,76 @@ describe('LandingArrange', () => {
     expect(screen.getByText('Needs you is already first')).toBeInTheDocument()
   })
 
-  it('keeps focus on the matching chip after hiding and on the grip after showing', async () => {
+  it('moves focus to Add section after hiding and to the grip when a section comes back', async () => {
     function Harness() {
       const [hidden, setHidden] = useState<string[]>([])
       return (
-        <LandingArrange
-          label="Sections"
-          items={items.filter((item) => !hidden.includes(item.key))}
-          editing
-          hidden={items.filter((item) => hidden.includes(item.key))}
-          onHide={(key) => setHidden((now) => [...now, key])}
-          onShow={(key) => setHidden((now) => now.filter((k) => k !== key))}
-        />
+        <>
+          <LandingArrangeMenu
+            add
+            keepFocus
+            label="Add section"
+            heading="Hidden sections"
+            empty="All sections are on Home"
+            icon={null}
+            count={hidden.length}
+            options={items
+              .filter((item) => hidden.includes(item.key))
+              .map((item) => ({ key: item.key, label: item.label, description: 'A line' }))}
+            onSelect={(key) => setHidden((now) => now.filter((k) => k !== key))}
+          />
+          <LandingArrange
+            label="Sections"
+            items={items.filter((item) => !hidden.includes(item.key))}
+            editing
+            hidden={items.filter((item) => hidden.includes(item.key))}
+            onHide={(key) => setHidden((now) => [...now, key])}
+          />
+        </>
       )
     }
     render(<Harness />)
     await userEvent.click(screen.getByRole('button', { name: 'Hide Today' }))
-    expect(screen.getByRole('button', { name: 'Show Today' })).toHaveFocus()
-    expect(screen.getByText('Today hidden')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add section, 1' })).toHaveFocus()
+    expect(screen.getByText('Today hidden · Add it back from + Add section')).toBeInTheDocument()
     await userEvent.keyboard('{Enter}')
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Today/ }))
     expect(screen.getByRole('button', { name: 'Move Today' })).toHaveFocus()
     expect(screen.getByText('Today shown')).toBeInTheDocument()
+  })
+
+  it('says when every section is already on the page', async () => {
+    render(
+      <LandingArrangeMenu
+        label="Add section"
+        heading="Hidden sections"
+        empty="All sections are on Home"
+        icon={null}
+        options={[]}
+        onSelect={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Add section' }))
+    expect(await screen.findByText('All sections are on Home')).toBeInTheDocument()
+  })
+
+  it('marks the current option', async () => {
+    render(
+      <LandingArrangeMenu
+        label="Layouts"
+        heading="Start from a layout"
+        icon={null}
+        options={[
+          { key: 'day', label: 'My day', description: 'Day first', current: true },
+          { key: 'inbox', label: 'Inbox zero', description: 'Inbox first' },
+        ]}
+        onSelect={vi.fn()}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Layouts' }))
+    expect(await screen.findByRole('menuitem', { name: /My day/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
   })
 })
