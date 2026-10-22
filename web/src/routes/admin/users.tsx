@@ -149,6 +149,15 @@ function AdminUsersRoute() {
     mutationFn: (user: AdminUser) => client.resetPassword(user.id),
     onSuccess: (result, user) => {
       setResetting(null)
+      if (!result.reset_url) {
+        toast(
+          result.email_sent
+            ? `Reset link emailed to ${user.email}`
+            : `The reset link could not be emailed to ${user.email}`,
+          result.email_sent ? 'success' : 'error',
+        )
+        return
+      }
       setLinkResult({
         title: 'Password reset link',
         email: user.email,

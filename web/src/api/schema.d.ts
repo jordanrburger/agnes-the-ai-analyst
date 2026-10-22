@@ -57580,7 +57580,7 @@ export interface components {
             /** Email Sent */
             email_sent: boolean;
             /** Reset Url */
-            reset_url: string;
+            reset_url?: string | null;
         };
         /** ResolveBody */
         ResolveBody: {

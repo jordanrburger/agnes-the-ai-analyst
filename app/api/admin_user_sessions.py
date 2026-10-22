@@ -32,7 +32,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from app.auth.super_admin import require_transcript_access
+from app.auth.super_admin import guard_protected_account, require_transcript_access
 from src.audit_helpers import log_safe
 
 from src.repositories import (
@@ -513,6 +513,7 @@ def revoke_user_sessions(
     that did not happen.
     """
     target = _resolve_user(user_id, conn)
+    guard_protected_account(user_id, user, conn)
 
     from src.repositories import use_pg
 

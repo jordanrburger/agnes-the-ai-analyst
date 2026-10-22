@@ -10,7 +10,7 @@ from app.auth.access import require_admin
 from app.auth.group_sources import okta, okta_config, okta_keys
 from app.auth.group_sources.types import AdminGroupReport as DirectoryAdminGroupReport
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.super_admin import require_super_admin
+from app.auth.super_admin import guard_protected_account, require_super_admin
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/group-sources/okta", tags=["admin-group-sources"])
@@ -412,6 +412,7 @@ def list_okta_bindings(
 @router.delete("/bindings/{user_id}", status_code=204)
 def unlink_okta_binding(user_id: str, user: dict = Depends(require_admin)) -> None:
     """Forget an account's Okta binding and remove its Okta memberships; the next refresh matches by login again."""
+    guard_protected_account(user_id, user)
     if not _repo().unlink(user_id, okta.SOURCE):
         raise HTTPException(status_code=404, detail="binding_not_found")
     log_safe(user_id=user["id"], action="group_source.binding_unlink", resource=f"{RESOURCE}:{user_id}")

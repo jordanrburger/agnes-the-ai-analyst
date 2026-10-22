@@ -1292,6 +1292,10 @@ async function resetPassword(id, email) {
   const r = await fetch(`${API}/${id}/reset-password`, { method: "POST", credentials: "include" });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { toast("Failed: " + (data.detail || r.status), "error"); return; }
+  if (!data.reset_url) {
+    toast(data.email_sent ? `Reset link emailed to ${email}` : `The reset link could not be emailed to ${email}`, data.email_sent ? "success" : "error");
+    return;
+  }
   document.getElementById("reset-target").textContent = `For ${email}`;
   const resetNote = document.getElementById("reset-transport-note");
   if (data.email_sent) {

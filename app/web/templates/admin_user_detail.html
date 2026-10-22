@@ -1192,6 +1192,10 @@ document.getElementById("reset-pw-btn").addEventListener("click", async () => {
     toast("Reset link emailed", "success");
     return;
   }
+  if (!data.reset_url) {
+    toast("The reset link could not be emailed", "error");
+    return;
+  }
   await promptModal({
     title: "Email not sent",
     message: "Copy this reset link and send it to " + (userState && userState.email) + ".",
