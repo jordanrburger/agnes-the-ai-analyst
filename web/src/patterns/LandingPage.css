@@ -471,7 +471,7 @@
   text-decoration: underline;
 }
 
-.metric-tile__ask[data-quiet] {
+.metric-tile__ask {
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -482,8 +482,8 @@
 }
 
 @media (hover: none) {
-  .metric-tile__ask[data-quiet] {
-    opacity: 1;
+  .metric-tile__ask {
+    display: none;
   }
 }
 

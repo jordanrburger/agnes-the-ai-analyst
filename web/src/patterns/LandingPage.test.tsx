@@ -166,7 +166,7 @@ describe('LandingCustomize', () => {
 })
 
 describe('MetricTile Why', () => {
-  it('keeps Why quiet on a calm tile and shows it on a bad change or a stale number', async () => {
+  it('offers Why the same way on every tile, calm, bad or stale', async () => {
     const tile = (tone: 'good' | 'bad', stale = false) => (
       <MetricTile
         label={`${tone}${stale ? ' stale' : ''}`}
@@ -184,8 +184,9 @@ describe('MetricTile Why', () => {
       </>,
     )
     const why = (label: string) => screen.getByRole('button', { name: `Ask why ${label} changed` })
-    expect(why('good')).toHaveAttribute('data-quiet')
-    expect(why('bad')).not.toHaveAttribute('data-quiet')
-    expect(why('good stale')).not.toHaveAttribute('data-quiet')
+    for (const label of ['good', 'bad', 'good stale']) {
+      expect(why(label)).toBeInTheDocument()
+      expect(why(label)).not.toHaveAttribute('data-quiet')
+    }
   })
 })
