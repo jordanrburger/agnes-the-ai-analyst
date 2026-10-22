@@ -832,6 +832,35 @@ def required(
         typer.echo(f"{mark} {member['email']:<40} last session {member['last_telemetry_at'] or 'never'}  {token}")
 
 
+@app.command("quiet", rich_help_panel=_SECTION_SESSIONS)
+def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list.")):
+    """Show who used Agnes recently but whose session telemetry stopped arriving.
+
+    People with a telemetry token who used Agnes within the quiet window (their CLI
+    token was used or a session was uploaded) while none of their Claude Code or
+    Codex telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
+    """
+    resp = api_get("/api/admin/telemetry/quiet")
+    if resp.status_code == 404:
+        typer.echo("[err] quiet telemetry is not switched on on this server", err=True)
+        raise typer.Exit(1)
+    _handle_error(resp, "telemetry quiet")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    hours = data["quiet_after_hours"]
+    typer.echo(
+        f"telemetry token holders: {data['token_holders']}, gone quiet (active, no telemetry in {hours} h): "
+        f"{len(data['members'])}"
+    )
+    for member in data["members"]:
+        active = max(at for at in (member["last_cli_use_at"], member["last_upload_at"]) if at)
+        typer.echo(
+            f"! {member['email']:<40} last received {member['last_received_at'] or 'never'}  last active {active}"
+        )
+
+
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),

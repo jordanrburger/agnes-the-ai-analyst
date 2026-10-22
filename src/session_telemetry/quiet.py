@@ -19,6 +19,12 @@ class Reception:
     rows: list[dict]
 
 
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("quiet_telemetry"))
+
+
 def quiet_after_hours() -> int:
     raw = get_value("session_telemetry", "quiet_after_hours", default=DEFAULT_QUIET_AFTER_HOURS)
     if isinstance(raw, bool):

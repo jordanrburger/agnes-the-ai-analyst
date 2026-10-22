@@ -13,6 +13,7 @@ import {
   StateView,
   TimeRange,
   Timestamp,
+  TitleCell,
   UrlTabs,
   useFacetMenu,
   type Column,
@@ -37,6 +38,8 @@ import {
   type LlmGroup,
   type LlmWindow,
   type QueryTableRow,
+  type QuietMember,
+  type QuietTelemetry,
   type SummaryWindow,
   type TelemetryFacets,
   type TelemetryFilters,
@@ -452,6 +455,70 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
   )
 }
 
+function lastActive(row: QuietMember): string | null {
+  const times = [row.last_cli_use_at, row.last_upload_at].filter((at): at is string => Boolean(at))
+  return times.reduce<string | null>(
+    (latest, at) => (latest === null || Date.parse(at) > Date.parse(latest) ? at : latest),
+    null,
+  )
+}
+
+const QUIET_COLUMNS: Column<QuietMember>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => (
+      <TitleCell
+        href={`/admin/users/${encodeURIComponent(row.user_id)}`}
+        title={row.name || row.email}
+        description={row.name ? row.email : null}
+      />
+    ),
+  },
+  {
+    id: 'received',
+    header: 'Last telemetry',
+    cell: (row) => <Timestamp value={row.last_received_at} empty="Never" />,
+  },
+  { id: 'active', header: 'Last active', cell: (row) => <Timestamp value={lastActive(row)} /> },
+  {
+    id: 'token',
+    header: 'Telemetry token since',
+    cell: (row) => <Timestamp value={row.token_minted_at} />,
+  },
+]
+
+function QuietTable({ quiet }: { quiet: QuietTelemetry }) {
+  return (
+    <IndexBody<QuietMember>
+      columns={QUIET_COLUMNS}
+      rows={quiet.members}
+      rowKey={(row) => row.user_id}
+      state={quiet.members.length > 0 ? 'ready' : 'empty'}
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading…',
+        empty: `Telemetry arrived from everyone with a telemetry token who was active in the last ${quiet.quiet_after_hours} hours.`,
+      }}
+    />
+  )
+}
+
+function quietSection(quiet: QuietTelemetry): DetailSection {
+  return {
+    id: 'quiet',
+    title: 'Telemetry gone quiet',
+    meta: `Active in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`,
+    body: <QuietTable quiet={quiet} />,
+    footer: (
+      <>
+        Active: their CLI token was used or a session transcript was uploaded. Also:{' '}
+        <code>agnes admin telemetry quiet</code>.
+      </>
+    ),
+  }
+}
+
 function facetsFor(facets: TelemetryFacets | undefined): Facet<never>[] {
   return [
     ...FILTER_KEYS.map((key) => ({
@@ -531,11 +598,12 @@ export interface TelemetryContext {
   setTerm: (term: string) => void
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
+  quiet?: QuietTelemetry
 }
 
 export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
   const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
-  const { llmWindow, onLlmWindowChange } = context
+  const { llmWindow, onLlmWindowChange, quiet } = context
   return [
     {
       id: 'overview',
@@ -546,6 +614,7 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       ),
       body: <KpiOverview api={api} filters={filters} group={group} hrefFor={hrefFor} />,
     },
+    ...(quiet ? [quietSection(quiet)] : []),
     {
       id: 'events',
       title: 'Usage events',

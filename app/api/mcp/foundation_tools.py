@@ -1019,6 +1019,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_telemetry_ingest_status",
     "admin_telemetry_identities",
     "admin_telemetry_required",
+    "admin_telemetry_quiet",
+    "telemetry_status",
     "admin_telemetry_identity_assign",
     "admin_telemetry_identity_unassign",
     # Cross-domain, cross-SOURCE completeness (F4.1) — what each connected
@@ -1842,6 +1844,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         decisions_on = False
     if not decisions_on:
         hidden |= DECISION_TOOL_NAMES
+    try:
+        from src.session_telemetry.quiet import enabled as quiet_telemetry_enabled
+
+        quiet_on = quiet_telemetry_enabled()
+    except Exception:  # noqa: BLE001
+        quiet_on = False
+    if not quiet_on:
+        hidden.update(("admin_telemetry_quiet", "telemetry_status"))
     return frozenset(hidden)
 
 
@@ -6572,6 +6582,28 @@ def register_foundation_tools(
                 params={"stale_after_days": stale_after_days},
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List People Whose Telemetry Went Quiet")
+    async def admin_telemetry_quiet() -> dict:
+        """People with a telemetry token who used Agnes recently (CLI token used or a session uploaded) but whose Claude Code or Codex telemetry stopped arriving (admin only).
+
+        Mirrors ``GET /api/admin/telemetry/quiet`` and ``agnes admin telemetry quiet``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/admin/telemetry/quiet", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Read My Telemetry Status")
+    async def telemetry_status() -> dict:
+        """When your Claude Code or Codex session telemetry last reached Agnes and whether it went quiet while you kept using Agnes.
+
+        Mirrors ``GET /api/me/telemetry`` and ``agnes telemetry status``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/me/telemetry", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

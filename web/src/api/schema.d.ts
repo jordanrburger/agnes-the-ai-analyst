@@ -12869,6 +12869,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/quiet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quiet Telemetry
+         * @description People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), were active within that window (`last_cli_use_at`, their CLI or general token used; `last_upload_at`, a session transcript uploaded in the window) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none ever did). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.
+         */
+        get: operations["quiet_telemetry_api_admin_telemetry_quiet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/reprocess": {
         parameters: {
             query?: never;
@@ -22988,6 +23008,26 @@ export interface paths {
          *     index — see ``src/db.py::_v94_to_v95`` for why).
          */
         get: operations["get_tokens_api_me_stats_tokens_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Telemetry
+         * @description When session telemetry from your account last reached this server (`last_received_at`, `null` when it never did) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, you used Agnes in that time (your CLI token was used or a session uploaded) and none of your Claude Code or Codex telemetry arrived in it. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.
+         */
+        get: operations["get_my_telemetry_api_me_telemetry_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -53587,6 +53627,19 @@ export interface components {
              */
             undelivered: components["schemas"]["UndeliveredPlugin"][];
         };
+        /** MyTelemetryResponse */
+        MyTelemetryResponse: {
+            /** Last Received At */
+            last_received_at: string | null;
+            /** Quiet */
+            quiet: boolean;
+            /** Quiet After Hours */
+            quiet_after_hours: number;
+            /** Telemetry Token */
+            telemetry_token: boolean;
+            /** Token Minted At */
+            token_minted_at: string | null;
+        };
         /** MyWatchesResponse */
         MyWatchesResponse: {
             /** Data */
@@ -56616,6 +56669,35 @@ export interface components {
             } | null;
             /** Dismissed */
             dismissed?: boolean | null;
+        };
+        /** QuietMemberRow */
+        QuietMemberRow: {
+            /** Email */
+            email: string;
+            /** Last Cli Use At */
+            last_cli_use_at: string | null;
+            /** Last Received At */
+            last_received_at: string | null;
+            /** Last Upload At */
+            last_upload_at: string | null;
+            /** Name */
+            name: string | null;
+            /**
+             * Token Minted At
+             * Format: date-time
+             */
+            token_minted_at: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** QuietTelemetryResponse */
+        QuietTelemetryResponse: {
+            /** Members */
+            members: components["schemas"]["QuietMemberRow"][];
+            /** Quiet After Hours */
+            quiet_after_hours: number;
+            /** Token Holders */
+            token_holders: number;
         };
         /** RailConversationOut */
         RailConversationOut: {
@@ -90896,6 +90978,51 @@ export interface operations {
             };
         };
     };
+    quiet_telemetry_api_admin_telemetry_quiet_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuietTelemetryResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reprocess_usage_api_admin_telemetry_reprocess_post: {
         parameters: {
             query?: never;
@@ -112284,6 +112411,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SelfTokensResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_telemetry_api_me_telemetry_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyTelemetryResponse"];
                 };
             };
             /** @description Not authenticated */
