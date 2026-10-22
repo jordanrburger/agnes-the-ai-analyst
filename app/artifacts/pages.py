@@ -1080,16 +1080,16 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     would end on a browser error. This page instead tells the embedding
     parent (``/_static/embed-gate.js`` -> ``postMessage`` to exactly
     ``parent_origin``) that the reader host has no session for this browser,
-    and the modal shows the one-line fix. ``reason`` is ``sign_in`` or
-    ``password``.
+    and the modal shows the one-line fix. ``reason`` is ``sign_in``,
+    ``password`` or ``unavailable`` (the version's content cannot be read).
     """
-    text = (
-        "This artifact is password-protected. Open it once to unlock it on the reader host."
-        if reason == "password"
-        else "Open the artifact once to sign in on the reader host."
-    )
+    texts = {
+        "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "unavailable": "This version's preview isn't available. Open the artifact to see it.",
+    }
+    text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
     return _page(
-        "Sign in required",
+        "Preview unavailable" if reason == "unavailable" else "Sign in required",
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"

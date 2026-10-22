@@ -70,6 +70,10 @@ export function ArtifactFrame({
       if (event.source !== frame.current?.contentWindow) return
       const data = event.data as { type?: string; reason?: string } | null
       if (data?.type !== EMBED_GATE_MESSAGE) return
+      if (data.reason === 'unavailable') {
+        setState('failed')
+        return
+      }
       setReason(data.reason === 'password' ? 'password' : 'sign_in')
       setState('blocked')
     }

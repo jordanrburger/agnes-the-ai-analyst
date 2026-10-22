@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
+import itertools
 import json
 import logging
 import mimetypes
@@ -596,7 +597,8 @@ def _embed_gate_response(request: Request, share_id: str, reason: str) -> Respon
     refuses to be framed. The reader signs in by opening the artifact once.
     """
     parent = main_origin()
-    response = HTMLResponse(pages.embed_gate_page(share_id, reason=reason, parent_origin=parent), status_code=401)
+    status = 404 if reason == "unavailable" else 401
+    response = HTMLResponse(pages.embed_gate_page(share_id, reason=reason, parent_origin=parent), status_code=status)
     if reason == "sign_in":
         response.headers["www-authenticate"] = _WWW_AUTHENTICATE
     apply_embed_headers(response, csp=embed_gate_csp(asset_origin_for(request), parent), parent_origin=parent)
@@ -2323,7 +2325,9 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
-    stream = _service().read_html(ctx.artifact_id, number)
+    stream = _readable_stream(ctx.artifact_id, number)
+    if stream is None:
+        return _embed_gate_response(request, share_id, "unavailable")
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -2336,6 +2340,15 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     apply_content_headers(response, asset_origin=asset_origin_for(request))
     apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
     return response
+
+
+def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
+    try:
+        chunks = iter(_service().read_html(artifact_id, number))
+        first = next(chunks)
+    except (KeyError, StopIteration):
+        return None
+    return itertools.chain([first], chunks)
 
 
 #: Documents above this size are previewed without a highlight: a block diff
