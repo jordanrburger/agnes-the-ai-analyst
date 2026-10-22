@@ -757,12 +757,11 @@ export function KnowledgeMapExplorer({
             }}
           />
           {results.length > 0 && (
-            <div className="knowledge-explorer__results" role="listbox" aria-label="Matches">
+            <div className="knowledge-explorer__results" aria-label="Matches">
               {results.map((node) => (
                 <ListRow
                   key={node.id}
-                  role="option"
-                  aria-selected={node.id === selectedId}
+                  selected={node.id === selectedId}
                   title={node.label}
                   sub={groupLabel.get(node.group) ?? node.group}
                   onClick={() => pick(node.id)}
