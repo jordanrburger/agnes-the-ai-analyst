@@ -11,8 +11,8 @@
   position: relative; z-index: 1; width: min(560px, calc(100vw - 32px));
   max-height: calc(100vh - min(10vh, 96px) - 24px);
   max-height: calc(100dvh - min(10vh, 96px) - 24px); display: flex; flex-direction: column;
-  background: var(--ds-surface); border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-md);
+  background: var(--ds-surface-float); border: 1px solid var(--ds-border-float);
+  border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-float, var(--ds-shadow-md));
 }
 
 .share-dialog__head {
@@ -52,8 +52,8 @@
 
 .share-dialog__options {
   margin: 6px 0 0; padding: 6px; list-style: none; max-height: 260px; overflow-y: auto;
-  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 10px;
-  box-shadow: var(--ds-shadow-md);
+  background: var(--ds-surface-float); border: 1px solid var(--ds-border-float); border-radius: 10px;
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-md));
 }
 .share-dialog__options[hidden] { display: none; }
 .share-dialog__option {

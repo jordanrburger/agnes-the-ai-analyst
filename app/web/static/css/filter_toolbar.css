@@ -103,7 +103,7 @@
    every unfiltered toolbar. */
 .fbar-filter__n[hidden] { display: none; }
 
-.fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-md); padding: 6px; }
+.fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface-float); border: 1px solid var(--ds-border-float); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-float, var(--ds-shadow-md)); padding: 6px; }
 .fbar-menu[hidden] { display: none; }
 .fbar-menu__group + .fbar-menu__group { border-top: 1px solid var(--ds-border); margin-top: 4px; padding-top: 4px; }
 .fbar-menu__title { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); padding: 8px 10px 4px; }
@@ -1075,7 +1075,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
    here: `fixed` also takes the popover out of every ancestor's clipping box, so
    a scrolling menu can't swallow it, and it makes the collision maths plain
    viewport arithmetic. The coordinates are never hardcoded. */
-.fbar-cat__pop { position: fixed; top: 0; left: 0; z-index: 41; width: 232px; max-height: 54vh; overflow-y: auto; padding: 6px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-md); }
+.fbar-cat__pop { position: fixed; top: 0; left: 0; z-index: 41; width: 232px; max-height: 54vh; overflow-y: auto; padding: 6px; background: var(--ds-surface-float); border: 1px solid var(--ds-border-float); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-float, var(--ds-shadow-md)); }
 .fbar-cat__pop[hidden] { display: none; }
 
 /* Search WITHIN a long category. filter_toolbar.js injects this field (and the

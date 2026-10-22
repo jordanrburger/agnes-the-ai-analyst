@@ -33,10 +33,10 @@
   z-index: 2400;
   min-width: 208px;
   padding: 6px;
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-float);
+  border: 1px solid var(--ds-border-float);
   border-radius: var(--ds-radius-xl);
-  box-shadow: var(--ds-shadow-md);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-md));
 }
 .chat-rowmenu[hidden] {
   display: none;

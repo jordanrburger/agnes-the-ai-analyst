@@ -574,11 +574,11 @@ html[data-ui-layout="rail"] .agnes-search {
     max-height: min(560px, 76vh);
     margin: 12vh auto auto;
     padding: 0;
-    border: 1px solid var(--ds-border);
+    border: 1px solid var(--ds-border-float);
     border-radius: 14px;
-    background: var(--ds-surface);
+    background: var(--ds-surface-float);
     color: var(--ds-text-primary);
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     overflow: hidden;
 }
 html[data-ui-layout="rail"] .agnes-search[open] {
@@ -592,11 +592,11 @@ html[data-ui-layout="rail"] .rail-shortcuts {
     width: min(420px, calc(100vw - 32px));
     margin: 14vh auto auto;
     padding: 0;
-    border: 1px solid var(--ds-border);
+    border: 1px solid var(--ds-border-float);
     border-radius: 14px;
-    background: var(--ds-surface);
+    background: var(--ds-surface-float);
     color: var(--ds-text-primary);
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
 }
 html[data-ui-layout="rail"] .rail-shortcuts::backdrop {
     background: color-mix(in srgb, black 32%, transparent);
@@ -1719,10 +1719,10 @@ html[data-ui-layout="rail"] .rail-help-panel {
     max-height: calc(100vh - 120px);
     overflow-y: auto;
     padding: 6px;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-float);
+    border: 1px solid var(--ds-border-float);
     border-radius: 10px;
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     /* One scale for every rail popover — see `--rail-z-popover`. */
     z-index: var(--rail-z-popover);
 }
@@ -2134,10 +2134,10 @@ html[data-ui-layout="rail"] .rail-getstarted-panel {
     bottom: -6px;
     width: 300px;
     margin-top: 0;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-float);
+    border: 1px solid var(--ds-border-float);
     border-radius: 12px;
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     padding: 6px;
     z-index: var(--rail-z-popover);
     /* Room for the whole list. In the column it was capped at 240px against
@@ -2892,10 +2892,10 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         max-height: min(560px, calc(100vh - 32px));
         width: 264px;
         padding: 8px;
-        background: var(--ds-surface);
-        border: 1px solid var(--ds-border);
+        background: var(--ds-surface-float);
+        border: 1px solid var(--ds-border-float);
         border-radius: 12px;
-        box-shadow: var(--ds-shadow-lg);
+        box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
         z-index: var(--rail-z-popover);
         opacity: 1;
         visibility: visible;

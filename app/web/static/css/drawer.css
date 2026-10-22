@@ -52,9 +52,9 @@
   width: min(600px, 100vw);
   display: flex;
   flex-direction: column;
-  background: var(--ds-surface);
-  border-left: 1px solid var(--ds-border);
-  box-shadow: var(--ds-shadow-lg);
+  background: var(--ds-surface-float);
+  border-left: 1px solid var(--ds-border-float);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
   animation: ds-drawer-in var(--ds-motion-med) var(--ds-ease-enter);
 }
 
