@@ -5,7 +5,6 @@ import {
   FileUpload,
   FormGroup,
   Label,
-  Select,
   TextInput,
   Textarea,
 } from '@keboola/design'
@@ -21,9 +20,12 @@ import {
   StateView,
   Timestamp,
 } from '../../patterns'
+import { useFormSections } from '../../patterns/FormPage'
+import { formatTimestamp } from '../../patterns/timeFormat'
 import { toast } from '../../patterns/toast'
 import type { AdminDataSourcesClient } from './api'
 import { PEM_ACCEPT, pemCheck } from './sharepoint'
+import { VAULT_MISSING } from './SourceActions'
 import {
   PROVIDERS,
   RETRY_MODES,
@@ -63,25 +65,14 @@ interface Props {
   connection: SourceConnection | undefined
 }
 
-export function SharePointSettings(props: Props) {
-  const seed = props.connection ? JSON.stringify(rawExtraction(props.connection)) : ''
-  return <SettingsBody key={`${props.source.id}:${seed}`} {...props} />
-}
-
-function SettingsBody({ source, client, connection }: Props) {
+export function SharePointSettings({ source, client, connection }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
+  const forms = useFormSections()
   const cert = source.file_source?.certificate ?? null
   const stored = extractionConfig(connection)
+  const recordKey = `${id}:${connection ? JSON.stringify(rawExtraction(connection)) : ''}`
   const [dialog, setDialog] = useState<Dialog>(null)
-  const [choice, setChoice] = useState<ScheduleChoice>(scheduleChoice(stored.schedule))
-  const [custom, setCustom] = useState(
-    stored.schedule && stored.schedule !== 'off' ? stored.schedule : '',
-  )
-  const [since, setSince] = useState(stored.minModified ?? '')
-  const [facts, setFacts] = useState(stored.facts)
-  const [factsSaved, setFactsSaved] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
 
   const refresh = () =>
     Promise.all([
@@ -89,64 +80,14 @@ function SettingsBody({ source, client, connection }: Props) {
       queryClient.invalidateQueries({ queryKey: ['admin-data-sources'], exact: true }),
     ])
 
-  const saveCrawl = (minModified: string | null, schedule: string | null, done: string) => {
-    setBusy(true)
-    client
-      .spCrawlConfig(id, { min_modified: minModified, schedule })
-      .then(async () => {
-        toast.success(done)
-        await refresh()
-      })
-      .catch((e: unknown) =>
-        toast.error(`Couldn’t save the crawl schedule or filter: ${message(e, 'unknown error')}`),
-      )
-      .finally(() => setBusy(false))
-  }
-
-  const saveSchedule = () => {
-    const value = scheduleValue(choice, custom)
-    if (value instanceof Error) {
-      toast.error(value.message)
-      return
-    }
-    saveCrawl(
-      stored.minModified,
-      value,
-      value === null
-        ? 'Crawl schedule set to the instance cadence.'
-        : `Crawl schedule set to ${value}.`,
-    )
-  }
-
-  const saveFilter = (clear: boolean) => {
-    if (!clear && !since) {
-      toast.error('Pick a date first, or use Clear to remove the filter.')
-      return
-    }
-    saveCrawl(
-      clear ? null : since,
-      stored.schedule,
-      clear ? 'Crawl filter cleared.' : `Crawl filter set to ${since}.`,
-    )
-  }
-
-  const saveFacts = () => {
-    setBusy(true)
-    client
-      .spFactsConfig(id, factsPolicyBody(facts))
-      .then(async (body) => {
-        toast.success('Claim extraction policy saved.')
-        setFactsSaved(factsPolicyText(body))
-        await refresh()
-      })
-      .catch((e: unknown) =>
-        toast.error(`Couldn’t save the claim extraction policy: ${message(e, 'unknown error')}`),
-      )
-      .finally(() => setBusy(false))
+  const saveCrawl = async (body: { min_modified: string | null; schedule: string | null }) => {
+    await client.spCrawlConfig(id, body)
+    await refresh()
   }
 
   const rows = certificateRows(cert)
   const nextRun = source.file_source?.next_run_at
+  const dateText = (v: string) => formatTimestamp(v, { mode: 'absolute', dateOnly: true })
 
   return (
     <>
@@ -172,170 +113,168 @@ function SettingsBody({ source, client, connection }: Props) {
               .map((row) => ({ key: row.key, label: row.label, value: row.value, tone: row.tone }))}
           />
         ) : (
-          <StateView state="empty" message="No credential details yet." />
+          <StateView
+            state="empty"
+            message="No credential stored yet. Use Update… to add a certificate or client secret."
+          />
         )}
         {cert?.thumbprint_x5t && <CopyValue label="Thumbprint" value={cert.thumbprint_x5t} />}
       </SidePanelSection>
 
-      <SidePanelSection
-        title="Crawl schedule and filter"
-        description="Defaults apply to folders that do not set their own value."
-      >
-        <FormGroup>
-          <Label>Crawl schedule</Label>
-          <Select
-            aria-label="Crawl schedule"
-            items={[
-              { value: 'instance', label: 'Follow instance cadence (default)' },
-              { value: 'off', label: 'Off — manual trigger only' },
-              { value: 'custom', label: 'Custom cadence…' },
-            ]}
-            value={choice}
-            onValueChange={(v: string) => setChoice(v as ScheduleChoice)}
-          />
-          {choice === 'custom' && (
-            <TextInput
-              aria-label="Custom cadence"
-              value={custom}
-              onValueChange={setCustom}
-              placeholder="every 6h, daily 03:00, cron 0 3 * * *"
-              autoComplete="off"
-            />
-          )}
-          <FormGroup.Help>
-            {stored.schedule
-              ? `Currently: ${stored.schedule} (connection).`
-              : 'Currently: following the instance-wide cadence.'}{' '}
-            {nextRun ? (
-              <>
-                Next run: <Timestamp value={nextRun} />.
-              </>
-            ) : (
-              'Next run: not scheduled.'
+      {connection ? (
+        <>
+          <SidePanelSection title="Crawl schedule">
+            {forms.body(
+              {
+                id: 'crawl-schedule',
+                title: 'Crawl schedule',
+                fields: [
+                  {
+                    kind: 'select',
+                    name: 'choice',
+                    label: 'Schedule',
+                    options: [
+                      { value: 'instance', label: 'Follow instance cadence (default)' },
+                      { value: 'off', label: 'Off — manual trigger only' },
+                      { value: 'custom', label: 'Custom cadence…' },
+                    ],
+                    help: (
+                      <>
+                        {stored.schedule
+                          ? `Currently: ${stored.schedule} (connection).`
+                          : 'Currently: following the instance-wide cadence.'}{' '}
+                        {nextRun ? (
+                          <>
+                            Next run: <Timestamp value={nextRun} />.
+                          </>
+                        ) : (
+                          'Next run: not scheduled.'
+                        )}
+                      </>
+                    ),
+                  },
+                  {
+                    kind: 'text',
+                    name: 'custom',
+                    label: 'Custom cadence',
+                    placeholder: 'every 6h, daily 03:00, cron 0 3 * * *',
+                    visibleWhen: (values) => values.choice === 'custom',
+                  },
+                ],
+                values: {
+                  choice: scheduleChoice(stored.schedule),
+                  custom: stored.schedule && stored.schedule !== 'off' ? stored.schedule : '',
+                },
+                submitLabel: 'Save schedule',
+                disableSubmitUntilDirty: true,
+                onSubmit: async (values) => {
+                  const value = scheduleValue(
+                    String(values.choice) as ScheduleChoice,
+                    String(values.custom ?? ''),
+                  )
+                  if (value instanceof Error) throw fieldError('custom', value.message)
+                  await saveCrawl({ min_modified: stored.minModified, schedule: value })
+                  toast.success(
+                    value === null
+                      ? 'Crawl schedule set to the instance cadence.'
+                      : `Crawl schedule set to ${value}.`,
+                  )
+                },
+              },
+              recordKey,
             )}
-          </FormGroup.Help>
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={busy || !connection}
-            onClick={saveSchedule}
+          </SidePanelSection>
+          <SidePanelSection
+            title="Default crawl filter"
+            description="Defaults apply to scopes that do not set their own value."
           >
-            Save schedule
-          </Button>
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor="sp-default-since">Crawl documents modified since (default)</Label>
-          <TextInput id="sp-default-since" type="date" value={since} onValueChange={setSince} />
-          <FormGroup.Help>
-            {stored.minModified
-              ? `Currently: documents modified on/after ${stored.minModified} (default — applies to scopes without their own filter).`
-              : 'Currently: no default filter — a scope without its own filter is crawled unfiltered.'}{' '}
-            Widening this date later needs “List every folder again” on the next run.
-          </FormGroup.Help>
-          <span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              disabled={busy || !connection}
-              onClick={() => saveFilter(false)}
-            >
-              Save
-            </Button>{' '}
-            <ButtonInline disabled={busy || !connection} onClick={() => saveFilter(true)}>
-              Clear
-            </ButtonInline>
-          </span>
-        </FormGroup>
-      </SidePanelSection>
-
-      <SidePanelSection
-        title="Claim extraction policy"
-        description={factsSaved ?? undefined}
-        end={
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={busy || !connection}
-            onClick={saveFacts}
-          >
-            Save
-          </Button>
-        }
-      >
-        <FormGroup>
-          <Label>Retry</Label>
-          <Select
-            aria-label="Retry"
-            items={RETRY_MODES}
-            value={facts.retry_mode}
-            onValueChange={(v: string) => setFacts({ ...facts, retry_mode: v })}
-          />
-        </FormGroup>
-        <FormGroup>
-          <Label>Transport</Label>
-          <Select
-            aria-label="Transport"
-            items={TRANSPORTS}
-            value={facts.transport}
-            onValueChange={(v: string) => setFacts({ ...facts, transport: v })}
-          />
-        </FormGroup>
-        <FormGroup>
-          <Label>Provider</Label>
-          <Select
-            aria-label="Provider"
-            items={PROVIDERS}
-            value={facts.provider}
-            onValueChange={(v: string) => setFacts({ ...facts, provider: v })}
-          />
-        </FormGroup>
-        {facts.provider === 'vertex' && (
-          <FormGroup>
-            <Label htmlFor="sp-vertex-region">Vertex region</Label>
-            <TextInput
-              id="sp-vertex-region"
-              value={facts.vertex_region}
-              onValueChange={(v) => setFacts({ ...facts, vertex_region: v })}
-              autoComplete="off"
-            />
-          </FormGroup>
-        )}
-      </SidePanelSection>
+            {forms.body(
+              {
+                id: 'crawl-filter',
+                title: 'Default crawl filter',
+                fields: [
+                  {
+                    kind: 'text',
+                    type: 'date',
+                    name: 'since',
+                    label: 'Crawl documents modified since',
+                    help: `${
+                      stored.minModified
+                        ? `Currently: documents modified on/after ${dateText(stored.minModified)}.`
+                        : 'Currently: no default filter — a scope without its own filter is crawled unfiltered.'
+                    } Leave empty and save to remove the filter. Widening this date later needs “List every folder again” on the next crawl.`,
+                  },
+                ],
+                values: { since: stored.minModified ?? '' },
+                submitLabel: 'Save filter',
+                disableSubmitUntilDirty: true,
+                onSubmit: async (values) => {
+                  const since = String(values.since ?? '') || null
+                  await saveCrawl({ min_modified: since, schedule: stored.schedule })
+                  toast.success(
+                    since ? `Crawl filter set to ${dateText(since)}.` : 'Crawl filter cleared.',
+                  )
+                },
+              },
+              recordKey,
+            )}
+          </SidePanelSection>
+          <SidePanelSection title="Claim extraction policy">
+            {forms.body(
+              {
+                id: 'claim-policy',
+                title: 'Claim extraction policy',
+                fields: [
+                  { kind: 'select', name: 'retry_mode', label: 'Retry', options: RETRY_MODES },
+                  { kind: 'select', name: 'transport', label: 'Transport', options: TRANSPORTS },
+                  { kind: 'select', name: 'provider', label: 'Provider', options: PROVIDERS },
+                  {
+                    kind: 'text',
+                    name: 'vertex_region',
+                    label: 'Vertex region',
+                    visibleWhen: (values) => values.provider === 'vertex',
+                  },
+                ],
+                values: stored.facts,
+                disableSubmitUntilDirty: true,
+                onSubmit: async (values) => {
+                  const saved = await client.spFactsConfig(
+                    id,
+                    factsPolicyBody({
+                      retry_mode: String(values.retry_mode ?? ''),
+                      transport: String(values.transport ?? ''),
+                      provider: String(values.provider ?? ''),
+                      vertex_region: String(values.vertex_region ?? ''),
+                    }),
+                  )
+                  await refresh()
+                  toast.success('Claim extraction policy saved.', {
+                    description: factsPolicyText(saved),
+                  })
+                },
+              },
+              recordKey,
+            )}
+          </SidePanelSection>
+          {forms.guard}
+        </>
+      ) : (
+        <SidePanelSection title="Crawl and claim extraction settings">
+          <StateView state="loading" message="Loading the connection settings…" />
+        </SidePanelSection>
+      )}
 
       <SidePanelSection
         title="Configuration"
         description="Read-only — the extraction block is deploy-time configuration."
-      >
-        <FactList
-          layout="properties"
-          label="Configuration tools"
-          facts={[
-            {
-              label: 'Configuration',
-              value: (
-                <ButtonInline onClick={() => setDialog('config')}>View configuration</ButtonInline>
-              ),
-            },
-            {
-              label: 'Redaction',
-              value: (
-                <ButtonInline onClick={() => setDialog('redaction')}>
-                  Preview redaction…
-                </ButtonInline>
-              ),
-            },
-            {
-              label: 'Shards',
-              value: (
-                <ButtonInline onClick={() => setDialog('shards')}>Preview shards…</ButtonInline>
-              ),
-            },
-          ]}
-        />
-      </SidePanelSection>
+        end={
+          <>
+            <ButtonInline onClick={() => setDialog('config')}>View configuration</ButtonInline>
+            <ButtonInline onClick={() => setDialog('redaction')}>Preview redaction…</ButtonInline>
+            <ButtonInline onClick={() => setDialog('shards')}>Preview shards…</ButtonInline>
+          </>
+        }
+      />
 
       {dialog === 'credential' && (
         <CredentialDialog
@@ -357,6 +296,10 @@ function SettingsBody({ source, client, connection }: Props) {
       )}
     </>
   )
+}
+
+function fieldError(field: string, text: string): ApiError {
+  return new ApiError(text, 400, [{ field, message: text }])
 }
 
 function rawExtraction(connection: SourceConnection): unknown {
@@ -403,7 +346,7 @@ function CredentialDialog({
       .catch((e: unknown) =>
         setError(
           e instanceof ApiError && e.status === 409
-            ? 'Server vault key missing — set AGNES_VAULT_KEY first.'
+            ? VAULT_MISSING
             : `Failed: ${message(e, 'unknown error')}`,
         ),
       )
@@ -533,7 +476,7 @@ function ConfigDialog({
           message={
             query.isError
               ? isPgOnly(query.error)
-                ? 'This needs a Postgres backend — this instance records no extraction runs.'
+                ? 'This needs a Postgres backend — this instance records no crawls.'
                 : `Couldn’t load this configuration — ${message(query.error, 'unknown error')}.`
               : 'Loading the configuration…'
           }

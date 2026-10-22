@@ -501,12 +501,7 @@ export function SharePointOps({ source, client, api }: Props) {
             </Checkbox>
           </FormGroup>
         ))}
-        <ButtonInline
-          onClick={() => {
-            setRunNowOpen(false)
-            setShardsOpen(true)
-          }}
-        >
+        <ButtonInline onClick={() => setShardsOpen(true)}>
           Preview how this site will be split
         </ButtonInline>
         <Collapsible>
