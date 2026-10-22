@@ -4874,6 +4874,10 @@
             "title": "Colour",
             "type": "string"
           },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
           "source": {
             "enum": [
               "auto",
@@ -4888,6 +4892,7 @@
         "required": [
           "colour",
           "accessory",
+          "shape",
           "source"
         ],
         "title": "AgentAvatarLook",
@@ -16263,6 +16268,7 @@
               },
               "type": "array"
             },
+            "description": "Agent id to [colour, accessory, shape] for every agent the caller can see, built-in templates included.",
             "title": "Looks",
             "type": "object"
           },
@@ -90599,6 +90605,17 @@
               }
             ],
             "title": "Colour"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape"
           }
         },
         "title": "UpdateAvatarRequest",
@@ -177900,6 +177917,7 @@
     },
     "/api/v1/agents/avatar-looks": {
       "get": {
+        "description": "The glass-bot look of every agent the caller can see, as `[colour, accessory, shape]` keyed by agent id.\n\nCovers the caller's own agents, the agents shared with them and the built-in agent templates\n(`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the\navatar switch is off.",
         "operationId": "agent_avatar_looks_api_v1_agents_avatar_looks_get",
         "parameters": [
           {
@@ -178375,6 +178393,7 @@
         ]
       },
       "put": {
+        "description": "Pick an agent's avatar colour, accessory and/or shape by hand.\n\nAllowed to whoever may edit the agent. A field left out keeps its current value. The choice is kept\n(`source: owner`) until it is cleared with `DELETE`, whatever the agent's purpose later becomes. Needs a\nPostgres-backed instance (501 otherwise); 404 while the avatar switch is off.",
         "operationId": "set_agent_avatar_api_v1_agents__agent_id__avatar_put",
         "parameters": [
           {

@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field, model_serializer
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
+from app.agent_avatar import ACCESSORIES, GLASS_COLORS, GLASS_SHAPES, ROLES, purpose_basis
 from app.agent_looks import AgentAvatarLook, avatars_enabled, look_for_agent, looks_for_agents, looks_payload_for_user
 from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import (
@@ -255,6 +256,8 @@ class CreateAgentTokenRequest(BaseModel):
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
 def _require_avatars_enabled() -> None:
     if not avatars_enabled():
         raise _err(404, "not_found", "Not found")
@@ -281,10 +284,13 @@ def _avatar_for(
 def _template_look_hint(template_id: str) -> dict[str, str] | None:
     if not template_id:
         return None
+    from app.agent_avatar import glass_colour, glass_shape
     from app.agent_looks import builtin_looks
 
     builtin = builtin_looks().get(template_id)
     if builtin:
+        return {"colour": builtin["colour"], "accessory": builtin["accessory"], "shape": builtin["shape"]}
+    return {"colour": glass_colour(template_id), "shape": glass_shape(template_id)}
 
 
 def _attach_avatars(rows: list[dict[str, Any]], data: list[dict[str, Any]], writer: str | None = None) -> None:
@@ -1492,15 +1498,21 @@ def _index_row(
         failed=d["id"] in runs.failed,
         stuck=bool(d.get("mine")) and (health.get(d["id"]) or {}).get("state") == "stuck",
     )
+
+
 class AvatarLooksResponse(BaseModel):
     v: int = Field(description="Shape version of the payload.")
     looks: dict[str, list[str]] = Field(
+        description=(
+            "Agent id to [colour, accessory, shape] for every agent the caller can see, built-in templates included."
+        )
     )
 
 
 class UpdateAvatarRequest(BaseModel):
     colour: str | None = None
     accessory: str | None = None
+    shape: str | None = None
 
 
 @router.get(
@@ -1510,6 +1522,7 @@ class UpdateAvatarRequest(BaseModel):
 def agent_avatar_looks(
     user: Annotated[dict, Depends(require_session_or_user_pat(allow_stack_surface=True))],
 ) -> dict[str, Any]:
+    """The glass-bot look of every agent the caller can see, as `[colour, accessory, shape]` keyed by agent id.
 
     Covers the caller's own agents, the agents shared with them and the built-in agent templates
     (`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the
@@ -1530,6 +1543,7 @@ def set_agent_avatar(
     payload: UpdateAvatarRequest,
     user: Annotated[dict, Depends(require_session_or_user_pat())],
 ) -> dict[str, str]:
+    """Pick an agent's avatar colour, accessory and/or shape by hand.
 
     Allowed to whoever may edit the agent. A field left out keeps its current value. The choice is kept
     (`source: owner`) until it is cleared with `DELETE`, whatever the agent's purpose later becomes. Needs a
@@ -1540,14 +1554,29 @@ def set_agent_avatar(
     repo = agent_avatars_repo()
     if row.get("is_default"):
         raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
+    if payload.colour is None and payload.accessory is None and payload.shape is None:
+        raise _err(400, "empty_update", "send a colour, an accessory, a shape or any of them together")
     if payload.colour is not None and payload.colour not in GLASS_COLORS:
         raise _err(400, "invalid_colour", f"colour must be one of {', '.join(GLASS_COLORS)}")
     if payload.accessory is not None and payload.accessory not in ACCESSORIES:
         raise _err(400, "invalid_accessory", f"accessory must be one of {', '.join(ACCESSORIES)}")
+    if payload.shape is not None and payload.shape not in GLASS_SHAPES:
+        raise _err(400, "invalid_shape", f"shape must be one of {', '.join(GLASS_SHAPES)}")
     current = look_for_agent(row, allow_ai=False) or {}
     colour = payload.colour or current.get("colour") or GLASS_COLORS[0]
     accessory = payload.accessory or current.get("accessory") or ROLES["general"]
+    shape = payload.shape or current.get("shape") or GLASS_SHAPES[0]
     role = next((key for key, value in ROLES.items() if value == accessory), None)
+    repo.upsert(
+        agent_id,
+        colour=colour,
+        accessory=accessory,
+        shape=shape,
+        role=role,
+        source="owner",
+        basis=purpose_basis(row),
+    )
+    return {"colour": colour, "accessory": accessory, "shape": shape, "source": "owner"}
 
 
 @router.delete(
@@ -2475,6 +2504,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
 
     try:
         agent_action_policy_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
     try:
         agent_avatars_repo().delete(agent_id)
     except RequiresPostgresBackend:

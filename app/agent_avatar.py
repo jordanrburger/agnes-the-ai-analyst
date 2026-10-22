@@ -106,6 +106,17 @@ def glass_colour(seed: str) -> str:
     return _FROM_LEGACY[avatar_colour(seed)]
 
 
+GLASS_SHAPES: tuple[str, ...] = ("pebble", "loaf", "bean", "egg", "cloud", "dome")
+
+
+def glass_shape(seed: str) -> str:
+    h = 2166136261
+    data = seed.encode("utf-16-le", "surrogatepass")
+    for i in range(0, len(data), 2):
+        h = ((h ^ (data[i] | (data[i + 1] << 8))) * 16777619) & _MASK
+    return GLASS_SHAPES[h % len(GLASS_SHAPES)]
+
+
 ROLES: dict[str, str] = {
     "analyst": "glasses",
     "finance": "monocle",
@@ -387,4 +398,7 @@ _BUILTIN_ACCESSORIES: dict[str, str] = {
     "builtin:weekly-kpi-digest": "pencil",
 }
 
+BUILTIN_LOOKS: dict[str, tuple[str, str, str]] = {
+    key: (_FROM_LEGACY[colour], _BUILTIN_ACCESSORIES[key], glass_shape(key))
+    for key, colour in BUILTIN_AGENT_COLORS.items()
 }
