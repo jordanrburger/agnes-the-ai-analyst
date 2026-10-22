@@ -277,15 +277,24 @@ def _live_access_token(token: str, row: dict) -> AccessToken | None:
     )
 
 
-def _active_subject(subject: str | None) -> dict | None:
+def _subject_user(subject: str | None) -> dict | None:
     if not subject:
         return None
     from src.repositories import users_repo
 
-    user = users_repo().get_by_id(subject)
+    return users_repo().get_by_id(subject)
+
+
+def _active_subject(subject: str | None) -> dict | None:
+    user = _subject_user(subject)
     if not user or not bool(user.get("active", True)):
         return None
     return user
+
+
+def _subject_deactivated(subject: str | None) -> bool:
+    user = _subject_user(subject)
+    return user is not None and not bool(user.get("active", True))
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -684,9 +693,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         if row is None:
             return _access_token_from_pat(token)
         access = _live_access_token(token, row)
-        if access is None or _active_subject(access.subject) is None:
+        if access is None or _subject_deactivated(access.subject):
             return None
         return access
+
+    async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
+        from src.repositories import oauth_clients_repo
+
+        row = oauth_clients_repo().get_access_token(token)
+        if row is None:
+            return _access_token_from_pat(token)
+        return _live_access_token(token, row)
 
     # ------------------------------------------------------------------
     # Revocation

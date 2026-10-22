@@ -1772,7 +1772,7 @@ def test_bearer_token_issued_for_an_unrelated_resource_is_refused(seeded_app, mo
             client_id=client_id,
             scopes=["read"],
             expires_at=int(_time.time()) + 600,
-            subject="admin1",
+            subject="audience-test",
             resource=resource,
         )
         return token
@@ -2135,3 +2135,35 @@ def test_deactivated_user_connector_is_refused_and_cannot_refresh(seeded_app_fre
         )
         assert r.status_code == 400, f"a deactivated user's grant must not rotate: {r.status_code} {r.text}"
         assert r.json()["error"] == "invalid_grant"
+
+        r = client.post(
+            f"{MCP_MOUNT}/revoke",
+            data={
+                "token": access_token,
+                "client_id": reg["client_id"],
+                "client_secret": reg.get("client_secret", ""),
+            },
+        )
+        assert r.status_code == 200, r.text
+
+        users_repo().update("analyst1", active=True)
+        r = _initialize_call(client, access_token)
+        assert r.status_code == 401, f"a token revoked while deactivated must stay revoked: {r.status_code}"
+
+    import time as _time
+
+    from app.auth.public_url import mcp_issuer_url
+    from src.repositories import oauth_clients_repo
+
+    broker_token = "agent-session-token-" + secrets.token_urlsafe(16)
+    oauth_clients_repo().save_access_token(
+        token=broker_token,
+        client_id=reg["client_id"],
+        scopes=["read"],
+        expires_at=int(_time.time()) + 600,
+        subject="agent-session:some-session",
+        resource=mcp_issuer_url(),
+    )
+    assert asyncio.run(AgnesMCPOAuthProvider().load_access_token(broker_token)) is not None, (
+        "a broker token whose subject is an agent session, not a user, must still load"
+    )
