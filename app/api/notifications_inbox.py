@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -11,7 +12,8 @@ from pydantic import BaseModel
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
 from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
-from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
+from src.store_naming import humanize_name
 
 Section = Literal["needs_you", "updates"]
 
@@ -98,12 +100,24 @@ def _own_resolution(row: dict[str, Any], caller_id: str) -> tuple[str | None, bo
     return (f"{verb} by you" if separator else resolution), True
 
 
+_STORE_TITLES = {"store_submission", "store_submissions"}
+
+
+def _title(row: dict[str, Any]) -> str:
+    title = row["title"]
+    if row["kind"] in _STORE_TITLES or row.get("target_type") in _STORE_TITLES:
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", title):
+            return humanize_name(title)
+        return keep_acronyms(title)
+    return title
+
+
 def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
-        title=row["title"],
+        title=_title(row),
         body=row.get("body"),
         url=row.get("url"),
         frame_url=frame_url_for(row.get("url")),
