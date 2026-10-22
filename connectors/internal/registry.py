@@ -56,14 +56,6 @@ PG_ONLY_INTERNAL_TABLE_IDS: frozenset[str] = frozenset(
         "agnes_llm_calls",
         "agnes_issues",
         "agnes_issue_comments",
-        "agnes_ops_llm_daily",
-        "agnes_ops_sessions_daily",
-        "agnes_ops_actions_daily",
-        "agnes_ops_active_users_daily",
-        "agnes_ops_mcp_errors_daily",
-        "agnes_ops_extraction_runs_daily",
-        "agnes_ops_issues_daily",
-        "agnes_ops_users_summary",
     }
 )
 
@@ -140,45 +132,6 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
 OPS_PACKAGE_SLUG = "agnes-ops"
-OPS_PACKAGE_NAME = "Agnes Ops"
-OPS_PACKAGE_DESCRIPTION = (
-    "Instance-wide operating numbers for the people who run this Agnes — LLM spend and "
-    "errors, session outcomes, tool and action counts, extraction runs, issue counts, "
-    "active users and account counts. Aggregates only: no per-user row, no session, no "
-    "content. Granted to the Maintainer group; admins can grant it to any other group."
-)
-OPS_PACKAGE_LONG_DESCRIPTION = (
-    "Aggregate operating numbers over the whole instance, one row per UTC day over the last "
-    "90 days. Eight tables: `agnes_ops_llm_daily` (LLM calls, tokens, USD cost and latency per "
-    "workload, purpose, model and error type), `agnes_ops_sessions_daily` (Claude Code and chat "
-    "session outcomes), `agnes_ops_actions_daily` (audited actions with results and a "
-    "distinct-account count), `agnes_ops_active_users_daily` (distinct active accounts per "
-    "client kind), `agnes_ops_mcp_errors_daily` (tool, skill and MCP events with their errors), "
-    "`agnes_ops_extraction_runs_daily` (extraction run outcomes), `agnes_ops_issues_daily` "
-    "(reported issues per status and surface) and `agnes_ops_users_summary` (one row of account "
-    "counts). They carry no account, session, correlation or trace id, no path, no IP and no "
-    "free text, and they are not scoped to the caller. All tables are server-side only: query "
-    'them with `agnes query "SELECT …"`; they never appear in `agnes pull`.'
-)
-OPS_PACKAGE_WHEN_TO_USE = [
-    "Checking an instance's LLM spend, error rate and latency by day, model or workload",
-    "Seeing how many sessions, tool calls and MCP calls ran, and how many failed",
-    "Counting active accounts, new accounts and accounts that pulled data recently",
-    "Watching extraction run outcomes and the issue-report backlog without opening any report",
-]
-OPS_PACKAGE_WHEN_NOT_TO_USE = [
-    "Anything about one person, session, conversation or document — these tables hold no such row",
-    "Your own usage — use the agnes-usage package, which is scoped to you",
-    "History beyond 90 days — each table holds the last 90 UTC days only",
-]
-OPS_PACKAGE_EXAMPLE_QUESTIONS = [
-    "How much did LLM calls cost per day over the last 30 days, by model?",
-    "Which workload has the highest error rate this week?",
-    "How many distinct accounts were active each day this month?",
-    "Which MCP tools error most often?",
-    "How many extraction runs failed this week?",
-]
-OPS_PACKAGE_TAGS = ["ops", "usage", "spend", "errors", "aggregate"]
 
 MAINTAINER_GROUP = "Maintainer"
 MAINTAINER_GROUP_DESCRIPTION = (
@@ -215,13 +168,45 @@ USAGE_PACKAGE = _PackageSpec(
 
 OPS_PACKAGE = _PackageSpec(
     slug=OPS_PACKAGE_SLUG,
-    name=OPS_PACKAGE_NAME,
-    description=OPS_PACKAGE_DESCRIPTION,
-    long_description=OPS_PACKAGE_LONG_DESCRIPTION,
-    when_to_use=OPS_PACKAGE_WHEN_TO_USE,
-    when_not_to_use=OPS_PACKAGE_WHEN_NOT_TO_USE,
-    example_questions=OPS_PACKAGE_EXAMPLE_QUESTIONS,
-    tags=OPS_PACKAGE_TAGS,
+    name="Agnes Ops",
+    description=(
+        "Instance-wide operating numbers for the people who run this Agnes — LLM spend and "
+        "errors, session outcomes, tool and action counts, extraction runs, issue counts, "
+        "active users and account counts. Aggregates only: no per-user row, no session, no "
+        "content. Granted to the Maintainer group; admins can grant it to any other group."
+    ),
+    long_description=(
+        "Aggregate operating numbers over the whole instance, one row per UTC day over the last "
+        "90 days. Eight tables: `agnes_ops_llm_daily` (LLM calls, tokens, USD cost and latency per "
+        "workload, purpose, model and error type), `agnes_ops_sessions_daily` (Claude Code and chat "
+        "session outcomes), `agnes_ops_actions_daily` (audited actions with results and a "
+        "distinct-person count), `agnes_ops_active_users_daily` (distinct active people per "
+        "client kind), `agnes_ops_mcp_errors_daily` (tool, skill and MCP events with their errors), "
+        "`agnes_ops_extraction_runs_daily` (extraction run outcomes), `agnes_ops_issues_daily` "
+        "(reported issues per status and surface) and `agnes_ops_users_summary` (one row of account "
+        "counts). They carry no account, session, correlation or trace id, no path, no IP and no "
+        "free text, and they are not scoped to the caller. All tables are server-side only: query "
+        'them with `agnes query "SELECT …"`; they never appear in `agnes pull`.'
+    ),
+    when_to_use=[
+        "Checking an instance's LLM spend, error rate and latency by day, model or workload",
+        "Seeing how many sessions, tool calls and MCP calls ran, and how many failed",
+        "Counting active people, new accounts and people who pulled data recently",
+        "Watching extraction run outcomes and the issue-report backlog without opening any report",
+    ],
+    when_not_to_use=[
+        "Anything about one person, session, conversation or document — these tables hold no such row",
+        "Your own usage — use the agnes-usage package, which is scoped to you",
+        "History beyond 90 days — each table holds the last 90 UTC days only",
+    ],
+    example_questions=[
+        "How much did LLM calls cost per day over the last 30 days, by model?",
+        "Which workload has the highest error rate this week?",
+        "How many distinct people were active each day this month?",
+        "Which MCP tools error most often?",
+        "How many extraction runs failed this week?",
+    ],
+    tags=["ops", "usage", "spend", "errors", "aggregate"],
 )
 
 
