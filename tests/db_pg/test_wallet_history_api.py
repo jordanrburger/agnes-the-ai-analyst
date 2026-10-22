@@ -264,9 +264,9 @@ def test_anonymous_is_refused(env):
 
 
 def _bridge_headers(session_id: str, user="owner1", email="owner@test.com") -> dict:
-    token = create_access_token(
-        user_id=user, email=email, extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id}
-    )
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    token = mint_mcp_oauth_token(user, email, chat_session_id=session_id)
     return {"Authorization": f"Bearer {token}"}
 
 

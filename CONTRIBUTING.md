@@ -450,12 +450,18 @@ the recorded `.test_durations` seconds of the tests the PR adds to the test
 files it changes, takes away those it removes, and charges 0.5 s per test with
 no recorded duration (a parametrised test counts per literal case, three when
 the cases are computed). Growth past 5 s fails the check, which is about ten new
-tests. The way out is the one `CLAUDE.md` already allows: name the file in
-`tests/suite_cpu_exceptions.json` (`{"tests/test_x.py": "bug"}`) with one of
+tests. The way out is the one `CLAUDE.md` already allows: add one file
+`tests/suite_cpu_exceptions/<slug>.json` holding
+`{"file": "tests/test_x.py", "exception": "bug"}`, where the exception is one of
 `new_feature`, `bug`, `security`, `non_obvious_logic`, `frozen_pair_contract`,
-`whole_surface_sweep`, and say why in the PR description. The exception lives
-in a file, not in the PR body, because a body edit does not re-run CI and the
-required check could never see it. Moving or renaming tests costs nothing
+`whole_surface_sweep`, and say why in the PR description. The slug is free-form
+(the test file's path with `/` as `-` is the usual choice); the check fails on a
+file that is not that exact shape, names no test file or an unknown exception,
+or gives a test file a different exception than another entry does. The
+exception lives in a file, not in the PR body, because a body edit does not
+re-run CI and the required check could never see it, and it is one file per
+exception, not one shared list, so two pull requests never edit the same lines
+(the way `changelog.d/` replaced edits to `CHANGELOG.md`). Moving or renaming tests costs nothing
 (growth is net), and so does pruning, which pays for the next test.
 
 Whether a change needs a test, and how to write the few that do, is in
@@ -734,6 +740,7 @@ mirror is missing.
 | A new, renamed or redefined domain term a user, admin or API caller sees — an entity or concept name in a payload field, CLI verb, MCP tool, UI label, config key or doc heading | `GLOSSARY.md`, in the same PR, following the `agnes-domain-language` skill (`.claude/skills/agnes-domain-language/`): the canonical term, a one-to-two-sentence definition with no implementation detail, and the synonyms to avoid. A word already on an _Avoid_ list never enters user-visible text | BLOCKING | none — review only (`agnes-reviewer-rules` §11) |
 | New/changed CLI or MCP read/find command | command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md`): default scope = auto/everywhere, origin labeled, `--scope` (never a new boolean scope flag), positional term + `--limit` + `--json`, "not found" hints the next step | BLOCKING | `scripts/verify_syncmap.py` (new boolean scope flag only — the rest is review) |
 | New or changed CLI command or group (`cli/commands/`) | help text per the command-UX standard (`.claude/skills/agnes-conventions/references/command-ux.md` → "Help text"): a one-line summary of at most 80 characters ending with a period, in the user's language (no API paths, spec references, backticks or internal words); details in later paragraphs; a group past 12 visible subcommands split into `rich_help_panel` sections. Older violations are frozen in `tests/snapshots/cli_help_violations.txt`, which only shrinks | BLOCKING | `tests/test_cli_help_panels.py` (whole command tree via `scripts/cli_help_lint.py`; wording quality beyond the rules is review) |
+| Changed `--json` output of a CLI command the macOS desktop runs (`clients/macos/Sources/AgnesDesktop/Services/AgnesCLIProviding.swift`), or of the `app/api/*` route it relays; or a change to what a desktop parser reads | the call's contract in `tests/fixtures/desktop_cli/manifest.json` — the JSON paths the parser reads, each with its type and whether it is required — stays true of the output; removing, renaming or retyping a listed field is a breaking change fixed in the same PR in the CLI or in the Swift parser and its contract. Adding fields and changing text never touch it. A parser that starts reading a new field adds it to the contract; a new desktop call adds a contract, a manifest entry and its row in `DesktopCLIContract.calls`; a new producer file joins the `desktop CLI contract` rule in `scripts/ci/selection_rules.json`. Samples are refreshed only on purpose (`AGNES_REGEN_GOLDENS=1 pytest tests/db_pg/test_desktop_cli_goldens.py`) | BLOCKING | `tests/db_pg/test_desktop_cli_goldens.py` (the real CLI against the real app, every contract; selected on the PR for every producer by the `desktop CLI contract` rule) + `clients/macos/Tests/AgnesDesktopTests/DesktopCLIGoldenTests.swift` (every sample through the production client with its argv; a sample stripped to the contract decodes to the same model; every required field changes the decode when removed) |
 | API change that refreshes `tests/snapshots/openapi.json` | `web/src/api/schema.d.ts`, which is GENERATED from that snapshot — `make update-openapi-snapshot` regenerates both, or `pnpm --dir web gen:api` on its own. A snapshot refreshed alone lands on `main` already drifted, and CI's `web` job then fails on the merge-queue build of the NEXT, unrelated PR | BLOCKING | `scripts/verify_syncmap.py` (the two paths must move together in one diff) + the `web` job's generated-files guard in `.github/workflows/ci.yml` (exact, but only once the tree is merged) |
 | New MCP foundation tool | defined in `app/api/mcp/foundation_tools.py` + name appended to `FOUNDATION_TOOL_NAMES` — never hand-added to a single transport module | BLOCKING | `tests/test_mcp_tool_parity.py` |
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |

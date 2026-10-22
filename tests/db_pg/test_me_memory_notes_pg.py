@@ -113,7 +113,9 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     from app.auth.jwt import create_access_token
 
     sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
-    connector = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    connector = mint_mcp_oauth_token("admin1", "admin@test.com")
     for token in (sandbox, connector):
         headers = {"Authorization": f"Bearer {token}"}
         blocked = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=headers)

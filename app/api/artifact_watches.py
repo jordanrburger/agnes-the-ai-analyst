@@ -28,7 +28,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.artifacts import _actor, _service, _translate
+from app.api.artifacts import AuthHeaderIn, _actor, _service, _translate
 from app.api.artifacts_models import (
     ArtifactWatch,
     ArtifactWatchesResponse,
@@ -76,6 +76,11 @@ class WatchChannelCreate(BaseModel):
         default=False,
         description="Make this the default channel a watch without a channel uses (your first channel always is).",
     )
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="url channels: one request header added to every delivery and test send "
+        "(e.g. Authorization). Needs the server's vault key; the value is never returned.",
+    )
 
 
 class WatchChannelUpdate(BaseModel):
@@ -85,6 +90,10 @@ class WatchChannelUpdate(BaseModel):
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
     is_default: bool | None = Field(default=None, description="true = make this your default channel.")
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="url channels: omit to keep the header, an object to replace it, null to remove it.",
+    )
 
 
 class WatchCreate(BaseModel):
@@ -151,6 +160,7 @@ def create_watch_channel(
             "deliver_to": row.get("deliver_to"),
             "digest": row["digest_minutes"],
             "is_default": bool(row.get("is_default")),
+            "auth_header_name": row.get("auth_header_name"),
         },
     )
     return row
@@ -170,7 +180,12 @@ def update_watch_channel(
         row = w.update_channel(uid, channel_id, **fields)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    log_safe(user_id=uid, action="artifact.watch_channel.update", resource=row["id"], params={"fields": sorted(fields)})
+    log_safe(
+        user_id=uid,
+        action="artifact.watch_channel.update",
+        resource=row["id"],
+        params={"fields": sorted(fields), "auth_header_name": row.get("auth_header_name")},
+    )
     return row
 
 
@@ -218,6 +233,10 @@ _require_manage = require_artifact_level("manage")
 
 class WebhookTestUrl(BaseModel):
     url: str = Field(max_length=2048, description="The receiver to try — it need not be a saved webhook yet.")
+    auth_header: AuthHeaderIn | None = Field(
+        default=None,
+        description="One request header added to the test send. Nothing is stored.",
+    )
 
 
 @router.post(
@@ -234,7 +253,12 @@ def send_webhook_test_url(
     rules refuse; ``429`` past ``max_webhook_tests_per_hour``."""
     user, pub, level = ctx
     try:
-        result = svc.send_test_url(actor=_actor(user, level=level), artifact_id=pub["id"], url=body.url)
+        result = svc.send_test_url(
+            actor=_actor(user, level=level),
+            artifact_id=pub["id"],
+            url=body.url,
+            auth_header=body.auth_header.model_dump() if body.auth_header is not None else None,
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
     # The URL is the caller's content, not ours to keep: only the outcome.

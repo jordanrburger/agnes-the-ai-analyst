@@ -69,6 +69,10 @@ def _label(node: dict) -> str:
     return f"{node['id'][:8]}  {name}{pinned}{status}  {node.get('conversations', 0)} conversations{success}"
 
 
+def _rate(value: float | None) -> str:
+    return "—" if value is None else f"{value:.0%}"
+
+
 @taxonomy_app.command("list")
 def taxonomy_list(
     days: int = typer.Option(30, "--days", min=1, max=365, help="Window for each node's success rate."),
@@ -130,6 +134,12 @@ def taxonomy_show(
         typer.echo(f"Path: {path}")
     if current.get("description"):
         typer.echo(f"Description: {_plain(current['description'])}")
+    impact = current.get("impact")
+    if impact:
+        typer.echo(
+            f"Memory impact: {impact['attributed']} used an item, {_rate(impact['attributed_success_rate'])} succeeded;"
+            f" {impact['unattributed']} in the same Topics used none, {_rate(impact['unattributed_success_rate'])} succeeded"
+        )
     for child in data.get("children") or []:
         typer.echo(f"  {_label(child)}")
     conversations = data.get("conversations") or []

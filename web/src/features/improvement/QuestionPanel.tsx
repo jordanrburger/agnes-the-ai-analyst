@@ -278,7 +278,7 @@ export function questionAside(
     open: question !== undefined,
     label: 'Question details',
     onClose: handlers.close,
-    title: question ? 'Question' : '',
+    title: question?.subject ?? '',
     subtitle:
       question && grouped ? `${question.wordings.length} wordings of one question` : undefined,
     focusKey: question?.question_id,

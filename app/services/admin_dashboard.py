@@ -42,6 +42,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from src.request_memo import memoized
 
 logger = logging.getLogger(__name__)
 
@@ -340,7 +341,10 @@ def _data_package_grants() -> list[dict]:
     from src.repositories import data_packages_repo, resource_grants_repo
 
     usage = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG, include_deleted=True)
-    grants = resource_grants_repo().list_all(resource_type="data_package")
+    grants = memoized(
+        ("resource_grants_list_all", "data_package"),
+        lambda: resource_grants_repo().list_all(resource_type="data_package"),
+    )
     return [g for g in grants if not usage or g["resource_id"] != usage["id"]]
 
 
@@ -505,8 +509,6 @@ def _readable_connection_ids_uncached() -> set[str]:
 
 
 def readable_connection_ids() -> set[str]:
-    from src.request_memo import memoized
-
     return set(memoized(("readable_connection_ids",), _readable_connection_ids_uncached))
 
 
@@ -525,9 +527,9 @@ def _area_data() -> dict:
         table_registry_repo,
     )
 
-    tables = table_registry_repo().list_all()
+    tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
     packages_repo = data_packages_repo()
-    member_ids = packages_repo.list_member_ids_bulk()
+    member_ids = memoized(("package_member_ids_bulk",), packages_repo.list_member_ids_bulk)
     packaged: set[str] = set()
     for ids in member_ids.values():
         packaged.update(ids)
@@ -551,7 +553,7 @@ def _area_data() -> dict:
         "sources_unhealthy": sum(1 for c in connections if not connection_is_readable(c, secrets)),
         "tables": len(tables),
         "own_tables": len(own),
-        "packages": len(_admin_packages(packages_repo.list())),
+        "packages": len(_admin_packages(memoized(("data_packages_list", None), packages_repo.list))),
         "packages_with_tables": sum(1 for ids in member_ids.values() if ids),
         "packages_with_own_tables": sum(1 for ids in member_ids.values() if own.intersection(ids)),
         "unpackaged": sum(1 for t in tables if _is_distributable(t) and t["id"] not in packaged),
@@ -618,10 +620,13 @@ def _delivery(
     from src.service_accounts import is_person
 
     packages = data_packages_repo()
-    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    member_ids_by_package = memoized(("package_member_ids_bulk",), packages.list_member_ids_bulk)
+    with_tables = {pid for pid, ids in member_ids_by_package.items() if ids}
     deliverable = {
         p["id"]
-        for p in _admin_packages(packages.list(limit=100000))
+        for p in _admin_packages(
+            memoized(("stack_registry_rows", str(ResourceType.DATA_PACKAGE)), lambda: packages.list(limit=100000))
+        )
         if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
     }
     people = {u["id"] for u in active_users if is_person(u)} - admin_members
@@ -669,7 +674,7 @@ def _area_access() -> dict:
     """Packages, the ones a group can actually reach, and the grants doing it."""
     from src.repositories import data_packages_repo
 
-    packages = _admin_packages(data_packages_repo().list())
+    packages = _admin_packages(memoized(("data_packages_list", None), data_packages_repo().list))
     grants = _data_package_grants()
     granted_ids = {g["resource_id"] for g in grants}
     shared = sum(1 for p in packages if p["id"] in granted_ids)
@@ -953,16 +958,12 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
                 else "No package has reached anyone besides admins yet."
             ),
             why=(
-                "Simulate a person to see the instance exactly as their groups leave it — the packages, "
+                "Open a person's page to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
             facts=[{"n": reached_people, "label": "reached"}],
-            # The Simulate LENS, not the Access workspace: Simulate is a real
-            # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
-            # while landing on the grant editor is the one broken promise this
-            # step cannot afford — seeing it as they see it is its whole job.
-            href="/admin/access?lens=simulate",
-            cta="Simulate a person",
+            href="/admin/users",
+            cta="Check a person's access",
         )
     )
     return steps

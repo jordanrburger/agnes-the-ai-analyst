@@ -260,8 +260,8 @@ What this does not cover:
   duplicate written before version 13 and sorts after the other holder, both
   rows stay.
 
-The first five tables are filtered to the caller's own rows (admins see
-everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+The first five tables are filtered to the caller's own rows (a full-surface
+admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -282,8 +282,12 @@ Grant the package to a group (`/admin/access`, or `agnes admin grant create
 <group> data_package <pkg-id>`) and its members can read the five own-rows
 tables, still filtered to their own rows; without the grant every table in
 the package is absent from `agnes catalog` and a `SELECT` against any of them
-returns 403 naming the package. Admins are unaffected (god-mode) and keep the
-unscoped view on all seven tables. Agents and co-sessions also keep access
+returns 403 naming the package. Admins on a full-surface credential (a
+browser session, a regular PAT, `agnes init --as-admin`) are unaffected
+(god-mode) and keep the unscoped view on all seven tables; an admin on a
+narrowed `surface='stack'` credential (the default `agnes init` PAT, the
+web-chat sandbox, an MCP connector) needs the grant and is filtered exactly
+like a non-admin grantee. Agents and co-sessions also keep access
 without the grant — their authority is already owner grants ∩ scope. Full
 model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 
@@ -677,7 +681,8 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   for an admin) reads the same ledger as an ordinary `agnes query` table.
 
 **Personal-memory calls.** The calls made for a person's own memory — the
-personal signal pass and the check a captured note passes before it is saved
+personal signal pass, the check a captured note passes before it is saved, and
+the check that the conversation's own notes do not already say it
 (`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
 with an opaque `personal:<random>` `subject_id` and no `session_id` or
 `turn_id`, so neither the ledger row nor its span names the conversation.
@@ -686,7 +691,7 @@ out another person's personal-memory calls, and so does `agnes_llm_calls` for
 an admin, so an admin summing that table gets less than `llm-cost`. The
 aggregates still count every call: `llm-cost` per user, per workload, per model
 and in total is exact, and `by=purpose` (with the memory pipeline view) shows
-the two purposes as one `personal_memory` group, so it gives cost and volume
+the three purposes as one `personal_memory` group, so it gives cost and volume
 but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.
@@ -1052,8 +1057,8 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. |
-| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as `agnes.http.request.duration.sum` and `.count`, without buckets. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
 | `agnes_jobs_oldest_queued_age_seconds` | Gauge | `kind` | **Global.** `now - min(created_at)` by kind, sampled at scrape time from the SAME bounded scan `agnes_jobs_queued` uses (no second DB hit) — every replica reports the same value each scrape. When `agnes_jobs_queued_capped=1`, the scan (ordered `created_at DESC`) may have scanned the true oldest row(s) out of its window, so this value can UNDERSTATE the real oldest-queued age — uncapped, it's exact. Absent for a kind with no queued jobs (same as `agnes_jobs_queued`). | `max() by (kind)` — same reasoning as `agnes_jobs_queued`; never `sum()`, which is meaningless for an age value and N-counts the same reading by however many replicas were scraped. |
@@ -1102,14 +1107,33 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
-`sum / count` is the exact mean, while percentiles are only as accurate as the
-bucket a value falls in, because the agent places each bucket's samples at
-about the bucket's lower bound. The Prometheus `role` label is renamed to
-`process_role` so it does not collide with the module's `role` (prod/dev) host
-tag. Every other series stays local, because per-route HTTP histograms would
-each become billable custom metrics. Per-turn values (to the millisecond, for
+two groups of series, each its own check instance in the label:
+
+- the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+  `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+  `sum / count` is the exact mean, while percentiles are only as accurate as
+  the bucket a value falls in, because the agent places each bucket's samples
+  at about the bucket's lower bound;
+- the HTTP request series, as `agnes.http.request.duration.sum` and
+  `agnes.http.request.duration.count` (tags `method`, `path_template`,
+  `process_role`) and `agnes.http.requests.count` (the same plus `status`).
+  `path_template` is the matched route template, so a dashboard reads latency
+  and errors per endpoint. The recorded duration is the time until the
+  response headers are sent (the middleware stops the clock when the route
+  returns), so a streamed body is not included; `sum / count` is the exact mean
+  of that, including requests longer than the histogram's largest bucket
+  (10 s). The buckets are not
+  shipped: as a distribution they would cost five custom metrics per
+  route-and-method combination and could not place anything above 10 s, while
+  `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
+  combinations and 230 with status, so about 650 custom metrics. No
+  percentiles or maximum per endpoint. The `replica` label is dropped; every
+  module VM runs one app process.
+
+The Prometheus `role` label is renamed to `process_role` so it does not collide
+with the module's `role` (prod/dev) host tag. Every other series stays local.
+Percentiles of the chat distributions are queryable only once they are
+enabled on the metric in Datadog, which neither is. Per-turn values (to the millisecond, for
 every turn that produced a token) come from the `chat_turn_start_latency` log
 line above, which reaches Datadog with the container logs. See
 [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.

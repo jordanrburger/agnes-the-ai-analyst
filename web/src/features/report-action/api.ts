@@ -4,14 +4,12 @@ import type { components } from '../../api/schema'
 
 export type ActionDeclaration = components['schemas']['ActionDeclaration']
 export type ActionsList = components['schemas']['ActionsList']
+export type ActionPreview = components['schemas']['ActionPreview']
 export type ActionRun = components['schemas']['ActionRun']
-export type PolicyTool = components['schemas']['PolicyTool']
-export type ApprovalAnswer = components['schemas']['ApprovalAnswerOut']
 
 export interface ActionEntity {
   artifactId: string
   version: number
-  declared: boolean
   action: Pick<ActionDeclaration, 'id' | 'label'> & Partial<ActionDeclaration>
 }
 
@@ -26,19 +24,10 @@ export interface FrozenInput {
   verification: { status: string; reason: string | null; metric_name: string | null } | null
 }
 
-export interface ExternalCall {
-  approval_id: string
-  state: string
-  expires_at: string | null
-  source: string | null
-  tool: string | null
-  arguments: Record<string, unknown> | null
-  retired_reason: string | null
-  resolved: boolean
-}
-
 export const reportActionKeys = {
   actions: (artifactId: string) => ['report-action', artifactId, 'actions'] as const,
+  preview: (artifactId: string, actionId: string, previewId: string) =>
+    ['report-action', artifactId, actionId, 'preview', previewId] as const,
   run: (artifactId: string, runId: string) => ['report-action', artifactId, 'run', runId] as const,
 }
 
@@ -55,18 +44,11 @@ export function reportActionApi(api: ApiClient) {
       actionId: string,
       version: number,
       results: Record<string, string>,
-    ) =>
+    ): Promise<ActionPreview> =>
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/actions/{action_id}/prepare', {
           params: { path: { artifact_id: artifactId, action_id: actionId } },
           body: { expected_version: version, results },
-        }),
-      ),
-    confirm: (artifactId: string, runId: string, payloadHash: string) =>
-      unwrap(
-        api.POST('/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm', {
-          params: { path: { artifact_id: artifactId, run_id: runId } },
-          body: { payload_hash: payloadHash },
         }),
       ),
     run: (artifactId: string, runId: string): Promise<ActionRun> =>
@@ -75,27 +57,28 @@ export function reportActionApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId, run_id: runId } },
         }),
       ),
-    answer: (
-      artifactId: string,
-      runId: string,
-      approvalId: string,
-      decision: 'allow' | 'deny',
-    ): Promise<ApprovalAnswer> =>
+    preview: (artifactId: string, actionId: string, previewId: string): Promise<ActionPreview> =>
       unwrap(
-        api.POST('/api/artifacts/{artifact_id}/action-runs/{run_id}/approval', {
-          params: { path: { artifact_id: artifactId, run_id: runId } },
-          body: { approval_id: approvalId, decision },
+        api.GET('/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}', {
+          params: {
+            path: { artifact_id: artifactId, action_id: actionId, preview_id: previewId },
+          },
         }),
       ),
   }
 }
 
-export function inputsOf(run: ActionRun): FrozenInput[] {
-  return (run.inputs ?? []) as unknown as FrozenInput[]
+export function inputsOf(preview: ActionPreview): FrozenInput[] {
+  return preview.inputs as unknown as FrozenInput[]
 }
 
-export function approvalOf(run: ActionRun): ExternalCall | null {
-  return (run.approval ?? null) as ExternalCall | null
+export function chatHref(preview: ActionPreview): string {
+  const params = new URLSearchParams({
+    artifact: preview.artifact_id,
+    action: preview.action_id,
+    action_preview: preview.id,
+  })
+  return `/chat?${params.toString()}`
 }
 
 export function resultsFromSearch(search: string): Record<string, string> {
@@ -105,6 +88,3 @@ export function resultsFromSearch(search: string): Record<string, string> {
   })
   return out
 }
-
-export const RUNNING = 'running'
-export const RELEASED = ['failed', 'cancelled', 'expired']

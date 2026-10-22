@@ -13,6 +13,12 @@ import { ENFORCEMENT_MODES, connectionMode } from './bigquery'
 import { sourcePipeline } from './model'
 import { storedAuth } from './snowflake'
 import { addTablesHref, configOf, type SourceActions } from './SourceActions'
+import type { ApiClient } from '../../api/client'
+import type { AdminDataSourcesClient } from './api'
+import { SharePointAccess } from './SharePointAccess'
+import { SharePointLegacy } from './SharePointLegacy'
+import { SharePointOps } from './SharePointOps'
+import { SharePointSettings } from './SharePointSettings'
 import type { DataSource, SourceConnection } from './types'
 
 const count = (n: number | undefined) => String(n ?? 0)
@@ -22,6 +28,9 @@ const ENFORCEMENT_MEANING = {
     'Every query runs as the connection’s service identity; Agnes grants decide who sees which table.',
   passthrough: 'Every query runs as the person asking, with their own BigQuery permissions.',
 } as const
+
+const PASSTHROUGH_PREREQUISITES =
+  'Passthrough needs three things: every user connects their Google account (on their profile, or by signing in with Google); every user holds roles/bigquery.jobUser on the billing project plus read access to the data in BigQuery; and no materialized (saved-query) BigQuery tables on this connection.'
 
 const PIPELINE_HREF: Record<string, string> = {
   'Cost guard': '/admin/server-config',
@@ -120,7 +129,10 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
     const mode = connectionMode(c)
     facts.push({
       label: 'Enforcement',
-      title: ENFORCEMENT_MEANING[mode],
+      title:
+        mode === 'passthrough'
+          ? `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`
+          : `${ENFORCEMENT_MEANING[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
       value: ENFORCEMENT_MODES.find((m) => m.value === mode)?.label,
       edit: {
         kind: 'menu',
@@ -145,7 +157,11 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
     facts.push({
       label: 'Storage token',
       value: withActions(
-        c.has_secret ? 'Stored in the vault' : 'From the environment or the connector default',
+        c.has_secret
+          ? 'Stored in the vault'
+          : c.token_env
+            ? `Environment variable ${c.token_env}`
+            : 'Not set',
         <ButtonInline onClick={() => actions.setToken('storage')}>
           {c.has_secret ? 'Rotate' : 'Set token'}
         </ButtonInline>,
@@ -294,7 +310,17 @@ function DerivedSection({ source, actions }: { source: DataSource; actions: Sour
   )
 }
 
-export function SourceDetail({ source, actions }: { source: DataSource; actions: SourceActions }) {
+export function SourceDetail({
+  source,
+  actions,
+  client,
+  api,
+}: {
+  source: DataSource
+  actions: SourceActions
+  client: AdminDataSourcesClient
+  api: ApiClient
+}) {
   const next = source.feeds?.next
   const connection = actions.connection
   return (
@@ -332,6 +358,18 @@ export function SourceDetail({ source, actions }: { source: DataSource; actions:
             Edit sharing
           </AppLink>
         </SidePanelSection>
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointOps source={source} client={client} api={api} />
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointAccess source={source} client={client} connection={actions.connection} />
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointSettings source={source} client={client} connection={actions.connection} />
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointLegacy connectionId={source.id} client={client} />
       )}
       <SidePanelSection title="Pipeline">
         <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />

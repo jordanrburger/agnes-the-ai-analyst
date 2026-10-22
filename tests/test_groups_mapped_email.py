@@ -182,7 +182,7 @@ def test_admin_groups_template_uses_mapped_email_in_subtitle(fresh_db):
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/access",
+        "/_legacy/admin/access",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -238,7 +238,7 @@ def test_admin_groups_template_renders_origin_pill_and_mapped_email(fresh_db, mo
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/access",
+        "/_legacy/admin/access",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )

@@ -208,7 +208,7 @@ class Run:
         self.extra.append(ctx)
         page = ctx.new_page()
         self.page = page
-        page.goto(f"{MAIN}/admin/access?lens=simulate")
+        page.goto(f"{MAIN}/_legacy/admin/access?lens=simulate")
         page.get_by_role("tab", name=re.compile(r"^By person")).click()
         page.get_by_role("button", name=re.compile(re.escape(email))).click()
         page.get_by_role("button", name=re.compile(r"^View a page as them")).click()

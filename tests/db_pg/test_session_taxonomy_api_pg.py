@@ -214,3 +214,40 @@ def test_a_rebuild_respects_pins_and_retirements_made_while_it_ran(world):
     assert parents == {pinned["id"]: category["id"], loose["id"]: "new-cat"}
     assert session_taxonomy_repo().node("new-cat")["node"]["parent_id"] is None
 
+
+FACETS = "/api/admin/session-analysis/facets"
+
+
+def test_q_finds_conversations_by_every_word_of_their_label_or_summary(world, monkeypatch):
+    import app.api.admin_session_taxonomy_health as gate
+
+    client, admin = world["client"], _auth(world["admin_token"])
+    assert client.get(FACETS, params={"q": "late"}, headers=admin).status_code == 404
+
+    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
+    page = client.get(FACETS, params={"q": "QUESTION Late"}, headers=admin).json()
+    assert page["total"] == 3 and {row["task_label"] for row in page["rows"]} == {"late invoices"}
+    assert client.get(FACETS, params={"q": "late forecast"}, headers=admin).json()["total"] == 0
+
+
+def test_q_reads_like_wildcards_as_plain_text(world, monkeypatch):
+    import app.api.admin_session_taxonomy_health as gate
+
+    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
+    client, admin = world["client"], _auth(world["admin_token"])
+    assert client.get(FACETS, params={"q": "%"}, headers=admin).json()["total"] == 0
+    assert client.get(FACETS, params={"q": "late_invoices"}, headers=admin).json()["total"] == 0
+
+
+def test_theme_topic_and_trend_follow_the_taxonomy(world, monkeypatch):
+    import app.api.admin_session_taxonomy_health as gate
+
+    monkeypatch.setattr(gate, "hierarchy_enabled", lambda: True)
+    client, admin = world["client"], _auth(world["admin_token"])
+    tree = client.get(ROOT, params={"trend": "true"}, headers=admin).json()
+    topic = next(n for n in tree["nodes"] if n["level"] == "topic")
+    (theme,) = [n for n in tree["nodes"] if n["level"] == "theme"]
+
+    assert [len(n["trend"]) for n in tree["nodes"]] == [4] * len(tree["nodes"])
+    assert client.get(FACETS, params={"topic": topic["id"]}, headers=admin).json()["total"] == 3
+    assert client.get(FACETS, params={"theme": theme["id"]}, headers=admin).json()["total"] == 6

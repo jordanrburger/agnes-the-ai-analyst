@@ -53,7 +53,7 @@ def helper_memory_options(limit):
 
 
 @contextmanager
-def admission(client, requested, *, replace_name=None, start_container=None):
+def admission(client, requested, *, replace_name=None, start_container=None, serialize=False):
     import docker.errors
 
     from app.secrets import _state_dir
@@ -70,7 +70,7 @@ def admission(client, requested, *, replace_name=None, start_container=None):
         reserve = _reserve()
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=503, detail="host_memory_capacity_exceeded") from exc
-    if reserve == 0:
+    if reserve == 0 and not serialize:
         yield existing()
         return
     path = _state_dir() / "host-memory-admission.lock"
