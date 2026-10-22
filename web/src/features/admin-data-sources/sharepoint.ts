@@ -47,6 +47,11 @@ export const EMPTY_SP_FORM: SpForm = {
   secret: '',
 }
 
+export const PEM_ACCEPT = {
+  'application/x-pem-file': ['.pem', '.crt', '.cer', '.key'],
+  'text/plain': ['.txt', '.pem', '.crt', '.cer', '.key'],
+}
+
 export function pemCheck(pem: string): { ok: boolean; text: string } | null {
   const text = pem.trim()
   if (!text) return null
