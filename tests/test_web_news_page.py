@@ -58,7 +58,7 @@ def _publish(conn, *, intro: str, content: str):
     repo.publish_draft(by="alice@x")
 
 
-def test_news_page_empty_state(fresh_db):
+def test_news_page_serves_the_shell(fresh_db):
     from src.db import get_system_db, close_system_db
 
     conn = get_system_db()
@@ -67,9 +67,9 @@ def test_news_page_empty_state(fresh_db):
     finally:
         conn.close()
         close_system_db()
-    r = c.get("/_legacy/news")
+    r = c.get("/news")
     assert r.status_code == 200
-    assert "No news yet" in r.text
+    assert 'id="agnes-spa"' in r.text
 
 
 def test_news_page_redirects_anon(fresh_db):
@@ -145,23 +145,6 @@ def _admin_client(conn):
     c = TestClient(app)
     c.cookies.set("access_token", create_access_token(user_id=uid, email="admin@example.com"))
     return c
-
-
-def test_news_page_body_class_is_server_rendered(fresh_db):
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        c = _client_with_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    r = c.get("/_legacy/news")
-    assert r.status_code == 200
-    assert 'class="news-page"' in r.text, "/news must carry its body class in the markup"
-    assert "classList.add('news-page')" not in r.text, (
-        "/news adds its styling body class from JS — the page paints unstyled first"
-    )
 
 
 def test_admin_news_body_class_is_server_rendered(fresh_db):

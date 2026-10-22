@@ -265,7 +265,6 @@ _GRANDFATHERED_GET_SYSTEM_DB: set[str] = {
     "app/chat/agent_profile.py",
     "app/main.py",
     "app/marketplace_server/git_router.py",
-    "app/web/router.py",
     "cli/commands/admin.py",
     # cli/commands/admin_data_semantics.py — migrated to factory getters
     # (see the matching note in _GRANDFATHERED_DIRECT_INSTANTIATION); removed.

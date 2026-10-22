@@ -78,15 +78,19 @@ class TestProviderAllowedDefault:
         assert provider_allowed("email") is True
 
 
+def _offered(client) -> str:
+    return "\n".join(p["label"] for p in client.get("/api/auth/login-options").json()["providers"])
+
+
 class TestLoginPageDefaultOffering:
     """End-to-end: what `/login` actually renders."""
 
     def test_unset_offers_google_and_password_not_email(self, make_client):
         client = make_client(None, google_configured=True)
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Google" in html
-        assert "Sign in with Email & Password" in html or "Sign in with Email &amp; Password" in html
-        assert "Sign in with Email Link" not in html
+        offered = _offered(client)
+        assert "Sign in with Google" in offered
+        assert "Sign in with Email & Password" in offered or "Sign in with Email &amp; Password" in offered
+        assert "Sign in with Email Link" not in offered
 
     def test_unset_without_google_offers_password_only(self, make_client):
         # A password holder must exist for password to be a genuinely
@@ -101,15 +105,15 @@ class TestLoginPageDefaultOffering:
         users_repo().create(
             id="pw-holder-1", email="holder@test.com", name="Holder", password_hash=PasswordHasher().hash("x" * 12)
         )
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Google" not in html
-        assert "Sign in with Email & Password" in html or "Sign in with Email &amp; Password" in html
-        assert "Sign in with Email Link" not in html
+        offered = _offered(client)
+        assert "Sign in with Google" not in offered
+        assert "Sign in with Email & Password" in offered or "Sign in with Email &amp; Password" in offered
+        assert "Sign in with Email Link" not in offered
 
     def test_explicit_email_in_providers_offers_magic_link(self, make_client):
         client = make_client("email,password")
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Email Link" in html
+        offered = _offered(client)
+        assert "Sign in with Email Link" in offered
 
 
 class TestRescueBehaviorUnchanged:
@@ -233,5 +237,5 @@ class TestZeroDoorEmailRescueEndToEnd:
 
     def test_magic_link_only_instance_keeps_its_door(self, make_client):
         client = make_client(None, google_configured=False)
-        html = client.get("/_legacy/login").text
-        assert "Sign in with Email Link" in html
+        offered = _offered(client)
+        assert "Sign in with Email Link" in offered
