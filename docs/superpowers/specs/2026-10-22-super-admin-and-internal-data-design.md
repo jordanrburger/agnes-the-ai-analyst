@@ -1,6 +1,6 @@
 # Super admin and internal data access — design
 
-Status: owner decisions recorded 2026-10-22; awaiting approval of the document. File references are at `origin/main`
+Status: approved by the owner 2026-10-22 (decisions 1–16). File references are at `origin/main`
 `64ca4a0712`.
 
 ## Why
