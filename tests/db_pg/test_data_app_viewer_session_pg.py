@@ -186,3 +186,47 @@ def test_a_refused_session_gets_no_viewer_data_token_on_a_websocket(world, monke
 
     assert exc.value.code == 4403
     assert connected == []
+
+
+def _pat(name: str) -> tuple[str, str]:
+    import hashlib
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token("owner1", "owner@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id="owner1",
+        name=name,
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    return token_id, token
+
+
+def _viewer_token_via_bearer(world, token: str) -> str:
+    from app.auth.data_app_viewer import VIEWER_TOKEN_HEADER
+
+    served = world.client.get(f"/apps/{SLUG}/hello", headers=_auth(token))
+    assert served.status_code == 200, served.text
+    return world.upstream.requests[-1].headers[VIEWER_TOKEN_HEADER]
+
+
+@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["pat", "preview"])
+def test_a_viewer_token_dies_with_the_pat_it_was_minted_from(world, mint):
+    from src.repositories import access_token_repo
+
+    pat_id, pat = _pat("cli")
+    viewer_token = mint(world, pat)
+    assert _query(world, viewer_token).status_code == 200
+
+    access_token_repo().revoke(pat_id)
+
+    r = _query(world, viewer_token)
+    assert r.status_code == 401, r.text
+    assert world.runner.calls[1:] == []
