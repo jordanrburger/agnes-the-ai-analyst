@@ -20,7 +20,7 @@ mount or absorb them.
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
 - [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line has no "N tools aren't available to you" warning yet)
-- [ ] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (partial: the ⋯ menu holds Copy transcript, Rename topic, Mark done and Open as a separate chat at every width; Session files, Agent settings and Agent panel not yet)
+- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width; Session files opens a side panel with downloads, Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
 - [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
 - [x] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics` (React: `journeys.ts`; enabled by the `web_journey_metrics` bootstrap flag)
@@ -71,7 +71,7 @@ mount or absorb them.
 - [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
 - [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
-- [ ] Rewritten user message offers "Show original text" — `_originalTextDisclosure`
+- [x] Rewritten user message offers "Show original text" — `_originalTextDisclosure` (React: `userBlocks.ts` parses the attached-artifact, run, upload and selection blocks into chips, a quote and the question)
 
 ### Tool steps
 
@@ -138,8 +138,8 @@ mount or absorb them.
 - [x] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
 - [x] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits` (React: `pendingSubmits.ts`)
 - [x] Failed submit: "Your question is back in the box." — `_submitFailureNotice` (React: a notice with "Try again")
-- [ ] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit`
-- [ ] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn`
+- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: the text comes back; the React composer has no artifact or selection chips yet, so slice 2 must return the chips it adds)
+- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text under the Jinja key `agnes-chat-draft:<id>`; slice 2 must add attachments and artifacts when the composer gets them)
 - [x] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
 - [x] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
 - [x] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`

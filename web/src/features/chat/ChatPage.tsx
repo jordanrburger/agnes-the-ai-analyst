@@ -71,25 +71,29 @@ export const ChatPage = ({
   const lookupThread = row
     ? rowThread === 'main' || rowThread === 'topic'
     : chatId !== null && !sessions.isPending
-  const topic = useQuery({
-    queryKey: ['chat', 'topic', chatId],
-    queryFn: () => client.topic(chatId ?? ''),
-    enabled: chatId !== null && lookupThread,
-    retry: false,
-    meta: { errorShownInline: true },
-  })
-  const threadKind = row ? rowThread : topic.data?.kind
-  const isTopic = threadKind === 'topic'
-  const threadKnown = row !== undefined || (!sessions.isPending && !topic.isPending)
-  const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const rail = useQuery({
     queryKey: ['chat', 'rail'],
     queryFn: () => client.rail(),
-    enabled: threadKind === 'main',
+    enabled: chatId !== null && lookupThread,
     staleTime: 60_000,
+    retry: false,
     meta: { errorShownInline: true },
   })
-  const personal = rail.data?.find((r) => r.session_id === chatId)?.is_personal_agent === true
+  const railRow = rail.data?.find((r) => r.session_id === chatId)
+  const topic = useQuery({
+    queryKey: ['chat', 'topic', chatId],
+    queryFn: () => client.topic(chatId ?? ''),
+    enabled: chatId !== null && lookupThread && !rail.isPending && !railRow,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+  const threadKind = row ? rowThread : railRow ? 'main' : topic.data?.kind
+  const isTopic = threadKind === 'topic'
+  const threadKnown =
+    row !== undefined ||
+    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+  const newestFirst = threadKind === 'main' || threadKind === 'topic'
+  const personal = railRow?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -196,17 +200,17 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
-  const agentId = row?.agent_id ?? topic.data?.agent_id
+  const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
   const menu: OverflowMenuItem[] = chatId
     ? [
-        { label: 'Session files', onSelect: () => setFilesOpen(true) },
+        { label: 'Session files', onSelect: () => setFilesOpen(true), keepFocus: true },
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
         ...(isTopic && !topicClosed
           ? [
-              { label: 'Rename topic', onSelect: () => setRenaming(true) },
+              { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
               {
                 label: 'Mark done',
                 onSelect: () =>
@@ -220,12 +224,11 @@ export const ChatPage = ({
               },
             ]
           : []),
-        ...(row?.agent_thread === 'main' && row.agent_id
+        ...(threadKind === 'main' && agentId
           ? [
               {
                 label: 'Open as a separate chat',
                 onSelect: () => {
-                  const agentId = row.agent_id ?? undefined
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
                     () => toast.error('Could not start a chat with that agent.'),
