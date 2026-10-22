@@ -265,6 +265,7 @@ def enable_telemetry(
     grants = _grants()
     if "claude-code" in targets:
         if _claude_installed():
+            telemetry_token.write_helper(server)
             rows.append(telemetry_setup.apply_claude(server, force=force, previous=grants.get("claude-code")))
         else:
             rows.append(
@@ -374,7 +375,10 @@ def disable(
     record = telemetry_token.load()
     rows: list[dict] = []
     if "claude-code" in targets:
-        rows.append(telemetry_setup.remove_claude(grants.get("claude-code")))
+        claude_row = telemetry_setup.remove_claude(grants.get("claude-code"))
+        if claude_row["status"] in DISABLE_DONE:
+            telemetry_token.clear_helper()
+        rows.append(claude_row)
     if "codex" in targets:
         if is_default():
             rows.append(telemetry_setup.remove_codex(grants.get("codex"), record["token"] if record else None))

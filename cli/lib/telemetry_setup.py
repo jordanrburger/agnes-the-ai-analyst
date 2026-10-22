@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
-import shutil
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -36,21 +35,17 @@ def _row(stage: str, status: str, detail: str = "", grant: dict | None = None) -
     return {"stage": stage, "status": status, "detail": detail, "grant": grant}
 
 
-def _agnes_binary() -> str:
-    found = shutil.which("agnes")
-    return str(Path(found)) if found else str(Path(sys.argv[0]).resolve())
-
-
 def claude_values(server_url: str) -> tuple[dict[str, str], str]:
-    from cli.profile import active_profile
+    from cli.lib.telemetry_token import helper_path
 
     env = {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": f"{server_url.rstrip('/')}/api/otlp"}
-    return env, _helper_command(_agnes_binary(), active_profile())
+    return env, _helper_command(str(helper_path()))
 
 
-def _helper_command(binary: str, profile: str) -> str:
-    args = [binary, "--profile", profile, "telemetry", "headers"]
-    return subprocess.list2cmdline(args) if sys.platform == "win32" else shlex.join(args)
+def _helper_command(path: str) -> str:
+    if sys.platform != "win32":
+        return shlex.quote(path)
+    return path if re.fullmatch(r"[A-Za-z0-9_.:\\-]+", path) else f'"{path}"'
 
 
 def _exporter_body(server_url: str, token: str) -> str:

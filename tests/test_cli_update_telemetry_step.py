@@ -33,6 +33,7 @@ def _enable(env, *, claude=True, codex=True):
     telemetry_token.save(record)
     grants = {}
     if claude:
+        telemetry_token.write_helper(SERVER)
         grants["claude-code"] = telemetry_setup.apply_claude(SERVER, force=False)["grant"]
     if codex:
         grants["codex"] = telemetry_setup.apply_codex(SERVER, "SECRET", force=False)["grant"]
@@ -112,11 +113,14 @@ def test_server_change_reports_the_claude_row_as_a_warning(env):
     from cli.config import save_config
 
     save_config({"server": "https://b.example.com"})
+    assert (env / "agnes" / "telemetry-headers.json").exists()
     row = _run()
     assert row["status"] == "warning"
     assert "claude-code=no_token" in row["detail"]
     assert "helper refuses" in row["detail"]
     assert SERVER in row["detail"]
+    assert not (env / "agnes" / "telemetry-headers.json").exists()
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == "https://b.example.com/api/otlp"
 
 
 def test_non_default_profile_skips_codex(env, monkeypatch):
@@ -144,6 +148,23 @@ def test_a_grant_holding_a_token_is_migrated(env):
     assert "SECRET" in (env / "agnes" / "config.yaml").read_text()
     _run()
     assert "SECRET" not in (env / "agnes" / "config.yaml").read_text()
+
+
+def test_update_moves_an_earlier_cli_helper_to_the_helper_file(env):
+    from cli.config import save_config
+
+    grants = _enable(env, codex=False)
+    legacy = "/home/u/.local/bin/agnes --profile default telemetry headers"
+    data = _settings(env)
+    data["otelHeadersHelper"] = legacy
+    (env / "claude" / "settings.json").write_text(json.dumps(data))
+    save_config({"telemetry_grant": {"claude-code": {**grants["claude-code"], "otelHeadersHelper": legacy}}})
+    (env / "agnes" / "telemetry-headers.json").unlink()
+    row = _run()
+    assert row["status"] == "ok", row
+    assert _settings(env)["otelHeadersHelper"] == str(env / "agnes" / "telemetry-headers.sh")
+    header = json.loads((env / "agnes" / "telemetry-headers.json").read_text())
+    assert header == {"Authorization": "Bearer SECRET"}
 
 
 @pytest.fixture

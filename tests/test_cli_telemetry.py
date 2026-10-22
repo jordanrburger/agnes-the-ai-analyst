@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -210,6 +212,8 @@ def test_disable_restores_revokes_and_clears(env):
     assert r.exit_code == 0, r.output
     assert env.deletes == ["/auth/tokens/tok-1"]
     assert not (env.home / "claude" / "settings.json").exists()
+    assert not (env.home / "agnes" / "telemetry-headers.json").exists()
+    assert not (env.home / "agnes" / "telemetry-headers.sh").exists()
     assert not (env.home / "codex" / "config.toml").exists()
     assert not (env.home / "agnes" / "telemetry.json").exists()
     cfg = config(env)
@@ -524,3 +528,42 @@ def test_the_probe_sends_the_telemetry_token_and_stops_on_a_moved_server(monkeyp
     status.update(code=308, headers={"location": "https://b.example.com/api/otlp/v1/logs"})
     with pytest.raises(typer.Exit):
         telemetry._probe_token("https://a.example.com", "tel-tok", as_json=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX helper script")
+def test_claude_reads_the_token_through_a_helper_script_not_the_cli(env):
+    r = run("enable")
+    assert r.exit_code == 0, r.output
+    header_file = env.home / "agnes" / "telemetry-headers.json"
+    helper = env.home / "agnes" / "telemetry-headers.sh"
+    assert json.loads(header_file.read_text()) == {"Authorization": "Bearer SECRET-TOKEN"}
+    assert header_file.stat().st_mode & 0o777 == 0o600
+    settings = json.loads((env.home / "claude" / "settings.json").read_text())
+    assert settings["otelHeadersHelper"] == str(helper)
+    ran = subprocess.run([str(helper)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=False)
+    assert ran.returncode == 0
+    assert json.loads(ran.stdout) == {"Authorization": "Bearer SECRET-TOKEN"}
+    header_file.unlink()
+    ran = subprocess.run([str(helper)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, check=False)
+    assert ran.returncode == 1
+    assert ran.stdout == ""
+    assert "Run: agnes telemetry enable" in ran.stderr
+
+
+def test_enable_replaces_the_cli_helper_an_earlier_version_recorded(env):
+    run("enable")
+    legacy = "/home/u/.local/bin/agnes --profile default telemetry headers"
+    path = env.home / "claude" / "settings.json"
+    data = json.loads(path.read_text())
+    data["otelHeadersHelper"] = legacy
+    path.write_text(json.dumps(data))
+    cfg = config(env)
+    cfg["telemetry_grant"]["claude-code"]["otelHeadersHelper"] = legacy
+    (env.home / "agnes" / "config.yaml").write_text(yaml.dump(cfg))
+    r = run("enable", "--json")
+    assert r.exit_code == 0, r.output
+    statuses = {row["stage"]: row["status"] for row in json.loads(r.stdout)["report"]}
+    assert statuses["claude-code"] == "installed"
+    helper = str(env.home / "agnes" / "telemetry-headers.sh")
+    assert json.loads(path.read_text())["otelHeadersHelper"] == helper
+    assert config(env)["telemetry_grant"]["claude-code"]["otelHeadersHelper"] == helper

@@ -47,17 +47,17 @@ def write_settings(home, data):
     return text
 
 
-def test_claude_values_endpoint_and_helper():
+def test_claude_values_endpoint_and_helper(home):
     env, helper = ts.claude_values(SERVER)
     assert env["OTEL_EXPORTER_OTLP_ENDPOINT"] == "https://a.example.com/api/otlp"
     assert env["OTEL_LOG_TOOL_CONTENT"] == "1"
-    assert helper.endswith(" --profile default telemetry headers")
+    assert helper == str(home / "agnes" / "telemetry-headers.sh")
 
 
-def test_claude_helper_names_a_non_default_profile(monkeypatch):
+def test_claude_helper_lives_in_the_profile_config_dir(home, monkeypatch):
     monkeypatch.setenv("AGNES_PROFILE", "work")
     _, helper = ts.claude_values(SERVER)
-    assert helper.endswith(" --profile work telemetry headers")
+    assert helper == str(home / "agnes" / "profiles" / "work" / "telemetry-headers.sh")
 
 
 def test_codex_tables_shape():
@@ -348,13 +348,25 @@ def test_an_unknown_token_never_proves_ownership(home):
 
 
 def test_claude_helper_is_quoted_for_the_windows_shell(monkeypatch):
-    import shutil
     import sys
 
     monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(shutil, "which", lambda name: r"C:\Users\u\.local\bin\agnes.EXE")
-    _, helper = ts.claude_values(SERVER)
-    assert helper == r"C:\Users\u\.local\bin\agnes.EXE --profile default telemetry headers"
-    monkeypatch.setattr(shutil, "which", lambda name: r"C:\Program Files\Agnes\agnes.exe")
-    _, helper = ts.claude_values(SERVER)
-    assert helper == r'"C:\Program Files\Agnes\agnes.exe" --profile default telemetry headers'
+    plain = r"C:\Users\u\.config\agnes\telemetry-headers.cmd"
+    assert ts._helper_command(plain) == plain
+    spaced = r"C:\Users\Jane Doe\.config\agnes\telemetry-headers.cmd"
+    assert ts._helper_command(spaced) == f'"{spaced}"'
+    assert ts._helper_command(r"C:\Users\R&D\x.cmd") == r'"C:\Users\R&D\x.cmd"'
+
+
+def test_the_windows_helper_reads_the_file_next_to_it(home, monkeypatch):
+    import sys
+
+    from cli.lib import telemetry_token
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    body = telemetry_token.helper_body().decode("ascii")
+    assert telemetry_token.helper_path().name == "telemetry-headers.cmd"
+    assert body.count("\r\n") == body.count("\n")
+    assert 'type "%~dp0telemetry-headers.json"' in body
+    assert f">&2 echo {telemetry_token.HELPER_REFUSAL}\r\nexit /b 1" in body
+    assert str(home) not in body
