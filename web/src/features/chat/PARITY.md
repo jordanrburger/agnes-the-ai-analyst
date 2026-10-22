@@ -100,7 +100,7 @@ mount or absorb them.
 - [x] `attachment_progress` frame shows a warning note — `handleFrame`
 - [x] Auto-scroll follows the stream at the bottom and stops when the reader scrolls up — `maybeScrollToBottom`, `onMessagesScroll`, `stopFollowingStream`
 - [x] "Jump to latest" button — `#chat-jump-latest`, `syncJumpToLatest`
-- [ ] A card waiting on the reader is scrolled into view — `revealWaitingCard`
+- [x] A card waiting on the reader is scrolled into view — `revealWaitingCard` (React: `DecisionView`)
 
 ### WebSocket
 
@@ -238,48 +238,48 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Approvals
 
-- [ ] Approval card in the decision panel: "Run this command?", "Allow {brand} to use “{tool}”?", "Allow {brand} to continue?" — `renderApprovalRequest`, `_askApprovalViaDecisionIsland`, island `decision-panel/ApprovalPanel.tsx`
-- [ ] Plan approval "Start working from this plan?" with the plan rendered — `renderApprovalRequest`, `_approvalObject`
-- [ ] Allow / Deny buttons; publish kind uses "Don't publish" and "This can't be undone." — `_approvalButtons`, `ApprovalPanel.tsx`
-- [ ] Artifact write preview: "Post a comment", "Reply to a comment", "Publish a new version", page preview, live-data and design-system facts — `components/approval_preview.js`, `_approvalPagePreview`
-- [ ] Facts list and "Details" with the command text — `_approvalFacts`, `_approvalDetails`, `_approvalArgFacts`
-- [ ] Deck shown inside the approval — `ApprovalPanel.tsx`
-- [ ] The step waiting on the approval is marked waiting — `_markIslandStepWaiting`
-- [ ] Resolved card collapses to a record: You allowed, You declined, Timed out, Unattended, Stopped — `resolveApprovalCard`, `_collapseApprovalCard`, `ApprovalRecord.tsx`
-- [ ] Step header keeps the decision: "approved by you", "denied by you", "approval timed out", "denied — nobody could answer" — `_stampToolCardApproval`, `_TOOL_APPROVAL_LABELS`
-- [ ] Answer while offline: "Not connected — reconnecting. Try the approval again in a moment." — `renderApprovalRequest`, `_settleApprovalViaDecisionIsland`
-- [ ] Re-sent request after reconnect redraws the card once, keyed by `request_id` — `REPLAYABLE_FRAME_TYPES`, `renderApprovalRequest`
+- [x] Approval card in the decision panel: "Run this command?", "Allow {brand} to use “{tool}”?", "Allow {brand} to continue?" — `renderApprovalRequest`, `_askApprovalViaDecisionIsland`, island `decision-panel/ApprovalPanel.tsx` (decided: the design-system `ToolCallApproval` card sits in the answer at the step that asked, scrolled into view, instead of a panel docked over the composer; the composer reads "Pick an option above…")
+- [x] Plan approval "Start working from this plan?" with the plan rendered — `renderApprovalRequest`, `_approvalObject`
+- [x] Allow / Deny buttons; publish kind uses "Don't publish" and "This can't be undone." — `_approvalButtons`, `ApprovalPanel.tsx` (React: `approvalButtons` labels and danger table from `approval_preview.js`)
+- [x] Artifact write preview: "Post a comment", "Reply to a comment", "Publish a new version", page preview, live-data and design-system facts — `components/approval_preview.js`, `_approvalPagePreview` (React: `approvalPreview.ts` / `ApprovalPreviewBody`; an action's HTML body is a sandboxed, CSP-locked page preview)
+- [x] Facts list and "Details" with the command text — `_approvalFacts`, `_approvalDetails`, `_approvalArgFacts`
+- [x] Deck shown inside the approval — `ApprovalPanel.tsx` (decided: the Jinja approval code draws no deck; a deck reaches an approval only as an action's HTML body, shown as the page preview)
+- [x] The step waiting on the approval is marked waiting — `_markIslandStepWaiting`
+- [x] Resolved card collapses to a record: You allowed, You declined, Timed out, Unattended, Stopped — `resolveApprovalCard`, `_collapseApprovalCard`, `ApprovalRecord.tsx` (React: the island's words — You allowed, You declined, No answer in time, Not answered, Nobody could answer)
+- [x] Step header keeps the decision: "approved by you", "denied by you", "approval timed out", "denied — nobody could answer" — `_stampToolCardApproval`, `_TOOL_APPROVAL_LABELS`
+- [x] Answer while offline: "Not connected — reconnecting. Try the approval again in a moment." — `renderApprovalRequest`, `_settleApprovalViaDecisionIsland`
+- [x] Re-sent request after reconnect redraws the card once, keyed by `request_id` — `REPLAYABLE_FRAME_TYPES`, `renderApprovalRequest`
 
 ### Questions
 
-- [ ] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx`
-- [ ] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
-- [ ] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx`
-- [ ] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland`
-- [ ] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx`
-- [ ] Refused answer reopens the card — `reopenQuestionCard`
-- [ ] Answer while offline: "Not connected — reconnecting. Try answering again in a moment." — `renderQuestionRequest`
-- [ ] Panel cleared on new chat or switch — `_clearQuestionIsland`
-- [ ] Agent question in the transcript: "Waiting for your answer…" states, "Your answer", "Send answer", expired, withdrawn, answered — `_pushQuestionCard`, `_renderQuestionCard`, `_questionStatusText`
-- [ ] Agent question errors: "Write your answer first.", "That answer is too long. Shorten it.", "That question is no longer available." — `_questionSubmit`
+- [x] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx` (decided: the design-system `QuestionBlock` sits in the answer, scrolled into view; the composer reads "Pick an answer above…")
+- [x] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
+- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle)
+- [x] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland` (React: answering, or the close button to dismiss)
+- [x] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx` (React: `AnswerSummary` with the island's words — Skipped, Timed out, Not answered, Nobody could answer)
+- [x] Refused answer reopens the card — `reopenQuestionCard`
+- [x] Answer while offline: "Not connected — reconnecting. Try answering again in a moment." — `renderQuestionRequest`
+- [x] Panel cleared on new chat or switch — `_clearQuestionIsland`
+- [x] Agent question in the transcript: "Waiting for your answer…" states, "Your answer", "Send answer", expired, withdrawn, answered — `_pushQuestionCard`, `_renderQuestionCard`, `_questionStatusText`
+- [x] Agent question errors: "Write your answer first.", "That answer is too long. Shorten it.", "That question is no longer available." — `_questionSubmit`
 
 ### Standing instructions
 
-- [ ] Change made by the agent shown inline with Edit and Undo — `_showStandingChanges`, `_renderStandingEvent`
-- [ ] Edit with "Instruction text", Save, Cancel — `_standingEdit`, `_standingSaveEdit`, `_standingCancelEdit`
-- [ ] Outcomes and errors: "Saved.", "Undone", "Standing instructions are switched off.", "That instruction no longer exists.", "That change was already undone.", "Write the instruction first.", length limits — `_standingUndo`, `_standingFailure`
+- [x] Change made by the agent shown inline with Edit and Undo — `_showStandingChanges`, `_renderStandingEvent`
+- [x] Edit with "Instruction text", Save, Cancel — `_standingEdit`, `_standingSaveEdit`, `_standingCancelEdit`
+- [x] Outcomes and errors: "Saved.", "Undone", "Standing instructions are switched off.", "That instruction no longer exists.", "That change was already undone.", "Write the instruction first.", length limits — `_standingUndo`, `_standingFailure` (the Jinja page shows no "Saved." line for standing instructions; React matches it)
 
 ### Memory notes
 
-- [ ] "Saved automatically" notice — `_showAutoNoted`
-- [ ] Note line under the answer: Remembered, Edit, Dismiss, Undo, "See all notes" — `_renderUserNote`, `_userNoteControls`
-- [ ] Choices "Save for me", "Remember for next time", "Remember for everyone", "Suggest for everyone", "Replace", "Update what I remember" — `_userNoteChoiceButtons`, `_userNoteSave`, `_userNoteSuggest`
-- [ ] Edit with "Note text", Save, Cancel — `_userNoteEdit`, `_userNoteSaveEdit`, `_userNoteCancel`
-- [ ] Warnings: note contains an email or phone number; note reads like an instruction — `_appendUserNoteFlags`
-- [ ] Outcomes: "Saved. Applies from your next conversation.", "Updated…", "Suggested for everyone…", "Dismissed.", "Undone. Your earlier note applies again." — `_settleUserNote`
-- [ ] Errors: "Couldn't save this note…", "Couldn't dismiss…", "Couldn't undo…", "Only the note's owner can change it.", "Checking this note…" — `_failUserNote`, `_userNoteWrite`
-- [ ] Notes reload with the conversation — `_renderReloadedUserNotes`
-- [ ] Pending dismissals flushed when the page hides — `_userNoteBeaconDismissals`
+- [x] "Saved automatically" notice — `_showAutoNoted` (React: on the empty state, from `user_memory.auto_noted` in the chat bootstrap)
+- [x] Note line under the answer: Remembered, Edit, Dismiss, Undo, "See all notes" — `_renderUserNote`, `_userNoteControls`
+- [x] Choices "Save for me", "Remember for next time", "Remember for everyone", "Suggest for everyone", "Replace", "Update what I remember" — `_userNoteChoiceButtons`, `_userNoteSave`, `_userNoteSuggest` ("Remember for next time", "Remember for everyone" and "Update what I remember" are headings in Jinja and in React)
+- [x] Edit with "Note text", Save, Cancel — `_userNoteEdit`, `_userNoteSaveEdit`, `_userNoteCancel`
+- [x] Warnings: note contains an email or phone number; note reads like an instruction — `_appendUserNoteFlags`
+- [x] Outcomes: "Saved. Applies from your next conversation.", "Updated…", "Suggested for everyone…", "Dismissed.", "Undone. Your earlier note applies again." — `_settleUserNote`
+- [x] Errors: "Couldn't save this note…", "Couldn't dismiss…", "Couldn't undo…", "Only the note's owner can change it.", "Checking this note…" — `_failUserNote`, `_userNoteWrite`
+- [x] Notes reload with the conversation — `_renderReloadedUserNotes`
+- [x] Pending dismissals flushed when the page hides — `_userNoteBeaconDismissals`
 
 ## Slice 4 — side panels
 
