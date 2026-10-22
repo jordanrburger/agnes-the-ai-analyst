@@ -1,7 +1,8 @@
 {
   "apply": [
     "0376_org_snapshot",
-    "0377_directory_attributes"
+    "0377_directory_attributes",
+    "0378_users_managed_by"
   ],
-  "stamp": "0378_knowledge_repository_index"
+  "stamp": "0379_knowledge_repository_index"
 }
