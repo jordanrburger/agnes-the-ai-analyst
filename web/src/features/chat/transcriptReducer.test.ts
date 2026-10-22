@@ -154,7 +154,7 @@ describe('transcript reducer', () => {
       ],
       pending,
     )
-    expect(messages(reloaded).map((m) => [m.id, m.status])).toEqual([
+    expect(messages(reloaded).map((m) => [m.persistedId ?? m.id, m.status])).toEqual([
       ['db-2', undefined],
       ['local-m1', 'failed'],
     ])
@@ -238,5 +238,30 @@ describe('transcript reducer', () => {
   it('takes a live rename', () => {
     const state = run([frame({ type: 'session_renamed', chat_id: 'c1', title: 'Orders' })])
     expect(state.title).toBe('Orders')
+  })
+
+  it('draws an answer once when the socket replays a turn history already has', () => {
+    const live = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'token', text: 'Hello', turn_id: 't1' }),
+      frame({ type: 'assistant_message', content: 'Hello', turn_id: 't1' }),
+    ])
+    const liveKeys = messages(live).map((m) => m.id)
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [
+            { id: 'u1', role: 'user', content: 'hi', client_msg_id: 'm1' },
+            { id: 'a1', role: 'assistant', content: 'Hello', turn_id: 't1' },
+          ],
+        },
+        frame({ type: 'assistant_message', content: 'Hello', turn_id: 't1', seq: 9 }),
+      ],
+      live,
+    )
+    expect(messages(reloaded).map((m) => m.id)).toEqual(liveKeys)
+    expect(messages(reloaded).filter((m) => m.role === 'assistant')).toHaveLength(1)
   })
 })

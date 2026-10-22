@@ -279,7 +279,6 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   return {
     ...message,
     parts,
-    persistedId: frame.id ?? message.persistedId,
     streaming: false,
     turnId: frame.turn_id ?? message.turnId,
     senderEmail: frame.sender_email ?? message.senderEmail,
@@ -331,6 +330,16 @@ const setDelivery = (
 const knownMessage = (items: readonly TranscriptItem[], id: string | null | undefined) =>
   !!id &&
   items.some((i) => i.kind === 'message' && (i.message.persistedId === id || i.message.id === id))
+
+const answeredTurn = (items: readonly TranscriptItem[], turnId: string | null | undefined) =>
+  !!turnId &&
+  items.some(
+    (i) =>
+      i.kind === 'message' &&
+      i.message.role === 'assistant' &&
+      i.message.turnId === turnId &&
+      i.message.persistedId !== undefined,
+  )
 
 const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: string) => {
   const kind = frame.kind
@@ -405,7 +414,7 @@ const onFrame = (
     case 'tool_result':
       return { ...state, items: onToolResult(state, frame, now) }
     case 'assistant_message':
-      if (openAssistantIndex(state.items) === -1 && knownMessage(state.items, frame.id))
+      if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
       return { ...state, activity: null, items: onAssistantMessage(state, frame, now) }
     case 'attachment_progress':
@@ -504,6 +513,32 @@ const keepLiveAnswer = (items: readonly TranscriptItem[], loaded: readonly ChatM
   return persisted ? [] : [item]
 }
 
+const keepKeys = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const keys = new Map<string, string>()
+  for (const item of previous) {
+    if (item.kind !== 'message') continue
+    const { message } = item
+    if (message.persistedId) keys.set(message.persistedId, message.id)
+    if (message.clientMsgId) keys.set(`client:${message.clientMsgId}`, message.id)
+    if (message.role === 'assistant' && message.turnId)
+      keys.set(`turn:${message.turnId}`, message.id)
+  }
+  return rows.map((item) => {
+    if (item.kind !== 'message') return item
+    const { message } = item
+    const key =
+      keys.get(message.id) ??
+      (message.clientMsgId ? keys.get(`client:${message.clientMsgId}`) : undefined) ??
+      (message.role === 'assistant' && message.turnId
+        ? keys.get(`turn:${message.turnId}`)
+        : undefined)
+    return key ? messageItem({ ...message, id: key }) : item
+  })
+}
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -512,7 +547,10 @@ export const transcriptReducer = (
     case 'reset':
       return emptyTranscript
     case 'history': {
-      const rows = action.messages.flatMap((row) => historyItems(row, action.brand))
+      const rows = keepKeys(
+        state.items,
+        action.messages.flatMap((row) => historyItems(row, action.brand)),
+      )
       const loaded = rows.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
         ...state,

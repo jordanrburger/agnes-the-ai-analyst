@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react'
 
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 
-const modalOpen = () => document.querySelector('dialog[open], [aria-modal="true"]') !== null
+const modalOpen = () =>
+  [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(
+    (el) => el.getClientRects().length > 0,
+  )
 
 const selectionActive = () => {
   const selection = window.getSelection()

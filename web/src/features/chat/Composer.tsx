@@ -1,5 +1,5 @@
 import { PromptInput } from '@keboola/design'
-import { useEffect, useRef, type RefObject } from 'react'
+import type { RefObject } from 'react'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
 
 export interface ComposerProps {
@@ -35,43 +35,33 @@ export const Composer = ({
   readOnly,
   paused,
   history,
-}: ComposerProps) => {
-  const focus = useRef(onFocus)
-  useEffect(() => {
-    focus.current = onFocus
-  })
-  useEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    const listener = () => focus.current()
-    el.addEventListener('focus', listener)
-    return () => el.removeEventListener('focus', listener)
-  }, [textareaRef])
-  return (
-    <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4">
-      <PromptInput
-        value={value}
-        onValueChange={onValueChange}
-        onSend={(text) => {
-          if (!text.trim() || paused) return
-          onSend(text)
-          onValueChange('')
-        }}
-        onAbort={onStop}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') onEscape()
-        }}
-        textareaRef={textareaRef}
-        status={streaming ? 'streaming' : 'ready'}
-        busy={busy}
-        disabled={readOnly || paused}
-        blurOnEscape
-        canSubmitEmpty={false}
-        history={history}
-        placeholder={placeholderFor(readOnly, paused)}
-        aria-label="Message"
-        autoFocus
-      />
-    </div>
-  )
-}
+}: ComposerProps) => (
+  <div
+    className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4"
+    onFocus={onFocus}
+    onKeyDownCapture={(event) => {
+      if (event.key === 'Escape') onEscape()
+    }}
+  >
+    <PromptInput
+      value={value}
+      onValueChange={onValueChange}
+      onSend={(text) => {
+        if (!text.trim() || paused) return
+        onSend(text)
+        onValueChange('')
+      }}
+      onAbort={onStop}
+      textareaRef={textareaRef}
+      status={streaming ? 'streaming' : 'ready'}
+      busy={busy}
+      disabled={readOnly || paused}
+      blurOnEscape
+      canSubmitEmpty={false}
+      history={history}
+      placeholder={placeholderFor(readOnly, paused)}
+      aria-label="Message"
+      autoFocus
+    />
+  </div>
+)
