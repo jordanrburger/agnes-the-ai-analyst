@@ -90,10 +90,16 @@ table for the visibility half, and forks in two for the row half:
   agnes_sessions` returns **403** on `/api/query` (and through the CLI and
   the MCP `query` tool, which proxy to it).
 - **Which rows, own-rows tables** (`agnes_sessions`, `agnes_telemetry`,
-  `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
-  non-admin sees only their own rows, an admin on a full-surface credential
-  sees the unscoped table. There is no "grantee sees everyone" tier —
-  granting the package never widens row scope.
+  `agnes_turns`) = unchanged and independent of the grant: a non-admin sees
+  only their own rows, an admin on a full-surface credential sees the
+  unscoped table. There is no "grantee sees everyone" tier — granting the
+  package never widens row scope.
+- **Which rows, `agnes_audit`** = the whole table for a person on a
+  full-surface credential who holds the audit log right, and their own rows
+  for everyone else. With super admin mode off the right is the admin role,
+  so this is the rule above. With it on, a non-admin who holds the right
+  sees the whole table, and an admin without it, or one narrowed by view-as
+  or a paused elevation, sees only their own rows.
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -570,7 +576,7 @@ The `Super Admin` group is seeded at every boot, in both modes, and is protected
 like `Admin` and `Everyone` (no rename, no delete). Its name is reserved in both
 modes: creating or renaming a group to "Super Admin", in any letter case,
 answers 409, so nobody can claim it before the switch flips. With the mode off
-the group is hidden from every list.
+the group lists, the grant picker, the CLI and MCP leave the group out.
 
 A super admin is an admin for every existing check: `is_user_admin`, the
 `can_access` Admin pass-through, artifact audiences and approved live-data
@@ -628,7 +634,7 @@ does not close them for a super admin's implicit right.
 | Sign-in: SSO configuration, `auth.*`, Okta and Entra group sources (including `admin_group`), identity relink, SSO, Okta and Entra binding deletes, `mcp.oauth_redirect_uri_allowlist` | refused | Super admin |
 | System secrets: LLM and chat keys, SSO and OAuth clients, telemetry export endpoints and headers, messaging, wallet and object-store credentials, marketplace and initial-workspace tokens (and repointing a repository that has one) | refused | Super admin |
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
-| Protected accounts: reset or set password, delete, deactivate, activate, revoke tokens or sessions, identity relink, view-as, ownership transfers away from them | refused | Super admin |
+| Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
 | Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
 
 Everything else a content admin does today (accounts that are not protected,
@@ -643,9 +649,12 @@ directly or through a group. A **protected group** is `Admin`, `Super Admin` or
 any group that holds a right. Only a super admin changes a protected group's
 members or renames or deletes it (`guard_membership_change`,
 `guard_protected_group`). Only a super admin resets, sets the password of,
-deletes, deactivates, activates, revokes the tokens or sessions of, relinks the
-identity of, views as, or transfers ownership away from a protected account
-(`guard_protected_account`). Every refusal is `403 super_admin_required`. Nothing
+deletes, deactivates, activates, revokes the tokens or sessions of, views as,
+or transfers ownership away from a protected account, or mints a token for or
+deactivates a service account that holds a right (`guard_protected_account`).
+Relinking an identity and deleting an SSO identity or an Okta or Entra binding
+need a super admin for every account, protected or not, because each one lets
+the next sign-in claim the account. Every refusal is `403 super_admin_required`. Nothing
 is protected while the mode is off.
 
 A reset, set-password or invite link is never returned to an admin who is not a
@@ -686,7 +695,10 @@ choice. It does not cover:
 - **Allowlisted secret environment names.** An MCP source on `http` or `sse` may
   name only an allowlisted variable in `auth_secret_env`: the data-source
   credentials (`KBC_STORAGE_TOKEN`, `DATABRICKS_TOKEN`, `SHAREPOINT_*`,
-  `SNOWFLAKE_*`) and any name the operator adds with `AGNES_CONFIG_SECRET_ENVS`.
+  `SNOWFLAKE_*`). The operator changes the list with `AGNES_CONFIG_SECRET_ENVS`,
+  which replaces the config-only names (`SHAREPOINT_*`,
+  `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`) rather than adding to them, so it lists
+  every one of those still needed next to the new name.
   Those values can still be sent to whatever host the source points at; the
   allowlist narrows the choice, it does not remove it, and it applies to a super
   admin too.
@@ -695,10 +707,13 @@ choice. It does not cover:
 - **Groups that hold a right across an off and on cycle**, described in the
   checklist above.
 - **Open view-as sessions**, described under view-as.
-- **Evidence in memory review.** A person who reviews memory proposals (an admin
-  or a curator holding a `memory_domain_curation` grant) still sees the short
-  evidence quote and the author's name behind a proposal, whether or not they
-  hold Transcript access. Only the link to the full conversation needs it.
+- **Evidence in memory review.** A curator holding a `memory_domain_curation`
+  grant still sees the short evidence quote and the author's name behind a
+  proposal or item in a domain they curate, whether or not they hold
+  Transcript access, and so does an admin who holds such a grant for that
+  domain. An admin with neither the grant nor Transcript access sees the
+  evidence summary (how much, from how many people, when) in place of the
+  quotes. The link to the full conversation always needs Transcript access.
 
 ### Behaviour with the switch off
 
@@ -710,11 +725,17 @@ are:
 - **The `auth_secret_env` allowlist on MCP sources**, a security fix that
   applies in both states: creating or repointing an `http` or `sse` source with
   a variable name outside the allowlist is `422`. Store the credential in the
-  vault instead, or ask the operator to add the name to
-  `AGNES_CONFIG_SECRET_ENVS`. Existing rows are untouched until an update
-  repoints the URL or changes the field.
+  vault instead, or ask the operator to list the name in
+  `AGNES_CONFIG_SECRET_ENVS` (which replaces the config-only defaults, see
+  above). Existing rows are untouched until an update repoints the URL or
+  changes the field.
 - **The reserved group name** "Super Admin", and the seeded group of that name,
-  which is hidden while off.
+  which the group lists, the grant picker, the CLI and MCP leave out while off.
+- **Emails listed in `access.super_admins`** while the switch is still off: an
+  admin whose own email is not listed cannot invite, reset, set the password
+  of or relink such an address (`guard_listed_email`), so the operator can
+  prepare the list before turning the mode on. With the list empty nothing
+  changes.
 - **`agnes admin activity` and `agnes admin sessions` print the server's 403
   detail** instead of "authentication required".
 - **Purely added response fields**: `display_name` on groups (equal to `name`

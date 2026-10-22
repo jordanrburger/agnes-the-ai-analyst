@@ -13,9 +13,11 @@
   to the person instead of shown to a Content admin. Postgres only;
   `/api/health` reports `super_admin` as `off`, `on`, `misconfigured` or
   `unsupported_backend`. Off, every check is today's admin check; the only
-  differences are the reserved group name "Super Admin" and the added fields
+  differences are the reserved group name "Super Admin", the added fields
   `display_name` (groups), `is_super_admin` (`GET /api/me`) and `super_admin`
-  (`GET /api/health`). Read [`docs/RBAC.md`](docs/RBAC.md#super-admin-mode) for
+  (`GET /api/health`), and that an email already listed under
+  `access.super_admins` can be invited, reset or relinked only by an admin
+  whose own email is listed. Read [`docs/RBAC.md`](docs/RBAC.md#super-admin-mode) for
   what changes and the accepted gaps, and turn it on only after the operator
   checklist there.
 
@@ -25,6 +27,8 @@
   outside the data-source allowlist is refused with `422` on create, on
   `preview-introspect` and on an update that repoints the URL or changes the
   field, whether or not super admin mode is on. Store the credential in the
-  vault, or have the operator add the name to `AGNES_CONFIG_SECRET_ENVS`.
-- **`agnes admin activity` prints the server's reason for a 403** (for example
-  `audit_log_access_required`) instead of "authentication required".
+  vault, or have the operator list the name in `AGNES_CONFIG_SECRET_ENVS`
+  (which replaces the default config-only names, so list those still needed too).
+- **`agnes admin activity` and `agnes admin sessions` print the server's reason
+  for a 403** (for example `audit_log_access_required`) instead of
+  "authentication required".

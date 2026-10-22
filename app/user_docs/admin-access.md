@@ -207,7 +207,7 @@ With it on:
 - **Transcript access** lets someone read other people's conversations and
   what is derived from them: [Analyst sessions](/admin/sessions), session
   analysis, the conversation export, other people's agent runs, the evidence
-  links in the knowledge review, reassigning sessions that arrived without an
+  quotes and links in the knowledge review, reassigning sessions that arrived without an
   account, and **View a page as them**.
 - **Audit log access** lets someone read the [Audit log](/admin/activity) of
   everyone, with its saved views. Everyone still reads their own entries.
@@ -243,17 +243,20 @@ link at all and sees "Email is not set up on this server, so only a super admin
 can create this link" (`link_needs_super_admin` in the API). A super admin
 always gets the link on screen, as before. Setting another person's password
 directly is for super admins only. Listed super admins and protected accounts
-cannot be invited, reset or relinked by a Content admin either; the same
-"only a super admin can do this" message appears.
+cannot be invited or reset by a Content admin either; the same "only a super
+admin can do this" message appears. Relinking anyone's sign-in identity, or
+removing their SSO, Okta or Entra link, is for super admins only, because the
+next sign-in would claim the account.
 
 What {{ brand }} does not protect you from, so you can plan around it: anything
 an admin puts on people's own computers (marketplace plugins, the workspace
 template and their hooks and tools); marketplace plugins and the workspace
 prompt that are delivered into chats run on the server; whoever has shell or
 database access to the server; the administrators of your identity provider;
-the memory review, which still shows the short quote behind a proposal to
-whoever reviews proposals, while the link to the full conversation needs
-Transcript access; and scripts or command-line MCP sources that were
+the memory review, which still shows the short quote behind a proposal to a
+curator of its domain (a Content admin who is not a curator sees only how much
+evidence there is), while the link to the full conversation needs Transcript
+access; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator
 reviews these when turning the mode on.
 

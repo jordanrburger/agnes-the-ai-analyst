@@ -900,6 +900,7 @@ change is intended, run `agnes admin relink-identity <email>`: it removes the
 link and the person's membership snapshot, and their next sign-in links the
 new identity. If you move the instance's SSO sign-in to another Entra
 tenant, every person who signed in before is refused until you relink them.
+With super admin mode on, only a super admin can relink an identity.
 
 ## Coding-agent session telemetry
 
