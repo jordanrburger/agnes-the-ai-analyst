@@ -689,13 +689,23 @@ def _legacy_outcome_metric(outcome: str, status: str) -> str:
     return "failed" if outcome == LEGACY_FINALIZED_CANCELLED else status
 
 
-def _recording_after(persist: Callable[..., Any], record: Callable[[Any], None]) -> Callable[..., Any]:
-    def persist_then_record(*args: Any, **kwargs: Any) -> Any:
-        outcome = persist(*args, **kwargs)
-        record(outcome)
-        return outcome
+async def _persist_then_record(
+    record: Callable[[Any], None], persist: Callable[..., Any], /, *args: Any, **kwargs: Any
+) -> Any:
+    persisted: list[Any] = []
 
-    return persist_then_record
+    def run() -> Any:
+        persisted.append(persist(*args, **kwargs))
+        return persisted[0]
+
+    try:
+        outcome = await to_thread_drain_on_cancel(run)
+    except asyncio.CancelledError:
+        if persisted:
+            record(persisted[0])
+        raise
+    record(outcome)
+    return outcome
 
 
 def _record_failed(kind_name: str, reason: str, started_at: float, _: object) -> None:
@@ -716,7 +726,7 @@ async def _fail_durable_agent_run(
 ) -> None:
     from app.chat.agent_jobs import fail_agent_run
 
-    await to_thread_drain_on_cancel(_recording_after(fail_agent_run, record), job_id, worker_id, lease_token, error)
+    await _persist_then_record(record, fail_agent_run, job_id, worker_id, lease_token, error)
 
 
 async def _run_one(
@@ -827,8 +837,9 @@ async def _run_one(
                     retry_in_seconds,
                 )
             if _legacy_agent_core(job):
-                await to_thread_drain_on_cancel(
-                    _recording_after(_finalize_legacy_agent_response, record_failed),
+                await _persist_then_record(
+                    record_failed,
+                    _finalize_legacy_agent_response,
                     job,
                     lease_token,
                     "failed",
@@ -841,8 +852,9 @@ async def _run_one(
             # Persist the outcome before recording it in metrics — if `.fail()`
             # itself raises, this propagates without ever having reported an
             # outcome that was never actually persisted.
-            finalized = await to_thread_drain_on_cancel(
-                _recording_after(_jobs_repo().fail, record_failed),
+            finalized = await _persist_then_record(
+                record_failed,
+                _jobs_repo().fail,
                 job["id"],
                 worker_id,
                 lease_token,
@@ -878,11 +890,9 @@ async def _run_one(
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
                 return
             if _legacy_agent_core(job):
-                await to_thread_drain_on_cancel(
-                    _recording_after(
-                        _finalize_legacy_agent_response,
-                        functools.partial(_record_legacy_done, job["kind"], started_at),
-                    ),
+                await _persist_then_record(
+                    functools.partial(_record_legacy_done, job["kind"], started_at),
+                    _finalize_legacy_agent_response,
                     job,
                     lease_token,
                     "done",
@@ -894,8 +904,9 @@ async def _run_one(
             # `handler_result` is the handler's return value — `None` for
             # every kind except `agent_response` (Task 9), which returns a
             # result dict `complete()` merges into `payload_json["result"]`.
-            mutated = await to_thread_drain_on_cancel(
-                _recording_after(_jobs_repo().complete, functools.partial(_record_done, job["kind"], started_at)),
+            mutated = await _persist_then_record(
+                functools.partial(_record_done, job["kind"], started_at),
+                _jobs_repo().complete,
                 job["id"],
                 worker_id,
                 lease_token,
@@ -1201,7 +1212,9 @@ async def _drain_in_flight(
                 )
                 continue
             exc = fut.exception()
-            duration = time.monotonic() - entry.started_at
+            record_drained_failure = functools.partial(
+                _record_failed, entry.kind_name, type(exc).__name__, entry.started_at
+            )
             # Persist first, record metrics only after the persist call
             # actually succeeds — same ordering rationale as `_run_one`
             # (a failed `.fail()`/`.complete()` write must not still report
@@ -1216,11 +1229,7 @@ async def _drain_in_flight(
                         exc_info=exc,
                     )
                     await _fail_durable_agent_run(
-                        job_id,
-                        entry.worker_id,
-                        entry.lease_token,
-                        str(exc),
-                        functools.partial(_record_failed, entry.kind_name, type(exc).__name__, entry.started_at),
+                        job_id, entry.worker_id, entry.lease_token, str(exc), record_drained_failure
                     )
                 elif (
                     entry.kind_name == "agent_response"
@@ -1235,7 +1244,8 @@ async def _drain_in_flight(
                             entry.kind_name,
                             exc_info=exc,
                         )
-                        await to_thread_drain_on_cancel(
+                        await _persist_then_record(
+                            record_drained_failure,
                             _finalize_legacy_agent_response,
                             job_row,
                             entry.lease_token,
@@ -1245,20 +1255,16 @@ async def _drain_in_flight(
                             completion=getattr(exc, "completion", None),
                             retry_in_seconds=entry.retry_in_seconds,
                         )
-                        obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
-                        obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
                     else:
                         handler_result = fut.result()
-                        outcome = await to_thread_drain_on_cancel(
+                        await _persist_then_record(
+                            functools.partial(_record_legacy_done, entry.kind_name, entry.started_at),
                             _finalize_legacy_agent_response,
                             job_row,
                             entry.lease_token,
                             "done",
                             result=handler_result,
                             completion=getattr(handler_result, "completion", None),
-                        )
-                        obs_metrics.record_job_duration(
-                            entry.kind_name, _legacy_outcome_metric(outcome, "done"), duration
                         )
                 elif exc is not None:
                     logger.exception(
@@ -1268,7 +1274,8 @@ async def _drain_in_flight(
                         entry.kind_name,
                         exc_info=exc,
                     )
-                    finalized = await to_thread_drain_on_cancel(
+                    finalized = await _persist_then_record(
+                        record_drained_failure,
                         _jobs_repo().fail,
                         job_id,
                         entry.worker_id,
@@ -1276,8 +1283,6 @@ async def _drain_in_flight(
                         str(exc),
                         retry_in_seconds=entry.retry_in_seconds,
                     )
-                    obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
-                    obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
                     # `finalized` (not `entry.retry_in_seconds is None`) is
                     # the terminal-state signal — see `_run_one`'s matching
                     # comment / `JobsRepository.fail`'s docstring.
@@ -1290,10 +1295,14 @@ async def _drain_in_flight(
                     pass
                 else:
                     handler_result = fut.result()
-                    mutated = await to_thread_drain_on_cancel(
-                        _jobs_repo().complete, job_id, entry.worker_id, entry.lease_token, handler_result
+                    mutated = await _persist_then_record(
+                        functools.partial(_record_done, entry.kind_name, entry.started_at),
+                        _jobs_repo().complete,
+                        job_id,
+                        entry.worker_id,
+                        entry.lease_token,
+                        handler_result,
                     )
-                    obs_metrics.record_job_duration(entry.kind_name, "done", duration)
                     if entry.kind_name == "agent_response" and mutated:
                         await _notify_in_flight_agent_response(job_id, "completed")
                     if entry.kind_name == "sharepoint-facts-extraction" and mutated:
