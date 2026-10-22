@@ -59,7 +59,7 @@ _PRIVATE_BATCH_PURGE_LOCK_NAMESPACE = 7_301_302
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
 _PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
-_CONTENT_ATTRS = ("command",)
+_CONTENT_ATTRS = ("command", "cwd")
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
@@ -931,6 +931,11 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
+                if row.legacy_key:
+                    conn.execute(
+                        sa.text("update usage_events set cwd = null where session_file = :k and cwd is not null"),
+                        {"k": row.legacy_key},
+                    )
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
