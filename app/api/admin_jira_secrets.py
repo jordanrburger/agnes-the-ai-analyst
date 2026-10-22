@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from connectors.jira import config as jira_config
 from src.audit_helpers import log_safe
@@ -52,7 +53,7 @@ def list_jira_secrets(user: dict = Depends(require_admin)) -> JiraSecretsStatus:
 
 
 @router.put("/jira-secrets/{name}", status_code=204)
-def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(require_admin)) -> None:
+def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(require_super_admin)) -> None:
     _require_known(name)
     value = body.value.strip()
     if not value:
@@ -68,7 +69,7 @@ def set_jira_secret(name: str, body: JiraSecretBody, user: dict = Depends(requir
 
 
 @router.delete("/jira-secrets/{name}", status_code=204)
-def delete_jira_secret(name: str, user: dict = Depends(require_admin)) -> None:
+def delete_jira_secret(name: str, user: dict = Depends(require_super_admin)) -> None:
     _require_known(name)
     system_secrets_repo().delete(jira_config.VAULT_KEYS[name])
     log_safe(user_id=user["id"], action="jira.secret.clear", resource=f"jira_secret:{name}", params={})

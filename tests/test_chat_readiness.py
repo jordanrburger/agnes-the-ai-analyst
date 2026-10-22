@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.super_admin import require_super_admin
 from app.chat import readiness
 from tests._system_db import migrated_system_db
 
@@ -141,6 +142,7 @@ def _make_app(*, chat_enabled: bool = True) -> tuple[TestClient, duckdb.DuckDBPy
     )
     conn = migrated_system_db()
     app.dependency_overrides[require_admin] = lambda: TEST_ADMIN
+    app.dependency_overrides[require_super_admin] = lambda: TEST_ADMIN
     app.dependency_overrides[_get_db] = lambda: conn
     return TestClient(app), conn
 

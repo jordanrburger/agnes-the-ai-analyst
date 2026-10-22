@@ -6,7 +6,7 @@ import { chatModules } from './chat'
 import { dataSourceModules } from './dataSources'
 import { messagingModules } from './messaging'
 import { operationsModules } from './operations'
-import { ConnectionTestsProvider, type ConnectionModule } from './shared'
+import { ConnectionTestsProvider, EditProvider, type ConnectionModule } from './shared'
 import { signOnModules } from './signOn'
 import { storageMonitoringModules } from './storageMonitoring'
 
@@ -27,23 +27,27 @@ export function AreaConnections({
   area,
   client,
   api,
+  canEdit = true,
 }: {
   data: SettingsResponse
   area: string
   client: ServerConfigApi
   api: ApiClient
+  canEdit?: boolean
 }) {
   const modules = MODULES.filter((m) => m.area === area)
   if (!modules.length) return null
   return (
     <SectionCard id="connections" title="Connections" meta="Other services this area uses">
-      <ConnectionTestsProvider client={client}>
-        {modules.map((m, i) => (
-          <div key={i} className="connection-group">
-            {m.render({ data, client, api })}
-          </div>
-        ))}
-      </ConnectionTestsProvider>
+      <EditProvider value={canEdit}>
+        <ConnectionTestsProvider client={client}>
+          {modules.map((m, i) => (
+            <div key={i} className="connection-group">
+              {m.render({ data, client, api })}
+            </div>
+          ))}
+        </ConnectionTestsProvider>
+      </EditProvider>
     </SectionCard>
   )
 }

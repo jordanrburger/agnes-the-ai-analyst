@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from app.auth.super_admin import can_read_transcripts, require_transcript_access, super_admin_mode
+from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
@@ -208,7 +208,7 @@ def _anthropic_key_source() -> Literal["page", "server", "unset"]:
 async def set_chat_secrets(
     body: ChatSecretsBody,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_super_admin),
     conn=Depends(_get_db),
 ):
     """Persist chat provider secrets to the env-overlay (survives restart).
@@ -247,7 +247,7 @@ async def set_chat_secrets(
 
 
 @router.delete("/secrets/anthropic_api_key", status_code=204)
-async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
+async def remove_chat_key(admin: dict = Depends(require_super_admin)) -> None:
     """Remove the chat key saved from the admin page. A key set in the server's own
     environment can't be removed here (it would come back on restart): 409."""
     from app.secrets import overlay_token_present, persist_overlay_token

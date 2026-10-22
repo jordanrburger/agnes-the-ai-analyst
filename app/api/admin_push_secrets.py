@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.push.config import ENVIRONMENTS, SIGNING_KEY_VAULT_KEYS
@@ -60,7 +61,9 @@ def list_push_secrets(admin: dict = Depends(require_admin)) -> PushSecretsStatus
 
 
 @router.put("/push-secrets/{environment}", response_model=PushSecretStatus)
-def set_push_secret(environment: str, body: PushSecretBody, admin: dict = Depends(require_admin)) -> PushSecretStatus:
+def set_push_secret(
+    environment: str, body: PushSecretBody, admin: dict = Depends(require_super_admin)
+) -> PushSecretStatus:
     """Store or rotate the APNs signing key (.p8 PEM) of one environment in the vault. Write-only; the next send uses it."""
     vault_key = _vault_key(environment)
     value = body.value.strip()
@@ -80,7 +83,7 @@ def set_push_secret(environment: str, body: PushSecretBody, admin: dict = Depend
 
 
 @router.delete("/push-secrets/{environment}", status_code=204)
-def delete_push_secret(environment: str, admin: dict = Depends(require_admin)) -> None:
+def delete_push_secret(environment: str, admin: dict = Depends(require_super_admin)) -> None:
     """Clear the APNs signing key of one environment from the vault. Devices registered for it stop receiving push notifications."""
     system_secrets_repo().delete(_vault_key(environment))
     log_safe(user_id=admin["id"], action="push.secret.clear", resource=f"push:{environment}")

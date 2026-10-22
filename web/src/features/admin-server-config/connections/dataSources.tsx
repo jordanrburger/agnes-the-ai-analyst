@@ -102,6 +102,7 @@ function SourceConnection({
   return (
     <TrackedConnectionCard
       id={`card-source-${spec.id}`}
+      adminKeys
       ready={!!address && hasKey}
       title={main ? `${spec.title} (main data source)` : spec.title}
       about={
