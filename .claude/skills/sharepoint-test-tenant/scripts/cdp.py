@@ -35,7 +35,7 @@ def socket_owners(sockets: set[str]) -> dict[str, set[str]]:
 
 def started_with(pid: str, flag: bytes) -> bool:
     try:
-        return flag in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        return flag in Path(f"/proc/{pid}/cmdline").read_bytes().replace(b" ", b"\0").split(b"\0")
     except OSError:
         return False
 
