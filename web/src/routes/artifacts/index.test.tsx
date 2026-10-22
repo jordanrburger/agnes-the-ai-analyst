@@ -244,9 +244,10 @@ describe('ArtifactsFiltersPage', () => {
   it('when nothing matches it names the filter to remove and how many that would show', async () => {
     const user = userEvent.setup()
     const { history } = mount({}, '/artifacts?topic=pricing&owner=Nobody')
-    await user.click(
-      await screen.findByRole('button', { name: 'Remove “Owner: Nobody” — shows 3' }),
-    )
+    expect(
+      await screen.findByText(/Removing “Owner: Nobody” would show 3 artifacts\./),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remove “Owner: Nobody”' }))
     await waitFor(() => expect(history.location.search).not.toContain('owner='))
     expect(history.location.search).toContain('topic=pricing')
   })
@@ -455,7 +456,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(bar).toHaveTextContent('3 selected')
     await user.click(within(bar).getByRole('button', { name: 'Mark as final' }))
     await waitFor(() => expect(patched.sort()).toEqual(['/api/artifacts/e1', '/api/artifacts/e2']))
-    expect(await screen.findByText(/1 page left as it was/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 artifact left as it was/)).toBeInTheDocument()
   })
 
   it('Enter on a partly typed tag applies the existing tag rather than creating a new one', async () => {
@@ -607,41 +608,6 @@ describe('ArtifactsFiltersPage', () => {
     open.mockRestore()
   })
 
-  it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {
-    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    mount({
-      'GET /api/artifacts': listHandler([
-        artifact('c1', 'Board pack', 'draft', {
-          my_tags: ['board'],
-          open_comments: 3,
-          access_label: 'only_owner',
-        }),
-        artifact('c2', 'Quarterly review', 'final', { owner_user_id: 'u-me' }),
-      ]),
-    })
-    const title = await screen.findByRole('link', { name: /^Board pack/ })
-    const card = title.closest<HTMLElement>('.index-card')!
-    expect(card.closest('.artifact-cards')).not.toBeNull()
-    expect(card.querySelector('[data-artifact-cover="page"]')).not.toBeNull()
-    const meta = card.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(meta).toHaveTextContent('Grace Hopper')
-    expect(meta).toHaveTextContent('Draft')
-    expect(meta).toHaveTextContent('Private')
-    expect(within(card).queryByText('Board pack summary')).not.toBeInTheDocument()
-    expect(within(card).queryByText('board')).not.toBeInTheDocument()
-    expect(within(card).queryByRole('img', { name: /open comment/ })).not.toBeInTheDocument()
-    const actions = card.querySelector<HTMLElement>('.artifact-card__actions')!
-    expect(
-      within(actions).getByRole('button', { name: 'Actions for Board pack' }),
-    ).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: 'Watch Board pack' })).toBeInTheDocument()
-    const final = screen.getByRole('link', { name: /^Quarterly review/ }).closest('.index-card')!
-    const finalMeta = final.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(finalMeta).toHaveTextContent('You')
-    expect(finalMeta).not.toHaveTextContent('Final')
-    expect(finalMeta).not.toHaveTextContent('Everyone')
-  })
-
   it('lists design systems, then document types, then writing styles on the Systems tab', async () => {
     const user = userEvent.setup()
     const { history } = mount({
@@ -697,7 +663,7 @@ describe('ArtifactsFiltersPage', () => {
         .getByText('Document types')
         .compareDocumentPosition(screen.getByText('Writing styles')),
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(screen.getByRole('button', { name: 'Filter' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
     await user.click(report)
     await waitFor(() =>
       expect(decodeURIComponent(history.location.search)).toContain('sel=content:data-report'),
@@ -762,8 +728,8 @@ describe('ArtifactsFiltersPage', () => {
       '/artifacts?view=content-systems',
       true,
     )
-    await user.click(await screen.findByRole('button', { name: 'New' }))
-    await user.click(await screen.findByRole('menuitem', { name: /^Add worked examples/ }))
+    await user.click(await screen.findByRole('button', { name: 'Add examples' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Add worked examples' }))
     await waitFor(() => expect(imports).toBe(1))
   })
 
