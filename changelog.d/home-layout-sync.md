@@ -5,4 +5,4 @@
   `PUT` takes `{layout}`, a JSON object with an integer `version`, up to 16 KB
   (`422 invalid_layout`, `413 layout_too_large`). `GET` answers `{layout, updated_at}`
   with both `null` when nothing is saved, and `DELETE` resets to the default
-  (`204`). New table `home_layouts` (migration `0382_home_layout`, Postgres only).
+  (`204`). New table `home_layouts` (migration `0383_home_layout`, Postgres only).

@@ -159,7 +159,7 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted --selector "$PR_SELECTION" --also-file "$RUNNER_TEMP/retest.txt")
+                scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
                 if [ -n "$COVERAGE_MAP" ]; then
                   scope+=(--coverage-map "$COVERAGE_MAP")
                 fi
