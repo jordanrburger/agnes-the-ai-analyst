@@ -197,6 +197,9 @@
     "src/features/my-connections/SourceCredentialCard.tsx": {
       "a": 1
     },
+    "src/features/notifications/InboxPage.tsx": {
+      "kbd": 4
+    },
     "src/features/notifications/PageLink.tsx": {
       "a": 2
     },
@@ -378,11 +381,15 @@
     "src/routes/admin/sync.tsx": {
       "a": 1
     },
-    "src/routes/admin/tables.tsx": {},
+    "src/routes/admin/tables.tsx": {
+      "a": 1
+    },
     "src/routes/admin/users.tsx": {
       "a": 3
     },
-    "src/routes/chats/index.tsx": {},
+    "src/routes/chats/index.tsx": {
+      "a": 1
+    },
     "src/routes/documentation/$slug.tsx": {
       "a": 3
     },
