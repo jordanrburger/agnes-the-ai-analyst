@@ -79,6 +79,10 @@ def _audit_user_id(username: str) -> str:
         return email
 
 
+def _audit(username: str, **kwargs) -> None:
+    log_safe(user_id=_audit_user_id(username), **kwargs)
+
+
 async def _cmd_start(chat_id: int) -> None:
     username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if username:
@@ -204,8 +208,9 @@ async def handle_message(message: dict) -> None:
     # otherwise); the command name only, never any free-text the user typed.
     linked_username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if linked_username:
-        log_safe(
-            user_id=_audit_user_id(linked_username),
+        await asyncio.to_thread(
+            _audit,
+            linked_username,
             action="telegram.message",
             resource=f"chat:{chat_id}",
             params={"command": text.split(None, 1)[0] if text else ""},
@@ -259,8 +264,9 @@ async def handle_callback_query(callback_query: dict) -> None:
     # subprocess actually succeeded. This is the real action
     # `src.audit_posture.BOT_COMMAND_POSTURE["telegram:callback:run_script"]`
     # declares — must never be exempt.
-    log_safe(
-        user_id=_audit_user_id(username),
+    await asyncio.to_thread(
+        _audit,
+        username,
         action="telegram.script_run",
         resource=f"script:{script_name}",
         params={"script": script_name, "os_user": username},
