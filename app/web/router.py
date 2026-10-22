@@ -2148,10 +2148,10 @@ async def me_activity_page(
         last_upload_label = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
 
     period_days = resolve_period_days(request.query_params.get("days"))
-    activity_strip = build_activity_strip(
-        user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
+    activity_strip = await run_in_threadpool(
+        build_activity_strip, user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
     )
-    activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
+    activity_leaderboard = await run_in_threadpool(build_activity_leaderboard, user["id"], period_days)
     record_leaderboard_view(user["id"], period_days, activity_leaderboard)
 
     ctx = _build_context(
