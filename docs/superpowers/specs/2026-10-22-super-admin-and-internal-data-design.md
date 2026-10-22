@@ -1,6 +1,6 @@
 # Super admin and internal data access — design
 
-Status: draft for owner review, 2026-10-22. File references are at `origin/main`
+Status: owner decisions recorded 2026-10-22; awaiting approval of the document. File references are at `origin/main`
 `64ca4a0712`.
 
 ## Why
@@ -95,6 +95,23 @@ skill but not the meaning.
 11. Delivered whole, not in phases: the super admin set, the two rights,
     server configuration, secrets and account management together, and it goes
     to any instance only when complete.
+12. "The whole server configuration" means the `/admin/server-config` page and
+    route, `agnes admin config apply`, the `POST /api/admin/configure` setup
+    wizard and every overlay writer, with all their sections (including
+    `data_source`, `extraction`, `marketplace`, `agents`, `retention`, `theme`,
+    `instance`). Admins keep the separate management surfaces: data packages,
+    catalog, source connections and their write-only secrets, marketplace
+    repositories, agents.
+13. No reset, set-password or invite link is ever returned to an admin. It goes
+    to the person by email; on an instance without email configured only a
+    super admin receives it.
+14. Delivering marketplace plugins and the workspace prompt into server-side
+    chat sandboxes stays with admins; the resulting gap is documented like
+    Decision 8.
+15. View-as requires transcript access.
+
+The author's own calls marked *(author's call)* below were shown to the owner
+with these questions and left unchanged.
 
 ## The model
 
@@ -159,7 +176,7 @@ skill but not the meaning.
 | Agnes usage: `/admin/telemetry`, adoption, costs, leaderboard, `agnes admin telemetry …`, `agnes admin ask` (reads `usage_*` only), internal tables other than `agnes_audit` | unchanged | — |
 | Issue reports | unchanged | — |
 | `/admin/sessions` (list, kpis, search, transcript, download), per-user session list/download/download-all, corpus export, session-analysis routes and pages (facets, topics, summaries, extraction), `/admin/chat` tail and debug, agent run transcripts (`BASIS_ADMIN`), memory-review evidence links to transcripts, broker replay of any of these | refused (403 with a typed reason) and hidden in navigation | transcript access |
-| View-as | see open question Q4 | transcript access |
+| View-as (entering it at all; and never into a protected account) | refused | transcript access |
 | Reassigning unassigned telemetry sessions to an account (`PUT /api/admin/telemetry/identities/{id}`, `app/api/admin_telemetry_ingest.py:184`) — they carry prompt text, so assigning them to oneself would make them "own" | refused | transcript access *(author's call)* |
 | Issues that session analysis files automatically (they carry conversation links and transcript-derived descriptions) | hidden | transcript access *(author's call)* |
 | User feedback comments (`/api/admin/usage/feedback`), written by people for the operators like issue reports | unchanged | — *(author's call)* |
@@ -198,9 +215,12 @@ The boundary is against an admin acting in bad faith through Agnes itself. It
 does not cover:
 
 - **Marketplace and initial-workspace hooks, skills and MCP servers** that run
-  on analysts' machines and can read their local transcripts (Decision 8). Also
-  `instance.custom_preamble`, welcome and prompt templates if they stay with
-  admins.
+  on analysts' machines and can read their local transcripts (Decision 8).
+- **Marketplace plugins and the workspace prompt delivered into server-side
+  chat sandboxes** (`chat_bootstrap_marketplace`, `app/chat/workspace_prompt.py`),
+  which can instruct in-Agnes agents to copy a conversation somewhere an admin
+  reads it (Decision 14). Prompt text that lives in server configuration
+  (`instance.custom_preamble` and the like) moves to the super admin with it.
 - **Shell or infrastructure access** to the server, the database or the
   container: that is the operator, whose lever is `instance.yaml`.
 - **The identity provider's own administrators**, who can assert any email in
@@ -303,27 +323,3 @@ there. `is_admin_session` (`app/auth/access.py:596`) must stay in lockstep with
 - Splitting the work into PRs, as long as the switch stays off until the whole
   boundary is in place.
 - Which DuckDB behaviour to ship (see Constraints).
-
-## Open questions for the owner
-
-- **Q1 — what "the whole server configuration" covers.** Proposed: the
-  `/admin/server-config` page and route, `agnes admin config apply`, the
-  `POST /api/admin/configure` setup wizard and every overlay writer move to the
-  super admin as decided, including the `data_source`, `extraction`,
-  `marketplace`, `agents`, `retention` and `theme` sections. The dedicated
-  management surfaces that are separate routes — data packages, catalog,
-  source connections and their write-only secrets, marketplace repositories,
-  agents — stay with admins. Alternative: only a classified list of security,
-  privacy, sign-in and code-running keys moves.
-- **Q2 — taking over an ordinary account.** Proposed: no reset, set-password or
-  invite link for anyone is returned to an admin any more; it goes to the
-  person by email, or, on an instance without email, only a super admin gets it.
-  Alternative: accept it as a documented gap (one person at a time, audited).
-- **Q3 — server-side chat.** Marketplace plugins are delivered into every web
-  chat sandbox and the workspace prompt becomes the sandbox's `CLAUDE.md`, so an
-  admin can instruct in-Agnes agents to copy conversations somewhere. Proposed:
-  same as Decision 8, accept and document. Alternative: move chat delivery and
-  the prompt editors to the super admin.
-- **Q4 — view-as.** Proposed: view-as requires transcript access (one gate,
-  nothing to miss). Alternative: view-as stays for admins and the target's
-  content is withheld route by route.
