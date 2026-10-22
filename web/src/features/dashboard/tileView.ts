@@ -151,7 +151,8 @@ export function tileView(result: QueryResult): TileView {
       state: {
         kind: 'unavailable',
         title: 'This number couldn’t be loaded',
-        message: result.error,
+        message: humanFailure({ text: result.error }),
+        detail: result.error,
       },
     }
   const rows = rowsOf(result)
@@ -258,4 +259,28 @@ export function waitingTitle(count: number): string {
 export function reviewHref(artifactIds: string[]): string {
   const unique = [...new Set(artifactIds)]
   return unique.length === 1 ? `/artifacts/${encodeURIComponent(unique[0]!)}` : '/artifacts'
+}
+
+const NOT_A_NUMBER =
+  /conversion error|could not convert|invalid input syntax|cannot cast|could not cast|type mismatch/i
+const NO_ANSWER =
+  /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not connect|bad gateway|gateway/i
+const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not authori[sz]ed/i
+
+export function humanFailure({
+  code,
+  status,
+  text,
+}: {
+  code?: string
+  status?: number
+  text?: string
+}): string {
+  const said = `${code ?? ''} ${text ?? ''}`
+  if (NOT_A_NUMBER.test(said)) return 'The query returned text where a number was expected'
+  if (status === 403 || status === 404 || NO_ACCESS.test(said))
+    return 'You no longer have access to this artifact'
+  if ((status !== undefined && status >= 502 && status <= 504) || NO_ANSWER.test(said))
+    return 'The data source didn’t answer'
+  return 'Something went wrong running this number'
 }

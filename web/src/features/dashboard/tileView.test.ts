@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatValue,
+  humanFailure,
   reviewHref,
   tileBlocked,
   tileLabel,
@@ -108,7 +109,7 @@ describe('tileView', () => {
     })
   })
 
-  it('shows the query error and flags data older than two days', () => {
+  it('explains the query error and flags data older than two days', () => {
     const view = tileView(
       result({ error: 'Table orders no longer exists', stale_seconds: 3 * 86400 }),
     )
@@ -116,7 +117,8 @@ describe('tileView', () => {
     expect(view.stale).toBe(true)
     expect(view.state).toMatchObject({
       kind: 'unavailable',
-      message: 'Table orders no longer exists',
+      message: 'Something went wrong running this number',
+      detail: 'Table orders no longer exists',
     })
   })
 })
@@ -164,5 +166,35 @@ describe('tiles waiting for approval', () => {
   it('sends a review to the one artifact, or to the list when several are held', () => {
     expect(reviewHref(['a1', 'a1'])).toBe('/artifacts/a1')
     expect(reviewHref(['a1', 'a2'])).toBe('/artifacts')
+  })
+})
+
+describe('number failures in plain words', () => {
+  it('maps a query error to a reason and keeps the raw text for Details', () => {
+    const view = tileView(
+      result({
+        error: "Query error: Conversion Error: Could not convert string 'n/a' to INT32 LINE 1",
+      }),
+    )
+    expect(view.state).toMatchObject({
+      kind: 'unavailable',
+      message: 'The query returned text where a number was expected',
+      detail: "Query error: Conversion Error: Could not convert string 'n/a' to INT32 LINE 1",
+    })
+  })
+
+  it('names a source that did not answer, lost access, and anything else', () => {
+    expect(humanFailure({ status: 504, text: 'Gateway Timeout' })).toBe(
+      'The data source didn’t answer',
+    )
+    expect(humanFailure({ text: 'Query error: timed out after 30s' })).toBe(
+      'The data source didn’t answer',
+    )
+    expect(humanFailure({ status: 403, text: 'Forbidden' })).toBe(
+      'You no longer have access to this artifact',
+    )
+    expect(humanFailure({ text: 'Binder Error: column x not found' })).toBe(
+      'Something went wrong running this number',
+    )
   })
 })

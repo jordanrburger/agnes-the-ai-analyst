@@ -1,4 +1,4 @@
-import { Skeleton } from '@keboola/design'
+import { ButtonInline, Skeleton, Tooltip } from '@keboola/design'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Plus } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
@@ -42,6 +42,7 @@ export type MetricTileState =
       kind: 'unavailable'
       title: string
       message?: ReactNode
+      detail?: string
       action?: ReactNode
       last?: string
     }
@@ -211,7 +212,16 @@ function Body({ state, problem }: { state: MetricTileState; problem?: MetricProb
         {state.last && <p className="metric-tile__value metric-tile__value--last">{state.last}</p>}
         <p className="metric-tile__unavailable-title">{state.title}</p>
         {state.message && <p className="metric-tile__unavailable-line">{state.message}</p>}
-        {state.action && <div className="metric-tile__unavailable-actions">{state.action}</div>}
+        {(state.action || state.detail) && (
+          <div className="metric-tile__unavailable-actions">
+            {state.action}
+            {state.detail && (
+              <Tooltip tooltip={state.detail} triggerAsChild>
+                <ButtonInline color="link">Details</ButtonInline>
+              </Tooltip>
+            )}
+          </div>
+        )}
       </div>
     )
   return <Ready state={state} problem={problem} />

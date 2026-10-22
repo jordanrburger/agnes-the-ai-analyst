@@ -42,6 +42,7 @@ import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
   reviewHref,
   tileBlocked,
+  humanFailure,
   tileLabel,
   tileView,
   waitingTitle,
@@ -73,13 +74,21 @@ const UNAVAILABLE: Record<string, { title: string; message: string }> = {
 
 type TileQuery = UseQueryResult<TileData>
 
-function failureReason(error: unknown): string {
+function failure(error: unknown): { message: string; detail?: string } {
   const detail = error instanceof ApiError ? error.detail : undefined
-  const message =
+  const raw =
     detail && typeof detail === 'object' && 'message' in detail
       ? (detail as { message?: unknown }).message
       : undefined
-  return typeof message === 'string' && message ? message : humanError(error)
+  const text = typeof raw === 'string' && raw ? raw : humanError(error)
+  return {
+    message: humanFailure({
+      code: apiErrorCode(error),
+      status: error instanceof ApiError ? error.status : undefined,
+      text,
+    }),
+    detail: text || undefined,
+  }
 }
 
 const whyQuestion = (label: string, pin: HomePin) =>
@@ -174,7 +183,7 @@ function PinnedTile({
           }}
         />
       )
-    const reason = failureReason(data.error)
+    const reason = failure(data.error)
     return (
       <MetricTile
         label={label}
@@ -183,7 +192,8 @@ function PinnedTile({
         state={{
           kind: 'unavailable',
           title: blocked.title,
-          message: reason !== blocked.title ? reason : undefined,
+          message: reason.message,
+          detail: reason.detail,
           action: <TileActions source={source} onRetry={retry} />,
         }}
       />

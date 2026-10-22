@@ -67,6 +67,19 @@ export const LostAccess: Story = {
   },
 }
 
+export const QueryFailed: Story = {
+  args: {
+    label: 'Open invoices',
+    state: {
+      kind: 'unavailable',
+      title: 'This number couldn’t be loaded',
+      message: 'The query returned text where a number was expected',
+      detail: 'Query error: Conversion Error: Could not convert string ’n/a’ to INT32',
+      action: <Button variant="secondary">Retry</Button>,
+    },
+  },
+}
+
 export const Grid: Story = {
   render: (args) => (
     <MetricTileGrid label="Your numbers">
