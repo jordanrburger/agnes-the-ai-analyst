@@ -40,6 +40,12 @@ import { NEEDS_YOU_KEY, useNeedsYou } from '../dashboard/needsYouSource'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
+import { InlineAnswer } from '../../patterns'
+import { agentFix } from '../agent-fixes/model'
+import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
+import { syncRailBadge } from './railBadge'
+import { LeadResolve, NotificationResolve } from './ResolveActions'
+import { inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 
 const NEEDS_YOU = NEEDS_YOU_KEY
@@ -205,6 +211,19 @@ export function InboxPage({
     refetchInterval: REFRESH_MS,
     staleTime: inboxTiming.staleMs,
   })
+  const focusOrder = useRef<string[]>([])
+  const focusNext = useCallback((id: string) => {
+    const ids = focusOrder.current
+    const at = ids.indexOf(id)
+    const active = document.activeElement
+    const row = rows.current.get(id)
+    const wrap = row?.closest('li')
+    if (at < 0 || !active || !(wrap?.contains(active) || row === active)) return
+    const next = ids[at + 1] ?? ids[at - 1]
+    if (!next) return
+    rows.current.get(next)?.focus()
+  }, [])
+  const resolve = useInboxResolve({ api, onFocusNext: focusNext })
   const needsYou = needs.notifications
   const updates = useInfiniteQuery({
     queryKey: UPDATES,
@@ -425,9 +444,10 @@ export function InboxPage({
     next.splice(Math.min(pinned.index, next.length), 0, pinned.item)
     return next
   }, [needsRows, pinned])
+  const resolvedGone = resolve.gone
   const visibleNeeds = useMemo(
-    () => needsWithPinned.filter((item) => !hidden.has(item.id)),
-    [needsWithPinned, hidden],
+    () => needsWithPinned.filter((item) => !hidden.has(item.id) && !resolvedGone.has(item.id)),
+    [needsWithPinned, hidden, resolvedGone],
   )
   const tabRows = tab === 'updates' ? visibleUpdates : visibleNeeds
   const readUpdateCount = visibleUpdates.filter((item) => item.read_at).length
@@ -452,15 +472,43 @@ export function InboxPage({
     tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
       ? needs.group.items
       : []
+  const schedules = needs.summary.schedules
+  const leadAction = (item: (typeof leadItems)[number], rowKey: string) => {
+    if (item.kind !== 'agent') return undefined
+    const { fix, schedules: asking } = agentFix(item.agent.id, schedules)
+    return (
+      <LeadResolve
+        api={api}
+        rowKey={rowKey}
+        name={item.title}
+        fix={fix}
+        link={item.action}
+        scheduleIds={asking.map((schedule) => schedule.id)}
+        resolve={resolve}
+        onLeave={onLeave}
+      />
+    )
+  }
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
+    summary:
+      kind === 'agent' ? (
+        <AgentsTodayLine api={api} agents={needs.summary.agents} schedules={schedules} />
+      ) : undefined,
     rows: leadItems
-      .filter((item) => item.kind === kind)
+      .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
       .map((item) => ({
         key: `lead:${item.id}`,
         href: item.action.href,
-        node: <InboxLeadRow item={item} now={now} phone={phone} />,
+        node: (
+          <InboxLeadRow
+            item={item}
+            now={now}
+            phone={phone}
+            action={leadAction(item, `lead:${item.id}`)}
+          />
+        ),
       })),
   })).filter((group) => group.rows.length > 0)
   const agentCount = lead.find((group) => group.key === 'lead-agents')?.rows.length ?? 0
@@ -480,6 +528,7 @@ export function InboxPage({
       ),
     [groups, folded],
   )
+  focusOrder.current = [...leadOrder.map((row) => row.id), ...order.map((item) => item.id)]
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
       updateRows.find((item) => item.id === openId))
@@ -682,6 +731,11 @@ export function InboxPage({
     close,
     paused: menu.open,
     actions,
+    decide: (item, decision) => {
+      if (tab !== 'needs_you' || inlineKind(item) !== 'access') return false
+      resolve.decide(item, decision)
+      return true
+    },
   })
 
   const setTab = (value: string) =>
@@ -741,6 +795,24 @@ export function InboxPage({
           if (el) rows.current.set(id, el)
           else rows.current.delete(id)
         }}
+        leaving={resolve.leaving}
+        rowAction={(item) =>
+          tab === 'needs_you' && inlineKind(item) ? (
+            <NotificationResolve item={item} resolve={resolve} />
+          ) : undefined
+        }
+        rowBelow={(item) =>
+          resolve.answering === item.id ? (
+            <div style={{ padding: '0 18px' }}>
+              <InlineAnswer
+                label={`Answer: ${item.title}`}
+                busy={resolve.busy.has(item.id)}
+                onSend={(text) => resolve.answer(item, text)}
+                onCancel={() => resolve.setAnswering(null)}
+              />
+            </div>
+          ) : null
+        }
         footer={
           query.hasNextPage ? (
             <MoreRows busy={query.isFetchingNextPage} onLoad={() => void query.fetchNextPage()} />
@@ -753,7 +825,21 @@ export function InboxPage({
     (item) => hidden.has(item.id) && !item.read_at && !item.resolved_at,
   ).length
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
-  const needsYouCount = needs.total ?? counts.data?.needs_you ?? 0
+  const listedIds = new Set([
+    ...needsRows.map((item) => item.id),
+    ...leadItems.map((item) => `lead:${item.id}`),
+  ])
+  const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
+  const needsYouCount = Math.max(0, (needs.total ?? counts.data?.needs_you ?? 0) - resolvedListed)
+  const bell = counts.data
+  useEffect(() => {
+    if (!bell || resolvedListed === 0) return
+    syncRailBadge({
+      needs_you: needsYouCount,
+      needs_you_new: bell.needs_you_new,
+      updates_unread: bell.updates_unread,
+    })
+  }, [bell, resolvedListed, needsYouCount])
   const list = (
     <div data-pane="list" style={LIST_STYLE}>
       <InboxToolbar

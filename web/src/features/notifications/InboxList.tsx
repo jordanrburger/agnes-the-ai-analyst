@@ -9,6 +9,7 @@ import {
   formatExact,
   formatTimestamp,
   ListRow,
+  ResolveRow,
   StatusMark,
   type StatusTone,
 } from '../../patterns'
@@ -33,6 +34,7 @@ export interface InboxLeadGroup {
   key: string
   label: string
   rows: { key: string; node: ReactNode; href: string }[]
+  summary?: ReactNode
 }
 
 export interface InboxListProps {
@@ -51,6 +53,9 @@ export interface InboxListProps {
   onLongPress: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLElement | null) => void
   footer?: ReactNode
+  leaving?: ReadonlySet<string>
+  rowAction?: (item: NotificationItem) => ReactNode
+  rowBelow?: (item: NotificationItem) => ReactNode
 }
 
 const STATUS_TONE: Record<Exclude<RowStatus, null>, StatusTone> = {
@@ -120,8 +125,10 @@ function InboxRow({
   onMenu,
   onLongPress,
   rowRef,
+  inline,
 }: {
   item: NotificationItem
+  inline?: ReactNode
   open: boolean
   menuOpen: boolean
   state: CellState
@@ -206,7 +213,9 @@ function InboxRow({
           trailing={<RowMark item={item} />}
           actionReveal={actionable ? undefined : 'hover'}
           action={
-            actionable ? (
+            actionable && inline ? (
+              inline
+            ) : actionable ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -267,7 +276,17 @@ function LeadMark({ item }: { item: DayItem }) {
   return null
 }
 
-export function InboxLeadRow({ item, now, phone }: { item: DayItem; now: Date; phone: boolean }) {
+export function InboxLeadRow({
+  item,
+  now,
+  phone,
+  action,
+}: {
+  item: DayItem
+  now: Date
+  phone: boolean
+  action?: ReactNode
+}) {
   const at = 'at' in item ? item.at : ''
   return (
     <ListRow
@@ -279,7 +298,9 @@ export function InboxLeadRow({ item, now, phone }: { item: DayItem; now: Date; p
       clamp={phone ? 2 : 1}
       meta={at ? <RowTime at={at} now={now} /> : undefined}
       action={
-        phone ? undefined : (
+        phone ? undefined : action ? (
+          action
+        ) : (
           <Button asChild variant="secondary" size="small">
             <AppLink href={item.action.href} aria-label={`${item.action.label}: ${item.title}`}>
               {item.action.label}
@@ -460,6 +481,9 @@ export function InboxList({
   onLongPress,
   rowRef,
   footer,
+  leaving,
+  rowAction,
+  rowBelow,
 }: InboxListProps) {
   return (
     <div
@@ -487,6 +511,7 @@ export function InboxList({
               phone={state.phone}
               onToggle={onToggleGroup}
             />
+            {!isFolded && group.summary}
             {!isFolded && (
               <ul className="tw:list-none tw:p-0" style={{ margin: '0 0 -2px' }}>
                 {group.rows.map((row) => (
@@ -498,7 +523,7 @@ export function InboxList({
                     ref={(el) => rowRef(row.key, el)}
                     style={{ padding: '0 18px' }}
                   >
-                    {row.node}
+                    <ResolveRow leaving={leaving?.has(row.key)}>{row.node}</ResolveRow>
                   </li>
                 ))}
               </ul>
@@ -535,19 +560,23 @@ export function InboxList({
               <ul className="tw:list-none tw:p-0" style={{ margin: group.label ? '0 0 -2px' : 0 }}>
                 {group.rows.map((item) => (
                   <li key={item.id}>
-                    <InboxRow
-                      item={item}
-                      open={item.id === openId}
-                      menuOpen={item.id === menuId}
-                      state={state}
-                      now={now}
-                      search={search}
-                      actions={actions}
-                      onOpen={onOpen}
-                      onMenu={onMenu}
-                      onLongPress={onLongPress}
-                      rowRef={rowRef}
-                    />
+                    <ResolveRow leaving={leaving?.has(item.id)}>
+                      <InboxRow
+                        item={item}
+                        inline={rowAction?.(item)}
+                        open={item.id === openId}
+                        menuOpen={item.id === menuId}
+                        state={state}
+                        now={now}
+                        search={search}
+                        actions={actions}
+                        onOpen={onOpen}
+                        onMenu={onMenu}
+                        onLongPress={onLongPress}
+                        rowRef={rowRef}
+                      />
+                      {rowBelow?.(item)}
+                    </ResolveRow>
                   </li>
                 ))}
                 {group.backlog && (

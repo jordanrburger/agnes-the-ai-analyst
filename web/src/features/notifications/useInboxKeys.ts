@@ -23,6 +23,7 @@ export interface InboxKeys {
   close: () => void
   paused: boolean
   actions: RowActions
+  decide?: (item: NotificationItem, decision: 'approve' | 'decline') => boolean
 }
 
 export function useInboxKeys({
@@ -35,6 +36,7 @@ export function useInboxKeys({
   close,
   paused,
   actions,
+  decide,
 }: InboxKeys) {
   const zone = useRef<'list' | 'pane' | null>(null)
   useEffect(() => {
@@ -76,6 +78,16 @@ export function useInboxKeys({
       const row = target.closest<HTMLElement>('[data-inbox-row]')
       if (!idle && !row) return
       if (idle && openId && zone.current === 'pane') return
+      const decision =
+        event.metaKey || event.ctrlKey || event.shiftKey ? null : decisionFor(event.key)
+      if (decision && decide) {
+        const id = row?.dataset.inboxRow ?? cursor.current
+        const item = order.find((candidate) => candidate.id === id)
+        if (item && decide(item, decision)) {
+          event.preventDefault()
+          return
+        }
+      }
       const shortcut = copy ? 'copy' : event.metaKey || event.ctrlKey ? null : actionFor(event.key)
       if (shortcut) {
         const id = row?.dataset.inboxRow ?? cursor.current ?? openId
@@ -133,7 +145,7 @@ export function useInboxKeys({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [order, lead, follow, openId, rows, open, close, paused, actions])
+  }, [order, lead, follow, openId, rows, open, close, paused, actions, decide])
 }
 
 type Shortcut = 'toggle' | 'open' | 'remove' | 'copy'
@@ -142,5 +154,11 @@ function actionFor(key: string): Shortcut | null {
   if (key === 'u' || key === 'U') return 'toggle'
   if (key === 'o' || key === 'O') return 'open'
   if (key === 'Delete' || key === 'Backspace') return 'remove'
+  return null
+}
+
+function decisionFor(key: string): 'approve' | 'decline' | null {
+  if (key === 'a') return 'approve'
+  if (key === 'd') return 'decline'
   return null
 }
