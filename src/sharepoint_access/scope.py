@@ -385,6 +385,11 @@ class ReadScope:
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
             return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+        return self.chunks_in_readable_collections(alias)
+
+    def chunks_in_readable_collections(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
         where = _and(collection.text, withheld.text)
         if where == "TRUE":
             return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")

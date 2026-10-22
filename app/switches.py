@@ -2020,6 +2020,26 @@ SWITCHES: tuple[Switch, ...] = (
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
+    Switch(
+        name="agent_artifact_reach",
+        purpose="rollout",
+        issue=5263,
+        introduced="2026-10-22",
+        config_keys=("features", "agent_artifact_reach"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent profile reads and comments on every artifact its owner can reach: owned by them, shared "
+            "with them or one of their groups through the artifact's own sharing, or visible to everyone on the "
+            "instance. A shared agent run by someone else only reaches what both people can open; "
+            "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
+            "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

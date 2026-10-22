@@ -7,18 +7,25 @@ export const NoticeRow = ({
 }: {
   notice: Notice
   onContinue: (() => void) | null
-}) => (
-  <ChatNotice
-    tone={notice.tone}
-    details={notice.details}
-    action={
-      notice.resumable && onContinue ? (
-        <Button variant="secondary" size="small" onClick={onContinue}>
-          Continue
-        </Button>
-      ) : undefined
-    }
-  >
-    {notice.text}
-  </ChatNotice>
-)
+}) => {
+  const action = notice.action
+    ? { label: notice.action.label, run: notice.action.run }
+    : notice.resumable && onContinue
+      ? { label: 'Continue', run: onContinue }
+      : null
+  return (
+    <ChatNotice
+      tone={notice.tone}
+      details={notice.details}
+      action={
+        action ? (
+          <Button variant="secondary" size="small" onClick={action.run}>
+            {action.label}
+          </Button>
+        ) : undefined
+      }
+    >
+      {notice.text}
+    </ChatNotice>
+  )
+}
