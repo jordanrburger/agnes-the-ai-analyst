@@ -1,7 +1,7 @@
 """session analysis: Topic Findings over Conversation Topics and Categories
 
-Revision ID: 0376_session_topic_findings
-Revises: 0375_artifact_auth_headers
+Revision ID: 0378_session_topic_findings
+Revises: 0377_directory_attributes
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0376_session_topic_findings"
-down_revision: str | Sequence[str] | None = "0375_artifact_auth_headers"
+revision: str = "0378_session_topic_findings"
+down_revision: str | Sequence[str] | None = "0377_directory_attributes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
