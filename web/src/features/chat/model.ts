@@ -4,6 +4,19 @@ import type { components } from '../../api/schema'
 export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
+export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export interface LiveStanding extends StoredStanding {
+  messageId: string
+}
+
+export interface StoredStanding {
+  instructionId: string
+  revisionId: string
+  action: 'add' | 'update' | 'remove'
+  text: string
+  undone: boolean
+  undoable: boolean
+}
 
 export type NoticeTone = 'error' | 'warn' | 'info'
 
@@ -21,16 +34,65 @@ export interface ToolPart {
   state: ToolState
   args: Record<string, JsonValue>
   result?: JsonValue
+  approval?: ApprovalDecision | 'waiting'
   startedAt?: number
   endedAt?: number
 }
 
-export type MessagePart = TextPart | ToolPart
+export interface DecisionPart {
+  type: 'decision'
+  requestId: string
+}
+
+export type MessagePart = TextPart | ToolPart | DecisionPart
+
+export type ApprovalDecision =
+  'allow' | 'allow_session' | 'deny' | 'timeout' | 'cancelled' | 'unattended'
+
+export type QuestionDecision = 'answered' | 'dismissed' | 'timeout' | 'unattended' | 'cancelled'
+
+export interface QuestionChoice {
+  label: string
+  description?: string
+  preview?: string
+}
+
+export interface QuestionSpec {
+  question: string
+  header?: string
+  multiSelect: boolean
+  options: QuestionChoice[]
+}
+
+export interface ApprovalCard {
+  kind: 'approval'
+  requestId: string
+  tool: string
+  command: string
+  plan: string
+  preview: JsonValue | undefined
+  toolUseId?: string
+  decision: ApprovalDecision | null
+  sending: boolean
+  submitted?: 'allow' | 'deny'
+}
+
+export interface QuestionCard {
+  kind: 'question'
+  requestId: string
+  questions: QuestionSpec[]
+  decision: QuestionDecision | null
+  answers: Record<string, string>
+  sending: boolean
+}
+
+export type DecisionCard = ApprovalCard | QuestionCard
 
 export type DeliveryStatus = 'sending' | 'failed'
 
 export interface ChatMessage {
   id: string
+  persistedId?: string
   role: 'user' | 'assistant'
   parts: MessagePart[]
   createdAt?: string
@@ -39,6 +101,8 @@ export interface ChatMessage {
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean
+  agentQuestion?: AgentQuestion
+  standing?: readonly StoredStanding[]
 }
 
 export interface ChatNotice {
@@ -47,6 +111,7 @@ export interface ChatNotice {
   text: string
   details?: string
   resumable?: boolean
+  action?: { label: string; run: () => void }
 }
 
 export type TranscriptItem =
@@ -65,6 +130,8 @@ export interface TranscriptState {
   activity: Activity | null
   title: string | null
   readOnly: boolean
+  decisions: Readonly<Record<string, DecisionCard>>
+  liveStanding: readonly LiveStanding[]
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -73,4 +140,6 @@ export const emptyTranscript: TranscriptState = {
   activity: null,
   title: null,
   readOnly: false,
+  decisions: {},
+  liveStanding: [],
 }

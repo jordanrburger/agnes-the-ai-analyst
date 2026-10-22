@@ -16,7 +16,7 @@ export const AnswerMarkdown = ({ text, streaming }: { text: string; streaming: b
         <SealedBlock key={index} source={block} />
       ))}
       {shownTail && (
-        <Markdown.Block highlight sortable allowSvgFences>
+        <Markdown.Block highlight sortable allowSvgFences diagramDownload>
           {shownTail}
         </Markdown.Block>
       )}

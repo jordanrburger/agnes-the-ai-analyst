@@ -18,60 +18,60 @@ mount or absorb them.
 - [x] Thread header shown inside a conversation, hidden on the empty state — `#chat-thread-header`, `setThreadTitle`
 - [x] Thread title, falling back to "Untitled chat" — `#chat-thread-title`, `setThreadTitle`
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
-- [ ] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
-- [ ] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine`
-- [ ] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility`
-- [ ] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast`
+- [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
+- [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line has no "N tools aren't available to you" warning yet)
+- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width; Session files opens a side panel with downloads, Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
+- [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
-- [ ] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics`
+- [x] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics` (React: `journeys.ts`; enabled by the `web_journey_metrics` bootstrap flag)
 
 ### Deep link and restore
 
 - [x] `/chat?session=<id>` opens that conversation once on boot — `_restoreInitialSessionEarly`, `_maybeOpenInitialSession`, `data-initial-session`
 - [x] URL follows the open conversation (`?session=`), cleared on a new chat — `_syncSessionUrl`
-- [ ] Forbidden deep link: toast "You do not have access to that conversation." and status "You do not have access to chat — ask an administrator to grant it." — `_renderAccessDeniedRestore`
-- [ ] Embedded fallback toast "That conversation isn't available to you, so this is your conversation with the agent instead." — `_renderRestoreFailure`
-- [ ] Status "Conversation could not be opened." and toast "That conversation could not be opened." — `_renderRestoreFailure`
-- [ ] Status "Could not resume chat: …" — `_renderResumeFailure`
+- [x] Forbidden deep link: toast "You do not have access to that conversation." and status "You do not have access to chat — ask an administrator to grant it." — `_renderAccessDeniedRestore`
+- [x] Embedded fallback toast "That conversation isn't available to you, so this is your conversation with the agent instead." — `_renderRestoreFailure` (React: in an embedded pane with `?agent=`, the next message starts a conversation with that agent)
+- [x] Status "Conversation could not be opened." and toast "That conversation could not be opened." — `_renderRestoreFailure`
+- [x] Status "Could not resume chat: …" — `_renderResumeFailure`
 
 ### History load
 
 - [x] History from `GET /api/chat/sessions/{id}/messages` on open — `loadAndRenderHistory`
 - [x] Loading skeleton while history loads — `_paintHistoryLoading`, `_clearHistoryLoading`
-- [ ] Newest page first; older pages load on scroll-up — `_armOlderHistory`, `_loadOlderHistory`, `_prependRenderedMessages`
-- [ ] Note "Could not load earlier messages" with Retry — `_showOlderHistoryFailure`
-- [ ] Toast "Still couldn't load the earlier messages." after a failed retry — `_retryHistoryLoad`
-- [ ] History failure note with Retry; while a turn runs, "Earlier messages will load when this answer finishes." — `_renderHistoryLoadFailure`, `HISTORY_RETRY_WAIT`
-- [ ] Status "Could not load history: …" — `loadAndRenderHistory`
-- [ ] Long histories render progressively; Cmd/Ctrl+F renders the rest first — `_scheduleProgressive`, `_flushProgressiveRender`
-- [ ] Recently opened conversation repaints instantly from a snapshot and revalidates in the background — `_snapshots`, `_markRevalidating`, `_paintProvisional`
-- [ ] Idle prefetch of recent conversations and agents — `_startIdlePrefetch`, `_prefetchAgent`
-- [ ] History reconciled after the REST-fetch-to-socket-attach gap — `reconcileHistory`, `_historyRecheckPending`
-- [ ] A row delivered twice (REST and replay) is drawn once — `renderMessage` (id guard)
+- [x] Newest page first; older pages load on scroll-up — `_armOlderHistory`, `_loadOlderHistory`, `_prependRenderedMessages`
+- [x] Note "Could not load earlier messages" with Retry — `_showOlderHistoryFailure`
+- [x] Toast "Still couldn't load the earlier messages." after a failed retry — `_retryHistoryLoad`
+- [x] History failure note with Retry; while a turn runs, "Earlier messages will load when this answer finishes." — `_renderHistoryLoadFailure`, `HISTORY_RETRY_WAIT`
+- [x] Status "Could not load history: …" — `loadAndRenderHistory` (React: when a `full_refresh` reload fails)
+- [x] Long histories render progressively; Cmd/Ctrl+F renders the rest first — `_scheduleProgressive`, `_flushProgressiveRender` (React: `useProgressive`)
+- [x] Recently opened conversation repaints instantly from a snapshot and revalidates in the background — `_snapshots`, `_markRevalidating`, `_paintProvisional` (decided: React keeps the newest page in the query cache for every recently opened conversation, not only embedded agent panes; the transcript dims and is inert while it revalidates)
+- [x] Idle prefetch of recent conversations and agents — `_startIdlePrefetch`, `_prefetchAgent` (decided: React prefetches the 8 most recent conversations' newest page; agent landing pages are not part of the React chat yet)
+- [x] History reconciled after the REST-fetch-to-socket-attach gap — `reconcileHistory`, `_historyRecheckPending`
+- [x] A row delivered twice (REST and replay) is drawn once — `renderMessage` (id guard) (React: by `turn_id`, and history keeps the live answer's key)
 - [x] Opens scrolled to the latest message — `scrollToLatestMessage`
 
 ### Message rendering
 
 - [x] User and assistant bubbles with avatars (user initial, agent avatar) — `createMessageShell`, `_paintMessageAvatars`
-- [ ] Segments of one answer after a tool call carry no second avatar — `renderMessage`
+- [x] Segments of one answer after a tool call carry no second avatar — `renderMessage` (React: one bubble per answer, so one avatar)
 - [x] Timestamp on each message — `formatTime`, `createMessageShell`
 - [x] Assistant text as sanitized Markdown — `renderMarkdownSafe`, `renderAnswerMarkdown`, `components/markdown_safe.js`
-- [ ] Code blocks highlighted, "Copy code" button, toasts "Code copied" / "Couldn't copy code" — `enhanceCodeBlocks`
+- [x] Code blocks highlighted, "Copy code" button, toasts "Code copied" / "Couldn't copy code" — `enhanceCodeBlocks` (decided: the design-system fence copy button confirms in place; no toast)
 - [x] Tables: sortable headers (click, Enter, Space; `aria-sort`), horizontal scroll cue — `enhanceTables`, `_sortTableByColumn`
 - [x] Mermaid fences drawn as diagrams, re-drawn on theme change — `renderMermaidBlocks`, `rerenderMermaidForTheme`
-- [ ] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg`
-- [ ] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks`
+- [x] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg` (decided: design-system diagram toolbar — Fullscreen with Escape, Copy code, Download SVG)
+- [x] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks` (decided: the design system shows the source with "Try again")
 - [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
-- [ ] Inline SVG charts sized responsively — `makeResponsiveSvg`
+- [x] Inline SVG charts sized responsively — `makeResponsiveSvg` (design system)
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
-- [ ] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
-- [ ] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions`
-- [ ] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
-- [ ] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls`
-- [ ] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
-- [ ] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (partial: interrupted and paused notes; "Not answered — send again" not yet)
-- [ ] Rewritten user message offers "Show original text" — `_originalTextDisclosure`
+- [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
+- [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (decided: design-system `AnswerActions` copies; "Message copied" toast on success, failure is the design system's)
+- [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
+- [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
+- [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
+- [x] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (React: history notes, plus the outcome copy from `turn_state` frames and the turn watcher)
+- [x] Rewritten user message offers "Show original text" — `_originalTextDisclosure` (React: `userBlocks.ts` parses the attached-artifact, run, upload and selection blocks into chips, a quote and the question)
 
 ### Tool steps
 
@@ -79,13 +79,13 @@ mount or absorb them.
 - [x] Consecutive steps grouped under one summary line ("Steps: …", "Working: …") — `_buildToolGroup`, `_updateToolGroupSummary`, island `transcript-items/RunGroup.tsx`
 - [x] Group failure line "Some of these steps didn't work…" / "These steps didn't work…" — `RunGroup.tsx`
 - [x] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
-- [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders` (partial: no "Show all (N chars)" cap yet)
-- [ ] Long argument "Show all (N chars)" — `_jsonPanel`
-- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult` (partial: every row as a sortable table; no console table, "Show full result" or raw-JSON toggle yet)
-- [ ] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError` (partial: error line on the row; plain-language rewrite not yet)
-- [ ] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
-- [ ] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`
-- [ ] Definition lookup step links "Open your organization's definitions" — `_buildToolCard`, `_definitionLookupLabel`
+- [x] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders` (partial: no "Show all (N chars)" cap yet) (React: Command / SQL / Args panels)
+- [x] Long argument "Show all (N chars)" — `_jsonPanel`
+- [x] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult`
+- [x] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError`
+- [x] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
+- [x] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`
+- [x] Definition lookup step links "Open your organization's definitions" — `_buildToolCard`, `_definitionLookupLabel`
 - [x] Steps from history replay with their persisted outcome — `renderMessage`, `_groupConsecutiveToolCards`
 - [x] Cancelled/interrupted markers in history render no empty step — `renderMessage`
 
@@ -97,15 +97,15 @@ mount or absorb them.
 - [x] Answer finalized on `assistant_message` — `finalizeAssistantMessage`
 - [x] Thinking indicator: "Getting the agent ready…", "Thinking…", "{tool}…", "Compacting the conversation…" — `showThinkingPlaceholder`, `_ACTIVITY_LABELS`, `noteActivityHint`
 - [x] Indicator lasts the whole turn, derived from one turn-in-flight state — `setTurnInFlight`, `syncActivityIndicator`
-- [ ] `attachment_progress` frame shows a warning note — `handleFrame`
+- [x] `attachment_progress` frame shows a warning note — `handleFrame`
 - [x] Auto-scroll follows the stream at the bottom and stops when the reader scrolls up — `maybeScrollToBottom`, `onMessagesScroll`, `stopFollowingStream`
 - [x] "Jump to latest" button — `#chat-jump-latest`, `syncJumpToLatest`
-- [ ] A card waiting on the reader is scrolled into view — `revealWaitingCard`
+- [x] A card waiting on the reader is scrolled into view — `revealWaitingCard` (React: `DecisionView`)
 
 ### WebSocket
 
 - [x] Ticket from `POST /api/chat/sessions/{id}/ticket`, then connect — `openSession`
-- [ ] Composer focus prewarms the session — `prewarmSession`
+- [x] Composer focus prewarms the session — `prewarmSession`
 - [x] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
 - [x] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
 - [x] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
@@ -116,12 +116,12 @@ mount or absorb them.
 - [x] Close 1000: no reconnect — `wsCloseAction`
 - [x] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
 - [x] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
-- [ ] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
-- [ ] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
-- [ ] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
-- [ ] Turn status watcher: "This answer may still be running" / "Cannot confirm whether this answer is still running" — `createTurnStatusWatcher`, `_applyWatchedTurnState`, `TURN_COPY`
-- [ ] Watcher resumes when the tab becomes visible — `_turnWatcher.visibilityChanged`
-- [ ] Send-time failures: "Runner did not become ready: …", "WebSocket dropped before runner became ready.", "WebSocket dropped before the message could be sent." — `submitUserMessage`
+- [x] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
+- [x] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
+- [x] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
+- [x] Turn status watcher: "This answer may still be running" / "Cannot confirm whether this answer is still running" — `createTurnStatusWatcher`, `_applyWatchedTurnState`, `TURN_COPY` (React: `turnWatcher.ts`)
+- [x] Watcher resumes when the tab becomes visible — `_turnWatcher.visibilityChanged`
+- [x] Send-time failures: "Runner did not become ready: …", "WebSocket dropped before runner became ready.", "WebSocket dropped before the message could be sent." — `submitUserMessage`
 
 ### Send
 
@@ -130,28 +130,28 @@ mount or absorb them.
 - [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input` (admin setup placeholder not yet)
 - [x] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
 - [x] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
-- [ ] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
+- [x] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
 - [x] `user_message_ack` settles the message — `_stampSubmittedMessage`, `_settlePendingSubmit`
 - [x] `user_message_nack` handled — `_handleUserMessageNack`
 - [x] Undelivered message marked "Not sent" with Resend and Discard — `_markUnsent`, `_resendUnsentSubmit`, `_discardUnsentSubmit`
-- [ ] Notices "Your last message did not reach Agnes…" / "Your message was saved, but {brand} did not receive it…" — `SAY.undeliveredSubmit`, `SAY.undeliveredSubmitPersisted`
+- [x] Notices "Your last message did not reach Agnes…" / "Your message was saved, but {brand} did not receive it…" — `SAY.undeliveredSubmit`, `SAY.undeliveredSubmitPersisted`
 - [x] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
-- [ ] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits`
-- [ ] Failed submit: "Your question is back in the box." — `_submitFailureNotice`
-- [ ] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit`
-- [ ] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn`
-- [ ] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
+- [x] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits` (React: `pendingSubmits.ts`)
+- [x] Failed submit: "Your question is back in the box." — `_submitFailureNotice` (React: a notice with "Try again")
+- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: the text comes back; the React composer has no artifact or selection chips yet, so slice 2 must return the chips it adds)
+- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text under the Jinja key `agnes-chat-draft:<id>`; slice 2 must add attachments and artifacts when the composer gets them)
+- [x] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
 - [x] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
-- [ ] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
-- [ ] Escape blurs the composer; then N starts a new chat and / focuses the composer — `_shortcutContextAllows`, document keydown
+- [x] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
+- [x] Escape blurs the composer; then N starts a new chat and / focuses the composer — `_shortcutContextAllows`, document keydown
 
 ### Stop
 
 - [x] Send button turns into Stop while a turn runs — `#cancel-btn`, `setTurnInFlight`
 - [x] Stop over the socket (`cancel`) or `POST …/turns/cancel` for a durable turn, with fallback — `requestStop`, `chooseStopTransport`, `_sendSocketCancel`, `_stopRunningTurnOverHttp` (socket cancel; POST fallback after 5 s or on no_runner/turn_changed)
-- [ ] Stop progress: "Stop requested — waiting for confirmation", "Stopped", "Stopped — the answer had already finished", "Stop not confirmed — the answer may still be running", "Stop sent — reload to see where the answer ended", "Nothing is running to stop" — `createStopLine`, `STOP_COPY`
-- [ ] Stop confirmation polled — `_pollStopConfirmation`
-- [ ] "Could not send Stop — try again" — `requestStop`
+- [x] Stop progress: "Stop requested — waiting for confirmation", "Stopped", "Stopped — the answer had already finished", "Stop not confirmed — the answer may still be running", "Stop sent — reload to see where the answer ended", "Nothing is running to stop" — `createStopLine`, `STOP_COPY` (React: "Could not check whether Stop is available" does not apply: Stop always tries the socket, then HTTP)
+- [x] Stop confirmation polled — `_pollStopConfirmation`
+- [x] "Could not send Stop — try again" — `requestStop`
 - [x] `cancelled` frame: "This answer was stopped." — `handleFrame`
 
 ### Notes, errors, banners
@@ -159,11 +159,11 @@ mount or absorb them.
 - [x] System notes with tone (info, warn, error), optional action button and "Technical details" — `renderSystemNote`, island `transcript-items/Notice.tsx`
 - [x] Error copy by kind: conversation cap, monthly budget, sender throttle, model busy, workspace restarting, run budget, rate limited (with retry-after), turn paused, no access, view-as read-only, server fault — `chatErrorCopy`, `chatErrorTone`, `chatErrorDetail`, `SAY`
 - [x] Continue button on a resumable `human_input_timeout` / `turn_paused` stop — `handleFrame` (`canResume`)
-- [ ] An earlier "pick up" action is retired once a new message lands — `_retireNoteAction`
+- [x] An earlier "pick up" action is retired once a new message lands — `_retireNoteAction`
 - [x] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame` (no status line yet)
-- [ ] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`)
+- [x] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`) (React: refreshes the conversation list query and dispatches `agnes:turn-end`)
 - [x] `session_renamed` updates the header title and the history row live — `applySessionRename` (header only; the history list is slice 6)
-- [ ] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
+- [x] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
 
 ## Slice 2 — composer extras
 
@@ -238,48 +238,48 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Approvals
 
-- [ ] Approval card in the decision panel: "Run this command?", "Allow {brand} to use “{tool}”?", "Allow {brand} to continue?" — `renderApprovalRequest`, `_askApprovalViaDecisionIsland`, island `decision-panel/ApprovalPanel.tsx`
-- [ ] Plan approval "Start working from this plan?" with the plan rendered — `renderApprovalRequest`, `_approvalObject`
-- [ ] Allow / Deny buttons; publish kind uses "Don't publish" and "This can't be undone." — `_approvalButtons`, `ApprovalPanel.tsx`
-- [ ] Artifact write preview: "Post a comment", "Reply to a comment", "Publish a new version", page preview, live-data and design-system facts — `components/approval_preview.js`, `_approvalPagePreview`
-- [ ] Facts list and "Details" with the command text — `_approvalFacts`, `_approvalDetails`, `_approvalArgFacts`
-- [ ] Deck shown inside the approval — `ApprovalPanel.tsx`
-- [ ] The step waiting on the approval is marked waiting — `_markIslandStepWaiting`
-- [ ] Resolved card collapses to a record: You allowed, You declined, Timed out, Unattended, Stopped — `resolveApprovalCard`, `_collapseApprovalCard`, `ApprovalRecord.tsx`
-- [ ] Step header keeps the decision: "approved by you", "denied by you", "approval timed out", "denied — nobody could answer" — `_stampToolCardApproval`, `_TOOL_APPROVAL_LABELS`
-- [ ] Answer while offline: "Not connected — reconnecting. Try the approval again in a moment." — `renderApprovalRequest`, `_settleApprovalViaDecisionIsland`
-- [ ] Re-sent request after reconnect redraws the card once, keyed by `request_id` — `REPLAYABLE_FRAME_TYPES`, `renderApprovalRequest`
+- [x] Approval card in the decision panel: "Run this command?", "Allow {brand} to use “{tool}”?", "Allow {brand} to continue?" — `renderApprovalRequest`, `_askApprovalViaDecisionIsland`, island `decision-panel/ApprovalPanel.tsx` (decided: the design-system `ToolCallApproval` card sits in the answer at the step that asked, scrolled into view, instead of a panel docked over the composer; the composer reads "Pick an option above…")
+- [x] Plan approval "Start working from this plan?" with the plan rendered — `renderApprovalRequest`, `_approvalObject`
+- [x] Allow / Deny buttons; publish kind uses "Don't publish" and "This can't be undone." — `_approvalButtons`, `ApprovalPanel.tsx` (React: `approvalButtons` labels and danger table from `approval_preview.js`)
+- [x] Artifact write preview: "Post a comment", "Reply to a comment", "Publish a new version", page preview, live-data and design-system facts — `components/approval_preview.js`, `_approvalPagePreview` (React: `approvalPreview.ts` / `ApprovalPreviewBody`; an action's HTML body is a sandboxed, CSP-locked page preview)
+- [x] Facts list and "Details" with the command text — `_approvalFacts`, `_approvalDetails`, `_approvalArgFacts`
+- [x] Deck shown inside the approval — `ApprovalPanel.tsx` (decided: the Jinja approval code draws no deck; a deck reaches an approval only as an action's HTML body, shown as the page preview)
+- [x] The step waiting on the approval is marked waiting — `_markIslandStepWaiting`
+- [x] Resolved card collapses to a record: You allowed, You declined, Timed out, Unattended, Stopped — `resolveApprovalCard`, `_collapseApprovalCard`, `ApprovalRecord.tsx` (React: the island's words — You allowed, You declined, No answer in time, Not answered, Nobody could answer)
+- [x] Step header keeps the decision: "approved by you", "denied by you", "approval timed out", "denied — nobody could answer" — `_stampToolCardApproval`, `_TOOL_APPROVAL_LABELS`
+- [x] Answer while offline: "Not connected — reconnecting. Try the approval again in a moment." — `renderApprovalRequest`, `_settleApprovalViaDecisionIsland`
+- [x] Re-sent request after reconnect redraws the card once, keyed by `request_id` — `REPLAYABLE_FRAME_TYPES`, `renderApprovalRequest`
 
 ### Questions
 
-- [ ] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx`
-- [ ] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
-- [ ] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx`
-- [ ] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland`
-- [ ] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx`
-- [ ] Refused answer reopens the card — `reopenQuestionCard`
-- [ ] Answer while offline: "Not connected — reconnecting. Try answering again in a moment." — `renderQuestionRequest`
-- [ ] Panel cleared on new chat or switch — `_clearQuestionIsland`
-- [ ] Agent question in the transcript: "Waiting for your answer…" states, "Your answer", "Send answer", expired, withdrawn, answered — `_pushQuestionCard`, `_renderQuestionCard`, `_questionStatusText`
-- [ ] Agent question errors: "Write your answer first.", "That answer is too long. Shorten it.", "That question is no longer available." — `_questionSubmit`
+- [x] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx` (decided: the design-system `QuestionBlock` sits in the answer, scrolled into view; the composer reads "Pick an answer above…")
+- [x] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
+- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle)
+- [x] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland` (React: answering, or the close button to dismiss)
+- [x] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx` (React: `AnswerSummary` with the island's words — Skipped, Timed out, Not answered, Nobody could answer)
+- [x] Refused answer reopens the card — `reopenQuestionCard`
+- [x] Answer while offline: "Not connected — reconnecting. Try answering again in a moment." — `renderQuestionRequest`
+- [x] Panel cleared on new chat or switch — `_clearQuestionIsland`
+- [x] Agent question in the transcript: "Waiting for your answer…" states, "Your answer", "Send answer", expired, withdrawn, answered — `_pushQuestionCard`, `_renderQuestionCard`, `_questionStatusText`
+- [x] Agent question errors: "Write your answer first.", "That answer is too long. Shorten it.", "That question is no longer available." — `_questionSubmit`
 
 ### Standing instructions
 
-- [ ] Change made by the agent shown inline with Edit and Undo — `_showStandingChanges`, `_renderStandingEvent`
-- [ ] Edit with "Instruction text", Save, Cancel — `_standingEdit`, `_standingSaveEdit`, `_standingCancelEdit`
-- [ ] Outcomes and errors: "Saved.", "Undone", "Standing instructions are switched off.", "That instruction no longer exists.", "That change was already undone.", "Write the instruction first.", length limits — `_standingUndo`, `_standingFailure`
+- [x] Change made by the agent shown inline with Edit and Undo — `_showStandingChanges`, `_renderStandingEvent`
+- [x] Edit with "Instruction text", Save, Cancel — `_standingEdit`, `_standingSaveEdit`, `_standingCancelEdit`
+- [x] Outcomes and errors: "Saved.", "Undone", "Standing instructions are switched off.", "That instruction no longer exists.", "That change was already undone.", "Write the instruction first.", length limits — `_standingUndo`, `_standingFailure` (the Jinja page shows no "Saved." line for standing instructions; React matches it)
 
 ### Memory notes
 
-- [ ] "Saved automatically" notice — `_showAutoNoted`
-- [ ] Note line under the answer: Remembered, Edit, Dismiss, Undo, "See all notes" — `_renderUserNote`, `_userNoteControls`
-- [ ] Choices "Save for me", "Remember for next time", "Remember for everyone", "Suggest for everyone", "Replace", "Update what I remember" — `_userNoteChoiceButtons`, `_userNoteSave`, `_userNoteSuggest`
-- [ ] Edit with "Note text", Save, Cancel — `_userNoteEdit`, `_userNoteSaveEdit`, `_userNoteCancel`
-- [ ] Warnings: note contains an email or phone number; note reads like an instruction — `_appendUserNoteFlags`
-- [ ] Outcomes: "Saved. Applies from your next conversation.", "Updated…", "Suggested for everyone…", "Dismissed.", "Undone. Your earlier note applies again." — `_settleUserNote`
-- [ ] Errors: "Couldn't save this note…", "Couldn't dismiss…", "Couldn't undo…", "Only the note's owner can change it.", "Checking this note…" — `_failUserNote`, `_userNoteWrite`
-- [ ] Notes reload with the conversation — `_renderReloadedUserNotes`
-- [ ] Pending dismissals flushed when the page hides — `_userNoteBeaconDismissals`
+- [x] "Saved automatically" notice — `_showAutoNoted` (React: on the empty state, from `user_memory.auto_noted` in the chat bootstrap)
+- [x] Note line under the answer: Remembered, Edit, Dismiss, Undo, "See all notes" — `_renderUserNote`, `_userNoteControls`
+- [x] Choices "Save for me", "Remember for next time", "Remember for everyone", "Suggest for everyone", "Replace", "Update what I remember" — `_userNoteChoiceButtons`, `_userNoteSave`, `_userNoteSuggest` ("Remember for next time", "Remember for everyone" and "Update what I remember" are headings in Jinja and in React)
+- [x] Edit with "Note text", Save, Cancel — `_userNoteEdit`, `_userNoteSaveEdit`, `_userNoteCancel`
+- [x] Warnings: note contains an email or phone number; note reads like an instruction — `_appendUserNoteFlags`
+- [x] Outcomes: "Saved. Applies from your next conversation.", "Updated…", "Suggested for everyone…", "Dismissed.", "Undone. Your earlier note applies again." — `_settleUserNote`
+- [x] Errors: "Couldn't save this note…", "Couldn't dismiss…", "Couldn't undo…", "Only the note's owner can change it.", "Checking this note…" — `_failUserNote`, `_userNoteWrite`
+- [x] Notes reload with the conversation — `_renderReloadedUserNotes`
+- [x] Pending dismissals flushed when the page hides — `_userNoteBeaconDismissals`
 
 ## Slice 4 — side panels
 

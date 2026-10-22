@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MASKED } from './secretMask'
-import { argsText, resultView } from './toolText'
+import { argsText, errorLine, isFailedResult, notConnectedTarget, resultView } from './toolText'
 import type { ToolPart } from './model'
 import { runLabel } from './steps'
 import { stripTrailerFences } from './trailerFences'
@@ -17,15 +17,32 @@ describe('tool step text', () => {
     expect(args).toContain('json')
   })
 
-  it('previews a columns-and-rows result and a markdown table as a table', () => {
-    expect(resultView({ columns: ['week', 'n'], rows: [['W1', 3]] })).toMatchObject({
+  it('previews row-shaped results as tables and box-drawn text as console output', () => {
+    expect(resultView({ columns: ['week', 'n'], rows: [['W1', 3]] })).toEqual({
       kind: 'table',
-      markdown: '| week | n |\n| --- | --- |\n| W1 | 3 |',
+      columns: ['week', 'n'],
+      rows: [{ week: 'W1', n: 3 }],
     })
-    expect(resultView('| a |\n|---|\n| 1 |').kind).toBe('table')
+    expect(resultView({ data: [{ a: 1 }] }).kind).toBe('table')
+    expect(resultView('┌─┐\n│1│\n└─┘').kind).toBe('console')
     const secret = resultView({ columns: ['line'], rows: [['Authorization: Bearer x']] })
     expect(JSON.stringify(secret)).not.toContain('Bearer x')
-    expect(resultView('plain text')).toEqual({ kind: 'text', text: 'plain text' })
+    expect(resultView('Error: boom', true)).toEqual({ kind: 'error', text: 'Error: boom' })
+  })
+
+  it('rewrites a tool error into plain language and spots a missing connection', () => {
+    expect(
+      errorLine('Error executing tool query: 400 Bad Request — Query error: column x not found'),
+    ).toBe('Column x not found')
+    const missing =
+      "You are not connected to 'Salesforce'. Connect it at /me/connections?source=sf.prod"
+    expect(notConnectedTarget(missing)).toEqual({
+      label: 'Salesforce',
+      href: '/library?view=connections&sel=mcp_source%3Asf.prod',
+    })
+    expect(isFailedResult(null, missing)).toBe(true)
+    expect(isFailedResult(undefined, 'Traceback (most recent call last)')).toBe(true)
+    expect(isFailedResult(false, 'Error-free run')).toBe(false)
   })
 
   it('counts a retry against one failure only', () => {

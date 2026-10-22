@@ -1919,6 +1919,16 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.maintainer_ops": {
+        "label": "Maintainer operating numbers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Gives the Maintainer group operating numbers (spend, errors, "
+        "sessions, activity, memory loop), with no account or message columns. On a one-person "
+        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
+        "server. Turning it off blocks queries at once; turning it on needs a restart.",
+    },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
         "area": "integrations",
@@ -3074,6 +3084,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
+    "features.knowledge_search_relevance_floor": {
+        "label": "Hide weak search results",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Search returns only results that match the query, and shows each result's own score "
+        "instead of a 0 to 1 rescale per source.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",
@@ -3081,6 +3100,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A tool result from a connected MCP source that is larger than the size below is "
         "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
+    },
+    "features.agent_artifact_reach": {
+        "label": "Agents reach their owner's artifacts",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent profile can read and comment on every artifact its owner can open, not only the ones it "
+        "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
     "features.chat_data_overview": {
@@ -3293,6 +3321,24 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
+    },
+    "knowledge.retrieval.min_lexical": {
+        "label": "Search: words a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
+    },
+    "knowledge.retrieval.min_cosine": {
+        "label": "Search: meaning a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -3911,6 +3957,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
         {"key": "push.apns.enabled", "values": [True]},
     ),
+    (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),

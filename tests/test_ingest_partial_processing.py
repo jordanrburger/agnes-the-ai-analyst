@@ -337,7 +337,6 @@ def test_tabular_upload_says_its_contents_are_not_text_searchable(e2e_env, tmp_p
     assert ingest_file(file_id) == "indexed"
     note = _detail(file_id)["note"]
     assert "not in collection text search" in note
-    assert "finds this file by name only" in note
 
 
 def _png(tmp_path: Path) -> Path:

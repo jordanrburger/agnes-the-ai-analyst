@@ -1,9 +1,17 @@
 import { MessageBubble } from '@keboola/design'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { AgentQuestionCard } from './AgentQuestionCard'
+import { notesOf } from './userNotes'
+import { UserNoteLine } from './UserNoteLine'
+import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
-import type { ChatMessage } from './model'
-import { segmentsOf } from './segments'
+import { DecisionView, type DecisionHandlers } from './DecisionView'
+import type { ChatMessage, DecisionCard } from './model'
+import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
+import { stripTrailerFences } from './trailerFences'
+
+const COLLAPSE_AFTER_PX = 2500
 
 export interface AssistantIdentity {
   seed: string
@@ -13,17 +21,37 @@ export interface AssistantIdentity {
 export const AssistantMessage = ({
   message,
   identity,
+  onFeedback,
+  onAskAgain,
+  decisions,
+  decisionHandlers,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
+  onFeedback: SendFeedback
+  onAskAgain: (() => void) | undefined
+  decisions: Readonly<Record<string, DecisionCard>>
+  decisionHandlers: DecisionHandlers
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
+  const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   return (
     <MessageBubble
       variant="assistant"
       createdAt={message.createdAt}
       timestamp="visible"
+      collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
+      actions={
+        live ? undefined : (
+          <AnswerFooter
+            copyText={copyText}
+            turnId={message.turnId}
+            onFeedback={onFeedback}
+            onAskAgain={onAskAgain}
+          />
+        )
+      }
       avatar={
         <AgentAvatar
           seed={identity.seed}
@@ -34,8 +62,14 @@ export const AssistantMessage = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-3">
-        {segments.map((segment, index) =>
-          segment.kind === 'steps' ? (
+        {segments.map((segment, index) => {
+          if (segment.kind === 'decision') {
+            const card = decisions[segment.requestId]
+            return card ? (
+              <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
+            ) : null
+          }
+          return segment.kind === 'steps' ? (
             <StepRun
               key={segment.key}
               parts={segment.parts}
@@ -48,7 +82,15 @@ export const AssistantMessage = ({
               text={segment.text}
               streaming={live && index === segments.length - 1}
             />
-          ),
+          )
+        })}
+        {decisionHandlers.memory &&
+          !live &&
+          notesOf(message).map((note) => (
+            <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
+          ))}
+        {message.agentQuestion && (
+          <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
         )}
       </div>
     </MessageBubble>

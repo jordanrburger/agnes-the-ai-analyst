@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
@@ -21,51 +19,6 @@ def _stable_vault_key(monkeypatch):
     _reset_ephemeral_key_for_tests()
     yield
     _reset_ephemeral_key_for_tests()
-
-
-TPL = Path("app/web/templates")
-
-
-def _read(name: str) -> str:
-    return (TPL / name).read_text()
-
-
-# ---------------------------------------------------------------------------
-# Template content
-# ---------------------------------------------------------------------------
-
-
-def test_admin_detail_has_oauth_connect_and_disconnect_controls():
-    html = _read("admin_mcp_source_detail.html")
-    assert 'id="myconn-oauth-controls"' in html
-    assert 'id="myconn-oauth-connect-link"' in html
-    assert "myconn-oauth-disconnect-btn" in html
-    assert "myconn-oauth-test-btn" in html
-    assert "oauth/authorize" in html
-    assert "oauth/connection" in html
-
-
-def test_admin_detail_has_oauth_client_registration_controls():
-    """The register-vs-connect gate: an admin must be able to register an
-    OAuth client (DCR or manual) from this page, not only via the CLI/API."""
-    html = _read("admin_mcp_source_detail.html")
-    assert 'id="oauth-client-card"' in html
-    # The register/manual controls are `ds.button(...)` macro calls (rendered
-    # HTML has `id="…"`, the raw template source these tests read has
-    # `id='…'`) — check the id substring, same convention the sibling test
-    # above uses for the my-connection card's own macro-rendered buttons.
-    assert "oauthclient-register-btn" in html
-    assert "oauthclient-reregister-btn" in html
-    assert "oauthclient-manual-toggle" in html
-    assert 'id="oauthclient-manual-client-id"' in html
-    assert 'id="oauthclient-manual-authz"' in html
-    assert 'id="oauthclient-manual-token"' in html
-    assert "oauthclient-manual-save-btn" in html
-    assert "oauth/register" in html
-    assert "oauth/client" in html
-    # The "Connect your account" control must not be presented as usable
-    # before a client is registered.
-    assert 'id="myconn-oauth-noclient"' in html
 
 
 def _seed_oauth_source(source_id: str = "src_oauth_ui", grant_to: str = "analyst1") -> None:

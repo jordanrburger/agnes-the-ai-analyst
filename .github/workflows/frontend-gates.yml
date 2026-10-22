@@ -108,7 +108,7 @@ jobs:
   gates:
     needs: decide
     if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.mode != 'none' }}
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-2cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}

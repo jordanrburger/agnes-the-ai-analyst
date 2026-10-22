@@ -41,7 +41,6 @@ SHELL = JS / "builder_shell.js"
 #: to load it for the same reason the page does.
 APPS_PANEL = JS / "linked_apps_panel.js"
 MCP = JS / "mcp_builder.js"
-PAGE = JS / "linked_apps_page.js"
 
 
 def _node(script: str) -> dict:
@@ -1600,62 +1599,6 @@ def test_a_recheck_against_another_connection_starts_from_the_safe_defaults():
         )
     )
     assert res["switches"] == {"get_secrets": "✓ On", "do_thing": "Off"}, res["switches"]
-
-
-# ── /admin/linked-apps: a lister that is switched off ────────────────────────
-
-
-def _publish_page_script(sources: str, details: str) -> str:
-    return (
-        _HARNESS
-        + _load(SHELL, APPS_PANEL, PAGE)
-        + r"""
-installFetch({
-  'GET /api/admin/mcp-sources': { status: 200, body: """
-        + sources
-        + r""" },
-"""
-        + details
-        + r"""
-});
-window.AgnesLinkedApps.open({ mount });
-(async () => {
-  for (let i = 0; i < 14; i++) await flush();
-  process.stdout.write(JSON.stringify({ html: mount.innerHTML }));
-})();
-"""
-    )
-
-
-def test_a_server_whose_only_lister_is_switched_off_says_so():
-    """It used to read "cannot list apps", which sends the admin looking for a
-    tool the server does not have — when the tool is right there, switched off."""
-    res = _node(
-        _publish_page_script(
-            "[{ id: 's1', name: 'crm' }]",
-            """  'GET /api/admin/mcp-sources/s1': { status: 200, body: { id: 's1', name: 'crm', url: 'https://mcp.example.com/mcp',
-    tools: [{ tool_id: 's1.get_data_apps', original_name: 'get_data_apps', mutating: false, enabled: false }] } },""",
-        )
-    )
-    html = res["html"]
-    assert "switched off" in html, "the row does not say why it cannot be chosen"
-    assert "cannot list apps" not in html
-    # The empty state above the rows names the other fix too — turn it on, not add one.
-    assert "has to be switched on" in html and "add a lister tool to one of them" not in html
-    assert "data-la-src" not in html, "a server with no usable lister is still clickable"
-
-
-def test_a_server_with_no_lister_at_all_still_says_it_cannot_list_apps():
-    res = _node(
-        _publish_page_script(
-            "[{ id: 's1', name: 'crm' }]",
-            """  'GET /api/admin/mcp-sources/s1': { status: 200, body: { id: 's1', name: 'crm', url: 'https://mcp.example.com/mcp',
-    tools: [{ tool_id: 's1.get_buckets', original_name: 'get_buckets', mutating: false, enabled: true }] } },""",
-        )
-    )
-    assert "cannot list apps" in res["html"]
-    assert "switched off" not in res["html"]
-    assert "add a lister tool to one of them" in res["html"] and "has to be switched on" not in res["html"]
 
 
 def test_a_probe_answers_for_the_connection_it_was_sent_over():

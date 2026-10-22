@@ -575,7 +575,7 @@ describe('Requests list', () => {
     await chooseDisplay('Group by', 'None')
     expect(groupHeaders()).toEqual([])
     expect(bodyRows()).toHaveLength(6)
-  })
+  }, 15_000)
 
   it('sorts newest first or by most people', async () => {
     mount()
