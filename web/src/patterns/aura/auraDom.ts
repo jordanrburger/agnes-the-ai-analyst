@@ -2,6 +2,7 @@ import { auraClass, auraVars, type AuraState } from './auraColors'
 import { avatarTree, svgToDom } from './avatarSvg'
 import { GLASS_TONE, glassEnabled, lookFor } from '../glass/glassLooks'
 import { createGelBot, gelSupported } from '../gel/engine'
+import { GEL_COLOR, gelCalm, gelShapeIndex, gelStateFor } from '../gel/gelLook'
 
 let next = 0
 
@@ -28,6 +29,7 @@ export function auraElement(
     ? createGelBot({
         color: GEL_COLOR[look.colour][0],
         color2: GEL_COLOR[look.colour][1],
+        shape: gelShapeIndex(look.shape),
         state: gelStateFor(state),
         size,
         calm: gelCalm(size, Boolean(opts.lively || opts.awake)),

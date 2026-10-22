@@ -143,7 +143,7 @@ export function TemplatesList({
                   onOpen(t)
                 }}
               >
-                <AgentAvatar seed={t.id} size={28} flat />
+                <AgentAvatar seed={t.id} size={40} flat look={t.avatar} />
                 <span className="agents-row__text">
                   <ResourceName title={t.name} meta={t.description ?? undefined} />
                 </span>

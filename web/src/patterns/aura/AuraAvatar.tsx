@@ -22,6 +22,7 @@ import {
 } from '../glass/glassLooks'
 import { gelSupported } from '../gel/engine'
 import { GelCanvas } from '../gel/GelCanvas'
+import { GEL_COLOR, gelCalm, gelShapeIndex, gelStateFor } from '../gel/gelLook'
 import './aura.css'
 import '../gel/gel.css'
 
@@ -80,9 +81,20 @@ export function AuraAvatar({
       data-glass-look={look ? look.colour : undefined}
       aria-hidden
     >
-      <svg className="aura-svg" viewBox="0 0 100 100">
-        {draw(avatarTree(seed, uid, { agnes, state, size, outline }))}
-      </svg>
+      {look ? (
+        <GelCanvas
+          color={GEL_COLOR[look.colour][0]}
+          color2={GEL_COLOR[look.colour][1]}
+          shape={gelShapeIndex(look.shape)}
+          state={gelStateFor(state, { draft: outline })}
+          size={size}
+          calm={gelCalm(size, track || awake)}
+        />
+      ) : (
+        <svg className="aura-svg" viewBox="0 0 100 100">
+          {draw(avatarTree(seed, uid, { agnes, state, size, outline }))}
+        </svg>
+      )}
     </span>
   )
 }
