@@ -59,7 +59,6 @@ def _no_profile_lookup(monkeypatch):
 
     monkeypatch.setattr(kep, "_default_profile_fingerprint", lambda session_id: "")
     monkeypatch.setattr(kep, "_default_history_seed", lambda session_id: None)
-    monkeypatch.setattr(kep, "_budget_refusal", lambda session_id, ttl_s: None)
 
 
 @pytest.fixture(autouse=True)
