@@ -136,12 +136,7 @@ function AdminNewsRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading versions…',
-          empty: (
-            <>
-              <div className="big">No versions yet</div>
-              <div>Write the first draft with New draft.</div>
-            </>
-          ),
+          empty: { title: 'No versions yet', message: 'Write the first draft with New draft.' },
           nothingFound: `No versions match "${filter}"`,
           failed: versions.error ? 'Failed to load: ' + versions.error.message : undefined,
         },

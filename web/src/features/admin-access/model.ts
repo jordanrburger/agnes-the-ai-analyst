@@ -2,6 +2,7 @@ import type { Facet, GrantTier } from '../../patterns'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { SHARING_LABEL, TIER_LABEL } from '../../patterns'
 import type { AccessOverview, OverviewGrant, OverviewGroup } from './api'
+import { readableFileName } from '../../patterns/fileName'
 
 export interface ManagedBy {
   label: string
@@ -168,7 +169,7 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
           typeDescription: resource.type_description ?? '',
           family: resource.family,
           id,
-          name: text(item.name) || id,
+          name: readableResourceName(resource.type_key, text(item.name) || id),
           description: text(item.description),
           owner: text(item.owner_email),
           blockName: text(block.name),
@@ -219,6 +220,26 @@ export function buildSections(overview: AccessOverview): FamilySection[] {
     .filter((family) => family.rows.length > 0)
 }
 
+const FILE_TYPES = new Set(['corpus_file', 'collection'])
+
+export function readableResourceName(type: string, name: string): string {
+  return FILE_TYPES.has(type) ? readableFileName(name) : name
+}
+
+export function withOwnerNames(
+  sections: FamilySection[],
+  names: ReadonlyMap<string, string> | undefined,
+): FamilySection[] {
+  if (!names || names.size === 0) return sections
+  return sections.map((section) => ({
+    ...section,
+    rows: section.rows.map((row) => {
+      const name = row.owner ? names.get(row.owner.toLowerCase()) : undefined
+      return name ? { ...row, owner: name } : row
+    }),
+  }))
+}
+
 export function withFoundItems(
   overview: AccessOverview,
   sections: FamilySection[],
@@ -242,7 +263,7 @@ export function withFoundItems(
       typeDescription: resource.type_description ?? '',
       family: resource.family,
       id,
-      name: text(item.name) || id,
+      name: readableResourceName(type, text(item.name) || id),
       description: text(item.description),
       owner: text(item.owner_email),
       blockName: text(item.block_name),

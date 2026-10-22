@@ -14,6 +14,14 @@ export const OVERVIEW_KEY = ['admin-access-overview'] as const
 export function accessApi(api: ApiClient) {
   return {
     overview: (): Promise<AccessOverview> => unwrap(api.GET('/api/admin/access-overview')),
+    people: async (): Promise<Map<string, string>> => {
+      const users = await unwrap(api.GET('/api/users', { params: { query: { limit: 1000 } } }))
+      return new Map(
+        users
+          .filter((u) => u.email && u.name)
+          .map((u) => [u.email.toLowerCase(), u.name as string] as const),
+      )
+    },
     changeTier: (grant_id: string, requirement: GrantTier) =>
       unwrap(
         api.PUT('/api/admin/grants/{grant_id}', {

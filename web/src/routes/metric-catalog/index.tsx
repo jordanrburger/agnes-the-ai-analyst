@@ -147,11 +147,9 @@ function MetricCatalogRoute() {
         },
         messages: {
           loading: 'Loading…',
-          empty: Object.keys(search).some((key) => key !== 'from_chat') ? (
-            <p>No metrics match these filters.</p>
-          ) : (
-            <p>No metrics are registered yet.</p>
-          ),
+          empty: Object.keys(search).some((key) => key !== 'from_chat')
+            ? 'No metrics match these filters.'
+            : 'No metrics are registered yet.',
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
       }}

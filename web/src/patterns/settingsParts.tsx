@@ -12,12 +12,12 @@ import {
   Switch,
   TextInput,
   Textarea,
-  ToggleGroup,
   type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
 import { formatSize } from './fileSize'
@@ -156,20 +156,6 @@ export function settingAnchor(key: string): string {
 
 export function isEditable(item: SettingItem): boolean {
   return !item.lockedReason && item.kind !== 'readonly'
-}
-
-export function Tag({
-  tone,
-  children,
-}: {
-  tone?: 'warn' | 'danger' | 'muted' | 'info' | 'ok'
-  children: ReactNode
-}) {
-  return (
-    <span className="settings__tag" data-tone={tone}>
-      {children}
-    </span>
-  )
 }
 
 export function shownValue(item: SettingItem, value: SettingValue, reset = false): string {
@@ -1429,7 +1415,7 @@ export interface HistoryEntry {
 }
 
 export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
-  if (!entries.length) return <p className="settings__hint">No changes recorded yet.</p>
+  if (!entries.length) return <StateView state="empty" message="No changes recorded yet." />
   return (
     <ul className="settings__history">
       {entries.map((h) => (

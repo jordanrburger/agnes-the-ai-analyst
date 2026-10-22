@@ -45,7 +45,7 @@
         <span class="site-footer__brand">{{ config.INSTANCE_BRAND | default('Agnes', true) }}</span>{#-
         Build slot: filled by the script below, hidden until then so a failed
         or slow /api/version never leaves a dangling separator.
-        -#}<a class="site-footer__build" href="/whats-new" data-agnes-build hidden></a>{%- if config.INSTANCE_COPYRIGHT -%}
+        -#}{%- if footer_build is not defined or footer_build -%}<a class="site-footer__build" href="/whats-new" data-agnes-build{% if footer_build_plain %} data-agnes-build-plain{% endif %} hidden></a>{%- endif -%}{%- if config.INSTANCE_COPYRIGHT -%}
         <span class="site-footer__deploy">Deployed by {{ config.INSTANCE_COPYRIGHT }}</span>{%- endif -%}{#-
         Privacy: a normal link to the operator's own policy when they've set
         one (opens their external document, never our modal — see

@@ -34,25 +34,25 @@ import {
   type IndexView,
 } from '../../patterns'
 
-const DISABLED_MESSAGE = (
-  <>
-    <p>Apps aren&apos;t enabled on this instance.</p>
-    <p>
-      An admin can turn the feature on by adding a <code>data_apps:</code> block with{' '}
+const DISABLED_MESSAGE = {
+  title: 'Apps aren’t turned on here',
+  message: (
+    <>
+      An admin can turn them on by adding a <code>data_apps:</code> block with{' '}
       <code>enabled: true</code> to <code>config/instance.yaml</code>.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
-const NO_APPS_MESSAGE = (
-  <>
-    <p>No apps yet.</p>
-    <p>
-      Build one with your coding agent or ask Agnes in chat; the{' '}
+const NO_APPS_MESSAGE = {
+  title: 'No apps yet',
+  message: (
+    <>
+      Build one with your coding agent or ask Agnes in chat. The{' '}
       <AppLink href="/documentation/data-apps">Apps guide</AppLink> shows how.
-    </p>
-  </>
-)
+    </>
+  ),
+}
 
 export const Route = createFileRoute('/apps/')({
   validateSearch: validateAppsSearch,

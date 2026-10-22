@@ -28,6 +28,9 @@ function failureMessage(error: unknown): string {
   return 'Refreshing your access failed. Try again later, or ask an admin if it keeps failing.'
 }
 
+export const SHAREPOINT_ACCESS_HELP =
+  'The SharePoint documents you can read follow your Microsoft groups. Added to or removed from a group just now? Refresh instead of waiting for the next update, once a minute at most.'
+
 export function SharePointAccessBody({ api }: { api: MeProfileApi }) {
   const refresh = useMutation({
     mutationFn: () => api.refreshSharePointAccess(),
@@ -38,15 +41,8 @@ export function SharePointAccessBody({ api }: { api: MeProfileApi }) {
     onError: (error) => toast.error(failureMessage(error)),
   })
   return (
-    <div>
-      <p>
-        The SharePoint documents you can read follow your Microsoft groups. Added to or removed from
-        a group just now? Refresh your access instead of waiting for the next scheduled update. You
-        can refresh once a minute.
-      </p>
-      <Button variant="secondary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-        Refresh my access
-      </Button>
-    </div>
+    <Button variant="secondary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+      Refresh my access
+    </Button>
   )
 }

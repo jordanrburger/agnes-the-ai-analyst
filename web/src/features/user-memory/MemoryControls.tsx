@@ -62,7 +62,11 @@ export function AddNoteForm({
   const text = draft.trim()
 
   const submit = () => {
-    if (text === '' || adding) return
+    if (text === '') {
+      document.getElementById(noteId)?.focus()
+      return
+    }
+    if (adding) return
     const submitted = text
     onAdd(submitted).then(
       () => setDraft((current) => (current.trim() === submitted ? '' : current)),
@@ -82,14 +86,8 @@ export function AddNoteForm({
         placeholder="Something Agnes should know about you, for example: I report in CZK."
       />
       <div>
-        <Button
-          type="button"
-          variant="primary"
-          size="small"
-          disabled={text === '' || adding}
-          onClick={submit}
-        >
-          Add
+        <Button type="button" variant="primary" size="small" disabled={adding} onClick={submit}>
+          {adding ? 'Adding…' : 'Add'}
         </Button>
       </div>
     </div>

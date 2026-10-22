@@ -24,10 +24,14 @@ const SOURCE_LABELS: Record<string, string> = {
   admin: 'Added by an admin',
 }
 
+const EVERYONE = 'Everyone'
+
+const isEveryone = (membership: Membership) =>
+  (membership.name === EVERYONE && !!membership.is_system) || membership.source === 'auto'
+
 export function sourceLabel(membership: Membership): string {
   const source = membership.source ?? ''
-  if (membership.name === 'Everyone' && membership.is_system) return 'Everyone is a member'
-  if (source === 'auto') return 'Everyone is a member'
+  if (isEveryone(membership)) return 'Every account is in this group'
   if (source === 'system_seed') return 'Set up with this instance'
   return SOURCE_LABELS[source] ?? 'Member'
 }
@@ -47,21 +51,39 @@ export function GroupsBody({ memberships }: { memberships: Membership[] }) {
       items={memberships.map((m) => ({
         id: m.id,
         summary: (
-          <span className="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2">
-            <strong>{m.display_name || m.name}</strong>
-            <span className="tw:text-sm tw:text-muted-foreground">{sourceLabel(m)}</span>
+          <span className="tw:flex tw:min-w-0 tw:items-baseline tw:gap-x-2">
+            <strong className="tw:min-w-0 tw:truncate" title={m.display_name || m.name}>
+              {m.display_name || m.name}
+            </strong>
+            <span className="tw:shrink-0 tw:text-sm tw:text-muted-foreground">
+              {sourceLabel(m)}
+            </span>
           </span>
         ),
-        detail: m.description || undefined,
+        detail: isEveryone(m) ? undefined : m.description || undefined,
       }))}
     />
   )
 }
 
 function viaGroups(item: AccessItem): string[] {
-  return item.via_groups
-    .map((g) => (typeof g.group_name === 'string' ? g.group_name : null))
+  const names = item.via_groups
+    .map((g) => {
+      if (g.kind === 'scope' || g.group_id === 'everyone') return EVERYONE
+      return typeof g.group_name === 'string' ? g.group_name : null
+    })
     .filter((name): name is string => !!name)
+  return [...new Set(names)]
+}
+
+const SLUG = /^[a-z0-9]+(?:[-_/.][a-z0-9]+)+$/
+
+export function readableName(item: AccessItem): string {
+  const name = item.name || item.resource_id
+  if (!SLUG.test(name)) return name
+  const last = name.split('/').pop() ?? name
+  const words = last.replace(/[-_.]+/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 const KIND_PAGE: Record<string, (id: string) => string> = {
@@ -112,7 +134,7 @@ const KIND_GROUP: Record<string, string> = {
   corpus_file: 'Files',
   data_app: 'Apps',
   data_package: 'Data packages',
-  marketplace_plugin: 'Plugins',
+  marketplace_plugin: 'Skills and plugins',
   mcp_source: 'Connections',
   memory_domain: 'Memory domains',
   recipe: 'Recipes',
@@ -123,16 +145,18 @@ const KIND_GROUP: Record<string, string> = {
 }
 
 function kindGroups(rows: AccessItem[]): IndexGroup<AccessItem>[] {
-  const byKind = new Map<string, AccessItem[]>()
-  for (const row of rows)
-    byKind.set(row.resource_type, [...(byKind.get(row.resource_type) ?? []), row])
-  return [...byKind.entries()]
-    .map(([kind, items]) => ({
-      key: kind,
-      label: KIND_GROUP[kind] ?? `${kindLabel(items[0]!)}s`,
-      rows: items,
+  const byLabel = new Map<string, AccessItem[]>()
+  for (const row of rows) {
+    const label = KIND_GROUP[row.resource_type] ?? `${kindLabel(row)}s`
+    byLabel.set(label, [...(byLabel.get(label) ?? []), row])
+  }
+  return [...byLabel.entries()]
+    .map(([label, items]) => ({
+      key: label,
+      label,
+      rows: items.sort((a, b) => readableName(a).localeCompare(readableName(b))),
     }))
-    .sort((a, b) => String(a.label).localeCompare(String(b.label)))
+    .sort((a, b) => a.label.localeCompare(b.label))
 }
 
 const groupFacet: Facet<AccessItem> = {
@@ -147,14 +171,9 @@ const accessColumns = (connections: ReadonlySet<string> | null): Column<AccessIt
     id: 'name',
     header: 'Resource',
     cell: (item) => {
-      const name = item.name || item.resource_id
+      const name = readableName(item)
       const href = itemHref(item, connections)
-      return (
-        <span>
-          {href ? <AppLink href={href}>{name}</AppLink> : name}
-          {item.unresolved ? ' — no longer exists' : null}
-        </span>
-      )
+      return <span>{href ? <AppLink href={href}>{name}</AppLink> : name}</span>
     },
   },
   {
@@ -188,8 +207,10 @@ export function AccessBody({
         message="Failed to load — the effective-access readout could not be fetched. Reload to try again."
       />
     )
+  const live = query.data?.items.filter((item) => !item.unresolved)
+  const gone = (query.data?.items.length ?? 0) - (live?.length ?? 0)
   const unknownConnections =
-    connections === null && (query.data?.items ?? []).some((i) => i.resource_type === 'mcp_source')
+    connections === null && (live ?? []).some((i) => i.resource_type === 'mcp_source')
   return (
     <>
       {unknownConnections ? (
@@ -202,7 +223,7 @@ export function AccessBody({
         title="Resources"
         headless
         query={{
-          data: query.data?.items,
+          data: live,
           isPending: query.isPending,
           isError: false,
           error: null,
@@ -213,6 +234,7 @@ export function AccessBody({
           value: term,
           onChange: setTerm,
           searchText: (item) => [
+            readableName(item),
             item.name ?? '',
             item.resource_id,
             kindLabel(item),
@@ -240,6 +262,13 @@ export function AccessBody({
           messages: { loading: 'Loading your access…', empty: '' },
         }}
       />
+      {gone > 0 ? (
+        <p className="tw:m-0 tw:mt-3 tw:text-sm tw:text-muted-foreground">
+          {gone === 1
+            ? '1 more grant points to something that was removed, so it is not listed.'
+            : `${gone} more grants point to things that were removed, so they are not listed.`}
+        </p>
+      ) : null}
     </>
   )
 }

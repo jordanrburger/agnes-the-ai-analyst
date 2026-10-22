@@ -10,6 +10,8 @@ export type ViewState = 'loading' | 'empty' | 'nothing_found' | 'blocked' | 'fai
 export interface StateMessage {
   message: ReactNode
   action?: ReactNode
+  title?: string
+  icon?: ReactNode
 }
 
 export function isStateMessage(value: unknown): value is StateMessage {
@@ -28,6 +30,9 @@ export interface StateViewProps {
   action?: ReactNode
   asRow?: { colSpan: number }
   /** A whole page, a whole list or an empty detail pane: the roomy layout with an icon and a title. */
+  size?: 'page' | 'inline'
+  title?: string
+  icon?: ReactNode
   hint?: ReactNode
 }
 
@@ -58,6 +63,7 @@ export function KeyHints({ hints }: { hints: KeyHint[] }) {
   )
 }
 
+export const listKeyHints: KeyHint[] = [
   { keys: ['↑', '↓'], label: 'move' },
   { keys: ['↵'], label: 'open' },
   { keys: ['Esc'], label: 'close' },
@@ -81,7 +87,16 @@ function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
   return 'neutral'
 }
 
-export function StateView({ state, message, action, asRow }: StateViewProps) {
+export function StateView({
+  state,
+  message,
+  action,
+  asRow,
+  size = 'inline',
+  title,
+  icon,
+  hint,
+}: StateViewProps) {
   if (state === 'loading') {
     const block = <SkeletonBlock label={message} />
     if (!asRow) return block
@@ -89,6 +104,10 @@ export function StateView({ state, message, action, asRow }: StateViewProps) {
       <tr>
         <td colSpan={asRow.colSpan}>{block}</td>
       </tr>
+    )
+  }
+  if (size === 'page' && !asRow) {
+    return (
       <div className={`state-page state-page--${tone(state)}`} data-state-kind={state}>
         <EmptyState variant="default" className="state-page__body">
           <EmptyState.Icon className="state-page__icon">
@@ -98,7 +117,10 @@ export function StateView({ state, message, action, asRow }: StateViewProps) {
           {message && (
             <EmptyState.Description className="state-page__text">{message}</EmptyState.Description>
           )}
+          {action && <EmptyState.Actions>{action}</EmptyState.Actions>}
           {hint && <div className="state-page__hint">{hint}</div>}
+        </EmptyState>
+      </div>
     )
   }
   const panel = (

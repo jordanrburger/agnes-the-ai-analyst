@@ -17,6 +17,7 @@ import {
   OverflowMenu,
   RowActions,
   SectionTabs,
+  StateView,
 } from '../../patterns'
 import { adminUsersApi, PAGE_SIZE } from '../../features/admin-users/api'
 import {
@@ -377,11 +378,10 @@ function AdminUsersRoute() {
             }}
             count={{ text: countText(rows.length, summary.data?.total, narrowed) }}
             empty={
-              <>
-                No people yet.
-                <br />
-                Click + Invite person to add the first one.
-              </>
+              <StateView
+                state="empty"
+                message="No people yet. Add the first one with + Invite person."
+              />
             }
             body={{
               columns: userColumns({
@@ -436,11 +436,10 @@ function AdminUsersRoute() {
               error: accounts.error,
             }}
             empty={
-              <>
-                No service accounts yet.
-                <br />
-                Click + New service account to add the first one.
-              </>
+              <StateView
+                state="empty"
+                message="No service accounts yet. Add the first one with + New service account."
+              />
             }
             body={{
               columns: serviceAccountColumns({

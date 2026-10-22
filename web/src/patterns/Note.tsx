@@ -14,7 +14,7 @@ export type NoteAction =
 
 export interface NoteItem {
   id: string
-  tone: 'warn' | 'danger'
+  tone: 'warn' | 'danger' | 'neutral'
   title: ReactNode
   detail?: ReactNode
   action?: NoteAction
@@ -132,7 +132,14 @@ function focusNextOutside(root: HTMLElement) {
 }
 
 function listTone(items: NoteItem[]): NoteItem['tone'] {
-  return items.some((item) => item.tone === 'danger') ? 'danger' : 'warn'
+  if (items.some((item) => item.tone === 'danger')) return 'danger'
+  return items.some((item) => item.tone === 'warn') ? 'warn' : 'neutral'
+}
+
+const TONE_ORDER: Record<NoteItem['tone'], number> = { danger: 0, warn: 1, neutral: 2 }
+
+export function byUrgency(items: NoteItem[]): NoteItem[] {
+  return [...items].sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone])
 }
 
 function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps) {

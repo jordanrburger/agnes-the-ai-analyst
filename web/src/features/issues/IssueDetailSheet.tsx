@@ -444,7 +444,7 @@ export function IssueDetailSheetBody({
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
           </h3>
           {detail.comments.length === 0 ? (
-            <p className="tw:text-neutral-500">No comments yet.</p>
+            <StateView state="empty" message="No comments yet." />
           ) : (
             <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (

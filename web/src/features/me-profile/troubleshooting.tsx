@@ -72,12 +72,7 @@ export function AccountDetailsBody({ profile }: { profile: Profile }) {
       label: 'Session expires',
       value: <Timestamp value={new Date(exp * 1000).toISOString()} />,
     })
-  return (
-    <div>
-      <p>If an admin asks for your account details, these are the ones they need.</p>
-      <FactList facts={facts} layout="columns" />
-    </div>
-  )
+  return <FactList facts={facts} layout="columns" />
 }
 
 export function TroubleshootingBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
@@ -110,14 +105,16 @@ export function TroubleshootingBody({ profile, api }: { profile: Profile; api: M
       <h3>User record</h3>
       <FactList facts={userFacts} layout="columns" />
       <h3>Session JWT (decoded)</h3>
-      <p>Raw token never displayed; fingerprint correlates with logs.</p>
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Raw token never displayed; fingerprint correlates with logs.
+      </p>
       {claims ? (
         <FactList facts={claimFacts} layout="columns" />
       ) : (
         <Note tone="neutral">No session token in the request — are you signed in via cookie?</Note>
       )}
       <h3>Last Google sync snapshot</h3>
-      <p>
+      <p className="tw:text-sm tw:text-muted-foreground">
         Read from <code>user_group_members</code>.
       </p>
       <FactList facts={syncFacts} layout="columns" />

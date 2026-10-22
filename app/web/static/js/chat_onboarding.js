@@ -486,7 +486,7 @@ function renderJourneyPanel() {
       ${complete ? '<span class="cloud-chat-journey-badge">Complete ✓</span>' : ""}
       <div class="cloud-chat-journey-actions">
         <button type="button" class="cloud-chat-journey-iconbtn" data-journey-replay
-          title="Replay the ${brand} tour" aria-label="Replay the tour">↻</button>
+          data-tip="Replay the ${brand} tour" aria-label="Replay the ${brand} tour"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
         ${
           inRailPopover
             ? // The collapse chevron, LAST in the row so it sits furthest
@@ -507,9 +507,9 @@ function renderJourneyPanel() {
               // collapse there — it keeps the "×" instead, which is a
               // different action (dismiss for the page load).
               `<button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
-          title="Collapse" aria-label="Collapse onboarding checklist">⌄</button>`
+          data-tip="Close the checklist" aria-label="Close the getting started checklist"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`
             : `<button type="button" class="cloud-chat-journey-iconbtn" data-journey-close
-          title="Close" aria-label="Close onboarding">×</button>`
+          data-tip="Close the checklist" aria-label="Close the getting started checklist"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>`
         }
       </div>
     </div>
@@ -529,7 +529,7 @@ function renderJourneyPanel() {
     }
     <div class="cloud-chat-journey-list">${rows}</div>
     <button type="button" class="cloud-chat-journey-finish" ${complete ? "data-journey-restart" : "data-journey-finish-all"}>
-      ${complete ? "Start over" : "Skip onboarding"}
+      ${complete ? "Restart getting started" : "Hide getting started"}
     </button>`;
 
   // No guard on the click: the rows ARE the panel's actions now. The separate
@@ -574,7 +574,7 @@ function renderJourneyPanel() {
         // sidebar IA pass, and a toast naming the wrong menu is worse than one
         // naming none — it sends the reader to open the account dropdown and
         // find nothing there.
-        toast("Onboarding hidden — bring it back from the Help menu");
+        toast("Getting started hidden — bring it back from the Help menu");
       } else {
         finishAllBtn.textContent = "Hidden ✓";
         finishAllBtn.disabled = true;
@@ -674,7 +674,7 @@ function wireRestartOnboardingMenuItem() {
     // holds the slot the Help menu offers "Show setup steps" instead
     // (_app_rail.html), so there is no "reset with nothing to show" case left
     // for a second message to cover.
-    toast("Onboarding restarted");
+    toast("Getting started restarted");
   });
 }
 

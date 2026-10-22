@@ -8,6 +8,7 @@ import {
   Textarea,
 } from '@keboola/design'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
+import { StateView } from '../../patterns/StateView'
 import {
   emptyDataset,
   emptyField,
@@ -171,7 +172,12 @@ function DatasetRow({
       </FormGroup>
       <FormGroup>
         <Label>Columns</Label>
-        {fields.length === 0 && <p>No columns yet — ask the conversation, or add one by hand.</p>}
+        {fields.length === 0 && (
+          <StateView
+            state="empty"
+            message="No columns yet. Ask the conversation, or add one by hand."
+          />
+        )}
         {fields.map((field, fieldIndex) => (
           <ColumnRow
             key={fieldIndex}
@@ -286,7 +292,9 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
         title="Datasets"
         summary={count(draft.datasets.length, 'dataset', 'datasets')}
       >
-        {draft.datasets.length === 0 && <p>No dataset yet — a model needs at least one.</p>}
+        {draft.datasets.length === 0 && (
+          <StateView state="empty" message="No dataset yet. A model needs at least one." />
+        )}
         {draft.datasets.map((dataset, index) => (
           <DatasetRow
             key={index}
@@ -314,7 +322,9 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
           draft.metrics.length ? count(draft.metrics.length, 'metric', 'metrics') : 'Optional'
         }
       >
-        {draft.metrics.length === 0 && <p>No metric yet. Datasets alone are a useful model.</p>}
+        {draft.metrics.length === 0 && (
+          <StateView state="empty" message="No metric yet. Datasets alone are a useful model." />
+        )}
         {draft.metrics.map((metric, index) => (
           <MetricRow
             key={index}

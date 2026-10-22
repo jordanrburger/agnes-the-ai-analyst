@@ -180,10 +180,10 @@ function rulesBody(
         </>
       )}
       {live.length === 0 ? (
-        <p>
-          No standing rules. Ask your agent in a chat to propose one, for example “tell me when the
-          pricing artifact changes”.
-        </p>
+        <StateView
+          state="empty"
+          message="No standing rules. Ask your agent in a chat to propose one, for example “tell me when the pricing artifact changes”."
+        />
       ) : (
         <>
           <FactList
@@ -202,7 +202,7 @@ function rulesBody(
 }
 
 function wakesBody(status: AgentStatus) {
-  if (status.batches.length === 0) return <p>No checks yet.</p>
+  if (status.batches.length === 0) return <StateView state="empty" message="No checks yet." />
   return (
     <FactList
       layout="columns"
@@ -323,7 +323,12 @@ function digestsBody(
   if (digests.isPending || digests.data === undefined)
     return <StateView state="loading" message="Loading digests…" />
   if (digests.data.length === 0)
-    return <p>No digests yet. One arrives on a day your agent has something to report.</p>
+    return (
+      <StateView
+        state="empty"
+        message="No digests yet. One arrives on a day your agent has something to report."
+      />
+    )
   return (
     <LongList
       rows={digests.data}

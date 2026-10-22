@@ -233,7 +233,9 @@ describe('UserMemoriesPage', () => {
     const user = userEvent.setup()
     mount({ rows: [] })
     const add = await screen.findByRole('button', { name: 'Add' })
-    expect(add).toBeDisabled()
+    await user.click(add)
+    expect(screen.getByRole('textbox', { name: 'Add a note' })).toHaveFocus()
+    expect(calls.some((c) => c.method === 'POST' && c.path === MEMORIES)).toBe(false)
     await user.type(screen.getByRole('textbox', { name: 'Add a note' }), 'Reports in CZK')
     await user.click(add)
     await waitFor(() =>

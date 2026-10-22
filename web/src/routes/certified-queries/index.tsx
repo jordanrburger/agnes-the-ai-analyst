@@ -142,11 +142,9 @@ function CertifiedQueriesRoute() {
         messages: {
           loading: 'Loading…',
           empty:
-            Object.keys(search).length > 0 ? (
-              <p>No certified queries match these filters.</p>
-            ) : (
-              <p>No certified queries have been created yet.</p>
-            ),
+            Object.keys(search).length > 0
+              ? 'No certified queries match these filters.'
+              : 'No certified queries have been created yet.',
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
         footer: list.hasNextPage ? (

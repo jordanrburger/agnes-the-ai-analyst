@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { StateView } from './StateView'
+import { KeyHints, listKeyHints, StateView } from './StateView'
 
 const meta = {
   title: 'Patterns/StateView',
@@ -95,6 +95,7 @@ export const PageNothingSelected: Story = {
     size: 'page',
     title: '3 unread updates',
     message: 'Pick one to read it here.',
+    hint: <KeyHints hints={listKeyHints} />,
   },
 }
 

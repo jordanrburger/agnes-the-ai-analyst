@@ -106,13 +106,10 @@ function AdminTokensRoute() {
         rowClassName: (t) => rowStatusClass(computeStatus(t, Date.now())),
         messages: {
           loading: 'Loading tokens…',
-          empty: (
-            <>
-              No tokens issued yet.
-              <br />
-              Personal access tokens appear here once a user issues one.
-            </>
-          ),
+          empty: {
+            title: 'No tokens issued yet',
+            message: 'Personal access tokens appear here once a user issues one.',
+          },
           nothingFound: 'No tokens match these filters.',
           failed: tokens.error ? 'Failed to load tokens: ' + tokens.error.message : undefined,
         },

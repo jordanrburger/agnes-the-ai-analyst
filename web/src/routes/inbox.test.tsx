@@ -944,9 +944,8 @@ describe('Inbox', () => {
         [[]],
         { admin: true },
       )
-      expect(
-        await screen.findByText('3 need you · 1 for you, 2 in admin queues'),
-      ).toBeInTheDocument()
+      expect(await screen.findByText('3 need you')).toBeInTheDocument()
+      expect(screen.getByText('1 for you, 2 in admin queues.')).toBeInTheDocument()
       expect(screen.getByText('move')).toBeInTheDocument()
       expect(screen.getByText('open')).toBeInTheDocument()
       expect(screen.getByText('close')).toBeInTheDocument()
@@ -964,7 +963,7 @@ describe('Inbox', () => {
 
     it('counts unread updates', async () => {
       mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
-      expect(await screen.findByText('2 unread · pick one to read it')).toBeInTheDocument()
+      expect(await screen.findByText('2 unread updates')).toBeInTheDocument()
     })
 
     it('asks for a pick when no update is unread', async () => {
@@ -985,7 +984,81 @@ describe('Inbox', () => {
     )
     expect(await screen.findByText('Pick an update to see it here')).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
-    await waitFor(() => expect(router.state.location.search).toEqual({}))
+    await waitFor(() => expect(router.state.location.search).toEqual({ tab: 'needs_you' }))
+  })
+
+  it('opens on Updates when nothing needs you and updates are waiting', async () => {
+    mount([], [[item('n1', 'First')]])
+    expect(await screen.findByText('2 unread updates')).toBeInTheDocument()
+    expect(screen.queryByText('Nothing needs you right now')).not.toBeInTheDocument()
+  })
+
+  it('keeps Needs you when the address asks for it, even if it is empty', async () => {
+    mount([], [[item('n1', 'First')]], { at: `${PAGE}?tab=needs_you` })
+    expect(await screen.findByText('Nothing needs you right now')).toBeInTheDocument()
+  })
+
+  it('lists the agents that need you, like Home, and counts them in Needs you', async () => {
+    handlers.set('GET /api/v1/agents/index', () =>
+      json({
+        agents: [
+          {
+            id: 'a1',
+            name: 'Pipeline digest',
+            status: 'ready',
+            is_default: false,
+            failed: true,
+            stuck: false,
+            running: false,
+            asking: 0,
+            updated_at: '2026-10-07T08:00:00Z',
+            ownership: { kind: 'own', owner_active: true },
+          },
+        ],
+      }),
+    )
+    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+    mount([request('r1', 'Lucie wants access')], [[]])
+    expect(await screen.findByRole('region', { name: 'Agents' })).toBeInTheDocument()
+    expect(screen.getByText('Pipeline digest')).toBeInTheDocument()
+    expect(await screen.findByText('2 need you')).toBeInTheDocument()
+    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 2, updates_unread: 2 }))
+  })
+
+  it('walks the agents that need you with the arrow keys and opens one with Enter', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    handlers.set('GET /api/v1/agents/index', () =>
+      json({
+        agents: [
+          {
+            id: 'a1',
+            name: 'Pipeline digest',
+            status: 'ready',
+            is_default: false,
+            failed: true,
+            stuck: false,
+            running: false,
+            asking: 0,
+            updated_at: '2026-10-07T08:00:00Z',
+            ownership: { kind: 'own', owner_active: true },
+          },
+        ],
+      }),
+    )
+    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    const agents = await screen.findByRole('region', { name: 'Agents' })
+    const agentRow = agents.querySelector<HTMLElement>('[data-inbox-lead]')
+    expect(agentRow).not.toBeNull()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(agentRow).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('Lucie wants access')).toHaveFocus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(agentRow).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(go).toHaveBeenCalledWith(agentRow?.dataset.inboxLead)
+    go.mockRestore()
   })
 
   it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
@@ -1081,7 +1154,7 @@ describe('Inbox', () => {
   })
 
   it('re-syncs the bell when the tab becomes visible again', async () => {
-    mount([], [[item('n1', 'First')]])
+    mount([], [[item('n1', 'First')]], { at: `${PAGE}?tab=needs_you` })
     await screen.findByText('Nothing needs you right now')
     synced.length = 0
     document.dispatchEvent(new Event('visibilitychange'))
@@ -1544,12 +1617,27 @@ describe('Inbox row actions', () => {
   })
 
   it('shows a ··· button on hover that opens the same menu', async () => {
+    mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('First')
+    expect(wrap('m1').querySelector('.list-row')).toHaveAttribute('data-action-reveal', 'hover')
+    await userEvent.hover(wrap('m1'))
+  it('says how long ago an old item arrived, with the exact time on hover', async () => {
+    const old = new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString()
+    mount([], [[item('m1', 'Old news', { created_at: old })]], { at: `${PAGE}?tab=updates` })
+    await screen.findByText('Old news')
+    const time = wrap('m1').querySelector('time')!
+    expect(time.textContent).toMatch(/weeks ago/)
+    expect(time.getAttribute('title')).toMatch(/UTC/)
+  })
+
+  it('gives a Needs you row its own verb, which opens the item', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
     await screen.findByText('Lucie wants access')
-    expect(screen.queryByRole('button', { name: 'More actions' })).not.toBeInTheDocument()
-    await userEvent.hover(wrap('r1'))
-    await userEvent.click(await screen.findByRole('button', { name: 'More actions' }))
-    expect(await screen.findByRole('menu')).toBeInTheDocument()
+    expect(wrap('r1').querySelector('.list-row')).not.toHaveAttribute('data-action-reveal')
+    await userEvent.click(screen.getByRole('button', { name: 'Review: Lucie wants access' }))
+    await waitFor(() =>
+      expect(wrap('r1').querySelector('.list-row')).toHaveAttribute('data-selected'),
+    )
   })
 
   it('marks a read item unread, and an unread item read, through the menu', async () => {

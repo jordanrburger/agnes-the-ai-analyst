@@ -132,9 +132,10 @@ export function TopicsBody({
   const data = query.data
   if (!data.available) {
     return (
-      <Note tone="neutral" heading="Topics are not available">
-        {data.reason || 'Topics are unavailable.'}
-      </Note>
+      <StateView
+        state="empty"
+        message={data.reason || 'Topics appear once session analysis has run.'}
+      />
     )
   }
   const total = data.topics.reduce((sum, topic) => sum + topic.size, 0)

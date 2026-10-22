@@ -2760,8 +2760,8 @@
      a tab that could not match them and bundles on a tab that had none. It
      now says what THIS lens searches. */
   const FIND_PLACEHOLDER = {
-    group: "Search groups, what they hold, or people in them…",
-    resource: "Search resources by name, id or block…",
+    group: "Search groups…",
+    resource: "Search resources…",
     person: "Search people…",
   };
   /* `LEDE` stood here — one sentence per lens, rendered under the strip.
@@ -2917,8 +2917,11 @@
     if (viewMode !== "resource" && facetOn("reach")) facets.get("reach").clear();
 
     const wrap = btn.closest(".ax-filter");
+    if (wrap) wrap.hidden = false;
+    btn.disabled = viewMode === "person";
     if (viewMode === "person") {
-      if (wrap) wrap.hidden = true;
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
       chips.hidden = true;
       return;
     }

@@ -166,7 +166,8 @@ function InstallGuidance() {
 }
 
 function Intro({ kind, data }: { kind: PromptKind; data: PromptsData }) {
-  const needsRepo = KINDS[kind].bindable && !data.files.iwt_configured
+  const firstBindable = presentPrompts(data).find(([k]) => KINDS[k].bindable)?.[0]
+  const needsRepo = kind === firstBindable && !data.files.iwt_configured
   if (kind !== 'install' && !needsRepo) return null
   return (
     <>

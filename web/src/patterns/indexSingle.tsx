@@ -149,8 +149,6 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
   )
 }
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
-
 const withAction = (state: StateMessage, action: ReactNode): StateMessage =>
   state.action || !action ? state : { ...state, action }
 
@@ -170,7 +168,6 @@ function NothingFoundState<T>({
 }) {
   const { search, facets, query } = single
   const { nothingFound: custom, nothingFoundExtra: extra } = single.body.messages
-  if (custom !== undefined && extra === undefined) return asState(custom)
   const termed = model.term.trim() !== ''
   const applied = facets ? appliedCount(facets.selection) : 0
   if (custom !== undefined) {
@@ -198,7 +195,6 @@ function NothingFoundState<T>({
   const suggestion = facets
     ? relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
     : undefined
-  const noun = facets?.noun ?? 'row'
   const truncated = query.truncated === true
   const where = truncated
     ? `among the first ${model.all.length} in ${title}`
