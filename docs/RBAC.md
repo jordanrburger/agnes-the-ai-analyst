@@ -775,7 +775,7 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
 - **Revoke a token** — the existing `DELETE /auth/admin/tokens/{token_id}`
   (admin-on-behalf already works there).
 
-Three guards make the identity structurally safe, each enforced at a single
+Four guards make the identity structurally safe, each enforced at a single
 shared choke point rather than copied per call site:
 
 1. **No interactive session.** `app.auth.jwt.create_access_token` — the one
@@ -800,10 +800,25 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-DuckDB has no `kind` column at all (frozen post-A3 schema): every admin
-service-account endpoint answers a typed `501 requires_postgres_backend`
-there, and guards 1–2 are provable no-ops (a service account cannot exist to
-be refused).
+4. **Protected identity (optional, operator-set).** A service account an
+   operator keeps on the instance can carry a `users.managed_by` mark, set and
+   cleared only by `python -m scripts.managed_identity protect|release` run on
+   the host (no API route or CLI command and no instance setting writes it, so no
+   admin can). While it is set, `UsersPgRepository.update` (deactivate) and
+   `delete`, `UserGroupMembersPgRepository.remove_member`,
+   `remove_user_from_all_groups` and `delete_all_for_group` raise
+   `ProtectedIdentityError`, which the app-wide handler answers `409`
+   `protected_identity` and audits as `identity.protected_refused`. The mark
+   protects the account's existence, not its authority or tokens: an admin can
+   still revoke its tokens, change its groups' grants or switch the feature off,
+   by design. Runbook:
+   [`docs/runbooks/protected-identity.md`](runbooks/protected-identity.md).
+
+DuckDB has no `kind` or `managed_by` column at all (frozen post-A3 schema):
+every admin service-account endpoint answers a typed `501
+requires_postgres_backend` there, guards 1–2 are provable no-ops (a service
+account cannot exist to be refused), and guard 4 is Postgres-only (the script
+exits 2 on that backend, so nothing can be protected there).
 
 ---
 
