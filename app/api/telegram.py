@@ -50,7 +50,7 @@ def telegram_verify(
     except ChatLinkedElsewhere:
         raise HTTPException(
             status_code=409,
-            detail="This Telegram chat is linked to another account; unlink it there first",
+            detail="This Telegram chat is linked to another account; unlink it there, then send /start for a new code",
         )
     if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")

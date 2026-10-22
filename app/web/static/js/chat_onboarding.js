@@ -1157,7 +1157,7 @@ async function showNotifyNudge() {
       errEl.textContent = status === "429"
         ? "Too many wrong codes. Wait a few minutes, then try again."
         : status === "409"
-          ? "This Telegram chat is linked to another account. Unlink it there first."
+          ? "This Telegram chat is linked to another account. Unlink it there, then send /start for a new code."
           : "That code didn't work — it may have expired. Send /start again for a fresh one.";
       errEl.hidden = false;
       return;
