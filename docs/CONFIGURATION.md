@@ -409,6 +409,8 @@ lexical+vector ranking this bounds.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Max chunks ranked per `GET /api/collections/search` (or the `/api/knowledge/search` chunk leg) request | `collections.search_max_chunks` | `25000` | `get_collections_search_max_chunks()` |
+| Minimum content-word score for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
+| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.58` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
 
 Above the cap, the search runs over a SQL-side lexical prefilter + `LIMIT`
 instead of every chunk in the caller's accessible collections, and the

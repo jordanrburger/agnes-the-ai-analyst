@@ -510,3 +510,25 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
             k=10,
         )
     assert not [h for h in hits if h["type"] == "chunk"]
+
+
+def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    assert unified._table_scores("what is the capital", TABLES) == []
+    scored = unified._table_scores("orders revenue", TABLES)
+    assert [h["score"] for h in scored] == [1.0]
+
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    one = unified.unified_search(
+        "web analytics", scope=collection_scope([]), tables=TABLES, glossary_visible=lambda _row: False
+    )
+    table_hits = [h for h in one if h["type"] == "table"]
+    assert table_hits and table_hits[0]["score"] == 1.0
+    two = unified.unified_search(
+        "web sessions orders", scope=collection_scope([]), tables=TABLES, glossary_visible=lambda _row: False
+    )
+    scores = {h["name"]: h["score"] for h in two if h["type"] == "table"}
+    assert 0.0 < scores["orders"] < scores["web_sessions"]

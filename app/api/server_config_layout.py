@@ -3051,6 +3051,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
+    "features.knowledge_search_relevance_floor": {
+        "label": "Hide weak search results",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Search returns only results that match the query, and shows each result's own score "
+        "instead of a 0 to 1 rescale per source.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",

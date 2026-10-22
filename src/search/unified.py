@@ -142,9 +142,16 @@ def _minmax(scores: List[float]) -> List[float]:
     return [(s - lo) / (hi - lo) for s in scores]
 
 
+def _content_terms(query: str) -> set:
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS, relevance_floor_enabled
+
+    terms = set(_tokenize(query))
+    return terms - _QUERY_STOP_TOKENS if relevance_floor_enabled() else terms
+
+
 def _table_scores(query: str, tables: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Lexical term-overlap scoring over name + description + column names."""
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -183,7 +190,7 @@ def _metric_scores(query: str, metrics: List[Dict[str, Any]]) -> List[Dict[str, 
     deterministic ``(-score, id)`` sort. Caller must pre-filter ``metrics`` by
     table-access RBAC (see app/api/knowledge_search.py); this fn only ranks.
     """
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -224,7 +231,7 @@ def _plugin_scores(query: str, plugins: List[Dict[str, Any]]) -> List[Dict[str, 
     ``<marketplace_id>/<name>`` path, which is both the grant's resource id and
     the detail page's URL.
     """
-    q_terms = set(_tokenize(query))
+    q_terms = _content_terms(query)
     if not q_terms:
         return []
     out: List[Dict[str, Any]] = []
@@ -387,8 +394,14 @@ def unified_search(
             keep = {id(h) for h in named[:_sem_cap]}
             buckets[0] = [h for h in buckets[0] if h.get("matched_on") != "filename" or id(h) in keep]
 
+    from src.ingest.retrieval import relevance_floor_enabled
+
+    keep_source_scores = relevance_floor_enabled()
     merged: List[Dict[str, Any]] = []
     for bucket in buckets:
+        if keep_source_scores:
+            merged.extend({**h, "score": round(float(h["score"]), 4)} for h in bucket)
+            continue
         norms = _minmax([h["score"] for h in bucket])
         for h, n in zip(bucket, norms):
             merged.append({**h, "score": round(n, 4)})

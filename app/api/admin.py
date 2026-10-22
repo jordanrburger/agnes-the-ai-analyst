@@ -6485,6 +6485,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "knowledge_search_relevance_floor": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_search_relevance_floor", False),
+            "hint": (
+                "Knowledge and collection search return only results that match the query and show "
+                "each hit's own score. OFF by default: every candidate is returned and each source "
+                "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
         "mcp_passthrough_cap": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_passthrough_cap", False),
