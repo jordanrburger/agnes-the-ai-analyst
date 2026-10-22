@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import {
   KnowledgeMap,
+  KnowledgeMapExcerpt,
+  KnowledgeMapExplorer,
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
@@ -49,7 +51,6 @@ const meta = {
     nodes,
     links,
     groups,
-    expandable: true,
   },
 } satisfies Meta<typeof KnowledgeMap>
 
@@ -75,3 +76,48 @@ export const BareInPanel: Story = {
 }
 
 export const Loading: Story = { args: { loading: true } }
+
+export const Collapsed: Story = { args: { collapsed: true, onCollapsedChange: () => undefined } }
+
+function ExplorerDemo(props: KnowledgeMapProps) {
+  const [selected, setSelected] = useState<string | null>('c1')
+  const [open, setOpen] = useState(true)
+  const picked = nodes.find((n) => n.id === selected)
+  return (
+    <>
+      <KnowledgeMap {...props} onExplore={() => setOpen(true)} />
+      <KnowledgeMapExplorer
+        open={open}
+        onClose={() => setOpen(false)}
+        title="What Agnes knows"
+        meta={props.meta}
+        label={props.label}
+        nodes={props.nodes}
+        links={props.links}
+        groups={props.groups}
+        selectedId={selected}
+        onSelect={setSelected}
+        panels={
+          picked
+            ? [
+                {
+                  key: 'entity',
+                  title: picked.label,
+                  subtitle: 'Client',
+                  onClose: () => setSelected(null),
+                  content: (
+                    <KnowledgeMapExcerpt
+                      text="Contoso Bank is a fintech company headquartered in DACH. We are delivering customer 360 for Contoso Bank."
+                      quote="We are delivering customer 360 for Contoso Bank."
+                    />
+                  ),
+                },
+              ]
+            : []
+        }
+      />
+    </>
+  )
+}
+
+export const Explorer: Story = { render: (args) => <ExplorerDemo {...args} /> }

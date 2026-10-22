@@ -44,7 +44,7 @@ import { emptyMessage } from './emptyStates'
 import { ADMIN_VISIBLE, buildFacets, entrySearchText, matchesTerm } from './facets'
 import { useFolderRows } from './FolderRows'
 import { libraryAside } from './LibraryDrawer'
-import { KnowledgeMapCard, knowledgeAside, useKnowledge } from './KnowledgeMapCard'
+import { KnowledgeExplorer, KnowledgeMapCard, useKnowledge } from './KnowledgeMapCard'
 import { LibraryDialogs } from './LibraryDialogs'
 import {
   ALL_VIEW,
@@ -268,8 +268,9 @@ export function useLibraryPage({
     autoOpen: !narrow && layout === 'list',
   })
   const byKey = useMemo(() => new Map(everyEntry.map((e) => [e.key, e])), [everyEntry])
-  const folderSlugs = useMemo(
-    () => new Map(everyEntry.filter(isFolder).map((e) => [e.id, e.page.slug])),
+  const knowledgeFolders = useMemo(
+    () =>
+      new Map(everyEntry.filter(isFolder).map((e) => [e.id, { name: e.name, slug: e.page.slug }])),
     [everyEntry],
   )
   const lookup = (key: string | undefined) =>
@@ -629,7 +630,9 @@ export function useLibraryPage({
 
   const selected = lookup(search.sel)
   const overview = knowledge.overview.data
-  const selectEntity = (id: string | null) => change({ entity: id ?? undefined, sel: undefined })
+  const exploring = knowledgeOn && search.map === '1'
+  const explore = (entity: string | null) =>
+    change({ map: '1', entity: entity ?? undefined, doc: undefined, sel: undefined })
   const knowledgeCard =
     knowledgeOn &&
     (overview === undefined || overview.nodes.length > 0) &&
@@ -639,8 +642,7 @@ export function useLibraryPage({
         brand={brand}
         overview={overview}
         failed={knowledge.overview.isError}
-        selectedId={search.entity ?? null}
-        onSelect={selectEntity}
+        onDive={explore}
       />
     ) : null
 
@@ -829,45 +831,26 @@ export function useLibraryPage({
       },
     },
     intro: knowledgeCard,
-    aside:
-      knowledgeOn && search.entity
-        ? knowledgeAside({
-            entityId: search.entity,
-            client: knowledge.client,
-            overview,
-            neighbourhood: knowledge.neighbourhood.data,
-            neighbourhoodPending: knowledge.neighbourhood.isPending,
-            neighbourhoodFailed: knowledge.neighbourhood.isError,
-            groups: overview?.groups ?? [],
-            fileHref: (corpusId, fileId) => {
-              const slug = folderSlugs.get(corpusId)
-              return slug ? `/library/${slug}/f/${fileId}?from=library` : undefined
-            },
-            onSelect: selectEntity,
-            onShowInLibrary: (param, value) =>
-              change({ [param]: joinValues([value]), entity: undefined, view: undefined }),
-            onClose: () => change({ entity: undefined }),
-          })
-        : libraryAside({
-            entry: selected ?? null,
-            client,
-            onClose: () => change({ sel: undefined }),
-            instanceName,
-            brand,
-            isAdmin: user.isAdmin,
-            api,
-            arrival: {
-              connected: search.connected,
-              connect_error: search.connect_error,
-              retry: search.retry,
-            },
-            onShare: (entry) => setDialog({ type: 'share', entry }),
-            onMakePrivate: (entry) => setDialog({ type: 'private', entry }),
-            onToggleAgents: actions.toggleAgents,
-            onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
-            onCopyLink: copyLink,
-            catalog,
-          }),
+    aside: libraryAside({
+      entry: selected ?? null,
+      client,
+      onClose: () => change({ sel: undefined }),
+      instanceName,
+      brand,
+      isAdmin: user.isAdmin,
+      api,
+      arrival: {
+        connected: search.connected,
+        connect_error: search.connect_error,
+        retry: search.retry,
+      },
+      onShare: (entry) => setDialog({ type: 'share', entry }),
+      onMakePrivate: (entry) => setDialog({ type: 'private', entry }),
+      onToggleAgents: actions.toggleAgents,
+      onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
+      onCopyLink: copyLink,
+      catalog,
+    }),
   }
 
   const close = () => {
@@ -878,27 +861,52 @@ export function useLibraryPage({
     if (returnTo) window.setTimeout(() => returnTo.isConnected && returnTo.focus(), FOCUS_RETURN_MS)
   }
 
-  const overlays = (
-    <LibraryDialogs
-      api={api}
-      client={client}
-      isAdmin={user.isAdmin}
-      dialog={dialog}
-      openDialog={openDialog}
-      close={close}
-      actions={actions}
-      myFolders={myFolders}
-      folders={folders}
-      pairCandidates={looseFiles.filter(visible)}
-      canCreateFolder={looseFiles.length >= 2}
-      checked={checkedEntries}
-      clearChecked={() => setChecked(new Set())}
-      onCreated={(created: CreatedCollection | undefined) => {
-        void queryClient
-          .invalidateQueries({ queryKey: KEYS.all })
-          .then(() => created && change({ new: created.id, upload: undefined }))
-      }}
+  const explorer = exploring ? (
+    <KnowledgeExplorer
+      brand={brand}
+      knowledge={knowledge}
+      entityId={search.entity}
+      claimId={search.doc}
+      folderOf={(corpusId) => knowledgeFolders.get(corpusId)}
+      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined })}
+      onOpenClaim={(claimId) => change({ doc: claimId ?? undefined })}
+      onShowInLibrary={(param, value) =>
+        change({
+          [param]: joinValues([value]),
+          map: undefined,
+          entity: undefined,
+          doc: undefined,
+          view: undefined,
+        })
+      }
+      onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
     />
+  ) : null
+
+  const overlays = (
+    <>
+      {explorer}
+      <LibraryDialogs
+        api={api}
+        client={client}
+        isAdmin={user.isAdmin}
+        dialog={dialog}
+        openDialog={openDialog}
+        close={close}
+        actions={actions}
+        myFolders={myFolders}
+        folders={folders}
+        pairCandidates={looseFiles.filter(visible)}
+        canCreateFolder={looseFiles.length >= 2}
+        checked={checkedEntries}
+        clearChecked={() => setChecked(new Set())}
+        onCreated={(created: CreatedCollection | undefined) => {
+          void queryClient
+            .invalidateQueries({ queryKey: KEYS.all })
+            .then(() => created && change({ new: created.id, upload: undefined }))
+        }}
+      />
+    </>
   )
 
   return { page, overlays }

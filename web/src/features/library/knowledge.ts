@@ -29,6 +29,22 @@ export interface GraphClaim {
   quote: string
 }
 
+export interface DocumentPreview {
+  text: string | null
+  filename: string | null
+  reason: string | null
+}
+
+const EXCERPT_REACH = 320
+
+export function excerptAround(text: string, quote: string): string {
+  const at = text.indexOf(quote)
+  if (at < 0) return text.length > EXCERPT_REACH * 2 ? `${text.slice(0, EXCERPT_REACH * 2)}…` : text
+  const start = Math.max(0, at - EXCERPT_REACH)
+  const end = Math.min(text.length, at + quote.length + EXCERPT_REACH)
+  return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`
+}
+
 interface TypeCount {
   type: string
   count: number
@@ -52,6 +68,8 @@ export const KNOWLEDGE_KEYS = {
   overview: ['library', 'knowledge', 'overview'] as const,
   entity: (id: string) => ['library', 'knowledge', 'entity', id] as const,
   claims: (id: string) => ['library', 'knowledge', 'claims', id] as const,
+  preview: (corpusId: string, fileId: string) =>
+    ['library', 'knowledge', 'preview', corpusId, fileId] as const,
 }
 
 const EDGE_TYPES_SHOWN = 8
@@ -174,6 +192,18 @@ export function knowledgeApi(api: ApiClient) {
         }),
       )) as { claims?: GraphClaim[] }
       return body.claims ?? []
+    },
+    preview: async (corpusId: string, fileId: string): Promise<DocumentPreview> => {
+      const body = (await unwrap(
+        api.GET('/api/collections/{collection_id}/files/{file_id}/preview', {
+          params: { path: { collection_id: corpusId, file_id: fileId } },
+        }),
+      )) as { kind?: string; text?: string | null; filename?: string; reason?: string }
+      return {
+        text: body.text ?? null,
+        filename: body.filename ?? null,
+        reason: body.reason ?? null,
+      }
     },
   }
 }

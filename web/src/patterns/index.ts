@@ -133,7 +133,11 @@ export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
 export {
   KnowledgeMap,
+  KnowledgeMapExcerpt,
+  KnowledgeMapExplorer,
   knowledgeMapColor,
+  type KnowledgeMapExplorerProps,
+  type KnowledgeMapPanel,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
   type KnowledgeMapNode,

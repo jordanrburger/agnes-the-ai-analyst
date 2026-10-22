@@ -11,8 +11,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { Button } from '@keboola/design'
-import { Maximize2, Minimize2 } from '@keboola/design/icons'
+import { Button, FullScreenModal, SearchInput } from '@keboola/design'
+import { ChevronDown, Maximize2, X } from '@keboola/design/icons'
 import type {
   ForceGraphMethods,
   ForceGraphProps,
@@ -21,7 +21,9 @@ import type {
 } from 'react-force-graph-2d'
 import { IconButton } from './IconButton'
 import { identityByName, type IdentityName } from './identityColors'
+import { ListRow } from './ListRow'
 import { useMotionEnv } from './motion/motionEnv'
+import { matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
 
@@ -44,21 +46,43 @@ export interface KnowledgeMapGroup {
   count?: number
 }
 
-export interface KnowledgeMapProps {
+interface MapData {
   label: string
   nodes: readonly KnowledgeMapNode[]
   links: readonly KnowledgeMapLink[]
   groups: readonly KnowledgeMapGroup[]
+  selectedId?: string | null
+  onSelect?: (id: string | null) => void
+}
+
+export interface KnowledgeMapProps extends MapData {
   title?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
-  selectedId?: string | null
-  onSelect?: (id: string | null) => void
   height?: number
-  expandable?: boolean
   bare?: boolean
   loading?: boolean
   failed?: string
+  collapsed?: boolean
+  onCollapsedChange?: (collapsed: boolean) => void
+  onExplore?: () => void
+}
+
+export interface KnowledgeMapPanel {
+  key: string
+  title: string
+  subtitle?: ReactNode
+  actions?: ReactNode
+  onClose: () => void
+  content: ReactNode
+}
+
+export interface KnowledgeMapExplorerProps extends MapData {
+  open: boolean
+  onClose: () => void
+  title: ReactNode
+  meta?: ReactNode
+  panels?: readonly KnowledgeMapPanel[]
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -89,16 +113,46 @@ const ForceGraph2D = lazy(() =>
   })),
 )
 
+const KnowledgeMapSpace = lazy(() => import('./knowledgeMapSpace'))
+
 interface Ink {
   text: string
   muted: string
   surface: string
   line: string
+  space: string
+  spaceInk: string
   font: string
+}
+
+let webgl: boolean | null = null
+function hasWebGL(): boolean {
+  if (webgl !== null) return webgl
+  try {
+    const probe = document.createElement('canvas')
+    webgl = Boolean(probe.getContext('webgl2') ?? probe.getContext('webgl'))
+  } catch {
+    webgl = false
+  }
+  return webgl
+}
+
+function mixHex(from: string, to: string, amount: number): string {
+  const parse = (hex: string) => {
+    const h = hex.replace('#', '')
+    const full = h.length === 3 ? [...h].map((c) => c + c).join('') : h.slice(0, 6)
+    return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16))
+  }
+  const a = parse(from)
+  const b = parse(to)
+  if (a.some(Number.isNaN) || b.some(Number.isNaN)) return from
+  const mixed = a.map((v, i) => Math.round(v + (b[i]! - v) * amount))
+  return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
 
 const LABELS_PER_GROUP = 2
 const LABEL_MAX = 24
+const SEARCH_RESULTS = 8
 
 const shortLabel = (label: string, full: boolean) =>
   full || label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
@@ -142,45 +196,73 @@ function readInk(element: HTMLElement | null): Ink {
     muted: read('--ds-text-muted'),
     surface: read('--ds-surface'),
     line: read('--ds-border-strong'),
+    space: read('--knowledge-map-space'),
+    spaceInk: read('--knowledge-map-space-ink'),
     font: style?.fontFamily ?? 'sans-serif',
   }
 }
 
-export function KnowledgeMap({
+function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
+  const toggle = (key: string) =>
+    setHidden((previous) => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else if (next.size < groups.length - 1) next.add(key)
+      return next
+    })
+  return { hidden, toggle, reset: () => setHidden(new Set()) }
+}
+
+interface CanvasProps extends MapData {
+  height: number | 'fill'
+  variant: 'card' | 'full' | 'bare'
+  hidden: ReadonlySet<string>
+  loading?: boolean
+  failed?: string
+}
+
+function MapCanvas({
   label,
   nodes,
   links,
   groups,
-  title,
-  meta,
-  actions,
   selectedId = null,
   onSelect,
-  height = 320,
-  expandable = false,
-  bare = false,
+  height,
+  variant,
+  hidden,
   loading = false,
   failed,
-}: KnowledgeMapProps) {
+}: CanvasProps) {
   const env = useMotionEnv()
   const still = env.reduced || !env.look
   const frame = useRef<HTMLDivElement>(null)
   const graph = useRef<MapMethods | undefined>(undefined)
   const fitted = useRef(false)
   const shaped = useRef(false)
-  const [width, setWidth] = useState(0)
+  const [size, setSize] = useState({ width: 0, height: 0 })
   const [hover, setHover] = useState<string | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const space = variant !== 'bare' && !still && hasWebGL()
   const [ink, setInk] = useState<Ink>(() => readInk(null))
-  const fitHeight = width > 0 && width < 560 ? Math.min(height, Math.round(width * 0.8)) : height
-  const shownHeight = expanded ? Math.max(560, Math.round(fitHeight * 1.8)) : fitHeight
+  const width = size.width
+  const shownHeight =
+    height === 'fill'
+      ? size.height
+      : width > 0 && width < 560
+        ? Math.min(height, Math.round(width * 0.8))
+        : height
 
   useEffect(() => {
     const element = frame.current
     if (!element) return
     setInk(readInk(element))
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(Math.round(entry.contentRect.width))
+      if (entry)
+        setSize({
+          width: Math.round(entry.contentRect.width),
+          height: Math.round(entry.contentRect.height),
+        })
     })
     observer.observe(element)
     return () => observer.disconnect()
@@ -194,6 +276,16 @@ export function KnowledgeMap({
       links: links.map((l) => ({ ...l })) as MapLink[],
     }
   }, [nodes, links])
+
+  const shown = useMemo(() => {
+    if (hidden.size === 0) return data
+    const nodesShown = data.nodes.filter((n) => !hidden.has(n.group))
+    const ids = new Set(nodesShown.map((n) => String(n.id)))
+    return {
+      nodes: nodesShown,
+      links: data.links.filter((l) => ids.has(endId(l.source)) && ids.has(endId(l.target))),
+    }
+  }, [data, hidden])
 
   const neighbours = useMemo(() => {
     const out = new Map<string, Set<string>>()
@@ -240,7 +332,7 @@ export function KnowledgeMap({
   )
 
   useEffect(() => {
-    if (width === 0) return
+    if (width === 0 || shownHeight === 0 || space) return
     let tries = 0
     const timer = window.setInterval(() => {
       tries += 1
@@ -255,14 +347,14 @@ export function KnowledgeMap({
       } else if (tries > 40) window.clearInterval(timer)
     }, 100)
     return () => window.clearInterval(timer)
-  }, [width, shownHeight, data, still])
+  }, [width, shownHeight, data, still, space])
 
   useEffect(() => {
-    if (!selectedId || !graph.current) return
+    if (space || !selectedId || !graph.current) return
     const node = data.nodes.find((n) => n.id === selectedId)
     if (node?.x === undefined || node.y === undefined) return
     graph.current.centerAt(node.x, node.y, still ? 0 : 500)
-  }, [selectedId, data.nodes, still])
+  }, [selectedId, data.nodes, still, space])
 
   const paintNode = useCallback(
     (node: MapNode, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -296,7 +388,7 @@ export function KnowledgeMap({
     (ctx: CanvasRenderingContext2D, scale: number) => {
       const rank = (node: MapNode) =>
         node.id === selectedId ? 0 : node.id === hover ? 1 : focus?.has(node.id) ? 2 : 3
-      const order = [...data.nodes].sort(
+      const order = [...shown.nodes].sort(
         (a, b) => rank(a) - rank(b) || (b.weight ?? 0) - (a.weight ?? 0),
       )
       const placed: [number, number, number, number][] = []
@@ -309,8 +401,8 @@ export function KnowledgeMap({
         const wanted =
           chosen || (focus !== null ? focus.has(node.id) : labelled.has(node.id) || scale > 2.4)
         if (!wanted) continue
-        const size = 11.5 / scale
-        ctx.font = `${node.id === selectedId ? 600 : 500} ${size}px ${ink.font}`
+        const fontSize = 11.5 / scale
+        ctx.font = `${node.id === selectedId ? 600 : 500} ${fontSize}px ${ink.font}`
         const text = shortLabel(node.label, chosen)
         const w = ctx.measureText(text).width
         const x = node.x ?? 0
@@ -319,7 +411,7 @@ export function KnowledgeMap({
           x - w / 2 - pad,
           y - pad,
           w + 2 * pad,
-          size + 2 * pad,
+          fontSize + 2 * pad,
         ]
         const clash = placed.some(
           ([bx, by, bw, bh]) =>
@@ -334,7 +426,7 @@ export function KnowledgeMap({
         ctx.fillText(text, x, y)
       }
     },
-    [data.nodes, selectedId, hover, focus, labelled, ink, radius],
+    [shown.nodes, selectedId, hover, focus, labelled, ink, radius],
   )
 
   const paintArea = useCallback(
@@ -353,13 +445,16 @@ export function KnowledgeMap({
     [focusId],
   )
 
+  const ready = width > 0 && shownHeight > 0
   const top = ranked.slice(0, 24)
-  const canvas = (
+  return (
     <>
       <div
         ref={frame}
         className="knowledge-map__canvas"
-        style={{ height: shownHeight }}
+        data-variant={variant}
+        data-space={space ? '' : undefined}
+        style={height === 'fill' ? undefined : { height: shownHeight }}
         role="img"
         aria-label={label}
         data-pointer={hover ? 'node' : undefined}
@@ -368,11 +463,32 @@ export function KnowledgeMap({
           <StateView state="failed" message={failed} />
         ) : loading ? (
           <StateView state="loading" message={label} />
-        ) : width > 0 ? (
+        ) : ready && space ? (
+          <Suspense fallback={<StateView state="loading" message={label} />}>
+            <KnowledgeMapSpace
+              nodes={shown.nodes as never}
+              links={shown.links as never}
+              width={width}
+              height={shownHeight}
+              background={ink.space}
+              colour={colour}
+              dim={(c) => mixHex(c, ink.space, 0.8)}
+              ink={{ text: ink.spaceInk, line: ink.spaceInk, font: ink.font }}
+              focus={focus}
+              labelled={labelled}
+              selectedId={selectedId}
+              paused={env.hidden}
+              immersive={variant === 'full'}
+              label={shortLabel}
+              onHover={setHover}
+              onSelect={onSelect}
+            />
+          </Suspense>
+        ) : ready ? (
           <Suspense fallback={<StateView state="loading" message={label} />}>
             <ForceGraph2D
               ref={graph}
-              graphData={data}
+              graphData={shown}
               width={width}
               height={shownHeight}
               backgroundColor="rgba(0,0,0,0)"
@@ -414,54 +530,293 @@ export function KnowledgeMap({
       )}
     </>
   )
+}
 
-  if (bare) return <div className="knowledge-map knowledge-map--bare">{canvas}</div>
-
+function Legend({
+  groups,
+  hidden,
+  onToggle,
+  onReset,
+  floating = false,
+}: {
+  groups: readonly KnowledgeMapGroup[]
+  hidden: ReadonlySet<string>
+  onToggle: (key: string) => void
+  onReset: () => void
+  floating?: boolean
+}) {
+  const env = useMotionEnv()
+  if (groups.length === 0) return null
   return (
-    <section className="knowledge-map" aria-label={typeof title === 'string' ? title : label}>
-      {(title || meta || actions || expandable) && (
-        <div className="knowledge-map__head">
-          <div className="knowledge-map__text">
-            {title && <h2 className="knowledge-map__title">{title}</h2>}
-            {meta && <p className="knowledge-map__meta">{meta}</p>}
-          </div>
-          <div className="knowledge-map__actions">
-            {actions}
-            {expandable && (
-              <IconButton
-                variant="invisible"
-                size="icon-sm"
-                label={expanded ? 'Make the map smaller' : 'Make the map bigger'}
-                aria-pressed={expanded}
-                onClick={() => {
-                  fitted.current = false
-                  setExpanded((v) => !v)
-                }}
-              >
-                {expanded ? <Minimize2 /> : <Maximize2 />}
-              </IconButton>
-            )}
-          </div>
-        </div>
+    <ul
+      className="knowledge-map__legend"
+      data-floating={floating ? '' : undefined}
+      aria-label="Show or hide a type on the map"
+    >
+      {groups.map((group) => {
+        const off = hidden.has(group.key)
+        return (
+          <li key={group.key}>
+            <Button
+              type="button"
+              variant="invisible"
+              size="small"
+              aria-pressed={!off}
+              onClick={() => onToggle(group.key)}
+            >
+              <span className="knowledge-map__key" data-off={off ? '' : undefined}>
+                <span
+                  className="knowledge-map__dot"
+                  style={
+                    {
+                      '--knowledge-map-dot': knowledgeMapColor(groups, group.key, env.dark),
+                    } as CSSProperties
+                  }
+                  aria-hidden="true"
+                />
+                {group.count !== undefined && (
+                  <span className="knowledge-map__count">{group.count}</span>
+                )}
+                {group.label}
+              </span>
+            </Button>
+          </li>
+        )
+      })}
+      {hidden.size > 0 && (
+        <li>
+          <Button type="button" variant="inline" size="small" onClick={onReset}>
+            Show all
+          </Button>
+        </li>
       )}
-      {canvas}
-      {groups.length > 0 && (
-        <ul className="knowledge-map__legend">
-          {groups.map((group) => (
-            <li key={group.key} className="knowledge-map__key">
-              <span
-                className="knowledge-map__dot"
-                style={{ '--knowledge-map-dot': colour(group.key) } as CSSProperties}
-                aria-hidden="true"
-              />
-              {group.count !== undefined && (
-                <span className="knowledge-map__count">{group.count}</span>
-              )}
-              {group.label}
-            </li>
-          ))}
-        </ul>
+    </ul>
+  )
+}
+
+export function KnowledgeMap({
+  label,
+  nodes,
+  links,
+  groups,
+  title,
+  meta,
+  actions,
+  selectedId = null,
+  onSelect,
+  height = 320,
+  bare = false,
+  loading = false,
+  failed,
+  collapsed = false,
+  onCollapsedChange,
+  onExplore,
+}: KnowledgeMapProps) {
+  const legend = useHiddenGroups(groups)
+  const canvas = (
+    <MapCanvas
+      label={label}
+      nodes={nodes}
+      links={links}
+      groups={groups}
+      selectedId={selectedId}
+      onSelect={onSelect}
+      height={height}
+      variant={bare ? 'bare' : 'card'}
+      hidden={legend.hidden}
+      loading={loading}
+      failed={failed}
+    />
+  )
+  if (bare) return <div className="knowledge-map knowledge-map--bare">{canvas}</div>
+  return (
+    <section
+      className="knowledge-map"
+      data-collapsed={collapsed ? '' : undefined}
+      aria-label={typeof title === 'string' ? title : label}
+    >
+      <div className="knowledge-map__head">
+        <div className="knowledge-map__text">
+          {title && <h2 className="knowledge-map__title">{title}</h2>}
+          {meta && !collapsed && <p className="knowledge-map__meta">{meta}</p>}
+        </div>
+        <div className="knowledge-map__actions">
+          {actions}
+          {onExplore && !collapsed && (
+            <Button type="button" variant="secondary" size="small" onClick={onExplore}>
+              <Maximize2 />
+              Explore
+            </Button>
+          )}
+          {onCollapsedChange && (
+            <IconButton
+              variant="invisible"
+              size="icon-sm"
+              label={collapsed ? 'Show the map' : 'Hide the map'}
+              aria-expanded={!collapsed}
+              onClick={() => onCollapsedChange(!collapsed)}
+            >
+              <span className="knowledge-map__chevron" data-collapsed={collapsed ? '' : undefined}>
+                <ChevronDown />
+              </span>
+            </IconButton>
+          )}
+        </div>
+      </div>
+      {!collapsed && (
+        <>
+          {canvas}
+          <Legend
+            groups={groups}
+            hidden={legend.hidden}
+            onToggle={legend.toggle}
+            onReset={legend.reset}
+          />
+        </>
       )}
     </section>
+  )
+}
+
+export function KnowledgeMapExplorer({
+  open,
+  onClose,
+  title,
+  meta,
+  label,
+  nodes,
+  links,
+  groups,
+  selectedId = null,
+  onSelect,
+  panels = [],
+}: KnowledgeMapExplorerProps) {
+  const legend = useHiddenGroups(groups)
+  const [query, setQuery] = useState('')
+  const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.label])), [groups])
+  const results = useMemo(() => {
+    const term = query.trim()
+    if (!term) return []
+    return [...nodes]
+      .filter((n) => matchesAllTerms(n.label, term))
+      .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
+      .slice(0, SEARCH_RESULTS)
+  }, [nodes, query])
+
+  if (!open) return null
+
+  const pick = (id: string) => {
+    setQuery('')
+    onSelect?.(id)
+  }
+
+  return (
+    <FullScreenModal
+      className="knowledge-explorer"
+      aria-label={typeof title === 'string' ? title : label}
+      onEscapeKeyDown={(event) => {
+        event.preventDefault()
+        const last = panels[panels.length - 1]
+        if (last) last.onClose()
+        else onClose()
+      }}
+    >
+      <div className="knowledge-explorer__stage">
+        <MapCanvas
+          label={label}
+          nodes={nodes}
+          links={links}
+          groups={groups}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          height="fill"
+          variant="full"
+          hidden={legend.hidden}
+        />
+      </div>
+      <div className="knowledge-explorer__bar">
+        <div className="knowledge-explorer__heading">
+          <h2 className="knowledge-explorer__title">{title}</h2>
+          {meta && <p className="knowledge-explorer__meta">{meta}</p>}
+        </div>
+        <div className="knowledge-explorer__search">
+          <SearchInput
+            value={query}
+            onValueChange={setQuery}
+            allowClear
+            disableDebounce
+            placeholder="Find a client, person, topic…"
+            aria-label="Find on the map"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && results[0]) pick(results[0].id)
+            }}
+          />
+          {results.length > 0 && (
+            <div className="knowledge-explorer__results" role="listbox" aria-label="Matches">
+              {results.map((node) => (
+                <ListRow
+                  key={node.id}
+                  role="option"
+                  aria-selected={node.id === selectedId}
+                  title={node.label}
+                  sub={groupLabel.get(node.group) ?? node.group}
+                  onClick={() => pick(node.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+        <span className="knowledge-explorer__close">
+          <IconButton variant="invisible" size="icon-sm" label="Close the map" onClick={onClose}>
+            <X />
+          </IconButton>
+        </span>
+      </div>
+      <Legend
+        groups={groups}
+        hidden={legend.hidden}
+        onToggle={legend.toggle}
+        onReset={legend.reset}
+        floating
+      />
+      {panels.length > 0 && (
+        <div className="knowledge-explorer__panels" data-count={panels.length}>
+          {panels.map((panel) => (
+            <section key={panel.key} className="knowledge-explorer__panel" aria-label={panel.title}>
+              <header className="knowledge-explorer__panel-head">
+                <div className="knowledge-explorer__panel-text">
+                  <h3 className="knowledge-explorer__panel-title">{panel.title}</h3>
+                  {panel.subtitle && (
+                    <div className="knowledge-explorer__panel-sub">{panel.subtitle}</div>
+                  )}
+                </div>
+                {panel.actions}
+                <IconButton
+                  variant="invisible"
+                  size="icon-sm"
+                  label={`Close ${panel.title}`}
+                  onClick={panel.onClose}
+                >
+                  <X />
+                </IconButton>
+              </header>
+              <div className="knowledge-explorer__panel-body">{panel.content}</div>
+            </section>
+          ))}
+        </div>
+      )}
+    </FullScreenModal>
+  )
+}
+
+export function KnowledgeMapExcerpt({ text, quote }: { text: string; quote: string }) {
+  const at = quote ? text.indexOf(quote) : -1
+  if (at < 0) return <p className="knowledge-map__excerpt">{text}</p>
+  return (
+    <p className="knowledge-map__excerpt">
+      {text.slice(0, at)}
+      <mark className="knowledge-map__quote">{quote}</mark>
+      {text.slice(at + quote.length)}
+    </p>
   )
 }

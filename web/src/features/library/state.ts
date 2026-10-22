@@ -93,6 +93,8 @@ export type LibrarySearch = {
   order?: string
   sel?: string
   entity?: string
+  map?: string
+  doc?: string
   open?: string
   new?: string
   section?: string
@@ -153,6 +155,8 @@ export function validateSearch(raw: Record<string, unknown>): LibrarySearch {
     'v',
     'sel',
     'entity',
+    'map',
+    'doc',
     'open',
     'new',
     'section',
