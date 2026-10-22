@@ -8,6 +8,7 @@ from typing import Any
 from src.corporate_memory.usage import ANALYST_SOURCE
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, EVIDENCE_KIND_WITHDRAWAL
+from src.repositories.memory_item_links_pg import PROMOTION_SOURCE
 from src.repositories.memory_signals_pg import (
     ITEM_REPORT_SOURCE,
     KAI_MEMORY_SOURCE,
@@ -55,6 +56,10 @@ def _note_files(evidence: Evidence) -> FileSet:
     return files_for(SubjectKind.AGENT_MEMORY, [_thread(evidence)[len(NOTE_THREAD_PREFIX) :]])
 
 
+def _promotion_files(evidence: Evidence) -> FileSet:
+    return files_for(SubjectKind.AGENT_MEMORY, [_thread(evidence)])
+
+
 def _chat_files(evidence: Evidence) -> FileSet:
     return session_files([_thread(evidence)])
 
@@ -70,6 +75,7 @@ _EVIDENCE_RULES: tuple[tuple[Callable[[Evidence], bool], Callable[[Evidence], Fi
     (lambda e: e.get("source") in NON_SHAREPOINT_SOURCES, _no_files),
     (lambda e: e.get("source") in LEGACY_DELIVERED_SOURCES, _no_files),
     (lambda e: _thread(e).startswith(NOTE_THREAD_PREFIX), _note_files),
+    (lambda e: e.get("source") == PROMOTION_SOURCE, _promotion_files),
     (lambda e: e.get("source") == CHAT_SOURCE and bool(_thread(e)), _chat_files),
 )
 

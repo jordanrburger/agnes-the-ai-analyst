@@ -118,6 +118,8 @@ WRITES = {
     "record_promotion",
     "reconcile",
     "lock_submitted",
+    "lock_signal",
+    "claim_note",
 }
 
 ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user", "promotion_threads_of", "summary_for_user"}

@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
+from src.models.memory_signals import MemorySignal
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 from src.session_analysis.record import SOURCES as CONVERSATION_SOURCES
 from src.corporate_memory.scope import ALL, GROUP_SCOPE_SQL, MemoryReader
@@ -27,6 +28,7 @@ EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KIND_RECHECK = "recheck"
 EVIDENCE_KIND_REVIEWER = "reviewer"
 EVIDENCE_KIND_PROMOTION = "promotion"
+PROMOTION_WITHDRAWN = "promotion_withdrawn"
 EVIDENCE_KINDS = (
     "signal",
     "legacy_item",
@@ -140,6 +142,16 @@ def normalise_statement(text: Any) -> str:
     return " ".join(str(text or "").split()).lower()
 
 
+def _promotion_live(conn: Connection, item: dict[str, Any]) -> bool:
+    signals = MemorySignal.__table__
+    row = conn.execute(
+        sa.select(signals.c.withdrawn_at)
+        .where(signals.c.source == item.get("source"), signals.c.thread_id == item.get("thread_id"))
+        .with_for_update()
+    ).first()
+    return row is not None and row.withdrawn_at is None
+
+
 def _evidence_key(evidence: dict[str, Any]) -> str:
     parts = [
         str(evidence.get("evidence_kind") or ""),
@@ -178,6 +190,8 @@ class ImprovementProposalsPgRepository:
             kind = item.get("evidence_kind")
             if kind not in EVIDENCE_KINDS:
                 raise ValueError(f"unknown_evidence_kind:{kind}")
+            if kind == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None and not _promotion_live(conn, item):
+                raise ValueError(PROMOTION_WITHDRAWN)
             values = {field: item.get(field) for field in _EVIDENCE_FIELDS}
             values["statement"] = values["statement"] or ""
             values["evidence_quote"] = values["evidence_quote"] or ""
@@ -260,6 +274,10 @@ class ImprovementProposalsPgRepository:
 
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
+            for item in evidence:
+                promoted = item.get("evidence_kind") == EVIDENCE_KIND_PROMOTION and item.get("withdrawn_at") is None
+                if promoted and not _promotion_live(c, item):
+                    raise ValueError(PROMOTION_WITHDRAWN)
             proposal = self.lock(proposal_id, conn=c)
             if proposal is None or proposal["status"] not in OPEN_STATUSES:
                 raise ValueError("proposal_not_open")

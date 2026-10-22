@@ -51,6 +51,7 @@ from src.repositories import (
 )
 from src.repositories.improvement_proposals_pg import (
     EVIDENCE_KIND_PROMOTION,
+    PROMOTION_WITHDRAWN,
     REOPENS_PROPOSAL_KEY,
     TARGET_KIND_MEMORY,
     TARGET_KIND_SOURCE_GAP,
@@ -463,6 +464,12 @@ class _Run:
                     return
                 try:
                     proposal_id = self.handle(signal, set())
+                except ValueError as exc:
+                    if str(exc) != PROMOTION_WITHDRAWN:
+                        logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                        failed.append(signal)
+                        continue
+                    proposal_id = None
                 except _Stop:
                     self.stats["stopped_early"] = True
                     self._release(signals_repo, claimed[index:], refund=True)

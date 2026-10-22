@@ -79,6 +79,25 @@ class MemoryItemLinksPgRepository:
         assert row is not None
         return dict(row._mapping)
 
+    def claim_note(self, permit: ScopeMovePermit, *, conn: Connection) -> None:
+        from src.corporate_memory.scope import Scope
+        from src.corporate_memory.scope_moves import ScopeMovePermit, ScopeMoveRefused, refuse_leaving
+
+        if not isinstance(permit, ScopeMovePermit):
+            raise TypeError("a promotion is submitted only through scope_moves")
+        item = conn.execute(sa.select(_items).where(_items.c.id == permit.note_id).with_for_update()).first()
+        if item is None:
+            raise ScopeMoveRefused(404, "memory_not_found")
+        scope = str(Scope(item.scope_kind, group_id=item.scope_group_id, user_id=item.scope_user_id, agent_id=item.scope_agent_id))
+        if scope != permit.source:
+            raise ScopeMoveRefused(409, "memory_not_shareable")
+        if item.status != "active":
+            raise ScopeMoveRefused(409, "memory_not_active")
+        refuse_leaving(
+            {"scope": scope, "source_kind": item.source_kind, "private_source_at": item.private_source_at},
+            permit.target,
+        )
+
     def latest_for_items(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, dict[str, Any]]:
         reader.require_notebook()
         wanted = list(dict.fromkeys(item_ids))

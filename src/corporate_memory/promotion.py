@@ -39,6 +39,8 @@ MEMORY_RATE_LIMITED = "memory_rate_limited"
 DRAFT_TIMEOUT_S = 30.0
 MAX_DRAFT_TOKENS = 400
 SETTLE_PAGE = 200
+WITHDRAWN_DECISION = "withdrawn"
+WITHDRAWN_NOTE = "Withdrawn by the person who suggested it."
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,7 @@ def submit(
     link_id = new_link_id()
     try:
         with memory_items_repo().transaction() as conn:
+            memory_item_links_repo().claim_note(permit, conn=conn)
             signal = signals.record_promotion(
                 link_id=link_id,
                 user_id=actor_user_id,
@@ -102,20 +105,62 @@ def submit(
                 conn=conn,
             )
             link = memory_item_links_repo().create(link_id, permit=permit, signal_id=signal["id"], conn=conn)
+            _carry_file_dependencies(str(note["id"]), promotion_thread(link_id), conn)
     except IntegrityError as exc:
         raise ScopeMoveRefused(409, PROMOTION_PENDING) from exc
     _enqueue()
     return {"link": link, "statement_length": len(prepared.statement)}
 
 
-def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
-    from src.repositories import (
-        improvement_proposals_repo,
-        memory_item_links_repo,
-        memory_items_repo,
-        memory_signals_repo,
-    )
+def _carry_file_dependencies(note_id: str, thread_id: str, conn: Any) -> None:
+    from src.sharepoint_access.dependencies import SubjectKind, files_for, record
 
+    note_files = files_for(SubjectKind.AGENT_MEMORY, [note_id])
+    if not note_files.unknown:
+        record(SubjectKind.AGENT_MEMORY, thread_id, note_files.files, conn=conn)
+
+
+def _close_unsupported(proposal_ids: Sequence[str], conn: Any) -> None:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_REJECTED
+
+    proposals = improvement_proposals_repo()
+    held = list(dict.fromkeys(proposal_ids))
+    supported = proposals.with_live_evidence(held, conn=conn, reader=MemoryReader.organisation())
+    for proposal_id in sorted(set(held) - supported):
+        proposal = proposals.lock(proposal_id, conn=conn)
+        if proposal is None or proposal["status"] not in OPEN_STATUSES:
+            continue
+        proposals.mark_decided(
+            proposal_id,
+            status=STATUS_REJECTED,
+            decided_by=None,
+            note=WITHDRAWN_NOTE,
+            policy_decision=WITHDRAWN_DECISION,
+            payload=proposal.get("payload") or {},
+            directive_findings=list(proposal.get("directive_findings") or []),
+            conn=conn,
+        )
+
+
+def _retract(thread_id: str, signal_id: str | None, conn: Any) -> list[str]:
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    signals = memory_signals_repo()
+    if signal_id is not None:
+        signals.lock_signal(signal_id, conn=conn)
+    touched = improvement_proposals_repo().withdraw_evidence_rows(
+        source=PROMOTION_SOURCE, thread_id=thread_id, conn=conn
+    )
+    if signal_id is not None:
+        signals.withdraw_signal(signal_id, conn=conn)
+    return touched
+
+
+def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
+    from src.repositories import memory_item_links_repo, memory_items_repo
+
+    settle_promotions_quietly()
     links = memory_item_links_repo()
     with memory_items_repo().transaction() as conn:
         link = links.lock_submitted(str(note["id"]), conn=conn)
@@ -123,10 +168,20 @@ def withdraw(note: Mapping[str, Any], *, reader: MemoryReader) -> None:
             latest = links.latest_for_items([str(note["id"])], reader=reader).get(str(note["id"]))
             settled = latest is not None and latest["status"] in (STATUS_APPLIED, STATUS_NOT_APPLIED)
             raise ScopeMoveRefused(409, PROMOTION_SETTLED if settled else PROMOTION_NOT_SUBMITTED)
-        improvement_proposals_repo().withdraw_evidence_rows(
-            source=PROMOTION_SOURCE, thread_id=promotion_thread(str(link["id"])), conn=conn
-        )
-        memory_signals_repo().withdraw_signal(str(link["signal_id"]), conn=conn)
+        touched = _retract(promotion_thread(str(link["id"])), str(link["signal_id"]), conn)
+        _close_unsupported(touched, conn)
+
+
+def erase_promotions_of(user_id: str) -> int:
+    from src.repositories import improvement_proposals_repo, memory_items_repo, memory_signals_repo
+
+    signals = memory_signals_repo()
+    threads = signals.promotion_threads_of(user_id)
+    with memory_items_repo().transaction() as conn:
+        touched = [proposal_id for _, thread_id in threads for proposal_id in _retract(thread_id, None, conn)]
+        _close_unsupported(touched, conn)
+    improvement_proposals_repo().delete_evidence_for_threads(threads)
+    return signals.delete_threads(threads)
 
 
 def _given_up(signal: Mapping[str, Any], max_attempts: int) -> bool:

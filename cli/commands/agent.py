@@ -2300,17 +2300,20 @@ def memory_promote(
     """
     row = _resolve_agent(slug)
     path = f"/api/v1/agents/{row['id']}/memories/{memory_id}"
+    if statement is None and as_json and not yes:
+        typer.echo("With --json, pass --statement or confirm the draft with --yes.", err=True)
+        raise typer.Exit(2)
     if statement is None:
         drafted = api_post(f"{path}/promotion-draft", json={})
         if drafted.status_code != 200:
             _fail(drafted)
         statement = drafted.json().get("statement")
         if not statement:
-            typer.echo("Agnes could not draft a statement from this note; pass one with --statement.", err=True)
+            typer.echo("Agnes could not draft this note for everyone; write it yourself with --statement.", err=True)
             raise typer.Exit(2)
-        if not yes and not as_json:
-            typer.echo(f"Statement to suggest: {statement}")
-            if not typer.confirm("Suggest it for everyone?"):
+        if not yes:
+            typer.echo(f"Agnes drafted, for everyone: {statement}")
+            if not typer.confirm("Send it to your organization's reviewers?"):
                 raise typer.Abort()
     resp = api_patch(path, json={"action": "promote", "content": statement})
     if resp.status_code != 200:
@@ -2328,7 +2331,7 @@ def memory_withdraw(
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Withdraw a note's suggestion for everyone while it still waits for review.
+    """Take back a note suggested for everyone while it still waits for review.
 
     Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
@@ -2340,7 +2343,7 @@ def memory_withdraw(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(f"Memory {memory_id}: the suggestion was withdrawn")
+    typer.echo(f"Memory {memory_id} is no longer waiting for review")
 
 
 @memory_app.command("add", rich_help_panel=_MEMORY_NOTES)

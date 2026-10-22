@@ -158,6 +158,18 @@ def test_a_promoted_lesson_reaches_review_as_its_statement_alone_and_waits_for_a
         status="verified",
     )
     assert review.auto_apply_if_allowed(proposal["id"]) is None
+    twin = proposals.create(
+        action="create",
+        subject="revenue",
+        payload={**proposal["payload"], "statement": "Revenue is booked on the order date."},
+        created_by="improvement-agent",
+        evidence=[
+            {"evidence_kind": "signal", "source": "chat", "thread_id": f"c{n}", "user_id": f"u{n}", "statement": "Revenue is booked on the order date.", "confirmed_by_user": True}
+            for n in (7, 8)
+        ],
+        status="verified",
+    )
+    assert review.auto_apply_if_allowed(twin["id"]) is not None
     assert memory_signals_repo().mark_direct_consumed(
         signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal["id"]
     )
@@ -175,3 +187,28 @@ def test_a_promoted_lesson_reaches_review_as_its_statement_alone_and_waits_for_a
     )
     assert memory_notes_repo().get("lesson", reader=AGENT)["status"] == "active"
     assert memory_item_links_repo().latest_for_items(["lesson"], reader=MemoryReader.agent_shared("a1")) == {}
+
+
+def test_a_withdrawn_suggestion_leaves_review_even_when_the_pipeline_holds_it(world):
+    from src.corporate_memory.improvement_agent import _evidence
+    from src.corporate_memory.scope_moves import withdraw
+    from src.repositories import improvement_proposals_repo, memory_signals_repo
+
+    proposals = improvement_proposals_repo()
+    payload = {"title": "revenue", "statement": STATEMENT, "entities": [], "scope": "all", "domain_ids": ["md_finance"], "conflict_item_ids": []}
+    for note_id in ("filed", "claimed"):
+        _note(note_id, "user:u1", written_by="u1")
+
+    _promote("filed", "u1", U1)
+    [filed] = memory_signals_repo().claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    proposal = proposals.create(action="create", subject="revenue", payload=payload, evidence=[_evidence(filed)], status="verified")
+    assert withdraw("filed", reader=U1) is True
+    closed = proposals.get(proposal["id"], reader=MemoryReader.organisation())
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "withdrawn")
+
+    _promote("claimed", "u1", U1)
+    [claimed] = memory_signals_repo().claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    assert withdraw("claimed", reader=U1) is True
+    with pytest.raises(ValueError, match="promotion_withdrawn"):
+        proposals.create(action="create", subject="revenue", payload=payload, evidence=[_evidence(claimed)])
+    assert _status("claimed", U1) == "withdrawn"

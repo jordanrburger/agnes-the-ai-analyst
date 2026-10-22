@@ -2535,7 +2535,6 @@ async def create_agent_token(
 _MEMORY_ACTIONS = frozenset(
     {"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare", "promote", "withdraw"}
 )
-_PROMOTION_ACTIONS = frozenset({"promote", "withdraw"})
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -2852,7 +2851,7 @@ async def update_agent_memory(
     if target["status"] == "suggested":
         raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
 
-    if payload.action in _PROMOTION_ACTIONS:
+    if payload.action == "promote":
         _require_promotion()
     if payload.content is not None and payload.action not in ("approve", "edit", "suggest", "promote"):
         raise _err(
@@ -2978,7 +2977,7 @@ def _require_promotion() -> None:
 
 
 @router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)
-async def draft_agent_memory_promotion(
+def draft_agent_memory_promotion(
     agent_id: str,
     memory_id: str,
     user: dict = Depends(require_session_token),

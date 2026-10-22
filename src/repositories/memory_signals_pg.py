@@ -468,6 +468,10 @@ class MemorySignalsPgRepository:
             raise ValueError("promotion_pending")
         return signal
 
+    def lock_signal(self, signal_id: str, *, conn: Connection) -> bool:
+        table = self._table
+        return conn.execute(sa.select(table.c.id).where(table.c.id == signal_id).with_for_update()).first() is not None
+
     def withdraw_signal(self, signal_id: str, *, conn: Connection) -> bool:
         table = self._table
         result = conn.execute(

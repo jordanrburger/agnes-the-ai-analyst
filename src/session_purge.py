@@ -208,11 +208,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
 
 
 def _erase_promotions_of(user_id: str) -> int:
-    from src.repositories import improvement_proposals_repo, memory_signals_repo
+    from src.corporate_memory.promotion import erase_promotions_of
 
-    threads = memory_signals_repo().promotion_threads_of(user_id)
-    improvement_proposals_repo().delete_evidence_for_threads(threads)
-    return memory_signals_repo().delete_threads(threads)
+    return erase_promotions_of(user_id)
 
 
 def _erase_knowledge_repository(user_id: str) -> bool:
