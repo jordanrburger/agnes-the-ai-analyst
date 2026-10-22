@@ -1344,18 +1344,18 @@ class TestProviderEnumerationParity:
         import inspect
 
         import app.api.admin as admin_api
+        import app.auth.login_options as login_options
         import app.services.instance_doctor as doctor
-        import app.web.router as web_router
         from app.auth.provider_registry import _AVAILABILITY_PROBES, KNOWN_PROVIDERS, probe_providers
 
         assert {p["name"] for p in probe_providers()} == set(KNOWN_PROVIDERS)
         assert set(_AVAILABILITY_PROBES) == set(KNOWN_PROVIDERS) - {"password"}
 
-        login_src = inspect.getsource(web_router.login_page)
+        login_src = inspect.getsource(login_options)
         doctor_src = inspect.getsource(doctor.check_login_door)
         save_src = inspect.getsource(admin_api._provider_available_after_save)
         for name in KNOWN_PROVIDERS:
-            assert f'provider_allowed("{name}")' in login_src, f"login_page misses {name}"
+            assert f'provider_allowed("{name}")' in login_src, f"login_options misses {name}"
             assert f'"{name}"' in doctor_src, f"instance doctor misses {name}"
             assert f'"{name}"' in save_src, f"_provider_available_after_save misses {name}"
 
