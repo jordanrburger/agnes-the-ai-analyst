@@ -155,6 +155,8 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
+  /** Extra class on the card grid, for a page that lays its cards out as rows. */
+  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {

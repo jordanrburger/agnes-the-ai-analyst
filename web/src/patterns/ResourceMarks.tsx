@@ -85,17 +85,26 @@ export function TrustBadge({ level }: { level: TrustLevel }) {
   )
 }
 
-export function AuthorTrust({ level }: { level: TrustLevel }) {
+export function AuthorTrust({
+  level,
+  title,
+  iconOnly = false,
+}: {
+  level: TrustLevel
+  title?: string
+  iconOnly?: boolean
+}) {
   const trust = TRUST[level]
   return (
-    <Tooltip tooltip={trust.title} triggerAsChild>
+    <Tooltip tooltip={title ?? trust.title} triggerAsChild>
       <span
         className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:whitespace-nowrap"
-        style={{ color: level === 'verified' ? 'var(--ds-primary)' : 'var(--ds-text-muted)' }}
-        aria-label={trust.title}
+        style={{ color: level === 'community' ? 'var(--ds-text-muted)' : 'var(--ds-primary)' }}
+        role={iconOnly ? 'img' : undefined}
+        aria-label={iconOnly ? trust.label : (title ?? trust.title)}
       >
-        {level === 'verified' ? <BadgeCheck aria-hidden size={14} /> : <span aria-hidden>·</span>}
-        <span>{trust.label}</span>
+        {level === 'community' ? <span aria-hidden>·</span> : <BadgeCheck aria-hidden size={14} />}
+        {!iconOnly && <span>{trust.label}</span>}
       </span>
     </Tooltip>
   )

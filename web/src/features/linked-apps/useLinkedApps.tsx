@@ -165,7 +165,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       setPublishing(false)
       return
     }
-    window.location.assign('/library?section=data_app')
+    window.location.assign('/apps')
   }
 
   const reason = blockedReason(serverId, busy, fetch, onApps.length, pickedGroups.length)
@@ -232,7 +232,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
             : 'nobody'
         }
       >
-        <p className="tw:m-0">Everyone in a granted group sees these apps in their Library.</p>
+        <p className="tw:m-0">Everyone in a granted group sees these apps on their Apps page.</p>
         {groupsBody()}
       </BuilderSection>
       {publishError && <Note tone="warn">{publishError}</Note>}
@@ -244,7 +244,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     configLabel: 'Configuration',
     configHint: 'which server, which apps, and who gets them',
     preview: {
-      label: 'In the Library',
+      label: 'On the Apps page',
       hint: 'what the groups you chose will see',
       children: (
         <Preview
@@ -266,7 +266,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         disabled={reason !== null || publishing}
         onClick={() => void publish()}
       >
-        {publishing ? 'Publishing…' : 'Publish to the Library'}
+        {publishing ? 'Publishing…' : 'Publish to Apps'}
       </Button>
     </span>
   )

@@ -447,7 +447,7 @@
       // its own keys and opens the tab that holds it. `kind=` was read by
       // nothing, so the only confirmation this action had was a page that
       // looked exactly like not having done it.
-      window.location.href = '/library?section=data_app';
+      window.location.href = '/apps';
     });
   }
 

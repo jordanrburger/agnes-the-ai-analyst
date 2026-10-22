@@ -30,7 +30,7 @@ export function Preview({ server, fetch, draining, chosen, groups }: PreviewProp
     return (
       <Empty
         title="Nothing to show yet"
-        message="Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it in their Library."
+        message="Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it on their Apps page."
       />
     )
   if (draining)

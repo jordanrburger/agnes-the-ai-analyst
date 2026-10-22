@@ -138,6 +138,8 @@ export interface IndexBodyProps<T> {
       not declare it gets the footer. */
   view?: IndexView
   card?: (row: T, context: CardContext) => ReactNode
+  /** Extra class on the card grid, for a page that lays its cards out as rows. */
+  cardsClassName?: string
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
@@ -290,6 +292,7 @@ export function IndexBody<T>({
   footer,
   view = 'table',
   card,
+  cardsClassName,
   onRowActivate,
   groups,
   selection,
@@ -474,8 +477,13 @@ export function IndexBody<T>({
       )}
     </Table.Row>
   )
-  const cardsClass =
-    selection && selection.selected.size > 0 ? 'index-cards index-cards--selecting' : 'index-cards'
+  const cardsClass = [
+    'index-cards',
+    selection && selection.selected.size > 0 && 'index-cards--selecting',
+    cardsClassName,
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (view === 'cards' && card) {
     // `footer` follows the grid exactly as it follows the table: after the
     // state message or the rows, in every state.

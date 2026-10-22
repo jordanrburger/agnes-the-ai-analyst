@@ -484,7 +484,7 @@
    every other, and `#sk-home` in `page_surface` rendered `null` — HOME.href
    then threw and the builder painted nothing. #}
 {% set _sk_home = {'href': '/marketplace', 'label': 'Marketplace'} if named_browse_destinations | default(false)
-                  else {'href': '/library', 'label': 'Library'} %}
+                  else {'href': '/plugins', 'label': 'Plugins'} %}
 {% block page_head %}
 {# The EMPTY STATE's header: back link, title, lede. The whole band retires the
    moment a type is chosen — the build head below ("Authoring skill / <name>")
@@ -498,7 +498,7 @@
   <div class="sk-head">
     <div>
       <h1 class="page-title">Builder</h1>
-      <p class="page-lede">Author a skill, a plugin, or an agent template. Keep it as a draft while you work, then save it to your Library — privately, or published for everyone here.</p>
+      <p class="page-lede">Author a skill, a plugin, or an agent template. Keep it as a draft while you work, then save it to Plugins — privately, or published for everyone here.</p>
     </div>
   </div>
 </div>
@@ -545,7 +545,7 @@
   'use strict';
 
   var CATEGORIES = JSON.parse(document.getElementById('sk-categories').textContent || '[]');
-  var HOME = JSON.parse(document.getElementById('sk-home').textContent || '{"href":"/library","label":"Library"}');
+  var HOME = JSON.parse(document.getElementById('sk-home').textContent || '{"href":"/plugins","label":"Plugins"}');
   var NO_REVIEW = JSON.parse(document.getElementById('sk-no-review').textContent || 'false');
   var USER_ID = "{{ session.user.id }}";
   // What the store appends to every name, and the floors it enforces.
@@ -1198,7 +1198,7 @@
       'A <strong>Skill</strong> is a recipe an agent loads when it needs one — how to run a report, how your ' +
       'team does a thing. You write it as Markdown.',
     plugin:
-      'A <strong>Plugin</strong> hands someone several things at once: items already in your Library, or a ' +
+      'A <strong>Plugin</strong> hands someone several things at once: skills you can already use, or a ' +
       '.zip packaged elsewhere.',
     agent:
       /* "nothing you write here inherits yours" is load-bearing, not padding:
@@ -2335,7 +2335,7 @@
         /* NOT "Save changes" — that button does not exist until the first
            keystroke converts this into an edit, so the one line whose job is
            "what next" named a control nobody could see. */
-        '<span class="ag-prog-t">it is in your Library — start typing to edit it</span></div>';
+        '<span class="ag-prog-t">it is in your Plugins — start typing to edit it</span></div>';
     }
     /* Editing something whose update is held back. The third way this line
        could claim "Ready" over a Save nobody can press — the first two were a
@@ -2991,7 +2991,7 @@
       : '';
     return '<div class="sk-access" role="radiogroup" aria-label="Who can use this">' +
         accessOpt('private', 'Only me',
-          'It lands in your Library and nobody else sees it.', t === 'private') +
+          'It lands in your Plugins and nobody else sees it.', t === 'private') +
         accessOpt('groups', 'These groups',
           'Shared with the groups you pick — they can find it, open it and add it. Nobody else can.',
           t === 'groups') +
@@ -4020,6 +4020,7 @@
          private Library" banner could never be stood down and the header
          never became "Save changes". */
       var reviewType = type;
+      var forYou = reviewType !== 'agent';
 
       /* One place decides what a verdict does to the author's work and to the
          form, so a new verdict kind cannot forget one of the two. */
@@ -4117,14 +4118,15 @@
            The promise is narrowed to one the system keeps. */
         updateBanner({
           kind: 'ok',
-          title: 'Saved to your private Library.',
-          hint: 'Only you can install it. This instance\u2019s administrators can see it.',
+          title: forYou ? 'Saved, and on for you.' : 'Saved to your Plugins.',
+          hint: (forYou ? 'Your chats can use it now. ' : '') +
+            'Only you can use it; this instance\u2019s administrators can see it.',
         });
         return;
       }
 
       if (!GUARDRAILS_ENABLED) {
-        updateBanner({ kind: 'ok', title: 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the ' + cfg().label.toLowerCase() + ' is live.' });
+        updateBanner({ kind: 'ok', title: forYou ? 'Published, and on for you.' : 'Published immediately.', hint: 'Content guardrails are disabled on this instance — the ' + cfg().label.toLowerCase() + ' is live' + (forYou ? ' and your chats can use it now.' : '.') });
         return;
       }
       if (!GUARDRAILS_LLM_READY) {
@@ -4132,12 +4134,12 @@
           filed: true,
           kind: 'pending',
           title: 'Saved — waiting for admin review.',
-          hint: 'No LLM provider is configured, so the ' + cfg().label.toLowerCase() + ' sits in the admin queue. An admin can approve it manually or configure an API key.',
+          hint: 'No LLM provider is configured, so the ' + cfg().label.toLowerCase() + ' sits in the admin queue. An admin can approve it manually or configure an API key.' + (forYou ? ' It turns on for you once it is approved.' : ''),
         });
         return;
       }
 
-      updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' });
+      updateBanner({ kind: 'pending', title: 'Your ' + cfg().label.toLowerCase() + ' is under review.', hint: 'The automated guardrail is checking the content. This usually takes less than a minute.' + (forYou ? ' It turns on for you as soon as it passes.' : '') });
 
       var pollTimer = null;
       var pollCount = 0;
@@ -4151,7 +4153,7 @@
             var subStatus = sub.status || '';
             if (vis === 'approved' || subStatus === 'approved') {
               clearInterval(pollTimer); _reviewPoll = null;
-              updateBanner({ kind: 'ok', title: 'Published! Your skill is live.', hint: data.hint || 'The review passed — your skill is now visible to everyone in the organization.' });
+              updateBanner({ kind: 'ok', title: forYou ? 'Published, and on for you.' : 'Published! Your skill is live.', hint: data.hint || 'The review passed — your ' + cfg().label.toLowerCase() + ' is now visible to everyone in the organization' + (forYou ? ' and your chats can use it.' : '.') });
             } else if (subStatus === 'blocked_llm' || subStatus === 'blocked_inline' || vis === 'quarantined') {
               clearInterval(pollTimer); _reviewPoll = null;
               var errHint = data.hint || 'The review did not pass. Edit the skill and try saving again.';
@@ -4177,7 +4179,7 @@
             filed: true,
             kind: 'pending',
             title: 'Still under review.',
-            hint: 'This is taking longer than usual. Track the outcome in the Library or contact your admin.',
+            hint: 'This is taking longer than usual. Track the outcome in ' + HOME.label + ' or contact your admin.',
           });
         }
       }
@@ -4295,9 +4297,9 @@
         kind: 'success',
         msg: access === 'everyone'
           ? '“' + name + '” saved — ' + (GUARDRAILS_LLM_READY
-              ? 'publishing to everyone once the automated review passes.'
-              : 'waiting for an admin to review it. No automated review runs on this instance.')
-          : '“' + name + '” saved to your Library.',
+              ? 'publishing to everyone once the automated review passes'
+              : 'waiting for an admin to review it') + (created && created.type === 'agent' ? '.' : '. It turns on for you then.')
+          : '“' + name + '” saved' + (created && created.type === 'agent' ? '.' : ', and on for you.'),
         timeout: 7000
       }));
     } catch (_) { /* private mode — the ?new= flash on the Library still lands */ }

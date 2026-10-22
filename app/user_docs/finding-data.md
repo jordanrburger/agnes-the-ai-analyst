@@ -5,19 +5,19 @@ section: Working with data
 order: 10
 ---
 
-The [Library](/library) is where you see everything your agents can draw on: data packages, files, memory, skills, plugins and more. This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
+The [Library](/library) is where you see what your agents know: data packages, files, memory and definitions. Skills, plugins and connections to other tools live in [Plugins](/plugins). This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
 
 ## The Library in one minute
 
-Open [Library](/library). It opens on **Overview**: one search across everything, a note when a connection needs you to sign in, what Agnes can use, counted by kind (hover a count such as "9 data sources", or tap it on a phone, to see what is in it), a short list of skills your team uses that your agents don't have yet, and what your team added recently. The other tabs list one kind each:
+Open [Library](/library). It has a tab per kind and opens on the first one that holds something, usually **Data**:
 
-- **Skills**: skills and plugins (see [Skills and plugins](/documentation/skills-and-plugins)).
 - **Data**: data packages, recipes and, if your instance has them turned on, the tables hosted apps collect.
 - **Files**: your files and folders, and artifacts shared with you.
-- **Apps**: hosted apps, if your instance has them turned on.
-- **Connections**: connections to other systems.
+- **Memory**: your organization's curated knowledge.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
+
+Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 

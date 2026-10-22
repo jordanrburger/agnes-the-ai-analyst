@@ -15837,7 +15837,7 @@ function _addConnectAction(wrap, result) {
   if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
   const link = document.createElement("a");
   link.className = "cloud-chat-tool-connect";
-  link.href = "/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId);
+  link.href = "/plugins?sel=" + encodeURIComponent("mcp_source:" + target.sourceId);
   link.target = "_blank";
   link.rel = "noopener";
   link.textContent = "Connect " + target.label;
@@ -16202,7 +16202,7 @@ function _islandStepOutcome(tool, args, result, isError) {
     resultNode,
     inputNodes,
     errorText: errorText || undefined,
-    connect: target ? { label: `Connect ${target.label}`, href: `/library?view=connections&sel=${encodeURIComponent("mcp_source:" + target.sourceId)}` } : undefined,
+    connect: target ? { label: `Connect ${target.label}`, href: `/plugins?sel=${encodeURIComponent("mcp_source:" + target.sourceId)}` } : undefined,
   };
 }
 
@@ -20912,14 +20912,14 @@ if (_recoveredDraftAttachments.length) {
           resetStoreDialog();
 
           let msg = share
-            ? "Submitted to the Store for review. It's in your Library now."
-            : "Saved to your Library, private to you.";
+            ? "Submitted to the Store for review. It's in your Plugins now."
+            : "Saved to your Plugins, private to you.";
           if (wantStack && stackOk) {
             msg += " Added to your stack.";
           } else if (wantStack && stackPending) {
             msg += " Add it to your stack once the review approves it.";
           } else if (wantStack) {
-            msg += " Could not add it to your stack — do it from the Library.";
+            msg += " Could not add it to your stack — do it from Plugins.";
           }
           showToast(msg, "ok", { durationMs: 6000 });
           setTimeout(() => {
