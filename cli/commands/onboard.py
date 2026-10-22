@@ -755,12 +755,12 @@ def _install_hint(binary: str) -> str:
 
 
 def _step_relocate(server_url: str) -> list[dict]:
-    from cli.commands.self_upgrade import relocate_out_of_package, relocated_already
+    from cli.commands.self_upgrade import relocate_out_of_package
 
     relocation = relocate_out_of_package(quiet=True)
-    if relocation is not None and relocation["status"] == "ok":
+    if relocation is not None and relocation["status"] == "staged":
         return [_row("install", "ok", relocation["detail"])]
-    problem = None if relocated_already() else install_problem(server_url)
+    problem = install_problem(server_url)
     return [_row("install", "warning", problem)] if problem else []
 
 
