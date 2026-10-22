@@ -1371,7 +1371,7 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
-            { label: 'New artifact', onClick: openNewArtifactDialog },
+            { label: 'New page', onClick: openNewArtifactDialog },
             { label: 'New report', href: NEW_REPORT_PATH },
           ],
         }}
