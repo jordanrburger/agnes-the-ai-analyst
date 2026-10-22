@@ -414,8 +414,8 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
 
 
 def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
-    """`/apps` lists apps inside Artifacts, as the App kind, wherever Artifacts is on."""
-    if not _artifacts_available():
+    """`/apps` lists apps inside Artifacts, as the App kind, wherever Artifacts and data apps are both on."""
+    if not _artifacts_available() or not _data_apps_nav_enabled():
         return None
     q = request.query_params.get("q")
     return "/artifacts?" + urlencode({"kind": "App", **({"q": q} if q else {})})

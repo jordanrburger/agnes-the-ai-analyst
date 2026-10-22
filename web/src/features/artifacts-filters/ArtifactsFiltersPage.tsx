@@ -169,6 +169,10 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   return canEdit && !trashed
 }
 
+function withoutKind(selection: FacetSelection): FacetSelection {
+  return Object.fromEntries(Object.entries(selection).filter(([key]) => key !== 'kind'))
+}
+
 function readableError(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   if (message.startsWith('{')) {
@@ -505,6 +509,7 @@ export function ArtifactsFiltersPage({
   const pageRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
+  const appsOff = apps.data?.enabled === false
   const facets = rowFacets(me, place, {
     match: search.tagmatch ?? 'all',
     onMatchChange: (match) =>
@@ -512,8 +517,8 @@ export function ArtifactsFiltersPage({
     topicMatch: search.topicmatch ?? 'any',
     onTopicMatchChange: (match) =>
       patch({ topicmatch: match === 'all' ? 'all' : undefined }, { replace: true }),
-  })
-  const selection = selectionOf(search)
+  }).filter((f) => !appsOff || f.key !== 'kind')
+  const selection = appsOff ? withoutKind(selectionOf(search)) : selectionOf(search)
   const lookNext = useLookNext()
   for (const row of baseRows) {
     const name = ownerName(row, me)
@@ -531,9 +536,7 @@ export function ArtifactsFiltersPage({
         deck: PAGE,
         document: PAGE,
         doc: PAGE,
-        app: APP,
-        dashboard: APP,
-        tool: APP,
+        ...(appsOff ? {} : { app: APP, dashboard: APP, tool: APP }),
       },
       people: owners.map((name) => ({
         id: name,

@@ -22,8 +22,8 @@ into it. For a document people read and comment on, an
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
 A good description is how people and agents find an app: search in
-[Artifacts](/artifacts?kind=App), or ask your agent, which searches names and
-descriptions. Apps live in [Artifacts](/artifacts?kind=App) next to your pages:
+[Artifacts](/apps), or ask your agent, which searches names and
+descriptions. Apps live in [Artifacts](/apps) next to your pages:
 choose **Filter → Kind → App** to see only apps, the ones you own and the ones
 shared with you. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
@@ -70,7 +70,7 @@ further changes; the draft-then-publish loop is the same every time.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-[Artifacts](/artifacts?kind=App)), or ask {{ brand }} in chat.
+[Artifacts](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 
