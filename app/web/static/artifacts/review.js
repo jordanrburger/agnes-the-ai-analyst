@@ -134,7 +134,7 @@
 
   function when(value) {
     if (window.AgnesWhen) { return window.AgnesWhen.element(value); }
-    return document.createTextNode(String(value || ""));
+    return el("time", "", value || "");
   }
 
   function who(row) {
