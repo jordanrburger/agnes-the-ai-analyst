@@ -559,14 +559,14 @@ class TestRunGitHttpBackendCleansUpOnHeaderReadFailure:
         monkeypatch.setattr(git_router, "_read_cgi_headers", failing_read_cgi_headers)
 
         captured_proc = {}
-        real_create_subprocess_exec = asyncio.create_subprocess_exec
+        real_spawn = git_router._spawn
 
-        async def spy_create_subprocess_exec(*args, **kwargs):
-            proc = await real_create_subprocess_exec(*args, **kwargs)
-            captured_proc["proc"] = proc
-            return proc
+        async def spy_spawn(env):
+            child = await real_spawn(env)
+            captured_proc["proc"] = child.proc
+            return child
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", spy_create_subprocess_exec)
+        monkeypatch.setattr(git_router, "_spawn", spy_spawn)
 
         async def run():
             await git_router._run_git_http_backend(env={}, body=b"")
@@ -642,13 +642,14 @@ class TestRunGitHttpBackendStdinClosedEarly:
             (sys.executable, "-c", stub),
         )
 
-        real_create_subprocess_exec = asyncio.create_subprocess_exec
+        real_spawn = git_router._spawn
 
-        async def wrapping_create_subprocess_exec(*args, **kwargs):
-            proc = await real_create_subprocess_exec(*args, **kwargs)
-            return self._proxy_with_closed_stdin(proc)
+        async def wrapping_spawn(env):
+            child = await real_spawn(env)
+            child.proc = self._proxy_with_closed_stdin(child.proc)
+            return child
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", wrapping_create_subprocess_exec)
+        monkeypatch.setattr(git_router, "_spawn", wrapping_spawn)
 
         async def run():
             status, headers, stream = await git_router._run_git_http_backend(env={}, body=b"0000want deadbeef\n")
@@ -700,13 +701,14 @@ class TestRunGitHttpBackendStdinClosedEarly:
             (sys.executable, "-c", stub),
         )
 
-        real_create_subprocess_exec = asyncio.create_subprocess_exec
+        real_spawn = git_router._spawn
 
-        async def wrapping_create_subprocess_exec(*args, **kwargs):
-            proc = await real_create_subprocess_exec(*args, **kwargs)
-            return TestRunGitHttpBackendStdinClosedEarly._proxy_with_closed_stdin(proc)
+        async def wrapping_spawn(env):
+            child = await real_spawn(env)
+            child.proc = TestRunGitHttpBackendStdinClosedEarly._proxy_with_closed_stdin(child.proc)
+            return child
 
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", wrapping_create_subprocess_exec)
+        monkeypatch.setattr(git_router, "_spawn", wrapping_spawn)
 
         async def run():
             status, headers, stream = await git_router._run_git_http_backend(env={}, body=b"")

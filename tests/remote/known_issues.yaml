@@ -58,14 +58,6 @@ test_findings.py::test_access_policy_on_collection_table_serves_schema:
   finding: C2-F2
   issue: '#3223'
   note: ''
-test_findings.py::test_new_token_reveal_is_visible:
-  finding: W2B-01
-  issue: '#3227'
-  note: ''
-test_findings.py::test_token_reveal_gives_cli_guidance:
-  finding: W2B-22
-  issue: '#3227'
-  note: ''
 test_findings.py::test_whats_new_links_resolve:
   finding: W2B-18
   issue: ''

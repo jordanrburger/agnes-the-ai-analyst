@@ -24,7 +24,7 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_user_admin
+from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.instance_config import get_value
@@ -102,12 +102,18 @@ _INTERNAL_EXTRACT_TABLES = INTERNAL_EXTRACT_TABLES
 # Per-session BQ scan budget (Phase 12.3)
 # ---------------------------------------------------------------------------
 
-# In-memory counter: session_id → cumulative bytes scanned this session.
-# Keyed by chat session JWT claim ``chat_session_id`` (set by Task 13.1).
-# Resets on server restart (intentional — sessions are short-lived).
-_per_session_bq_bytes: dict[str, int] = {}
-
 _DEFAULT_PER_SESSION_BQ_BYTES = 20 * 1024**3  # 20 GiB
+_SESSION_BQ_BYTES_TTL_S = 365 * 24 * 3600
+
+
+def _session_bq_bytes_key(session_id: str) -> str:
+    return f"chat-bq-bytes:{session_id}"
+
+
+def session_bq_bytes(session_id: str) -> int:
+    from app.coordination.factory import coordination
+
+    return coordination().incr(_session_bq_bytes_key(session_id), amount=0, ttl_s=_SESSION_BQ_BYTES_TTL_S)
 
 
 def _maybe_charge_chat_session_bq_budget(request, scan_bytes: int) -> None:
@@ -146,9 +152,18 @@ def accumulate_session_bq_bytes(
     task wires ``chat_session_id`` from the JWT into ``request.state`` so the
     execute_query handler can pass it through here.
     """
-    current = _per_session_bq_bytes.get(session_id, 0)
-    new_total = current + scan_bytes
-    _per_session_bq_bytes[session_id] = new_total
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    try:
+        new_total = coordination().incr(
+            _session_bq_bytes_key(session_id), amount=scan_bytes, ttl_s=_SESSION_BQ_BYTES_TTL_S
+        )
+    except CoordinationUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"reason": "bq_budget_unavailable", "session_id": session_id},
+        ) from exc
     if limit_bytes > 0 and new_total > limit_bytes:
         raise HTTPException(
             status_code=400,
@@ -896,8 +911,6 @@ def _run_internal_query(
     system_db_path = str(_get_state_dir() / "system.duckdb")
     audit_user_id, _audit_email = _identity_for_audit(user)
     filter_user = user
-    # is_user_admin takes (user_id, conn) — passing the dict raises
-    # TypeError, which is exactly the regression review #278/1 caught.
     # A Principal has no .get("id") — treat co-session / agent-session as non-admin
     # for internal row-level filter. build_filter_clause expects a dict
     # so pass a shim when user is a principal (mirrors v2_sample.py:131-137).
@@ -906,7 +919,7 @@ def _run_internal_query(
     # passes the username regex but matches no real session. Together the
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
-    is_admin = _internal_caller_is_admin(user, conn)
+    is_admin = is_unrestricted_admin(user, conn)
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -959,13 +972,6 @@ def _run_internal_query(
         truncated=truncated,
         row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
-
-
-def _internal_caller_is_admin(user, conn) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    uid = user.get("id")
-    return is_user_admin(uid, conn) if uid else False
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict:
@@ -2283,7 +2289,7 @@ def _catalog_request_prelude(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=None if _internal_caller_is_admin(user, conn) else _internal_row_scope(internal_refs),
+                row_scope=None if is_unrestricted_admin(user, conn) else _internal_row_scope(internal_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)

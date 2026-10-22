@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
@@ -28,6 +30,7 @@ class ResolvedInput:
     context_piece: str
     verification: dict[str, Any] | None = None
     serialized: str = field(default="")
+    bindings: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -71,6 +74,45 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+def _plain(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return str(value)
+        spec = ".2f" if abs(value) >= 1000 else ".6g"
+        text = format(Decimal(format(value, spec)), "f")
+        if "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return "0" if text in ("-0", "") else text
+    return str(value)
+
+
+def _table_line(row: list[Any]) -> str:
+    return " | ".join(_plain(v) for v in row)
+
+
+def render_text(columns: list[str], rows: list[list[Any]], row_count: int, truncated: bool) -> str:
+    if not rows:
+        if truncated and row_count > 0:
+            return f"(0 of {row_count} rows shown: data too large)"
+        return "no rows"
+    if len(rows) == 1 and len(columns) == 1:
+        body = _plain(rows[0][0])
+    elif len(rows) == 1:
+        body = ", ".join(f"{c}: {_plain(v)}" for c, v in zip(columns, rows[0], strict=False))
+    else:
+        body = "\n".join([" | ".join(columns), *(_table_line(row) for row in rows)])
+    if truncated:
+        if row_count > len(rows):
+            body += f" (first {len(rows)} of {row_count} rows)"
+        else:
+            body += f" (first {len(rows)} rows; more exist)"
+    return body
+
+
 def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> ResolvedInput:
     columns = _column_names(found.get("columns"))
     rows = [list(row) for row in found.get("rows") or []]
@@ -78,11 +120,11 @@ def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> Resolv
     reported = found.get("row_count")
     row_count = len(rows) if reported is None else int(reported)
     head = {"query": query, "columns": columns, "row_count": row_count, "computed_at": found.get("computed_at")}
-    budget = MAX_INPUT_BYTES - len(_dump(head)) - 128
+    budget = MAX_INPUT_BYTES - max(len(_dump(head)), len(" | ".join(columns))) - 128
     kept: list[list[Any]] = []
     used = 0
     for row in rows:
-        size = len(_dump(row)) + 1
+        size = max(len(_dump(row)), len(_table_line(row))) + 1
         if used + size > budget:
             break
         kept.append(row)
@@ -103,14 +145,7 @@ def _freeze(alias: str, query: str, found: dict[str, Any], piece: str) -> Resolv
         context_piece=piece,
         verification=_compact_verification(found.get("verification")),
     )
-    resolved.serialized = _dump(
-        {
-            **head,
-            "rows": kept,
-            "shown_rows": len(kept),
-            "truncated": truncated,
-        }
-    )
+    resolved.serialized = render_text(columns, kept, row_count, truncated)
     return resolved
 
 
@@ -157,7 +192,13 @@ def resolve_input(
     if state != "ready":
         raise _unavailable(alias, str(found.get("reason") or state))
     piece = found.get("result_id") or f"g{found.get('generation') or 0}:{found.get('computed_at') or ''}"
-    return _freeze(alias, query_name, found, str(piece))
+    resolved = _freeze(alias, query_name, found, str(piece))
+    if mode == "viewer":
+        try:
+            resolved.bindings = live.entitlement_bindings(artifact, query_name, found, reader, runs=filtered_runs())
+        except Exception as exc:
+            raise _unavailable(alias, "your access to this data could not be verified") from exc
+    return resolved
 
 
 def _from_result_id(

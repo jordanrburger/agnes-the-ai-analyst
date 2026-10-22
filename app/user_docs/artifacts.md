@@ -141,7 +141,9 @@ Then choose **who can open the link**:
 - **Everyone signed in** to {{ brand }}
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
-  **password**. Your admins may have turned public links off for the whole
+  **password**: tick **Require a password to open the link** under this
+  choice, type the password and save. Untick it to remove the password.
+  Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
   with until public links are turned back on. Pick another option to change
@@ -460,8 +462,11 @@ Numbers stored before this state existed need one refresh before they can
 show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
-a report** on the metric's page); only numbers from approved metrics that are
-due are refreshed, and never numbers from your own SQL.
+a report** on the metric's page). The owner or an admin of a certified query
+can do the same on the certified query's page. Only numbers from approved
+metrics and from certified queries that are due are refreshed, a certified query
+only while its certification is current and its daily check is healthy, and
+never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -529,7 +534,11 @@ queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
 `task` and `inputs` (which maps each alias to a query name of the same
 version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
-brace.
+brace. Each placeholder is replaced by the numbers as plain text: a single value
+as itself, one row as `column: value` pairs, and several rows as a header line of
+column names followed by one line per row with the values separated by ` | `. A
+note says how many rows are shown when the result was cut, and `no rows` appears
+when the query returned none.
 
 A reader opens an action from the report: the author puts
 `<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
@@ -538,55 +547,34 @@ new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
 page; it shows no status and carries no numbers. To use a particular
 result of a filtered table or chart, the author can add
 `results="revenue=<result id>"`, which hands over only that result's opaque id.
-The page lists the agent, the tools it may call and the limits on their
-arguments, so you know what the action can do before you start it.
+The page names the agent and shows nothing else until the reader prepares the
+action.
 
 A reader **prepares** an action first. {{ brand }} takes the numbers from
 that reader's own results on the server, never from the page, and shows the
-exact task, how many rows each input has, whether it was cut short, whether
-the numbers are verified and when they were computed. If the report was
+task as the author wrote it with those numbers in it, how many rows each input
+has, whether it was cut short, whether the numbers are verified and when they
+were computed. The result is a private preview that only that reader can open,
+valid for ten minutes; preparing again replaces it. If the report was
 republished while the page was open, preparing is refused and you open the
-action again on the current version. Nothing runs and nothing is recomputed
-between the preview and the confirmation. **Confirming** (only from a signed-in browser session, never
-with a token or from an agent) starts the pinned agent with that task. One run
-exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run.
+action again on the current version. Nothing is recomputed between the preview
+and the chat.
 
-A run may look things up freely, but it can make exactly one change in the
-outside system, and only after you approve it. When the agent is ready to
-change something, the run waits and shows the system, the tool and every
-detail of the change; allowing it lets that one call through, once. A change
-that differs from what you approved, a second change in the same run, or an
-approval you did not answer in time is refused. A change too large to show in
-full is refused rather than shortened. Only the person who started the run can
-approve it, and only from a signed-in browser session.
-
-After you confirm, the action page follows the run by itself. When the agent
-asks to make its change, the page shows the system, the tool and every
-argument in full, with **Allow** and **Deny**. Your answer is shown as
-delivered to the agent first and as acted on once the agent has done so. When
-the run ends you get a notification in your inbox that opens the run page,
-where the link to what was created, if any, opens in a new tab. If a run first
-reads `unknown` and a later check finds the change was made, you are notified
-again.
-
-The status of a run is `running`, `succeeded` (the change was made and the
-system confirmed it), `failed` (nothing was changed, for example because no
-change was approved), `unknown` (a change was sent but the result could not be
-confirmed, and {{ brand }} never retries it on its own, so check the outside
-system), `cancelled` or `expired`. When the system returns a link to what it
-created, such as a Linear issue or a Slack message, the run shows it. Read a run
-with `agnes artifact actions <id> --run <run id>`.
-
-Actions trust each connection's own declaration of which tools only read, so connect only sources you trust. A tool that is not declared read-only always waits for your approval, and a call that passes a password or token as an argument is refused, because connections supply their own sign-in.
+**Open in chat** starts an ordinary conversation with the pinned agent and
+puts the task in the message box, under a line saying it is a task proposed by
+the report author. Nothing is sent: you can read and edit it, and it goes only
+when you press Send. After that it behaves like any other chat, with your own
+permissions and the usual approval for anything that changes a connected
+system. Opening is refused when the preview expired or was replaced, the report
+was republished, you no longer have access to the numbers or the agent, or the
+link also names a conversation, comment, question or agent.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so
 nothing is lost while the feature is dark.
 
-If the agent's instructions or tools change after a version was published, its
-actions stop working until the author republishes them with `--actions`, which
-accepts the new agent.
+Actions need an agent the reader may run. Read what a version declares with
+`agnes artifact actions <id>`.
 
 ## The Artifacts page
 
@@ -741,6 +729,13 @@ watch something without a channel, a dialog asks where changes should go: one
 of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
+
+A channel that posts to a URL of yours can send one extra request header with
+every delivery, for a receiver that wants an API key (`Authorization` or an
+`X-…` header). The watches page shows the header's name, never its value. You
+set or remove it with the command line (`agnes artifact channel add` and
+`agnes artifact channel update`, with `--header-stdin` so the value stays out
+of your shell history) or by asking your agent.
 
 ### An artifact's details page
 
@@ -897,7 +892,8 @@ copies any of the four. In the command line the Knowledge map is
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
-  document menu.
+  document menu. A deck that runs its own slide controls opens as its
+  author built it, and *Present as slides* still works.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

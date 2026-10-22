@@ -1,3 +1,0 @@
-### Fixed
-
-- LLM cost accounting prices Claude Sonnet 5 at $2 / $10 per million input / output tokens, its standard price, instead of $3 / $15. Anthropic made the $2 / $10 launch price permanent and cancelled the increase planned for 2026-09-01, so spend caps, cost dashboards and `llm_calls` costs on an instance pinned to `claude-sonnet-5` had overstated its spend by 50%. Claude Sonnet 5.5 (`claude-sonnet-5-5`) now has its own row: $2 / $10, with cache reads at $0.10 per million. Before this it matched the `claude-sonnet-5` row by prefix. Calls already recorded in `llm_calls` keep the cost they were priced at when written.

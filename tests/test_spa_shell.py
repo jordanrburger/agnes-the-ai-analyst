@@ -787,6 +787,20 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+def test_build_bootstrap_says_when_the_instance_has_its_own_logo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_logo_svg", lambda: "<svg>lockup</svg>")
+    assert spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))["instance"]["has_logo"] is True
+
+
+def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> None:
+    import dataclasses
+
+    settings_route = dataclasses.replace(ROUTES[2], path="/settings/profile")
+    flags = spa.build_bootstrap(PLAIN_USER, "tok", settings_route, list(ROUTES))["settings"]
+    assert flags["personal_agent_href"] == "/me/personal-agent"
+    assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+
+
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

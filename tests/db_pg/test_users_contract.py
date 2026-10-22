@@ -295,6 +295,35 @@ def test_set_and_get_by_slack_user_id(users_repo):
     assert bound["id"] == "user-1"
 
 
+def test_rebind_slack_user_id_moves_the_identity(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    repo.rebind_slack_user_id("user-2", "U999")
+
+    assert repo.get_by_id("user-1")["slack_user_id"] is None
+    assert repo.get_by_slack_user_id("U999")["id"] == "user-2"
+
+
+def test_slack_user_id_never_resolves_a_second_account(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="v@example.com")
+    repo.update("user-1", slack_user_id="U999")
+
+    if backend == "pg":
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999")["id"] == "user-1"
+    else:
+        repo.update("user-2", slack_user_id="U999")
+        assert repo.get_by_slack_user_id("U999") is None
+
+
 # ---------------------------------------------------------------------------
 # search_recent — recency window + backend search/group filter (FAI-23)
 # ---------------------------------------------------------------------------

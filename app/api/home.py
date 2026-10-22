@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from typing import Literal
+
+import duckdb
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+
+from app.auth.dependencies import _get_db, get_current_user
+
+router = APIRouter(tags=["home"])
+
+
+class HomeAgent(BaseModel):
+    id: str
+    label: str
+    capability: Literal["commands", "connector"]
+    hint: str
+    icon_url: str | None
+
+
+class HomePage(BaseModel):
+    onboarded: bool
+    is_admin: bool
+    workspace_dir: str
+    workspace_launcher_word: str
+    automode: bool
+    status_frame: bool
+    overview_html: str
+    news_intro_html: str
+    agents: list[HomeAgent]
+    example_prompts: list[str]
+    setup_script: str
+
+
+def _news_intro_html() -> str:
+    from app.instance_config import get_news_enabled
+    from src.repositories import news_template_repo
+
+    if not get_news_enabled():
+        return ""
+    news = news_template_repo().get_current_published()
+    return (news or {}).get("intro") or ""
+
+
+@router.get("/api/home", response_model=HomePage)
+def get_home(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> HomePage:
+    """What the `/home` page shows the caller: whether they finished setup,
+    the agents the setup prompt can target, example prompts built from the
+    data they can query, the setup script for Claude Code, and the operator's
+    overview and news intro as sanitized HTML."""
+    from app.auth.access import is_user_admin
+    from app.instance_config import (
+        get_home_automode_visibility,
+        get_home_status_frame_visibility,
+        get_instance_brand_short,
+        get_instance_overview,
+        get_workspace_dir_name,
+        get_workspace_launcher_word,
+    )
+    from app.web.agent_registry import AGENTS, build_example_prompts
+    from app.web.router import _static_url
+    from src.repositories import users_repo
+    from src.sanitize_news import sanitize
+    from src.welcome_template import render_agent_prompt_banner
+
+    urow = users_repo().get_by_id(user["id"])
+    server_url = str(request.base_url).rstrip("/")
+    return HomePage(
+        onboarded=bool(urow.get("onboarded")) if urow else False,
+        is_admin=is_user_admin(user["id"], conn),
+        workspace_dir=get_workspace_dir_name(),
+        workspace_launcher_word=get_workspace_launcher_word(),
+        automode=get_home_automode_visibility(),
+        status_frame=get_home_status_frame_visibility(),
+        overview_html=sanitize(get_instance_overview()),
+        news_intro_html=sanitize(_news_intro_html()),
+        agents=[
+            HomeAgent(
+                id=agent.id,
+                label=agent.label,
+                capability=agent.capability,
+                hint=agent.hint,
+                icon_url=_static_url(agent.icon) if agent.icon else None,
+            )
+            for agent in AGENTS
+        ],
+        example_prompts=build_example_prompts(conn, user, get_instance_brand_short()),
+        setup_script=render_agent_prompt_banner(conn, user=user, server_url=server_url),
+    )

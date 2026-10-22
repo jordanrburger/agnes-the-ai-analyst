@@ -49,6 +49,6 @@ class TestKnowledgeDigestsNav:
     def test_nav_link_absent_for_non_admin(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/_legacy/me/profile", headers=_auth(token))
+        resp = c.get("/how-it-works", headers=_auth(token))
         assert resp.status_code == 200
         assert "/admin/knowledge-digests" not in resp.text

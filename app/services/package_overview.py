@@ -31,11 +31,23 @@ _QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
 }
 
 
-def _mode_words(query_mode: str | None) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``."""
+def _mode_words(query_mode: str | None, server_only: bool = False) -> dict[str, str]:
     key = (query_mode or "").strip()
     label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
+    if server_only:
+        label = _QUERY_MODE_WORDS["server_only"][0]
     return {"label": label, "word": word}
+
+
+def named_package_tables(package_id: str) -> list[dict]:
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    registry = table_registry_repo()
+    tables = [
+        {**table, "display_name": display_name_for_registry_row(registry.get(table["id"]) or table)}
+        for table in data_packages_repo().list_tables(package_id)
+    ]
+    return sorted(tables, key=lambda table: table["display_name"])
 
 
 # ── Arrival context resolvers ───────────────────────────────────────────────
@@ -259,7 +271,7 @@ def build_package_overview(
                 display_name=display_name_for_registry_row(row),
                 bucket=row.get("bucket") or "",
                 source_type=row.get("source_type") or "",
-                mode=OverviewTableMode(**_mode_words(row.get("query_mode"))),
+                mode=OverviewTableMode(**_mode_words(row.get("query_mode"), bool(row.get("server_only")))),
                 last_sync=last.isoformat() if last else None,
                 age_minutes=int((now - last).total_seconds() // 60) if last else None,
                 status=st.get("status") or "",

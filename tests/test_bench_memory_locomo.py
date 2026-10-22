@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
 from scripts.bench_memory import locomo, scoring
-from scripts.bench_memory.items import Item
+from scripts.bench_memory.items import Item, Turn
+from scripts.bench_memory.run import CaptureRelayRefused, capture_turns
 
 SAMPLE = [
     {
@@ -91,3 +93,21 @@ def test_open_domain_gold_is_cut_at_the_first_semicolon() -> None:
 def test_adversarial_f1_is_the_official_string_rule() -> None:
     assert scoring.locomo_f1("That was not mentioned.", "x", 5) == 1.0
     assert scoring.locomo_f1("A dog.", "x", 5) == 0.0
+
+
+def test_capture_relay_hides_the_partner_from_the_personal_pass_and_refuses_what_it_would_drop(item: Item) -> None:
+    from src.corporate_memory.personal_signal_pass import typed_text
+
+    first, later = item.sessions
+    turns = capture_turns(item, first)
+    assert len(turns) == 1
+    assert turns[0].split("\n\n")[0] == item.relay(first, instructed=False).split("\n\n")[0]
+    assert first.turns[0].text in typed_text(turns[0])
+    assert capture_turns(item, later) == []
+    reply = dataclasses.replace(later, turns=(*later.turns, Turn("Ana", "Mine too")))
+    partner_line = later.turns[0].text
+    relayed = capture_turns(item, reply)[0]
+    assert partner_line in relayed and partner_line not in typed_text(relayed)
+    long = dataclasses.replace(first, turns=(Turn("Ana", "word " * 200),))
+    with pytest.raises(CaptureRelayRefused):
+        capture_turns(item, long)

@@ -1042,8 +1042,13 @@
       const peopleAddBtn = $("pd-people-add");
       const peopleOptions = $("pd-people-add-options");
       const peopleErrEl = $("pd-people-err");
+      const pwBlock = $("pd-access-password");
+      const pwOnBox = $("pd-access-password-on");
+      const pwField = $("pd-access-password-field");
+      const pwInput = $("pd-access-password-input");
       const initial = {
         reach: panel.dataset.reach,
+        passwordOn: pwOnBox ? pwOnBox.checked : null,
         commentsOpen: commentsOpenBox ? commentsOpenBox.checked : null,
         commentsVisible: commentsVisibleBox ? commentsVisibleBox.checked : null,
         formResponses: formResponsesBox ? formResponsesBox.checked : null,
@@ -1203,9 +1208,16 @@
           panel.querySelectorAll("[data-reach-card]").forEach(function (card) {
             card.classList.toggle("is-selected", card.dataset.reachCard === radio.value);
           });
+          if (pwBlock) pwBlock.hidden = radio.value !== "public";
           markDirty();
         });
       });
+      if (pwOnBox) pwOnBox.addEventListener("change", function () {
+        if (pwField) pwField.hidden = !pwOnBox.checked;
+        if (pwOnBox.checked && pwInput) pwInput.focus();
+        markDirty();
+      });
+      if (pwInput) pwInput.addEventListener("input", markDirty);
       [commentsOpenBox, commentsVisibleBox, formResponsesBox].forEach(function (box) { if (box) box.addEventListener("change", markDirty); });
 
       // The refusal a reader of this page can act on, in words — the codes
@@ -1422,11 +1434,25 @@
       if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const saved = [];
+        const reach = currentReach();
+        const pwPublic = pwOnBox && reach === "public";
+        const pwOn = pwOnBox ? pwOnBox.checked : false;
+        const pwNew = pwInput ? pwInput.value : "";
+        if (pwPublic && pwOn && (pwNew ? !pwNew.trim() : !initial.passwordOn)) {
+          showErr(errEl, "Enter a password, or untick Require a password.");
+          if (pwInput) pwInput.focus();
+          return;
+        }
         function fail(what, msg) {
           showErr(errEl, "Could not save " + what + ": " + msg
             + (saved.length ? " Already saved: " + saved.join(", ") + "." : ""));
         }
         setBusy(saveBtn, true, "Saving…");
+        const locked = Array.prototype.filter.call(
+          panel.querySelectorAll("input, select, button"),
+          function (el) { return el !== saveBtn && !el.disabled; }
+        );
+        locked.forEach(function (el) { el.disabled = true; });
         try {
           const rules = {};
           if (commentsOpenBox && commentsOpenBox.checked !== initial.commentsOpen) rules.comments_open = commentsOpenBox.checked;
@@ -1436,6 +1462,9 @@
             const res = await patchJSON(base, rules);
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
             saved.push("the comment settings");
+            if ("comments_open" in rules) initial.commentsOpen = rules.comments_open;
+            if ("comments_visible" in rules) initial.commentsVisible = rules.comments_visible;
+            if ("form_responses" in rules) initial.formResponses = rules.form_responses;
           }
           if (editGroups && (groupsDirty || peopleDirty)) {
             // One PUT carrying only the sides that actually changed, so the
@@ -1451,24 +1480,48 @@
               return;
             }
             saved.push(groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people");
+            groupsDirty = false;
+            peopleDirty = false;
           }
-          const reach = currentReach();
+          let pwToSet = pwPublic && pwOn && pwNew ? pwNew : null;
           if (editGroups && reach !== initial.reach) {
             if (reach !== "public") {
               const aud = await patchJSON(base, { instance_audience: reach === "everyone" ? "everyone" : "shared" });
               if (!aud.ok) { fail("who can open the link", await refusal(aud, "Request failed")); return; }
             }
             if (reach === "public" || initial.reach === "public") {
-              const vis = await putJSON(base + "/visibility", { visibility: reach === "public" ? "public" : "instance" });
-              if (!vis.ok) { fail("who can open the link", await refusal(vis, "Request failed")); return; }
+              const visBody = { visibility: reach === "public" ? "public" : "instance" };
+              if (pwToSet !== null) visBody.password = pwToSet;
+              const vis = await putJSON(base + "/visibility", visBody);
+              if (!vis.ok) { fail(pwToSet !== null ? "the link and its password" : "who can open the link", await refusal(vis, "Request failed")); return; }
+              if (pwToSet !== null) {
+                pwToSet = null;
+                pwInput.value = "";
+                initial.passwordOn = true;
+                saved.push("the password");
+              }
             }
+            initial.reach = reach;
             saved.push("the link");
+          }
+          if (pwToSet !== null) {
+            const pw = await putJSON(base + "/password", { password: pwToSet });
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            pwInput.value = "";
+            initial.passwordOn = true;
+            saved.push("the password");
+          } else if (pwOnBox && !pwOn && initial.passwordOn) {
+            const pw = await del(base + "/password");
+            if (!pw.ok) { fail("the password", await refusal(pw, "Request failed")); return; }
+            initial.passwordOn = false;
+            saved.push("the password");
           }
           toast("success", saved.length ? "Access saved" : "Nothing to save");
           if (saved.length) await reload();
         } catch (e) {
           fail("access", e && e.message ? e.message : String(e));
         } finally {
+          locked.forEach(function (el) { el.disabled = false; });
           setBusy(saveBtn, false, "Save access");
         }
       });

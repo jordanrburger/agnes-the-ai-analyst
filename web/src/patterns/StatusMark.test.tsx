@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { StatusMark } from './StatusMark'
-import { isMutedTone, runStatus, STATUS_WORDS, type StatusTone } from './statusWords'
+import { isMutedTone, runStatus, signInStatus, STATUS_WORDS, type StatusTone } from './statusWords'
 
 const shapeOf = (container: HTMLElement) => container.querySelector('svg')?.innerHTML
 
@@ -128,5 +128,13 @@ describe('status words', () => {
     expect(runStatus('succeeded', 'question').tone).toBe('needs-you')
     expect(isMutedTone('nothing-new')).toBe(true)
     expect(isMutedTone('found')).toBe(false)
+  })
+})
+
+describe('sign-in status', () => {
+  it('marks a missing or expired sign-in amber and a working one green', () => {
+    expect(signInStatus('needed')).toEqual({ label: 'Sign in needed', color: 'amber-inverse' })
+    expect(signInStatus('expired')).toEqual({ label: 'Sign-in expired', color: 'amber-inverse' })
+    expect(signInStatus('connected')).toEqual({ label: 'Connected', color: 'green-inverse' })
   })
 })

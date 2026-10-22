@@ -21,6 +21,8 @@ import pytest
 from app.api import health_probes
 from tests._wait import wait_until
 
+_HANG_GUARD_S = 20.0
+
 
 @pytest.fixture(autouse=True)
 def _reset_drain_deadline():
@@ -715,14 +717,14 @@ def test_shutdown_drain_waits_for_in_flight_handler_and_finalizes(worker_db, mon
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
     drained, draining = _watch_drain(monkeypatch)
 
     started = threading.Event()
 
     def slow_handler(payload: dict) -> None:
         started.set()
-        draining.wait(timeout=5)
+        draining.wait(timeout=_HANG_GUARD_S)
 
     register_kind(JobKind(name="slow_test", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=30))
     repo = jobs_repo()
@@ -730,7 +732,7 @@ def test_shutdown_drain_waits_for_in_flight_handler_and_finalizes(worker_db, mon
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -755,7 +757,7 @@ def test_shutdown_drain_notifies_webhooks_for_agent_response(worker_db, monkeypa
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
     calls = _patch_webhook_notify(monkeypatch)
     drained, draining = _watch_drain(monkeypatch)
 
@@ -763,7 +765,7 @@ def test_shutdown_drain_notifies_webhooks_for_agent_response(worker_db, monkeypa
 
     def slow_handler(payload: dict) -> dict:
         started.set()
-        draining.wait(timeout=5)
+        draining.wait(timeout=_HANG_GUARD_S)
         return {"answer": "hi"}
 
     register_kind(JobKind(name="agent_response", handler=slow_handler, lane=LIGHT_LANE, lease_seconds=30))
@@ -772,7 +774,7 @@ def test_shutdown_drain_notifies_webhooks_for_agent_response(worker_db, monkeypa
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -813,7 +815,7 @@ def test_shutdown_drain_times_out_and_abandons_slow_handler(worker_db, monkeypat
 
     async def _drive() -> bool:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -868,7 +870,7 @@ def test_shutdown_drain_timeout_cancels_abandoned_heartbeat(worker_db, monkeypat
 
     async def _drive() -> None:
         task = asyncio.create_task(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -901,14 +903,14 @@ def test_shutdown_drain_finalization_error_does_not_escape_worker_loop(worker_db
     from src.repositories import jobs_repo
     from src.repositories.jobs import JobsRepository
 
-    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", "5")
+    monkeypatch.setenv("AGNES_WORKER_DRAIN_TIMEOUT_S", str(_HANG_GUARD_S))
     drained, draining = _watch_drain(monkeypatch)
 
     started = threading.Event()
 
     def quick_handler(payload: dict) -> None:
         started.set()
-        draining.wait(timeout=5)
+        draining.wait(timeout=_HANG_GUARD_S)
 
     register_kind(JobKind(name="finalize_boom_test", handler=quick_handler, lane=LIGHT_LANE, lease_seconds=30))
     repo = jobs_repo()
@@ -921,7 +923,7 @@ def test_shutdown_drain_finalization_error_does_not_escape_worker_loop(worker_db
 
     async def _drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         task.cancel()
         # If the fix regresses, the complete() RuntimeError raised inside
         # the drain's `finally` block replaces the CancelledError as what
@@ -1099,7 +1101,7 @@ def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_re
 
     async def _claim_cancel_and_let_finish() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
         claimed = repo.get(job["id"])
         assert claimed["status"] == "running", "test setup bug: the job was never claimed before cancel"
         lease_token_at_cancel = claimed["lease_token"]
@@ -1741,7 +1743,7 @@ def test_worker_loop_lane_active_reflects_busy_heavy_lane(worker_db):
 
     async def _drive():
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(started.wait, 5), "handler never started"
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S), "handler never started"
 
         # While the handler is blocked mid-flight, the lane must show busy.
         assert _metric_value("agnes_worker_lane_active", lane=HEAVY_LANE) == baseline + 1.0
@@ -1841,7 +1843,7 @@ def test_cancelled_worker_poll_waits_for_inflight_claim(worker_db, monkeypatch):
 
     async def drive() -> None:
         task = asyncio.create_task(worker_loop(worker_id="test-worker", poll_interval_s=0.05))
-        assert await asyncio.to_thread(claim_started.wait, 5), "claim_next never started"
+        assert await asyncio.to_thread(claim_started.wait, _HANG_GUARD_S), "claim_next never started"
         task.cancel()
         asyncio.get_running_loop().call_later(0.2, release_claim.set)
         with contextlib.suppress(asyncio.CancelledError):

@@ -76,7 +76,9 @@ def create(
     slug: str = typer.Option(..., "--slug", help="Lowercase id for the synthetic address (e.g. 'ci-bot')"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create a service account. Gets a synthetic `<slug>@service.local`
+    """Create a service account.
+
+    It gets a synthetic `<slug>@service.local`
     address, is active immediately, and is never added to the Admin group."""
     resp = api_post("/api/admin/service-accounts", json={"name": name, "slug": slug})
     if resp.status_code != 201:
@@ -120,7 +122,9 @@ def mint_token(
     ttl: str = typer.Option("90d", "--ttl", help="Lifetime, at most 365d (e.g. 30d, 90d, 365d)"),
     raw: bool = typer.Option(False, "--raw", help="Print only the raw token (for CI)"),
 ):
-    """Mint a PAT FOR the service account. Requires an interactive admin
+    """Create a personal access token for a service account.
+
+    Requires an interactive admin
     session — a PAT-authenticated admin gets a typed 403 here too (#1292)."""
     account_id = _resolve_service_account_id(ref)
     body = {"name": name, "expires_in_days": _parse_ttl(ttl)}
@@ -142,7 +146,9 @@ def mint_token(
 
 @service_account_app.command("deactivate")
 def deactivate(ref: str = typer.Argument(..., help="Service account id, slug, or email")):
-    """Deactivate — the same `users.active` flip a human account gets;
+    """Deactivate a service account.
+
+    The same `users.active` flip a human account gets;
     every one of its PATs stops authenticating immediately."""
     account_id = _resolve_service_account_id(ref)
     resp = api_patch(f"/api/admin/service-accounts/{account_id}", json={"active": False})
@@ -163,7 +169,9 @@ def activate(ref: str = typer.Argument(..., help="Service account id, slug, or e
 
 @service_account_app.command("revoke-token")
 def revoke_token(token_id: str = typer.Argument(..., help="Token id (see `agnes admin service-account list`/API)")):
-    """Revoke one of a service account's tokens — reuses the existing
+    """Revoke one of a service account's tokens.
+
+    Reuses the existing
     admin-on-behalf token surface (`DELETE /auth/admin/tokens/{id}`); a
     service account mints no second revocation pipeline of its own."""
     resp = api_delete(f"/auth/admin/tokens/{token_id}")

@@ -181,6 +181,7 @@ def test_coerce_drops_unknown_keys_and_content():
         "result_attributed",
         "background_tasks_pending",
         "compactions_complete",
+        "sandbox_restarts",
     }
     assert "private" not in json.dumps(out)
 

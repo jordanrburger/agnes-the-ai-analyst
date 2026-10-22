@@ -58,6 +58,7 @@ _SANDBOX_NAME_RE = re.compile(rf"^{re.escape(SANDBOX_NAME_PREFIX)}[A-Za-z0-9][A-
 #: Ownership label the gateway stamps on every sandbox (orphan reconciliation).
 OWNER_LABEL = "agnes.chat-sandbox"
 SESSION_LABEL = "agnes.chat-session"
+INSTANCE_LABEL = "agnes.instance"
 
 _MAX_MOUNTS = 8
 _DENY_MOUNT_PREFIXES = ("/var/run", "/var/lib/docker", "/etc", "/proc", "/sys", "/dev", "/boot", "/root")
@@ -281,68 +282,59 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     volumes = _validate_mounts(spec.get("mounts") or [])
 
     network = str(spec.get("network") or "")
-    if network:
-        # Docker's `name` network filter is a SUBSTRING match, so a request
-        # for `agnes-apps` also matches `agnes-apps-internal` — left as-is
-        # that both skips creating a network that does not exist (every
-        # spawn then 502s on an unknown network) and runs the Internal check
-        # below against a network the sandbox will never join
-        # (Devin Review on #1148).
-        existing_nets = [n for n in client.networks.list(names=[network]) if getattr(n, "name", n) == network]
-        if not existing_nets:
-            net_kwargs: dict = {"driver": "bridge"}
-            if spec.get("internal_network"):
-                # `internal` bridges have no route off the host: the sandbox
-                # can only reach containers attached to the same network.
-                net_kwargs["internal"] = True
-            client.networks.create(network, **net_kwargs)
-        elif spec.get("internal_network"):
-            # The isolation must hold when the network already exists too — a
-            # same-named non-internal bridge (pre-created by an operator, or
-            # left by an older version) would silently hand a no-egress
-            # sandbox full internet access. Fail closed; the operator removes
-            # or renames the conflicting network.
-            attrs = getattr(existing_nets[0], "attrs", None) or {}
-            if not attrs.get("Internal"):
+    owner_network = str(spec.get("owner_network") or network)
+    owned_networks = {owner_network, f"{owner_network}-internal"} if owner_network else set()
+    if network and network not in owned_networks:
+        raise HTTPException(status_code=400, detail="sandbox_network_conflict")
+    limit = spec.get("max_total_sandboxes", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise HTTPException(status_code=400, detail="bad_sandbox_limit")
+
+    from services.apps_runner.memory_budget import admission
+
+    with admission(client, spec.get("mem_limit"), replace_name=name, serialize=True) as old:
+        if limit > 0:
+            residents = 0
+            for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+                container.reload()
+                networks = ((container.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+                if container.name != name and owned_networks.intersection(networks) and _state(container) != "stopped":
+                    residents += 1
+            if residents >= limit:
+                raise HTTPException(status_code=503, detail="sandbox_capacity_exceeded")
+        if network:
+            existing_nets = [n for n in client.networks.list(names=[network]) if getattr(n, "name", n) == network]
+            if not existing_nets:
+                client.networks.create(network, driver="bridge", internal=bool(spec.get("internal_network")))
+            elif spec.get("internal_network") and not (getattr(existing_nets[0], "attrs", None) or {}).get("Internal"):
                 raise HTTPException(status_code=400, detail="network_not_internal")
-
-    old = _api()._container(name)
-    if old is not None:
-        old.remove(force=True)
-
-    pids_limit = int(spec.get("pids_limit") or 0)
-    client.containers.run(
-        image,
-        name=name,
-        detach=True,
-        # docker-init (tini) as PID 1: the runner shells out constantly
-        # (agent Bash tool, `claude` CLI, pip) and Python does not reap
-        # re-parented grandchildren — without an init each orphaned child
-        # would linger as a zombie against the pids limit for the life of
-        # the session. (A microVM-style sandbox with its own init would not.)
-        init=True,
-        # Keeps the container's stdin open across attach/detach cycles so the
-        # gateway can push `user_msg` / `ticket_push` frames at any time
-        # (StdinOnce stays false — docker only closes stdin on detach when it
-        # is set).
-        stdin_open=True,
-        tty=False,
-        command=spec.get("cmd") or None,
-        working_dir=str(spec.get("working_dir") or "") or None,
-        environment=spec.get("env") or {},
-        labels=spec.get("labels") or {},
-        network=network or None,
-        volumes=volumes,
-        mem_limit=spec.get("mem_limit") or None,
-        nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
-        pids_limit=pids_limit or None,
-        user=str(spec.get("user") or "") or None,
-        cap_drop=["ALL"],
-        security_opt=["no-new-privileges:true"],
-        # Linux needs the explicit mapping for `host.docker.internal` to
-        # resolve; bare-host operators point AGNES_INTERNAL_URL at it.
-        extra_hosts={"host.docker.internal": "host-gateway"},
-    )
+        if old is not None:
+            old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+            if not owned_networks.intersection(old_networks):
+                raise HTTPException(status_code=409, detail="sandbox_network_conflict")
+            old.remove(force=True)
+        pids_limit = int(spec.get("pids_limit") or 0)
+        client.containers.run(
+            image,
+            name=name,
+            detach=True,
+            init=True,
+            stdin_open=True,
+            tty=False,
+            command=spec.get("cmd") or None,
+            working_dir=str(spec.get("working_dir") or "") or None,
+            environment=spec.get("env") or {},
+            labels=spec.get("labels") or {},
+            network=network or None,
+            volumes=volumes,
+            mem_limit=spec.get("mem_limit") or None,
+            nano_cpus=int(float(spec.get("cpus") or 1.0) * 1e9),
+            pids_limit=pids_limit or None,
+            user=str(spec.get("user") or "") or None,
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges:true"],
+            extra_hosts={"host.docker.internal": "host-gateway"},
+        )
     return {"status": "started"}
 
 
@@ -420,7 +412,9 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "name": c.name,
                 "status": _state(c),
                 "chat_id": labels.get(SESSION_LABEL, ""),
+                "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
+                "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }
         )
     return {"sandboxes": rows}

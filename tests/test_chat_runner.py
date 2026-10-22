@@ -10,11 +10,20 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
+
+from app.chat.frames import ServerFrame
+
+from tests.chat_fakes import _wait_until
 
 # Project root as seen from this worktree — needed so the subprocess can
 # import app.chat.runner when the editable install points at a different
 # checkout (e.g. running tests from a git worktree).
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
+
+
+server_frames = TypeAdapter(ServerFrame)
+_MANAGER_ONLY_FRAMES = {"run_progress", "run_end"}
 
 
 def test_runner_emits_ready_then_echoes_with_fake_agent(tmp_path: Path):
@@ -109,6 +118,7 @@ def test_tool_call_budget_emits_confirmation_required(tmp_path: Path):
         for _ in range(20):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 tool_calls_seen += 1
             if frame.get("type") == "confirmation_required":
@@ -170,6 +180,7 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
     argv = captured["argv"]
     assert argv[:4] == [sys.executable, "-m", "pip", "install"]
     assert "--no-deps" in argv
+    assert "--no-compile" in argv
     assert "--user" not in argv  # system install → /usr/local/bin (on Bash tool PATH)
     assert "--break-system-packages" in argv
     assert str(wheel) == argv[-1]
@@ -233,6 +244,7 @@ def test_per_tool_call_timeout_emits_synthetic_result(tmp_path: Path):
         for _ in range(10):
             line = await asyncio.wait_for(proc.stdout.readline(), timeout=5)
             frame = json.loads(line)
+            server_frames.validate_python(frame)
             if frame.get("type") == "tool_call":
                 saw_call = True
             if frame.get("type") == "tool_result" and frame.get("result", {}).get("timeout"):
@@ -577,6 +589,9 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         ("cwd", str, dataclasses.field(default="")),
         ("setting_sources", object, dataclasses.field(default=None)),
         ("mcp_servers", object, dataclasses.field(default=None)),
+        ("env", object, dataclasses.field(default=None)),
+        ("settings", object, dataclasses.field(default=None)),
+        ("hooks", object, dataclasses.field(default=None)),
     ]
     if with_stream_event:
         option_fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
@@ -605,6 +620,12 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         async def query(self, text):
             self.calls.append(("query", text))
 
+        async def set_model(self, model):
+            self.calls.append(("set_model", model))
+
+        async def stop_task(self, task_id):
+            self.calls.append(("stop_task", task_id))
+
         async def interrupt(self):
             self.calls.append(("interrupt", None))
 
@@ -624,6 +645,9 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
     mod.UserMessage = UserMessage
     mod.ResultMessage = ResultMessage
     mod.SystemMessage = SystemMessage
+    mod.HookMatcher = dataclasses.make_dataclass(
+        "HookMatcher", [(name, object, dataclasses.field(default=None)) for name in ("matcher", "hooks", "timeout")]
+    )
     mod.ClaudeAgentOptions = ClaudeAgentOptions
     mod.ClaudeSDKClient = ClaudeSDKClient
 
@@ -669,6 +693,9 @@ def _run_real_agent_turn(monkeypatch, mod, script, frames_in):
 
     monkeypatch.setattr(mod.ClaudeSDKClient, "__init__", _init)
     asyncio.run(_run())
+    for frame in emitted:
+        if frame["type"] not in _MANAGER_ONLY_FRAMES:
+            server_frames.validate_python(frame)
     return emitted, mod.ClaudeSDKClient.instances[0]
 
 
@@ -731,6 +758,24 @@ def test_real_agent_loop_awaits_interrupt_on_cancel(monkeypatch):
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     emitted, client = _run_real_agent_turn(monkeypatch, mod, [], [{"type": "cancel"}])
     assert ("interrupt", None) in client.calls
+
+
+def test_real_agent_loop_applies_server_model_before_each_turn(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    frames = [
+        {"type": "user_msg", "text": "one", "model": "pinned-one"},
+        {"type": "user_msg", "text": "two", "model": "pinned-two"},
+        {"type": "user_msg", "text": "three"},
+    ]
+    _, client = _run_real_agent_turn(monkeypatch, mod, [], frames)
+    assert [call for call in client.calls if call[0] in {"set_model", "query"}] == [
+        ("set_model", "pinned-one"),
+        ("query", "one"),
+        ("set_model", "pinned-two"),
+        ("query", "two"),
+        ("set_model", None),
+        ("query", "three"),
+    ]
 
 
 def test_real_agent_loop_falls_back_to_block_tokens_without_stream_event(monkeypatch):
@@ -1098,6 +1143,7 @@ def test_idle_watchdog_interrupts_a_wedged_turn(monkeypatch):
 
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     monkeypatch.setenv("AGNES_TURN_IDLE_SECONDS", "0.2")
+    monkeypatch.setattr(runner, "_WEDGE_DRAIN_SECONDS", 0.2)
 
     emitted: list = []
     monkeypatch.setattr(runner, "_emit", emitted.append)
@@ -1184,6 +1230,9 @@ def test_restore_context_appended_to_system_prompt(monkeypatch, tmp_path):
             "cwd",
             "setting_sources",
             "mcp_servers",
+            "env",
+            "settings",
+            "hooks",
             "system_prompt",
         )
     ]
@@ -1558,3 +1607,235 @@ def test_an_abandoned_stream_leaves_the_compaction_count_incomplete(monkeypatch)
     facts.begin_turn("t2")
     facts.emit_end()
     assert emitted[1]["facts"]["compactions_complete"] is True
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+@pytest.mark.timeout(150)
+@pytest.mark.parametrize(("background", "stop_fails"), [(False, False), (True, False), (False, True)])
+def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, background, stop_fails):
+    import shlex
+    import signal
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    work = tmp_path / "work"
+    work.mkdir()
+    settings = work / ".claude"
+    settings.mkdir()
+    (settings / "settings.json").write_text(
+        json.dumps({"env": {"BASH_DEFAULT_TIMEOUT_MS": "60000", "BASH_MAX_TIMEOUT_MS": "60000"}})
+    )
+    hook = settings / "pre_tool_use.py"
+    hook.write_text('import json; print(json.dumps({"permissionDecision":"ask"}))')
+    child_script = work / "child.py"
+    child_script.write_text(
+        "import os, pathlib, time\n"
+        "try:\n"
+        " os.setsid()\n"
+        "except PermissionError:\n"
+        " pass\n"
+        "pathlib.Path('child.pid.tmp').write_text(str(os.getpid()))\n"
+        "os.replace('child.pid.tmp', 'child.pid')\n"
+        "while not pathlib.Path('release').exists():\n"
+        " time.sleep(0.01)\n"
+        "pathlib.Path('effect').write_text('finished')\n"
+    )
+    command = shlex.join([sys.executable, str(child_script)])
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            usage = {"input_tokens": 20, "output_tokens": 1}
+            message = {
+                "id": "msg_probe",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "finished"}],
+                "model": payload.get("model"),
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": usage,
+            }
+            if "count_tokens" in self.path:
+                body = json.dumps({"input_tokens": 20}).encode()
+                content_type = "application/json"
+            elif not payload.get("stream"):
+                body = json.dumps(message).encode()
+                content_type = "application/json"
+            else:
+                has_result = any(
+                    isinstance(item.get("content"), list)
+                    and any(block.get("type") == "tool_result" for block in item["content"])
+                    for item in payload.get("messages", [])
+                )
+                args = {"command": command, "timeout": 60000, "run_in_background": background}
+                block = (
+                    {"type": "text", "text": ""}
+                    if has_result
+                    else {"type": "tool_use", "id": "deadline_tool", "name": "Bash", "input": {}}
+                )
+                delta = (
+                    {"type": "text_delta", "text": "finished"}
+                    if has_result
+                    else {"type": "input_json_delta", "partial_json": json.dumps(args)}
+                )
+                events = [
+                    ("message_start", {"message": {**message, "content": [], "stop_reason": None}}),
+                    ("content_block_start", {"index": 0, "content_block": block}),
+                    ("content_block_delta", {"index": 0, "delta": delta}),
+                    ("content_block_stop", {"index": 0}),
+                    (
+                        "message_delta",
+                        {"delta": {"stop_reason": "end_turn" if has_result else "tool_use"}, "usage": usage},
+                    ),
+                    ("message_stop", {}),
+                ]
+                body = "".join(
+                    f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n" for kind, value in events
+                ).encode()
+                content_type = "text/event-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    async def run():
+        env = {
+            "PATH": os.environ["PATH"],
+            "PYTHONPATH": _PROJECT_ROOT,
+            "ANTHROPIC_API_KEY": "sk-local-scripted-provider",
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+            "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "AGNES_PER_TOOL_CALL_SECONDS": "1",
+            "AGNES_TURN_IDLE_SECONDS": "30",
+        }
+        code = (
+            "import asyncio\nfrom pathlib import Path\nfrom app.chat import runner\n"
+            "async def main():\n"
+            " queue = await runner._stdin_lines()\n"
+            " gate = runner.ApprovalGate(runner._emit, Path('.claude/pre_tool_use.py'), timeout_seconds=20)\n"
+            " await runner._real_agent_loop(queue, Path.cwd(), gate=gate)\n"
+            "asyncio.run(main())\n"
+        )
+        if stop_fails:
+            code = (
+                "import claude_agent_sdk\n"
+                "async def fail_stop(self, task_id):\n"
+                " raise ConnectionError('scripted control failure')\n"
+                "claude_agent_sdk.ClaudeSDKClient.stop_task = fail_stop\n"
+            ) + code
+        stderr_path = work / "runner.stderr"
+        stderr_file = stderr_path.open("wb")
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            code,
+            cwd=work,
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr_file,
+        )
+        stderr_file.close()
+        frames = []
+        child_pid = None
+
+        async def read_turn():
+            async with asyncio.timeout(40):
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line and stop_fails:
+                        return
+                    assert line, stderr_path.read_text()
+                    frame = json.loads(line)
+                    frames.append(frame)
+                    if frame["type"] == "approval_request":
+                        assert not (work / "child.pid").exists()
+                        proc.stdin.write(
+                            (
+                                json.dumps(
+                                    {
+                                        "type": "approval_decision",
+                                        "request_id": frame["request_id"],
+                                        "decision": "allow",
+                                    }
+                                )
+                                + "\n"
+                            ).encode()
+                        )
+                        await proc.stdin.drain()
+                    if frame["type"] == "done":
+                        return
+
+        try:
+            proc.stdin.write(
+                (
+                    json.dumps({"type": "user_msg", "text": "Run the probe", "model": "claude-sonnet-4-6"}) + "\n"
+                ).encode()
+            )
+            await proc.stdin.drain()
+            await read_turn()
+            if stop_fails:
+                exited = await _wait_until(lambda: proc.returncode is not None, timeout=20)
+                assert exited, f"runner still alive after the failed stop: {frames}\n{stderr_path.read_text()}"
+                assert await proc.wait() != 0
+                assert not any(frame["type"] in ("done", "tool_result") for frame in frames), frames
+                return
+            assert await _wait_until(lambda: (work / "child.pid").exists(), timeout=3), (
+                f"{frames}\n{stderr_path.read_text()}"
+            )
+            child_pid = int((work / "child.pid").read_text())
+            result = next(frame for frame in frames if frame["type"] == "tool_result")
+            assert bool(result.get("is_error")) is not background
+            assert any(frame["type"] == "approval_resolved" for frame in frames)
+            if background:
+                os.kill(child_pid, 0)
+                (work / "release").touch()
+                assert await _wait_until(lambda: (work / "effect").exists(), timeout=3)
+            else:
+                assert await _wait_until(lambda: not _pid_alive(child_pid), timeout=3)
+                (work / "release").touch()
+                assert not (work / "effect").exists()
+            frames.clear()
+            proc.stdin.write((json.dumps({"type": "user_msg", "text": "Continue"}) + "\n").encode())
+            await proc.stdin.drain()
+            await read_turn()
+            assert any(frame["type"] == "assistant_message" for frame in frames)
+        finally:
+            if child_pid is None and (work / "child.pid").exists():
+                child_pid = int((work / "child.pid").read_text())
+            if child_pid is not None:
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            proc.stdin.close()
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

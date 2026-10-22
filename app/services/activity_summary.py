@@ -16,13 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from app.services.usage_stats import period_start as _period_start
+from src.directory.resolve import NOT_IN_DIRECTORY, unit_for
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
     marketplace_contributions_repo,
     marketplace_plugins_repo,
     marketplace_registry_repo,
-    org_snapshot_repo,
     store_entities_repo,
     usage_repo,
     user_group_members_repo,
@@ -238,13 +238,9 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         logger.warning("could not read top tools for %s", user_id, exc_info=True)
     tools_explored = len(top_tools)
 
-    # Sessions per calendar day across the whole period — the strip's
-    # sparkline. Bucketed here from the caller's own session rows (the same
-    # rows the Sessions view lists) so the picture and the table agree; every
-    # day in the range is present, zero or not, so gaps read as gaps.
     daily: list[dict[str, Any]] = []
     daily_available = False
-    by_day: dict[str, dict[str, int]] = {}
+    by_day: dict[str, dict[str, Any]] = {}
     # Uploaded sessions the usage processor has not indexed yet. They are in
     # the Sessions view already (`processed=False`), so the strip must not
     # call the period empty while the record below lists one; it reports them
@@ -262,25 +258,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             for pend in usage_stats.pending_session_files(user_id, username or "", processed_names)
             if pend["started_at"] >= since
         )
-        for row in processed_rows:
-            started = row.get("started_at")
-            if started is None:
-                continue
-            if hasattr(started, "date"):
-                started_dt = started
-            else:
-                try:
-                    started_dt = datetime.fromisoformat(str(started))
-                except (TypeError, ValueError):
-                    continue
-            if started_dt.tzinfo is None:
-                started_dt = started_dt.replace(tzinfo=UTC)
-            if started_dt < since:
-                continue
-            key = started_dt.astimezone(UTC).date().isoformat()
-            bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
-            bucket["sessions"] += 1
-            bucket["prompts"] += int(row.get("user_messages") or 0)
+        by_day = {r["day"]: r for r in usage_repo().summary_activity_by_day(user_id, since)}
         daily_available = True
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
@@ -398,30 +376,25 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
-def org_unit_empty_label(source: str) -> str:
-    return f"{source[:1].upper()}{source[1:]} org team empty"
+def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
+    from app.switches import switch_value
 
-
-def _org_snapshot() -> tuple[list[dict], dict[str, dict]] | None:
+    if switch_value("activity_leaderboard_teams") != "directory":
+        return None
     try:
-        snapshots, members = org_snapshot_repo().read_snapshot()
+        return unit_for(all_users)
     except RequiresPostgresBackend:
         return None
-    if not snapshots:
-        return None
-    return snapshots, members
 
 
-def _org_unit_teams(
-    snapshots: list[dict], org_members: dict[str, dict], all_users: list[dict]
-) -> list[tuple[str, list[str]]]:
-    latest_source = max(snapshots, key=lambda snap: (snap["imported_at"], snap["source"]))["source"]
+def _directory_teams(all_users: list[dict], unit_by_user: dict[str, str]) -> list[tuple[str, list[str]]]:
     teams: dict[str, list[str]] = {}
     for u in all_users:
-        member = org_members.get(u["id"]) or {}
-        unit = member.get("team") or member.get("tribe") or org_unit_empty_label(member.get("source") or latest_source)
-        teams.setdefault(unit, []).append(u["id"])
-    return list(teams.items())
+        teams.setdefault(unit_by_user.get(u["id"]) or NOT_IN_DIRECTORY, []).append(u["id"])
+    named = sorted((name, ids) for name, ids in teams.items() if name != NOT_IN_DIRECTORY)
+    if NOT_IN_DIRECTORY in teams:
+        named.append((NOT_IN_DIRECTORY, teams[NOT_IN_DIRECTORY]))
+    return named
 
 
 def _group_teams(
@@ -449,10 +422,10 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     try:
         rows = usage_repo().summary_active_days_by_user(since)
         all_users = users_repo().list_all()
-        org_snapshot = _org_snapshot()
+        unit_by_user = _directory_units(all_users)
         groups: list[dict] = []
         members_by_group: dict[str, list[dict]] = {}
-        if org_snapshot is None:
+        if unit_by_user is None:
             groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
             members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
     except Exception:
@@ -466,8 +439,8 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     activity_by_user = {r["user_id"]: r for r in rows}
 
     teams = (
-        _org_unit_teams(*org_snapshot, all_users)
-        if org_snapshot is not None
+        _directory_teams(all_users, unit_by_user)
+        if unit_by_user is not None
         else _group_teams(groups, members_by_group, all_users)
     )
     teams_for_user: dict[str, list[str]] = {}

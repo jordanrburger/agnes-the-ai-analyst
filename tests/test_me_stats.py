@@ -63,7 +63,7 @@ def _seed_session(conn, *, sf, user_id, username=None, started_sql,
            mcp_calls, slash_commands, distinct_tools, distinct_skills,
            primary_model, input_tokens, output_tokens, cache_read_tokens,
            cache_creation_tokens, processor_version)
-        VALUES (?, ?, ?, ?, {started_sql}, current_timestamp,
+        VALUES (?, ?, ?, ?, {started_sql}, {started_sql},
                 10, 30, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, 2)
         """,
         [sf, sf, username or f"{user_id}@example.com", user_id,

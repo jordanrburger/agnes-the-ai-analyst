@@ -60,7 +60,7 @@
       "kind": "debt",
       "reason": "A person's own reports grow without bound; only a status filter exists."
     },
-    "routes/me/memories.tsx": {
+    "routes/settings/memory.tsx": {
       "kind": "debt",
       "reason": "An agent's notes are not capped at 6 and the sections have no search."
     }

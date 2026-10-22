@@ -1680,7 +1680,16 @@ def test_a_bash_call_the_cli_asks_about_again_passes_the_permission_callback(mon
     mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
     fields = [
         (name, object, dataclasses.field(default=None))
-        for name in ("permission_mode", "cwd", "setting_sources", "mcp_servers", "can_use_tool")
+        for name in (
+            "permission_mode",
+            "cwd",
+            "setting_sources",
+            "mcp_servers",
+            "env",
+            "settings",
+            "hooks",
+            "can_use_tool",
+        )
     ]
     fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
     mod.ClaudeAgentOptions = dataclasses.make_dataclass("ClaudeAgentOptions", fields)

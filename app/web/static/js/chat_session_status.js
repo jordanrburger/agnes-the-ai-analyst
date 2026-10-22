@@ -704,7 +704,47 @@
     attentionCount,
   };
 
+  const openedByLink =
+    window.parent === window &&
+    window.location.pathname.replace(/\/$/, "") === "/agents" &&
+    /[?&]open=/.test(window.location.search) &&
+    !/[?&](section|schedule|drawer|tpl|template|new)=/.test(window.location.search);
+  const waiting = [];
+  let released = !openedByLink;
+  function releaseAfterPaint() {
+    if (released) return;
+    released = true;
+    for (const run of waiting.splice(0)) run();
+  }
+  if (!released) {
+    window.addEventListener("message", (e) => {
+      if (e.origin === window.location.origin && e.data && e.data.type === "agnes:history-painted") releaseAfterPaint();
+    });
+    setTimeout(releaseAfterPaint, 2500);
+    const destination = () => {
+      const q = new URLSearchParams(window.location.search);
+      return window.location.pathname + "|" + q.get("open") + "|" + [...q.keys()].filter((k) => k !== "open" && k !== "session" && k !== "ask").join(",");
+    };
+    const original = destination();
+    const leftDestination = () => {
+      if (destination() !== original) releaseAfterPaint();
+    };
+    window.addEventListener("popstate", leftDestination);
+    for (const method of ["pushState", "replaceState"]) {
+      const native = window.history[method];
+      window.history[method] = function (...args) {
+        const result = native.apply(this, args);
+        leftDestination();
+        return result;
+      };
+    }
+  }
+  window.agnesAfterEmbeddedPaint = (run) => {
+    if (released) run();
+    else waiting.push(run);
+  };
+
   // `defer` means DOMContentLoaded has not fired yet but the document IS
   // parsed, so the lists exist and there is nothing to wait for.
-  connect();
+  window.agnesAfterEmbeddedPaint(connect);
 })();

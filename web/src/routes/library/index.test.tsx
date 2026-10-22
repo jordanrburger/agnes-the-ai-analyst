@@ -150,14 +150,23 @@ function mount(path = '/library') {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
 }
 
 describe('Library page', () => {
   it('invites an empty library to upload', async () => {
     sections = () => []
     mount()
-    expect(await screen.findByRole('button', { name: 'Upload a file' })).toBeInTheDocument()
+    expect(await screen.findAllByRole('button', { name: 'Upload files' })).toHaveLength(2)
     expect(screen.queryByText('Customer interviews')).not.toBeInTheDocument()
+  })
+
+  it('opens the upload dialog from an upload link, and drops the link once it closes', async () => {
+    const router = mount('/library?upload=1')
+    expect(await screen.findByRole('dialog', { name: 'Upload files' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty('upload'))
+    expect(screen.queryByRole('dialog', { name: 'Upload files' })).not.toBeInTheDocument()
   })
 
   it('offers a retry when the page cannot load', async () => {
@@ -166,9 +175,7 @@ describe('Library page', () => {
     const retry = await screen.findByRole('button', { name: 'Try again' })
     pageStatus = 200
     await userEvent.click(retry)
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
   })
 
   it('clears a search that matches nothing', async () => {
@@ -239,7 +246,7 @@ describe('Library page', () => {
     expect(screen.queryByRole('button', { name: 'Save as view' })).not.toBeInTheDocument()
   })
 
-  it('shows a tab per kind the viewer holds, and the title follows the tab', async () => {
+  it('shows a tab per kind the viewer holds, and the title stays Library', async () => {
     mount('/library?view=plugins')
     await screen.findByText('Weekly digest')
     const tabs = within(screen.getByRole('navigation', { name: 'Views' }))
@@ -247,33 +254,38 @@ describe('Library page', () => {
     expect(tabs.queryByRole('link', { name: /^Plugins/ })).not.toBeInTheDocument()
     expect(tabs.getByRole('link', { name: /^Files/ })).toBeInTheDocument()
     expect(tabs.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
+    expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Skills/)
+    const title = screen.getByRole('heading', { level: 1 }).textContent
+    await userEvent.setup().click(tabs.getByRole('link', { name: /^Files/ }))
+    await waitFor(() =>
+      expect(tabs.getByRole('link', { current: 'page' })).toHaveTextContent(/^Files/),
+    )
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
   it('opens an old section link on its kind tab', async () => {
     mount('/library?section=plugin')
-    expect(await screen.findByRole('heading', { level: 1, name: /^Skills/ })).toBeInTheDocument()
     expect(await screen.findByText('Weekly digest')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
+        current: 'page',
+      }),
+    ).toHaveTextContent(/^Skills/)
     expect(screen.queryByText('Org chart')).not.toBeInTheDocument()
   })
 
   it('opens an old tab link on the Library home', async () => {
     mount('/library?tab=capabilities')
     expect(await screen.findByRole('heading', { level: 1, name: /^Library/ })).toBeInTheDocument()
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
   })
 
   it('shows the home first, and every match across kinds once you search', async () => {
     mount('/library')
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
     const summary = screen.getByRole('region', { name: 'Summary' })
-    expect(summary).toHaveTextContent(/^You and Agnes can /)
+    expect(summary).toHaveTextContent(/Agnes has access to /)
     expect(summary).not.toHaveTextContent(/Your agents can/)
-    expect(within(summary).getByText('Each agent uses only what you attach to it.')).toBeVisible()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search the library' }), 'org')
     const [results] = await screen.findAllByRole('table')
@@ -292,9 +304,7 @@ describe('Library page', () => {
     expect(await screen.findByText('Finance policies')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /^Memory/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('link', { name: /^Overview/ }))
-    expect(
-      await screen.findByRole('region', { name: 'What you and Agnes can use' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Summary' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /^Memory/ })).not.toBeInTheDocument()
   })
 

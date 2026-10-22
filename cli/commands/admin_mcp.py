@@ -32,15 +32,23 @@ from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem
 
-mcp_app = typer.Typer(help="Admin: Universal MCP source + tool management")
-source_app = typer.Typer(help="MCP source registration and inspection")
-tool_app = typer.Typer(help="MCP tool registry CRUD")
+_SECTION_SOURCES = "Sources"
+_SECTION_ACCESS = "Access"
+_SECTION_CREDENTIALS = "Credentials"
+_SECTION_TOOLS = "Tools & data"
+
+mcp_app = typer.Typer(help="Manage Universal MCP sources and tools.")
+source_app = typer.Typer(help="Register and inspect MCP sources.")
+tool_app = typer.Typer(help="Manage the MCP tool registry.")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
 member_access_app = typer.Typer(
-    help="Enable a source for groups: they get every tool it offers, including tools found later"
+    help=(
+        "Enable a source for groups, including tools found later.\n\n"
+        "Groups get every tool the source offers, including tools found later."
+    )
 )
-source_app.add_typer(member_access_app, name="member-access")
+source_app.add_typer(member_access_app, name="member-access", rich_help_panel=_SECTION_ACCESS)
 
 
 _console = Console()
@@ -302,7 +310,7 @@ def _print_proposals(rows: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@source_app.command("add")
+@source_app.command("add", rich_help_panel=_SECTION_SOURCES)
 def source_add(
     name: str = typer.Argument(
         ...,
@@ -414,7 +422,7 @@ def source_add(
     typer.echo(f"Registered MCP source: {name} (id={src_id})")
 
 
-@source_app.command("list")
+@source_app.command("list", rich_help_panel=_SECTION_SOURCES)
 def source_list(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
@@ -433,7 +441,7 @@ def source_list(
     _print_source_table(rows)
 
 
-@source_app.command("show")
+@source_app.command("show", rich_help_panel=_SECTION_SOURCES)
 def source_show(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -467,7 +475,7 @@ def source_show(
     _print_last_check(body)
 
 
-@source_app.command("delete")
+@source_app.command("delete", rich_help_panel=_SECTION_SOURCES)
 def source_delete(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
@@ -484,7 +492,7 @@ def source_delete(
     typer.echo(f"Deleted MCP source {name_or_id} (id={src_id})")
 
 
-@source_app.command("grant")
+@source_app.command("grant", rich_help_panel=_SECTION_ACCESS)
 def source_grant(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     group: str = typer.Option(..., "--group", help="User group id to grant (or revoke with --revoke)"),
@@ -559,7 +567,9 @@ def member_access_set(
     allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
     as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
 ):
-    """Enable an MCP source for exactly these groups. They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
+    """Enable an MCP source for exactly these groups.
+
+    They get every tool it offers now and every tool found when a member connects; write tools only with --allow-writes."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_put(
         f"/api/admin/mcp-sources/{src_id}/member-access",
@@ -590,7 +600,9 @@ def member_access_set(
 def member_access_clear(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
 ):
-    """Stop granting the source's future tools automatically. Grants already written stay."""
+    """Stop granting the source's future tools automatically.
+
+    Grants already written stay."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_delete(f"/api/admin/mcp-sources/{src_id}/member-access")
     if resp.status_code not in (200, 204):
@@ -639,7 +651,7 @@ def tool_grant(
         typer.echo(f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)"))
 
 
-@source_app.command("set-secret")
+@source_app.command("set-secret", rich_help_panel=_SECTION_CREDENTIALS)
 def source_set_secret(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     value: Optional[str] = typer.Option(
@@ -648,7 +660,7 @@ def source_set_secret(
         help="Secret value. If omitted, read one line from stdin (recommended — keeps the value out of shell history).",
     ),
 ):
-    """Store the server-wide vault secret for a source (RFC #461 §4).
+    """Store the server-wide vault secret for a source.
 
     ``connectors/mcp/client.py`` consults the vault first, then falls
     back to the legacy ``auth_secret_env`` env-var, so flipping a source
@@ -670,12 +682,14 @@ def source_set_secret(
     typer.echo(f"Stored vault secret for source {name_or_id} (id={src_id}).")
 
 
-@source_app.command("clear-secret")
+@source_app.command("clear-secret", rich_help_panel=_SECTION_CREDENTIALS)
 def source_clear_secret(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ):
-    """Drop the vault row for a source — falls back to ``auth_secret_env`` (if any) or anonymous."""
+    """Remove the vault secret for a source.
+
+    Falls back to ``auth_secret_env`` (if any) or anonymous."""
     src_id = _resolve_source_id(name_or_id)
     if not yes:
         if not typer.confirm(
@@ -689,7 +703,7 @@ def source_clear_secret(
     typer.echo(f"Cleared vault secret for source {name_or_id} (id={src_id}).")
 
 
-@source_app.command("oauth-register")
+@source_app.command("oauth-register", rich_help_panel=_SECTION_CREDENTIALS)
 def source_oauth_register(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     scopes: Optional[str] = typer.Option(
@@ -699,10 +713,11 @@ def source_oauth_register(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """RFC 9728/8414 discovery + RFC 7591 dynamic client registration for an
-    ``auth_method='oauth'`` source (2026-07-30 outbound MCP OAuth sources
-    spec §2). Idempotent — re-running replaces the registration, best-effort
-    revoking the old one first.
+    """Discover and register an OAuth client for an OAuth source.
+
+    RFC 9728/8414 discovery + RFC 7591 dynamic client registration for an
+    ``auth_method='oauth'`` source. Idempotent — re-running replaces the
+    registration, best-effort revoking the old one first.
     """
     src_id = _resolve_source_id(name_or_id)
     payload: dict = {}
@@ -721,7 +736,7 @@ def source_oauth_register(
             typer.echo(f"  {key:24s} {body[key]}")
 
 
-@source_app.command("oauth-client")
+@source_app.command("oauth-client", rich_help_panel=_SECTION_CREDENTIALS)
 def source_oauth_client(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     client_id: str = typer.Option(..., "--client-id", help="OAuth client_id at the upstream authorization server"),
@@ -757,9 +772,10 @@ def source_oauth_client(
         ),
     ),
 ):
-    """Manually configure the OAuth client for an ``auth_method='oauth'``
-    source — the escape hatch for an authorization server without dynamic
-    client registration (spec §2).
+    """Configure the OAuth client for an OAuth source by hand.
+
+    For an ``auth_method='oauth'`` source — the escape hatch for an
+    authorization server without dynamic client registration.
     """
     if public_client and keep_secret:
         typer.echo(
@@ -798,7 +814,7 @@ def source_oauth_client(
     typer.echo(f"Configured OAuth client for source {name_or_id} (id={src_id}): client_id={body.get('client_id')}")
 
 
-@source_app.command("test")
+@source_app.command("test", rich_help_panel=_SECTION_TOOLS)
 def source_test(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -832,12 +848,14 @@ def source_test(
 # ---------------------------------------------------------------------------
 
 
-@source_app.command("introspect")
+@source_app.command("introspect", rich_help_panel=_SECTION_TOOLS)
 def source_introspect(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """Run ``tools/list`` against the upstream MCP server and print what it exposes."""
+    """List the tools the upstream MCP server exposes.
+
+    Runs ``tools/list`` against the upstream MCP server."""
     src_id = _resolve_source_id(name_or_id)
     resp = api_post(f"/api/admin/mcp-sources/{src_id}/introspect")
     if resp.status_code != 200:
@@ -853,7 +871,7 @@ def source_introspect(
     _print_discovered_tools(rows)
 
 
-@source_app.command("classify")
+@source_app.command("classify", rich_help_panel=_SECTION_TOOLS)
 def source_classify(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
@@ -874,7 +892,7 @@ def source_classify(
     _print_proposals(rows)
 
 
-@source_app.command("register-suggested")
+@source_app.command("register-suggested", rich_help_panel=_SECTION_TOOLS)
 def source_register_suggested(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     dry_run: bool = typer.Option(
@@ -1033,7 +1051,7 @@ def source_register_suggested(
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 
 
-@source_app.command("materialize")
+@source_app.command("materialize", rich_help_panel=_SECTION_TOOLS)
 def source_materialize(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
     tool_id: Optional[str] = typer.Option(
@@ -1082,7 +1100,9 @@ def tool_list(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
 ):
-    """List registered tool entries (the rows in ``tool_registry``)."""
+    """List registered tool entries.
+
+    The rows in ``tool_registry``."""
     params: dict = {}
     if source:
         params["source_id"] = _resolve_source_id(source)
@@ -1313,7 +1333,9 @@ def tool_delete(
     tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
 ):
-    """Delete one tool entry from ``tool_registry``."""
+    """Delete one tool entry from the tool registry.
+
+    Removes its row from ``tool_registry``."""
     if not yes:
         confirm = typer.confirm(f"Delete tool {tool_id}?")
         if not confirm:

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0375_artifact_auth_headers"
+  ],
+  "stamp": "0376_org_snapshot"
+}

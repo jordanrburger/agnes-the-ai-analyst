@@ -43,7 +43,10 @@ def api(engine, monkeypatch):
     app.include_router(chat_router)
     app.state.chat_repo = repo
     app.state.chat_manager = ChatManager(
-        provider=provider, workdir_mgr=workdirs, repo=repo, config=ChatConfig(enabled=True, concurrency_per_user=3)
+        provider=provider,
+        workdir_mgr=workdirs,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=3, provider="docker"),
     )
 
     async def _granted(u: dict = Depends(get_current_user)) -> dict:

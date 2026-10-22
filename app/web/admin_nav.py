@@ -272,19 +272,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         ],
     },
     {
-        # DESTINATION. NO tabs. It had two — "Groups" and "Simulate a
-        # person" — and both stopped being true. "Groups" named one of the
-        # ways the page now groups its list (the other is by bundle), so a
-        # tab with that label promised a page rather than a grouping. And
-        # Simulate is the THIRD way of reading the same grants, by person,
-        # which makes it a third position in the page's own switch and not
-        # a second destination: `?by=group | bundle | person`.
-        #
-        # `?lens=simulate` still works and still lands on the person view —
-        # every existing link, bookmark and the per-group "See it as a
-        # person" keep working — it is just no longer a tab.
-        #
-        # `/admin/groups` and `/admin/groups/{id}` still 308 onto this page.
         "key": "access",
         "label": "Access",
         "icon": "shield-check",
@@ -294,6 +281,62 @@ ADMIN_NAV_SECTIONS: list[dict] = [
         # `/admin/access` resolve to no section at all: the page's own path
         # was only ever matched by a tab of its own section.
         "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+        "tabs": [
+            {
+                "label": "By group",
+                "href": "/admin/access",
+                "match": ["/admin/access", "/admin/grants", "/admin/groups"],
+            },
+            {
+                "label": "By resource",
+                "href": "/admin/access/resources",
+                "match": ["/admin/access/resources"],
+            },
+        ],
+    },
+    {
+        "key": "improvement",
+        "label": "Improvement",
+        "icon": "memory",
+        "href": IMPROVEMENT_PATH,
+        "when": "can_corporate_memory",
+        "tabs": [
+            {
+                "label": "Review",
+                "href": IMPROVEMENT_PATH,
+                "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+            },
+            {
+                "label": "Corporate memory",
+                "href": f"{IMPROVEMENT_PATH}/items",
+                "match": [f"{IMPROVEMENT_PATH}/items"],
+            },
+            {
+                "label": "Conflicts",
+                "href": f"{IMPROVEMENT_PATH}/conflicts",
+                "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+            },
+            {
+                "label": "Source gaps",
+                "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+            },
+            {
+                "label": "Open questions",
+                "href": f"{IMPROVEMENT_PATH}/questions",
+                "match": [f"{IMPROVEMENT_PATH}/questions"],
+            },
+            {
+                "label": "Loop health",
+                "href": f"{IMPROVEMENT_PATH}/health",
+                "match": [f"{IMPROVEMENT_PATH}/health"],
+            },
+            {
+                "label": "Impact",
+                "href": f"{IMPROVEMENT_PATH}/impact",
+                "match": [f"{IMPROVEMENT_PATH}/impact"],
+            },
+        ],
     },
     {
         # Key stays `library` (it is the localStorage collapse key and the
@@ -403,50 +446,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "gloss": "Proposals submitted by non-admins",
                 "match": ["/admin/studio/suggestions"],
                 "when": "can_studio",
-            },
-            {
-                "label": "Improvement",
-                "href": IMPROVEMENT_PATH,
-                "gloss": "Review proposed changes to corporate memory and the semantic layer",
-                "match": [IMPROVEMENT_PATH],
-                "when": "can_corporate_memory",
-                "tabs": [
-                    {
-                        "label": "Review",
-                        "href": IMPROVEMENT_PATH,
-                        "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
-                    },
-                    {
-                        "label": "Corporate memory",
-                        "href": f"{IMPROVEMENT_PATH}/items",
-                        "match": [f"{IMPROVEMENT_PATH}/items"],
-                    },
-                    {
-                        "label": "Conflicts",
-                        "href": f"{IMPROVEMENT_PATH}/conflicts",
-                        "match": [f"{IMPROVEMENT_PATH}/conflicts"],
-                    },
-                    {
-                        "label": "Source gaps",
-                        "href": f"{IMPROVEMENT_PATH}/source-gaps",
-                        "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
-                    },
-                    {
-                        "label": "Open questions",
-                        "href": f"{IMPROVEMENT_PATH}/questions",
-                        "match": [f"{IMPROVEMENT_PATH}/questions"],
-                    },
-                    {
-                        "label": "Loop health",
-                        "href": f"{IMPROVEMENT_PATH}/health",
-                        "match": [f"{IMPROVEMENT_PATH}/health"],
-                    },
-                    {
-                        "label": "Impact",
-                        "href": f"{IMPROVEMENT_PATH}/impact",
-                        "match": [f"{IMPROVEMENT_PATH}/impact"],
-                    },
-                ],
             },
             {
                 "label": "Knowledge digests",
@@ -896,11 +895,18 @@ def resolve_home_active(path: str) -> bool:
 
 def visible_sections(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
+    pending_divider: str | None = None
     for section in ADMIN_NAV_SECTIONS:
-        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
-        if key is None:
-            out.append(section)
+        if section.get("when") and not is_enabled(section["when"]):
+            pending_divider = pending_divider or section.get("divider_before")
             continue
-        entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
-        out.append({**section, key: entries})
+        key = "items" if section.get("items") else "tabs" if section.get("tabs") else None
+        shown = section
+        if key is not None:
+            entries = [entry for entry in section[key] if not entry.get("when") or is_enabled(entry["when"])]
+            shown = {**section, key: entries}
+        if pending_divider and not shown.get("divider_before"):
+            shown = {**shown, "divider_before": pending_divider}
+        pending_divider = None
+        out.append(shown)
     return out

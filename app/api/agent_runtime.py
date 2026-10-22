@@ -75,6 +75,7 @@ from app.api.chat_session_files import (
     _chat_upload_file,
     _download_media_type,
     _validate_rel_path,
+    config_for_session_files,
     download_file_for_chat,
     file_exists_for_chat,
 )
@@ -84,13 +85,19 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
+from app.auth.agent_file_link import (
+    file_link_expired,
+    file_link_parent_alive,
+    mint_file_link_token,
+    verify_file_link_token,
+)
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
     refuse_driving_another_session,
     require_human_credential,
     require_session_token,
+    revocable_credential_id,
 )
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
 from app.auth.public_url import shareable_origin
@@ -152,7 +159,7 @@ from src.repositories import (
     users_repo,
     wallet_repo,
 )
-from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
+from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERRORS
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
 from src.sharepoint_access import turn_marks
@@ -980,6 +987,8 @@ async def _create_agent_response_impl(
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
             mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if response_format is not None:
+                mandate_kwargs["response_format"] = response_format
             if run_id:
                 mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
                 mandate_kwargs["run_id"] = run_id
@@ -1294,7 +1303,7 @@ def _durable_sync_response(
             response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             return 503, serialized
         return 502, serialized
-    code = "outcome_unknown" if error == UNKNOWN_OUTCOME_ERROR else "job_failed"
+    code = "outcome_unknown" if error in UNKNOWN_OUTCOME_ERRORS else "job_failed"
     return 502, {"code": code, "message": error}
 
 
@@ -1721,6 +1730,7 @@ class AgentRunEndDetailOut(BaseModel):
     context_exhausted: bool = False
     background_tasks_pending: int | None = None
     compactions_complete: bool = False
+    sandbox_restarts: int | None = None
 
 
 class AgentRunOut(BaseModel):
@@ -2183,6 +2193,7 @@ class ScheduleRowOut(BaseModel):
     name: str
     schedule: str
     schedule_label: str | None = None
+    timezone: str | None = None
     prompt: str | None = None
     enabled: bool
     agent_id: str
@@ -2839,7 +2850,9 @@ async def _serve_session_file(
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),
         )
-    cfg = _chat_config(request)
+    repo = getattr(request.app.state, "chat_repo", None)
+    session = await asyncio.to_thread(repo.get_session, chat_id) if repo is not None else None
+    cfg = config_for_session_files(_chat_config(request), getattr(session, "sandbox_id", None))
     return await download_file_for_chat(user, chat_id, rel, cfg, within_outputs)
 
 
@@ -2868,6 +2881,7 @@ def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *,
     pat_agent_id = agent_id_from_request(request)
     if pat_agent_id is not None and not _agent_pat_reaches(repo, session, pat_agent_id):
         raise _session_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     return session
 
 
@@ -2993,7 +3007,13 @@ async def create_agent_session_file_link(
                 "hint": "Ask an admin to set server.public_url in /admin/server-config.",
             },
         )
-    token, expires_at = mint_file_link_token(user_id=user["id"], email=user["email"], session_id=session_id, path=rel)
+    token, expires_at = mint_file_link_token(
+        user_id=user["id"],
+        email=user["email"],
+        session_id=session_id,
+        path=rel,
+        parent_token_id=revocable_credential_id(request),
+    )
     log_safe(
         user_id=user.get("id"),
         action="agent.session_file_link",
@@ -3074,12 +3094,15 @@ async def download_shared_agent_file(token: str, request: Request) -> Response:
         raise _link_not_found()
     if session_revoked(owner, claims.get("iat")):
         raise _link_not_found()
+    if not file_link_parent_alive(claims):
+        raise _link_not_found()
     if not can_access(owner["id"], ResourceType.CHAT.value, "chat"):
         raise _link_not_found()
     repo = getattr(request.app.state, "chat_repo", None)
     session = repo.get_session(claims["sid"]) if repo is not None else None
     if session is None or session.user_email != owner["email"]:
         raise _link_not_found()
+    request.state.chat_files_sandbox_id = getattr(session, "sandbox_id", None)
     if not await file_exists_for_chat(owner, claims["sid"], rel, _chat_config(request), within_outputs=True):
         raise _link_not_found()
     log_safe(

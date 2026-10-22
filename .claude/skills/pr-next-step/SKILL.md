@@ -62,7 +62,7 @@ The rules are ordered: the first state that matches wins, so a red check
 outranks a pending review, and anything that needs you outranks anything you
 could wait for.
 
-When auto-merge is armed and the next step is a fix (`conflicts`, `ci-failed`,
+When auto-merge is armed and the next step is a fix (`migration-parent-taken`, `conflicts`, `ci-failed`,
 `changes-requested`, `devin-findings-open`, `devin-verdict-unthreaded`), the
 step starts with `gh pr merge <N> --disable-auto`: disarm before you change
 anything, so nothing merges half-fixed. The classifier leads you back to
@@ -74,6 +74,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 |---|---|---|---|
 | `merged` | DONE | `state == MERGED` | Remove the worktree and the local branch. |
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
+| `migration-parent-taken` | ACT | the PR changes `migrations/HEAD` (it adds an Alembic revision) and conflicts with `main` or was ejected with `merge_conflict` | Another migration took its parent. Merge `origin/main` and, before resolving anything, list the conflicts (`git diff --name-only --diff-filter=U`). A conflict inside `migrations/versions/` means both PRs added the same revision id: `git merge --abort` and tell the human you work for (a database may already carry that id). Otherwise resolve conflicts outside `migrations/` by hand and run `python3 scripts/dev/renumber_migration.py`, review the staged diff, commit (with any `migrations/renumbered/*.json`), push, and arm it again: `gh pr merge <N> --merge --auto`. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
 | `release-cut-ejected` | ESCALATE | a `release-cut` PR the merge queue took out for any reason but a conflict | Read the merge-group run. A cut goes back in by a person's hand (`gh pr merge <N> --merge`), never armed auto-merge. Tell the human you work for. |
@@ -87,6 +88,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `devin-not-started` | WAIT 10 min | no `Devin Review` status on the head created after the last push | Wait. After 10 min the verdict turns ACT: ask once, `gh pr comment <N> --body '/devin review'` (the state then becomes `devin-retried`). |
 | `devin-analysing` | WAIT 15 min | `Devin Review` is `pending` ("Analyzing your changes") | Wait. Seen: 1–8 min. After 15 min: escalate. |
 | `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
+| `devin-skipped` | ESCALATE | `Devin Review` is success but Devin did not analyse the head (e.g. "Full review skipped: … no credits"), and the PR is not approved | The bridge will not approve it. Tell the human you work for: a person has to review and approve the PR. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply in the thread why no change is needed and then resolve it yourself. |
 | `devin-reply-unresolved` | ACT | an unresolved Devin thread ends with a reply | Devin does not answer a rebuttal. Where the reply is your reason why no change is needed, resolve the thread yourself; the step names each thread id. Where a teammate asked something, answer it first. |

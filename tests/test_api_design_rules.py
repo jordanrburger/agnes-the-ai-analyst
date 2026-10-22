@@ -79,6 +79,7 @@ _VERBS = frozenset(
 # Each entry should include a brief note on why it is intentional RPC.
 _VERB_PATH_ALLOWLIST = frozenset(
     {
+        "/api/admin/product-events/export",
         # Command-bus triggers — fire-and-forget, no idiomatic REST resource
         "/api/sync/trigger",
         "/api/scripts/run",
@@ -299,7 +300,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
-        "/api/admin/org-snapshot",
         # Select-mode Keboola project import — idempotent provisioning upsert
         # over the caller's discovered projects (rows are found-or-created,
         # re-importing reconciles in place) answering a report, not a fresh

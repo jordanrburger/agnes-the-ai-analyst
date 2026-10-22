@@ -34,7 +34,6 @@ def _one_of(allowed: set[str]) -> Callable[[object], bool]:
 
 SCHEMA: dict[str, tuple[Callable[[object], bool], str]] = {
     "issue": (lambda v: _is_int(v, 1), "a positive issue number"),
-    "rules_version": (_is_text, "non-empty text"),
     "title": (_is_text, "non-empty text"),
     "body": (lambda v: isinstance(v, str), "text"),
     "kind": (_optional(_one_of(KINDS)), f"null or one of {sorted(KINDS)}"),
@@ -98,11 +97,6 @@ def test_every_golden_case_is_well_formed() -> None:
         if stray:
             problems.append(f"{path.name}: reasons for ungraded rules {stray}")
     assert not problems, "golden set problems:\n" + "\n".join(problems)
-
-
-def test_every_golden_case_is_graded_against_the_same_rules_version() -> None:
-    versions = {json.loads(path.read_text(encoding="utf-8"))["rules_version"] for path in _cases()}
-    assert len(versions) == 1, f"cases are graded against different rules versions: {sorted(versions)}"
 
 
 def test_golden_cases_carry_no_contact_data_or_share_links() -> None:

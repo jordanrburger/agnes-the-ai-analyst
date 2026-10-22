@@ -1,2 +1,0 @@
-### Internal
-- Memory benchmark (`scripts/bench_memory/`): B1 no longer crashes at its first session. It reads the notebook through the engine's own `agnes_memory.md` delivery path, gates included, and stops instead of scoring an empty notebook. B1 notes' `created_at` is backdated to the source session's date. LoCoMo gets a Strict judge column (LongMemEval's "contains the correct answer" prompt) and `python -m scripts.bench_memory.audit` for hand-auditing verdicts before a paid run. Bootstrap intervals now resample conversations.

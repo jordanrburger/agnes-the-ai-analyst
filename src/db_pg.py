@@ -1153,6 +1153,111 @@ def conversation_export_lease() -> Iterator[bool]:
                 conn.commit()
 
 
+_SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE = 0x41474E58
+
+_semantic_model_apply_local_locks: dict[str, list] = {}
+
+_semantic_model_apply_local_locks_guard = threading.Lock()
+
+
+_semantic_model_apply_connection_slots: threading.BoundedSemaphore | None = None
+
+
+class SemanticModelApplyLeaseBusy(TimeoutError):
+    pass
+
+
+class SemanticModelApplyLeaseUnavailable(ConnectionError):
+    pass
+
+
+def _semantic_model_apply_slots() -> threading.BoundedSemaphore:
+    global _semantic_model_apply_connection_slots
+    with _semantic_model_apply_local_locks_guard:
+        if _semantic_model_apply_connection_slots is None:
+            pool_size, max_overflow, _ = _resolve_pool_settings()
+            _semantic_model_apply_connection_slots = threading.BoundedSemaphore(max(pool_size + max_overflow, 1))
+        return _semantic_model_apply_connection_slots
+
+
+def _remaining_seconds(deadline: float) -> float:
+    return max(deadline - time.monotonic(), 0)
+
+
+@contextlib.contextmanager
+def _semantic_model_apply_local_lock(slug: str, wait_seconds: float) -> Iterator[None]:
+    with _semantic_model_apply_local_locks_guard:
+        entry = _semantic_model_apply_local_locks.setdefault(slug, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        if not entry[0].acquire(timeout=max(wait_seconds, 0)):
+            raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease")
+        try:
+            yield
+        finally:
+            entry[0].release()
+    finally:
+        with _semantic_model_apply_local_locks_guard:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del _semantic_model_apply_local_locks[slug]
+
+
+@contextlib.contextmanager
+def semantic_model_apply_lease(slug: str) -> Iterator[None]:
+    wait_seconds = _resolve_pool_settings()[2]
+    deadline = time.monotonic() + wait_seconds
+    with _semantic_model_apply_local_lock(slug, wait_seconds):
+        if not _lease_use_pg():
+            yield
+            return
+        slots = _semantic_model_apply_slots()
+        if not slots.acquire(timeout=_remaining_seconds(deadline)):
+            raise SemanticModelApplyLeaseUnavailable(
+                f"no lease connection is free for semantic model '{slug}'; too many applies are running"
+            )
+        try:
+            lease_engine = sa.create_engine(
+                get_engine().url,
+                poolclass=sa.pool.NullPool,
+                connect_args={"connect_timeout": max(int(_remaining_seconds(deadline)), 1)},
+            )
+            try:
+                yield from _hold_semantic_model_apply_lease(lease_engine, slug, deadline, wait_seconds)
+            finally:
+                lease_engine.dispose()
+        finally:
+            slots.release()
+
+
+def _hold_semantic_model_apply_lease(
+    lease_engine: sa.Engine, slug: str, deadline: float, wait_seconds: float
+) -> Iterator[None]:
+    try:
+        conn = lease_engine.connect()
+    except sa.exc.DBAPIError as exc:
+        raise SemanticModelApplyLeaseUnavailable(
+            f"could not open a lease connection for semantic model '{slug}'"
+        ) from exc
+    with conn:
+        if wait_seconds > 0 and _remaining_seconds(deadline) == 0:
+            raise SemanticModelApplyLeaseUnavailable(
+                f"opening a lease connection for semantic model '{slug}' used up the wait budget"
+            )
+        try:
+            conn.exec_driver_sql(f"SET lock_timeout = {max(int(_remaining_seconds(deadline) * 1000), 1)}")
+            conn.execute(
+                sa.text("SELECT pg_advisory_lock(:ns, hashtext(:slug))"),
+                {"ns": _SEMANTIC_MODEL_APPLY_LEASE_NAMESPACE, "slug": slug},
+            )
+            conn.commit()
+        except sa.exc.DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                raise SemanticModelApplyLeaseBusy(f"another apply of semantic model '{slug}' holds the lease") from None
+            raise SemanticModelApplyLeaseUnavailable(f"could not take the lease for semantic model '{slug}'") from exc
+        yield
+
+
 _BIGQUERY_ENFORCEMENT_LEASE_ID = 0x41474E57
 
 _BIGQUERY_ENFORCEMENT_LEASE_WAIT_SECONDS = 15.0

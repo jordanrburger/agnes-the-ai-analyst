@@ -36,12 +36,14 @@ class PurgeReport:
     memory_notes: int = 0
     memory_usage: int = 0
     decision_usage: int = 0
+    schedule_proposals: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
     agent_scope_snapshots: int = 0
     client_sessions: int = 0
+    knowledge_repositories: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
 
@@ -99,6 +101,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
     from src.repositories import (
         agent_runs_repo,
+        agent_schedule_proposals_repo,
         agents_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
@@ -128,6 +131,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.decision_usage += _attempt(
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_threads(thread_keys)
     )
+    report.schedule_proposals += _attempt(
+        report, "agent_schedule_proposals", lambda: agent_schedule_proposals_repo().purge_for_sessions(ids)
+    )
     report.proposal_evidence += _attempt(
         report,
         "improvement_proposal_evidence",
@@ -144,6 +150,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeReport:
     from src.repositories import (
         agent_runs_repo,
+        agent_schedule_proposals_repo,
         agents_repo,
         client_sessions_repo,
         company_decision_usage_repo,
@@ -190,7 +197,19 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.decision_usage += _attempt(
         report, "company_decision_usage", lambda: company_decision_usage_repo().delete_for_user(user_id)
     )
+    report.schedule_proposals += _attempt(
+        report, "agent_schedule_proposals", lambda: agent_schedule_proposals_repo().purge_for_user(user_id)
+    )
+    report.knowledge_repositories += _attempt(
+        report, "knowledge_repositories", lambda: int(_erase_knowledge_repository(user_id))
+    )
     return report
+
+
+def _erase_knowledge_repository(user_id: str) -> bool:
+    from src.knowledge_repository.service import erase_knowledge_repository
+
+    return bool(erase_knowledge_repository(user_id)["erased"])
 
 
 def _erase_agent_lessons_from(user_id: str) -> int:

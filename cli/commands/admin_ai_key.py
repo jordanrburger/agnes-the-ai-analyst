@@ -24,7 +24,9 @@ def _read_key() -> str:
 
 @admin_ai_key_app.command("status")
 def ai_key_status():
-    """Whether an AI key is saved in the server's vault. Never the key — `GET /api/admin/ai/key`.
+    """Show whether an AI key is saved in the server's vault.
+
+    Never shows the key — `GET /api/admin/ai/key`.
 
     Server-only: the key lives in the server's secrets vault, so there is no local copy and no --scope. Output ends with `source: server`.
     """
@@ -39,7 +41,10 @@ def ai_key_status():
 
 @admin_ai_key_app.command("set")
 def ai_key_set():
-    """Store or rotate the key from a hidden prompt or one line of stdin, never argv — `PUT /api/admin/ai/key`."""
+    """Store or rotate the key from a hidden prompt or stdin, never an argument.
+
+    Reads one line of stdin when piped. Calls `PUT /api/admin/ai/key`.
+    """
     value = _read_key().strip()
     if not value:
         typer.echo("[err] no AI key provided", err=True)
@@ -52,7 +57,10 @@ def ai_key_set():
 
 @admin_ai_key_app.command("clear")
 def ai_key_clear():
-    """Remove the saved key; the ai.api_key in the configuration, if any, takes over — `DELETE /api/admin/ai/key`."""
+    """Remove the saved AI key from the vault.
+
+    The ai.api_key in the configuration, if any, takes over — `DELETE /api/admin/ai/key`.
+    """
     resp = api_delete(_API)
     if resp.status_code != 204:
         _fail(resp, "ai-key clear")

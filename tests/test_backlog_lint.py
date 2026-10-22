@@ -44,6 +44,9 @@ Every consumer re-implements the rules.
 - AC-1: WHEN given an issue THE SYSTEM SHALL report one result per rule.
 - AC-2: IF the rules file is missing THEN THE SYSTEM SHALL fail.
 
+## Feature switch
+New rollout switch: `backlog_lint`
+
 ## Out of scope
 - Writing to GitHub.
 
@@ -225,6 +228,27 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("B2-cause", "bug", {"body": _body("bug", "`src/db.py:42` drops", "Something drops")}, "fail"),
     ("F2-ears", "feature", {}, "pass"),
     ("F2-ears", "feature", {"body": _body("feature", "IF the rules file", "The rules file")}, "fail"),
+    ("F5-feature-switch", "feature", {}, "pass"),
+    *[
+        (
+            "F5-feature-switch",
+            "feature",
+            {"body": _body("feature", "New rollout switch: `backlog_lint`", line)},
+            verdict,
+        )
+        for line, verdict in (
+            ("Existing switch: agent_topics", "pass"),
+            ("Not needed: refactor", "pass"),
+            ("It is gated by some switch", "fail"),
+            ("New rollout switch: `backlog_lint`\nExisting switch: agent_topics", "fail"),
+        )
+    ],
+    (
+        "F5-feature-switch",
+        "feature",
+        {"body": _body("feature", "## Feature switch\nNew rollout switch: `backlog_lint`\n\n", "")},
+        "fail",
+    ),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:memory-rebuild",)}, "pass"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:unknown",)}, "fail"),
     ("F4-feature-label", "feature", {"features": FEATURES, "labels": ("feature:old-thing",)}, "fail"),

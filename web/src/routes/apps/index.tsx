@@ -131,7 +131,7 @@ function AppsIndexRoute() {
   return (
     <IndexPage<DataAppRow>
       header={{
-        title: VIEW_LABELS[view],
+        title: 'Apps',
         subtitle: VIEW_DESCRIPTIONS[view],
       }}
       primaryAction={{

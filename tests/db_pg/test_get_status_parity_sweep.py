@@ -59,6 +59,14 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/knowledge-repositories": (
+        "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
+        "src/repositories/knowledge_repositories_pg.py"
+    ),
+    "GET /api/v1/me/push-devices": (
+        "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see "
+        "src/repositories/push_devices_pg.py"
+    ),
     "GET /api/me/phone-numbers": (
         "user_phone_numbers_repo() is PG-only (0224_agent_voice_calls, A3 ratchet); see "
         "src/repositories/user_phone_numbers_pg.py"
@@ -109,9 +117,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
         "answers 422 for the sweep's parameter-less call"
     ),
-    "GET /api/admin/org-snapshot": (
-        "org_snapshot_repo() is PG-only (0360_org_snapshot, A3 ratchet); the gate dependency answers the "
-        "typed 501 on DuckDB, see app/api/admin_org_snapshot.py"
+    "GET /api/admin/directory/sources": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/directory/person": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
+    ),
+    "GET /api/directory/unit": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the required `name` query parameter is validated (422 on Postgres), "
+        "see app/api/directory.py"
     ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
@@ -154,6 +171,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/session-analysis/facets": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy/events": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
+    ),
+    "GET /api/admin/session-analysis/taxonomy/health": (
+        "session_taxonomy_repo() is PG-only (0346_session_taxonomy, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_taxonomy_pg.py"
     ),
     "GET /api/admin/sessions/views": (
         "session_saved_views_repo() is PG-only (0144_session_saved_views, A3 ratchet) -- DuckDB "
@@ -315,6 +344,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # pair, and answer the same on both backends -- no entry.
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    "GET /api/admin/product-events/status": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/export": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/auth-header": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
+    ),
+    "GET /api/admin/product-events/endpoint-secret": (
+        "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),
     "GET /api/admin/wallet/secrets": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
