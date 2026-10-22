@@ -8,6 +8,7 @@ import {
   ARTIFACT_EXAMPLES,
   ARTIFACTS_GUIDE_KEYWORD,
   ArtifactExamplesButton,
+  examplesFor,
   useArtifactsGuide,
 } from './ArtifactExamples'
 
@@ -16,11 +17,11 @@ afterEach(() => vi.restoreAllMocks())
 async function openExamples() {
   render(
     <TooltipProvider>
-      <ArtifactExamplesButton guide={{ id: 'g1', title: 'Tour' }} />
+      <ArtifactExamplesButton guide={{ id: 'g1', title: 'Tour' }} apps />
     </TooltipProvider>,
   )
-  fireEvent.click(screen.getByRole('button', { name: 'What can artifacts do?' }))
-  return screen.findByRole('dialog', { name: 'What can artifacts do?' })
+  fireEvent.click(screen.getByRole('button', { name: 'What can you make here?' }))
+  return screen.findByRole('dialog', { name: 'What can you make here?' })
 }
 
 const walkthroughLinks = (dialog: HTMLElement) =>
@@ -49,6 +50,13 @@ describe('ArtifactExamplesButton', () => {
     expect(walkthroughLinks(dialog)).not.toHaveLength(0)
     fireEvent.click(radios[without]!)
     expect(walkthroughLinks(dialog)).toHaveLength(0)
+  })
+})
+
+describe('examplesFor', () => {
+  it('offers the app situations only where apps are on', () => {
+    expect(examplesFor(true).some((example) => example.kind === 'app')).toBe(true)
+    expect(examplesFor(false).every((example) => example.kind === 'page')).toBe(true)
   })
 })
 

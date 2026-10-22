@@ -1,5 +1,6 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
+import { KINDS, NOT_PUBLISHED, appStatus, isUnpublished, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
 import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
 
@@ -29,6 +30,18 @@ const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 
+export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
+  'tags',
+  'data',
+  'topic',
+  'comments',
+])
+
+function appStatusValues(app: NonNullable<ArtifactRowData['app']>): string[] {
+  const label = appStatus(app)?.label ?? (isUnpublished(app) ? NOT_PUBLISHED : null)
+  return label ? [label] : []
+}
+
 export interface TagMatch {
   match: FacetMatch
   onMatchChange: (match: FacetMatch) => void
@@ -44,6 +57,13 @@ export function rowFacets(
 ): RowFacet[] {
   const facets: RowFacet[] = [
     {
+      key: 'kind',
+      label: 'Kind',
+      values: (row) => [kindOf(row)],
+      order: KINDS,
+      options: KINDS,
+    },
+    {
       key: 'tags',
       label: 'Tags',
       values: (row) => row.my_tags ?? [],
@@ -55,14 +75,22 @@ export function rowFacets(
     {
       key: 'state',
       label: 'Status',
-      values: (row) => (row.status === 'final' ? [FINAL] : row.status === 'draft' ? [DRAFT] : []),
+      values: (row) =>
+        row.app
+          ? appStatusValues(row.app)
+          : row.status === 'final'
+            ? [FINAL]
+            : row.status === 'draft'
+              ? [DRAFT]
+              : [],
       order: [DRAFT, FINAL],
       options: [DRAFT, FINAL],
     },
     {
       key: 'data',
       label: 'Data',
-      values: (row) => [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
+      values: (row) =>
+        row.app ? [] : [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
       order: [LIVE_DATA, STATIC_DATA],
       options: [LIVE_DATA, STATIC_DATA],
     },
@@ -107,7 +135,8 @@ export function rowFacets(
     {
       key: 'comments',
       label: 'Comments',
-      values: (row) => [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
+      values: (row) =>
+        row.app ? [] : [(row.open_comments ?? 0) > 0 ? 'Has open comments' : 'No open comments'],
       order: COMMENTS,
       options: COMMENTS,
     },

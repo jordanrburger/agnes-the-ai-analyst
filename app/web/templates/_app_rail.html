@@ -12,9 +12,11 @@
    live routes, reached from the Library header's "+ Add" menu (its "Browse"
    entries are the ways
    in — a route missing from the rail and that menu is unreachable;
-   tests/test_web_nav_user_parity.py guards the set). Memory and Data apps
-   fold into the Library outright: /corporate-memory and /apps 302 to its
-   sections (REDIRECTED_UNDER_RAIL in the same guard).
+   tests/test_web_nav_user_parity.py guards the set). Memory folds into the
+   Library outright: /corporate-memory 302s to its section
+   (REDIRECTED_UNDER_RAIL in the same guard). Data apps fold into Artifacts
+   when Artifacts is on: the Apps row hides and /apps opens Artifacts
+   filtered to apps (app/web/spa.py apps_into_artifacts).
 
    My Stack is retired too (#1088), not merely unlinked: /stack now 302s to
    /library?stack=in_stack (the "In stack only" toggle arriving pressed)
@@ -307,6 +309,7 @@
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
+    {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps) %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
@@ -465,7 +468,7 @@
             <span class="rail-i-label">Artifacts</span>
         </a>
         {% endif %}
-        {% if data_apps_enabled() %}
+        {% if data_apps_enabled() and not can_artifacts %}
         <a class="rail-i {% if _on_apps %}on{% endif %}" href="/apps" id="nav-apps"{% if _on_apps %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
             <span class="rail-i-label">Apps</span>

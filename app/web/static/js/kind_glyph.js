@@ -38,6 +38,7 @@
   app: window.AgnesIconSvg["app"],
   data: window.AgnesIconSvg["data"],
   doc: window.AgnesIconSvg["file"],
+  page: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="2.75" width="12" height="18.5" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
   /* A GROUP — an audience, not a resource. Here because it is drawn on as
      many pages as any kind is (access, people, sharing, an agent's scope)
      and a second drawing of it would drift the way the kinds did. It has NO

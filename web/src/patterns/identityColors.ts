@@ -175,6 +175,7 @@ export const RESOURCE_IDENTITY: Record<string, IdentityName> = {
   plugin: 'cobalt',
   connection: 'cobalt',
   app: 'mint',
+  page: 'sky',
   file: 'amber',
   library: 'amber',
   collection: 'amber',

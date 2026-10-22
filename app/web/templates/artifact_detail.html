@@ -503,8 +503,8 @@
 </div>
 
 {% call detail.hero(
-     kind='file', glyph='doc', name=pub.title, compact=True,
-     type_label='Artifact', menu=_menu|trim,
+     kind='page', glyph='page', name=pub.title, compact=True,
+     type_label='Page', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
      crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}

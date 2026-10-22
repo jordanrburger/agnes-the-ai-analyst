@@ -354,6 +354,13 @@
     --ds-kind-collection-soft: var(--ds-kind-library-soft);
     --ds-kind-metric: var(--ds-text-secondary);
     --ds-kind-metric-soft: var(--ds-surface-dim);
+    /* Page — an artifact people read, comment on and present. Shares the
+       recipe colour (sky in the identity palette) in every theme: the two
+       kinds rarely share a screen. Aliased, so each theme's recipe value
+       carries over without a second set of overrides. */
+    --ds-kind-page: var(--ds-kind-recipe);
+    --ds-kind-page-soft: var(--ds-kind-recipe-soft);
+    --ds-kind-page-mark: var(--ds-kind-recipe-mark, var(--ds-kind-recipe));
 
     --ds-agnes: #047857;
     --ds-agnes-soft: #ecfdf5;

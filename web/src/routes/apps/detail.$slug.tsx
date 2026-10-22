@@ -18,6 +18,11 @@ import type { DataAppDetail } from '../../features/data-app-detail/types'
 
 const FALLBACK_BACK = { href: '/apps', label: 'All apps' }
 
+function returnTo(): string | null {
+  const target = new URLSearchParams(window.location.search).get('return')
+  return target && /^\/artifacts(?:[?#]|$)/.test(target) ? target : null
+}
+
 export const Route = createFileRoute('/apps/detail/$slug')({
   component: DataAppDetailRoute,
 })
@@ -34,7 +39,7 @@ function DataAppDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Apps — ${bootstrap.instance.name}`
+      document.title = `${query.data.name} — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -47,7 +52,10 @@ function DataAppDetailRoute() {
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
   const actions = useDataAppHeaderActions(api, slug, query.data, canManage)
-  const back = detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK
+  const fromList = returnTo()
+  const back = fromList
+    ? { href: fromList, label: 'Artifacts' }
+    : (detailBackFor(bootstrap, `/apps/detail/${slug}`) ?? FALLBACK_BACK)
 
   return (
     <DetailPage<DataAppDetail>

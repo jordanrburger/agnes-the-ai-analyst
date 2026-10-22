@@ -10,7 +10,7 @@ export function NewArtifactButton() {
   const label = (
     <>
       <Plus aria-hidden size={16} />
-      New artifact
+      New page
     </>
   )
   if (open)

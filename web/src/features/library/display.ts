@@ -1,6 +1,7 @@
 import type { Entry } from './types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
+const SNAKE = /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/
 const SLUG_KINDS = new Set(['skill', 'plugin'])
 const ACRONYMS = new Set([
   'ai',
@@ -18,7 +19,7 @@ const ACRONYMS = new Set([
 
 export function humanize(slug: string): string {
   return slug
-    .split('-')
+    .split(/[-_]/)
     .map((word, i) =>
       ACRONYMS.has(word)
         ? word.toUpperCase()
